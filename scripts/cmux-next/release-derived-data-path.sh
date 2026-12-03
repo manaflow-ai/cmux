@@ -17,7 +17,7 @@ case "$scope" in
   *) echo "unsupported Release cache scope: $scope (want --host or nothing)" >&2; exit 2 ;;
 esac
 
-if [[ "${CMUX_NEXT_RUNNER:-}" != glaeda-* ]]; then
+if [[ "${CMUX_NEXT_RUNNER:-}" != glaeda-* && "${CMUX_NEXT_RUNNER:-}" != mac-* ]]; then
   printf '%s\n' "${RUNNER_TEMP:?}/cmux-next-$lane"
   exit 0
 fi

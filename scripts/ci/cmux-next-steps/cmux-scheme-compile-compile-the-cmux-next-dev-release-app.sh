@@ -12,7 +12,7 @@ if [[ -n "$REUSED_ARCHIVE" && -f "$REUSED_ARCHIVE" ]]; then
   exit 0
 fi
 # Why: note-545
-[[ "$CMUX_NEXT_RUNNER" == glaeda-* || "${CMUX_NEXT_DEV_VM_CACHE:-}" == 1 ]] || export CMUX_NEXT_COMPILATION_CACHE=0
+[[ "$CMUX_NEXT_RUNNER" == glaeda-* || "$CMUX_NEXT_RUNNER" == mac-* || "${CMUX_NEXT_DEV_VM_CACHE:-}" == 1 ]] || export CMUX_NEXT_COMPILATION_CACHE=0
 # Why: note-459
 archive="$RUNNER_TEMP/cmux-next-dev-daily-unsigned-${DEV_DAILY_SHA}.app.zip"
 scripts/cmux-next/compile-dev-release.sh "$archive"

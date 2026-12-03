@@ -448,6 +448,201 @@ class AwsSideRunnerVariable(unittest.TestCase):
                         self.fail(f"{path.name}:{number} routes through CI_AWS_SIDE_RUNNER")
 
 
+class VersionFreeMacLabels(unittest.TestCase):
+    """glaeda's version-free labels (cmuxterm-hq RFD 0185), each only where its trust allows.
+
+    Leo, 2026-11-27: "install xcode 27.2 across everything and not bother with the old versions again and
+    unify labels to simplify things".
+    """
+
+    def drifted(self, name: str, value: str) -> list[str]:
+        return [found for found, _, _ in drifted_runner_variables({name: value})]
+
+    def test_a_pull_request_mac_variable_takes_the_pull_request_pools_only(self) -> None:
+        for name in ("MACOS_RUNNER_PR", "MACOS_RUNNER_15", "MACOS_RUNNER_26_LARGE", "MACOS_RUNNER_DISPLAY"):
+            for label in ("mac-std", "mac-light", "mac-gui", "mac-sim", "blacksmith-6vcpu-macos-26", ""):
+                with self.subTest(name=name, label=label):
+                    self.assertEqual(self.drifted(name, label), [])
+            for label in ("mac-trusted-std", "mac-trusted-xl", "mac-trusted-light", "mac-trusted-gui", "mac-trusted",
+                          "Mac-Trusted-Std", "mac-xl", "mac-std-xcode-27.2", "mac-stdx", "Mac-Std",
+                          "mac-", "mac-mini", "macos-26", "macos-latest",
+                          "glaeda-runner-x", "glaeda-side-std-xcode-26.6", "glaeda-trusted-std-xcode-26.6"):
+                with self.subTest(name=name, label=label):
+                    self.assertEqual(self.drifted(name, label), [name])
+
+    def test_a_side_lane_variable_takes_mac_std_and_mac_light_only(self) -> None:
+        for name in ("CI_SIDE_LANE_RUNNER", "CI_LIGHT_LANE_RUNNER"):
+            for label in ("mac-std", "mac-light", "glaeda-side-std-xcode-26.6", "glaeda-side-light-xcode-26.6"):
+                with self.subTest(name=name, label=label):
+                    self.assertEqual(self.drifted(name, label), [])
+            for label in ("mac-gui", "mac-sim", "mac-gateway", "mac-trusted-std", "mac-xl", "mac-std-", "MAC-STD",
+                          "mac-nightly", "macos-26", "glaeda-runner-x", "glaeda-std-xcode-26.6",
+                          "glaeda-trusted-std-xcode-26.6"):
+                with self.subTest(name=name, label=label):
+                    self.assertEqual(self.drifted(name, label), [name])
+
+    def test_the_side_lane_label_array_takes_one_of_them_as_its_pool(self) -> None:
+        name = "CI_SIDE_LANE_LABELS"
+        for value in ('["mac-std"]', '["mac-light", "glaeda-ram-16"]', '["mac-std", "glaeda-ram-48", "glaeda-display"]',
+                      '["glaeda-side-xcode-26.6", "glaeda-ram-48"]', '["glaeda-side-std-xcode-26.6"]', ""):
+            with self.subTest(value=value):
+                self.assertEqual(self.drifted(name, value), [])
+        for value in ('["mac-std", "mac-light"]', '["mac-std", "glaeda-side-xcode-26.6"]', '["mac-gui"]',
+                      '["mac-trusted-std"]', '["mac-xl"]', '["mac-std", "mac-trusted-std"]', '["macos-26"]',
+                      '["glaeda-runner-x"]', '["mac-std", "glaeda-runner-x"]', '["glaeda-ram-48"]'):
+            with self.subTest(value=value):
+                self.assertEqual(self.drifted(name, value), [name])
+
+    def test_a_trusted_pool_variable_takes_a_trusted_label_and_nothing_else(self) -> None:
+        for name in ("CI_SEED_TRUSTED_POOL", "CI_NIGHTLY_NEXT_TRUSTED_POOL"):
+            for label in ("mac-trusted-xl", "mac-trusted-std", "mac-trusted-light", "mac-trusted-gui",
+                          "glaeda-trusted-std-xcode-26.6", ""):
+                with self.subTest(name=name, label=label):
+                    self.assertEqual(self.drifted(name, label), [])
+            for label in ("mac-std", "mac-light", "mac-gui", "mac-sim", "mac-gateway", "mac-xl", "mac-trusted",
+                          "mac-trusted-", "mac-trusted-sim", "mac-trusted-std-x", "Mac-Trusted-Std", "macos-26",
+                          "glaeda-runner-x", "glaeda-std-xcode-26.6", "glaeda-side-std-xcode-26.6"):
+                with self.subTest(name=name, label=label):
+                    self.assertEqual(self.drifted(name, label), [name])
+
+    def test_a_gateway_variable_takes_the_gateway_label_of_them(self) -> None:
+        for name in ("CI_COMPILE_CHECK_GATEWAY", "CI_TEST_COMPILE_GATEWAY", "CI_EVAL_STEP_GATEWAY",
+                     "CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY"):
+            # Every value it took before is still not this report's to judge.
+            for label in ("mac-gateway", "glaeda-gateway-xcode-26.6", "blacksmith-2vcpu-ubuntu-2404", ""):
+                with self.subTest(name=name, label=label):
+                    self.assertEqual(self.drifted(name, label), [])
+            for label in ("mac-trusted-std", "mac-trusted-gui", "Mac-Trusted-Std", "mac-xl", "mac-gateway-x",
+                          "Mac-Gateway"):
+                with self.subTest(name=name, label=label):
+                    self.assertEqual(self.drifted(name, label), [name])
+            # ci-macos.yml reads one as a pull request job's runs-on: never a runner's name or a trusted
+            # pool's label in the old spelling either.
+            for label in ("glaeda-runner-x", "glaeda-runner-mini-07", "glaeda-trusted-std-xcode-26.6",
+                          "glaeda-trusted-light-xcode-27.2", "Glaeda-Trusted-Std-Xcode-26.6", "glaeda-trusted-"):
+                with self.subTest(name=name, label=label):
+                    self.assertEqual(self.drifted(name, label), [name])
+        # A variable that is neither a runner's nor a gateway's stays unread.
+        self.assertEqual(self.drifted("CI_OWNED_POOL_SLOTS", "mac-trusted-std"), [])
+
+    def test_the_one_shape_variables_keep_their_one_shape(self) -> None:
+        for name in ("CI_NIGHTLY_TRUSTED_RUNNER", "CI_NIGHTLY_NEXT_TRUSTED_RUNNER"):
+            for label in ("mac-std", "mac-trusted-std", "mac-nightly"):
+                with self.subTest(name=name, label=label):
+                    self.assertEqual(self.drifted(name, label), [name])
+
+    def test_the_guards_owned_shape_is_still_the_versioned_one(self) -> None:
+        # The guard judges workflow text; a version-free label reaches a job only as a variable's value.
+        from runner_label_policy import VERSION_FREE_LABEL, _owned_pattern
+        self.assertTrue(_owned_pattern().fullmatch("glaeda-std-xcode-26.6"))
+        for label in ("mac-std", "mac-light", "mac-gui", "mac-gateway", "mac-sim", "mac-trusted-std"):
+            self.assertIsNone(_owned_pattern().fullmatch(label), label)
+            self.assertTrue(VERSION_FREE_LABEL.fullmatch(label), label)
+        for label in ("mac-xl", "mac-mini", "macos-26", "mac-trusted", "glaeda-runner-x"):
+            self.assertIsNone(VERSION_FREE_LABEL.fullmatch(label), label)
+
+
+class WorkflowBoundsTakeVersionFreeLabels(unittest.TestCase):
+    """Each bound that read a glaeda- prefix reads the matching mac-* one beside it, and keeps its old arm."""
+
+    WORKFLOWS = ROOT / ".github" / "workflows"
+    BARE = re.compile(r"startsWith\(((?:env|needs|steps)\.[A-Za-z0-9_.-]+), 'glaeda-'\)")
+
+    def test_a_bare_owned_bound_reads_both_prefixes(self) -> None:
+        seen = 0
+        for path in sorted(self.WORKFLOWS.glob("*.yml")):
+            text = path.read_text(encoding="utf-8")
+            for match in self.BARE.finditer(text):
+                seen += 1
+                both = f"({match[0]} || startsWith({match[1]}, 'mac-'))"
+                self.assertEqual(text[match.start() - 1:match.start() - 1 + len(both)], both,
+                                 f"{path.name}: {match[0]} has no mac- arm beside it")
+        self.assertGreaterEqual(seen, 30)
+
+    MAC_PREFIX = re.compile(r"startsWith\([^()]+?, '(mac[^']*)'\)", re.I)
+    HOSTED = ("macos-26", "macos-latest", "macos-15-xlarge", "macOS", "blacksmith-6vcpu-macos-26",
+              "blacksmith-12vcpu-macos-26", "glaeda-runner-x")
+
+    def test_the_prefix_cannot_take_a_hosted_image(self) -> None:
+        # Every mac prefix a workflow bounds on, read from the workflows. GitHub's startsWith ignores case;
+        # `macos-26` and `macOS` start with none of them, and none is shorter than `mac-`.
+        prefixes: dict[str, str] = {}
+        for path in sorted(self.WORKFLOWS.glob("*.yml")):
+            for match in self.MAC_PREFIX.finditer(path.read_text(encoding="utf-8")):
+                prefixes.setdefault(match[1], path.name)
+        self.assertIn("mac-", prefixes)
+        for prefix, where in prefixes.items():
+            if prefix.lower().startswith("macos"):
+                continue  # a bound on the hosted images themselves, not an owned Mac bound
+            with self.subTest(prefix=prefix, workflow=where):
+                self.assertTrue(prefix.startswith("mac-"), f"{where}: {prefix!r} is not a mac- prefix")
+                for label in self.HOSTED:
+                    self.assertFalse(label.lower().startswith(prefix.lower()), (where, prefix, label))
+
+    # A shell match on the owned Macs' old label shape: `glaeda-*)` in a case, `== glaeda-*` in a test.
+    # A runner NAME match (`*-glaeda`, `*-glaeda-*`) is another thing and is not read here.
+    SHELL_OWNED = re.compile(r"(?<![A-Za-z0-9*_-])glaeda-\*")
+
+    def shell_sites(self) -> list[tuple[str, int, str]]:
+        sites = []
+        paths = sorted(self.WORKFLOWS.glob("*.yml")) + sorted((ROOT / "scripts").rglob("*.sh"))
+        for path in paths:
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                code = line.strip()
+                if code.startswith(("#", "description:", "echo ")) or not self.SHELL_OWNED.search(code):
+                    continue
+                sites.append((str(path.relative_to(ROOT)), number, code))
+        return sites
+
+    def test_a_shell_match_on_the_owned_macs_reads_a_mac_label_beside_it(self) -> None:
+        # What BARE cannot see: a `case ... in glaeda-*)` or `[[ ... == glaeda-* ]]` that decides "this is one
+        # of our Macs" must take the version-free labels on the same line, or a variable set to one of them
+        # falls into the hosted branch.
+        sites = self.shell_sites()
+        self.assertGreaterEqual(len(sites), 9, sites)
+        for where, number, code in sites:
+            with self.subTest(site=f"{where}:{number}"):
+                self.assertRegex(code, r"(?<![A-Za-z0-9_-])mac-(?:\*|std|light|gui|sim)",
+                                 f"{where}:{number}: glaeda-* has no mac-* twin beside it")
+                # A picker that names its labels never names a trusted one.
+                self.assertNotIn("mac-trusted", code)
+
+    def test_the_shell_reading_sees_a_site_without_its_twin(self) -> None:
+        for line in ('glaeda-*) ;;', 'case "$owned" in glaeda-*) ;; *) owned="" ;; esac',
+                     'elif [[ "${CMUX_PRODUCT_RUNNER:-}" == glaeda-* ]]; then'):
+            self.assertTrue(self.SHELL_OWNED.search(line), line)
+        for line in ('*-glaeda|*-glaeda-*) owned=1 ;;', '*-glaeda|*-glaeda-[0-9]*) ;;'):
+            self.assertIsNone(self.SHELL_OWNED.search(line), line)
+
+    def test_the_policy_and_the_pickers_read_the_same_version_free_labels(self) -> None:
+        # Two copies of one set (runner_label_policy.py and pr_runner_pool.py): a label added to one alone
+        # would be a label a variable may name that no picker knows, or the reverse.
+        import pr_runner_pool
+        import runner_label_policy
+
+        if not hasattr(pr_runner_pool, "VERSION_FREE_LABEL"):
+            # This branch's picker has no copy yet (main's came with its picker change); the pin holds once it does.
+            self.skipTest("pr_runner_pool.py has no VERSION_FREE_LABEL on this branch")
+        self.assertEqual(runner_label_policy.VERSION_FREE_LABEL.pattern, pr_runner_pool.VERSION_FREE_LABEL.pattern)
+        self.assertEqual(runner_label_policy.VERSION_FREE_LABEL.flags, pr_runner_pool.VERSION_FREE_LABEL.flags)
+
+    def test_the_side_and_trusted_variables_are_read_both_ways(self) -> None:
+        text = (self.WORKFLOWS / "cmux-next.yml").read_text(encoding="utf-8")
+        name = "CI_SIDE_LANE_RUNNER"
+        both = (f"(startsWith(vars.{name}, 'glaeda-side-') || vars.{name} == 'mac-std' || "
+                f"vars.{name} == 'mac-light') && vars.{name} || 'mac-std')")
+        self.assertEqual(text.count(both), 6)
+        self.assertEqual(text.count(f"startsWith(vars.{name}, 'glaeda-side-')"), 6)
+        rescue = (self.WORKFLOWS / "ci-owned-pool-rescue.yml").read_text(encoding="utf-8")
+        self.assertIn("(startsWith(vars.CI_SEED_TRUSTED_POOL, 'glaeda-trusted-') || "
+                      "startsWith(vars.CI_SEED_TRUSTED_POOL, 'mac-trusted-')) && "
+                      "startsWith(vars.CI_NIGHTLY_TRUSTED_RUNNER, 'glaeda-runner-')", rescue)
+        # No pull request or side variable is ever compared to a trusted label.
+        for body in (text, rescue):
+            self.assertIsNone(re.search(r"vars\.(?:MACOS_RUNNER_[A-Z0-9_]+|CI_(?:SIDE|LIGHT)_LANE_RUNNER)"
+                                        r"(?: == |, )'mac-trusted", body))
+
+
 class TrustedPoolVariable(unittest.TestCase):
     def test_only_a_trusted_owned_label_is_allowed(self) -> None:
         # CI_SEED_TRUSTED_POOL carries the ci-cache-writer seeds and nightly.yml's

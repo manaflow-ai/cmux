@@ -241,7 +241,7 @@ jobs:
             --owned-slots "$OWNED_SLOTS" \
             --pr-xcode-app "$PR_XCODE_APP")" || label=""
           case "$label" in
-            glaeda-*) ;;
+            glaeda-*|mac-std|mac-light|mac-gui) ;;
             *) echo "No owned Mac free now (picker said '${label:-nothing}'); Blacksmith macOS 15 takes the job."; label="" ;;
           esac
           echo "label=$label" >> "$GITHUB_OUTPUT"

@@ -6,7 +6,7 @@
 set -euo pipefail
 # Why: note-485
 echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
-if [[ "$CMUX_NEXT_RUNNER" != glaeda-* ]]; then echo "capture=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+if [[ "$CMUX_NEXT_RUNNER" != glaeda-* && "$CMUX_NEXT_RUNNER" != mac-* ]]; then echo "capture=false" >> "$GITHUB_OUTPUT"; exit 0; fi
 key="$(python3 -I scripts/cmux-next/hybrid_ref_capture.py key .)"
 # Why: note-405
 if have="$(python3 -I scripts/cmux-next/hybrid_ref_capture.py have --key "$key" --repo "$GITHUB_REPOSITORY" --budget 600)"; then

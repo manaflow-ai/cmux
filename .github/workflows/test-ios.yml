@@ -334,10 +334,17 @@ jobs:
           if [ -n "$NEXT_LANE" ]; then
             label="$(printf '%s\n' "$route" | sed -n 's/^label=//p' | tail -n1)"
             case "$label" in
-              glaeda-*)
+              glaeda-*|mac-std|mac-light)
                 {
                   echo "retry_label=$label"
                   printf 'retry_runs_on=["%s","glaeda-ios-sim"]\n' "$label"
+                } | tee -a "$GITHUB_OUTPUT"
+                ;;
+              # mac-sim is the version-free label of the simulator minis themselves: it stands alone.
+              mac-sim)
+                {
+                  echo "retry_label=$label"
+                  printf 'retry_runs_on=["%s"]\n' "$label"
                 } | tee -a "$GITHUB_OUTPUT"
                 ;;
               *)
@@ -706,7 +713,7 @@ jobs:
       # compile admission does; a re-run on Blacksmith keeps it, so a product built
       # on the mini still matches its consumer. Elsewhere select-ci-xcode.sh
       # keeps its pool default.
-      CMUX_CI_XCODE_APP: ${{ startsWith(needs.runner.outputs.label, 'glaeda-') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '' }}
+      CMUX_CI_XCODE_APP: ${{ (startsWith(needs.runner.outputs.label, 'glaeda-') || startsWith(needs.runner.outputs.label, 'mac-')) && (github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '' }}
     outputs:
       compile_seconds: ${{ steps.compile-product.outputs.seconds }}
     steps:
