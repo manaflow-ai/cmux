@@ -10,6 +10,7 @@
 mod actions;
 mod activation;
 mod alerts;
+mod app_copy;
 mod ax;
 mod capture;
 mod cgwindows;
@@ -489,7 +490,8 @@ impl MacDesktop {
             // A window without a known app has no identity the policy can
             // match (deny list, approvals): leave it out rather than guess.
             let Some(app) = apps.get(&w.pid) else { continue };
-            let needs_ax = !w.on_screen || w.title.is_empty();
+            // A paused app copy cannot answer (app_copy.rs): its window server data only.
+            let needs_ax = (!w.on_screen || w.title.is_empty()) && !app_copy::paused(w.pid);
             let state = if needs_ax {
                 ax_states
                     .entry(w.pid)
@@ -879,6 +881,13 @@ impl Desktop for MacDesktop {
 
     fn launches_by_identity(&self) -> bool {
         true
+    }
+
+    fn app_copy_host(
+        &self,
+        state_dir: Option<&std::path::Path>,
+    ) -> Option<Arc<dyn crate::app_copy::CopyHost>> {
+        Some(Arc::new(app_copy::MacCopyHost::new(state_dir)))
     }
 
     fn launch_identities(&self, app_id: &str) -> DResult<Vec<String>> {

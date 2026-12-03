@@ -103,6 +103,11 @@ impl Engine {
         if session.is_empty() {
             return Vec::new();
         }
+        // The model thinks now: the agent's own app copies pause until its
+        // next call (app_copy.rs).
+        if let Some(copies) = &self.copies {
+            copies.turn_ended(session, prefix);
+        }
         let ended =
             self.cursor.end_where(|s| if prefix { s.starts_with(session) } else { s == session });
         // Always deliver a Hide for a named session even if its cursor was already ended

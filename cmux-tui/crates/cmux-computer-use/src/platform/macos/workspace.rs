@@ -56,13 +56,13 @@ fn class(name: &std::ffi::CStr) -> DResult<&'static AnyClass> {
     AnyClass::get(name).ok_or_else(|| DesktopError::Failed(format!("{name:?} is not available")))
 }
 
-fn ns_string(o: Option<Retained<AnyObject>>) -> Option<String> {
+pub(super) fn ns_string(o: Option<Retained<AnyObject>>) -> Option<String> {
     let o = o?;
     let p: *const AnyObject = &*o;
     Cf::retained(p.cast()).and_then(|s| s.as_string())
 }
 
-fn shared_workspace() -> DResult<Retained<AnyObject>> {
+pub(super) fn shared_workspace() -> DResult<Retained<AnyObject>> {
     let cls = class(c"NSWorkspace")?;
     // SAFETY: +[NSWorkspace sharedWorkspace] returns the shared instance.
     let ws: Option<Retained<AnyObject>> = unsafe { msg_send![cls, sharedWorkspace] };
