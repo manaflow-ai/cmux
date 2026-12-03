@@ -66,7 +66,7 @@ await requireBrowserLane("new-tab-list-layer-zoom.test.ts", async () => {
             right: 0,
           });
           // 6 px in the composer's own pixels, drawn at its zoom.
-          expect(Math.abs(placed.gap - 6 * Number(zoom))).toBeLessThan(1.5);
+          expect(Math.abs(placed.gap - 6 * Number(zoom))).toBeLessThan(0.6);
         }
       } finally {
         await page.close();
