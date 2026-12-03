@@ -58,7 +58,11 @@ public final class WorkspaceSync {
     /// coverage starts before the arrangement requests, not before the list.
     @ObservationIgnored private var arrangementSequence: UInt64 = 0
     @ObservationIgnored private var pendingChanged = false
-    @ObservationIgnored private var initializing = false
+    /// Observed: `isBound` reads it, and the edit rights on `isBound` (`LiveWorkspaceCreationBackend.canCreate`)
+    /// must redraw the pages that read them when a setup answers. Ignored, a page that read only
+    /// the rights (panes, screens, tab groups, tab order) stayed read-only after each redial until
+    /// something else it read changed (review M1 of #66704).
+    private var initializing = false
     @ObservationIgnored private var dirty = false
     /// The daemon takes `known` on `list-workspaces` (`list-workspaces-known-v1` in its
     /// `identify`): a list then answers `unchanged` when the held tree is current. An older

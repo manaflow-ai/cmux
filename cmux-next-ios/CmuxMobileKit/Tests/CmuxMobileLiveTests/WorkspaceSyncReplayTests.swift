@@ -1,5 +1,7 @@
 import CmuxMobileTransport
 import Foundation
+import Observation
+import Synchronization
 import Testing
 @testable import CmuxMobileLive
 
@@ -255,6 +257,51 @@ import Testing
         #expect(sync.daemon == nil)
         #expect(channel.isClosed)
         #expect(sync.tree == nil)
+    }
+
+    /// Review M1 of #66704: the edit rights (`canManage`, and the tab, pane, screen and group rights
+    /// on it) read `isBound`, which turns true when a bound line's setup answers. A page that read
+    /// them while the setup was out redraws when it answers. Before, the setup state was ignored by
+    /// observation and the channel was already set, so a page that read only the rights (panes,
+    /// screens, tab groups, tab order) stayed read-only after every redial until something else it
+    /// read changed (the link's next RTT, about 10 s; never on a link that reports none).
+    @Test(.timeLimit(.minutes(1))) func editRightsRedrawWhenTheSetupAnswers() async throws {
+        let mac = "mac-rights-\(UUID().uuidString.prefix(8).lowercased())"
+        let controller = LinkController(transport: .wireGuard, dialer: MockDialer(fail: false), accessToken: { _ in "t" })
+        controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://x")!, teamID: "t", deviceID: "d", macDeviceID: $0) }
+        controller.send(.target(LinkMachine.Target(macID: mac, name: "Mac", isOnline: true)))
+        for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
+        try #require(controller.phase.isConnected)
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        let backend = LiveWorkspaceCreationBackend(sync: sync, link: controller)
+
+        // The line binds; its setup's list is held, so the line is bound and setting up.
+        let (listed, listedContinuation) = AsyncStream<Void>.makeStream()
+        defer { listedContinuation.finish() }
+        let line = ReplayDaemonChannel(holdSnapshotRequest: 1, onSnapshotHeld: { listedContinuation.yield(()) })
+        defer { line.finish() }
+        let prepared = await WorkspaceSync.prepare(line, deviceID: "test", deviceName: "iPhone")
+        let binding = Task { await sync.bind(prepared, macID: mac) }
+        _ = try await replayValue(listed) { _ in true }
+        for _ in 0..<200 where !(sync.daemon != nil && !sync.isBound) { await Task.yield() }
+        try #require(sync.daemon != nil && !sync.isBound)
+        #expect(!backend.canManage(on: mac), "edits went to a setup the Mac had not answered")
+
+        // A page reads the rights now, as a view's body does.
+        let redrawn = Mutex(false)
+        let before = withObservationTracking {
+            backend.canManage(on: mac)
+        } onChange: {
+            redrawn.withLock { $0 = true }
+        }
+        #expect(!before)
+
+        line.releaseHeldSnapshot()
+        await binding.value
+        #expect(sync.isBound)
+        #expect(backend.canManage(on: mac))
+        #expect(redrawn.withLock { $0 }, "the setup answered and a page that read the edit rights was not told")
+        await sync.bind(nil, macID: mac)
     }
 
     @Test(.timeLimit(.minutes(1)))

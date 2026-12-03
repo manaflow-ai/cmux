@@ -104,4 +104,35 @@ import Testing
         #expect(back["a"] == .some(nil))
         #expect(edits.isEmpty)
     }
+
+    /// Tap 1 (to g1) refused, tap 2 (to g2) accepted, tap 3 (to g3) refused: the last refusal goes
+    /// back to g2, the group the Mac took. A move between three distinct groups is the only case
+    /// where the earlier yes's group differs from every other value the edits hold, so without
+    /// `answered` recording an earlier tap's yes this goes back to g1's "before" row instead
+    /// (review L5 of #66704).
+    @Test func aRefusalAfterAnEarlierYesGoesBackToThatYesAcrossThreeGroups() {
+        var edits = PendingGroupEdits()
+        let t1 = edits.begin(["a"], group: group("g1"))
+        let t2 = edits.begin(["a"], group: group("g2"))
+        let t3 = edits.begin(["a"], group: group("g3"))
+        #expect(edits.refused([row("a", group("g0"))], generation: t1).isEmpty)
+        edits.answered(["a"], generation: t2, at: at)
+        #expect(edits.refused([row("a", group("g2"))], generation: t3) == ["a": group("g2")] as [String: MacWorkspaceGroup?])
+        #expect(edits.isEmpty)
+    }
+
+    /// Three quick folder taps, all refused: the folder ends as the Mac has it (open), as before the
+    /// first tap. An odd count is what tells edits that keep the first refusal's "before" from ones
+    /// that let each later refusal overwrite it: the eight-tap case is even, so both end open there
+    /// (review L5 of #66704).
+    @Test func threeQuickTapsAllRefusedGoBackToTheMacsGroup() {
+        var edits = PendingGroupEdits()
+        let t1 = edits.begin(["a"], group: closed)
+        let t2 = edits.begin(["a"], group: open)
+        let t3 = edits.begin(["a"], group: closed)
+        #expect(edits.refused([row("a", open)], generation: t1).isEmpty)
+        #expect(edits.refused([row("a", closed)], generation: t2).isEmpty)
+        #expect(edits.refused([row("a", open)], generation: t3) == ["a": open] as [String: MacWorkspaceGroup?])
+        #expect(edits.isEmpty)
+    }
 }
