@@ -1,7 +1,8 @@
 import CmuxNextSettings
 
 @MainActor
-public enum ChatRendererFixtureControl {
+public struct ChatRendererFixtureControl {
+    public init() {}
     public static let name = "perf.drive.chat_renderer"
 
     public struct Target {
