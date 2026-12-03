@@ -4,7 +4,7 @@ public import Foundation
 /// it (``BrowserScrollReportScript``). A scroll fires no navigation event, so without this the
 /// position was only measured when the person left the app or quit, and a crash, or a quit whose
 /// measure ran out of time, lost it.
-public nonisolated struct BrowserScrollReport: Hashable, Sendable {
+public nonisolated struct BrowserScrollReport: Hashable, Sendable, Codable {
     /// The address the page had when it reported; a report applies only to that page.
     public var url: URL
     /// The page's `window.scrollY`, in CSS pixels.

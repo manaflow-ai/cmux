@@ -1,7 +1,7 @@
 public import Foundation
 
 /// Where the current page load is.
-public nonisolated enum BrowserLoadPhase: Hashable, Sendable {
+public nonisolated enum BrowserLoadPhase: Hashable, Sendable, Codable {
     /// Nothing loaded yet.
     case idle
     /// A navigation started; the old page is still on screen.
@@ -24,7 +24,7 @@ public nonisolated enum BrowserLoadPhase: Hashable, Sendable {
 
 /// Transport security of the committed page, as shown by the address bar
 /// and the page info bubble (Chromium `security_state::SecurityLevel`).
-public nonisolated enum BrowserSecurityState: Hashable, Sendable {
+public nonisolated enum BrowserSecurityState: Hashable, Sendable, Codable {
     case none
     /// HTTPS with a valid certificate and no insecure subresources.
     case secure
@@ -41,7 +41,7 @@ public nonisolated enum BrowserSecurityState: Hashable, Sendable {
 
 /// Everything the chrome needs to render a tab. One value type shared by all
 /// engines; engines produce it through `BrowserTabStateMachine`.
-public nonisolated struct BrowserTabState: Hashable, Sendable {
+public nonisolated struct BrowserTabState: Hashable, Sendable, Codable {
     public var url: URL?
     public var title: String?
     public var faviconURL: URL?

@@ -127,6 +127,10 @@ pub struct LoadError {
     /// Chromium tab for a certificate error.
     #[serde(default)]
     pub engine_shows_page: bool,
+    /// Loading the address again would send a form (`BrowserLoadError.sentForm`): the error page
+    /// asks before it retries. The machine carries it and never reads it.
+    #[serde(default)]
+    pub sent_form: bool,
 }
 
 impl LoadError {
@@ -137,6 +141,7 @@ impl LoadError {
             message: message.to_owned(),
             failing_url: failing_url.map(str::to_owned),
             engine_shows_page: false,
+            sent_form: false,
         }
     }
 
