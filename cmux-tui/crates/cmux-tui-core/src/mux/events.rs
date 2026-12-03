@@ -155,6 +155,10 @@ pub enum MuxEvent {
     GitHubChanged {
         live: Option<bool>,
     },
+    /// An app window's record (`window_record.put|delete`, state/window_records.rs) changed: what it
+    /// shows, its selected tab per pane, its focused pane, its order. Apps hear it as
+    /// `window_record.changed`; no subscribe event carries it (the app wrote it).
+    WindowRecordsChanged,
     /// The settings file or a managed layer changed (`settings-v1`;
     /// mux/settings.rs).
     SettingsChanged(cmux_config::Change),

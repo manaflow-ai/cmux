@@ -90,17 +90,66 @@ class GateDecisionsTest(unittest.TestCase):
     def test_majors_are_the_cached_pins_the_host_can_run(self) -> None:
         images = json.loads(IMAGES.read_text())["images"]
         by_major = {i["major"]: i for i in images}
-        self.assertTrue({"14", "15", "26", "27"} <= set(by_major), "every supported major has a pinned image")
+        self.assertTrue({"14", "14.0", "15", "26", "27"} <= set(by_major), "every supported major and the 14.0 floor have a pinned image")
+        self.assertEqual(by_major["14.0"]["guest_os"], "14.0", "the floor is the 14.0 release itself (its AppKit differs from 14.8's)")
         cached = self.dir / "cached.txt"
         cached.write_text("\n".join(f"{by_major[m]['ref']}@{by_major[m]['digest']}" for m in ("14", "27")) + "\n")
         self.assertEqual(tool("majors", "--images", str(IMAGES), "--host-os", "27.0.1", "--cached-file", str(cached)),
-                         "14,27 15,26")
+                         "14,27 14.0,15,26")
         # A macOS 27 guest needs a macOS 27 host.
         self.assertEqual(tool("majors", "--images", str(IMAGES), "--host-os", "26.6", "--cached-file", str(cached)),
-                         "14 15,26,27")
+                         "14 14.0,15,26,27")
         cached.write_text("")
         self.assertEqual(tool("majors", "--images", str(IMAGES), "--host-os", "27.0.1", "--cached-file", str(cached)),
-                         "- 14,15,26,27")
+                         "- 14,14.0,15,26,27")
+
+
+class GateHostTest(unittest.TestCase):
+    """The gate blocks on a gate host (one that holds the Tart home) and only warns elsewhere (Lawrence, 2026-12-03:
+    "a blocking check, not a warning"). Runs the real script with a stand-in Tart and sw_vers; it ends before any VM."""
+
+    def setUp(self) -> None:
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
+        (self.bin / "sw_vers").write_text("#!/bin/sh\necho 27.0.1\n")
+        (self.bin / "sw_vers").chmod(0o755)
+        self.listed = self.dir / "listed.txt"
+        self.listed.write_text("")
+        self.tart = self.dir / "tart"
+        self.tart.write_text(f"#!/bin/sh\n[ \"$1\" = list ] && cat {self.listed}\nexit 0\n")
+        self.tart.chmod(0o755)
+        self.home = self.dir / "tart-home"
+        self.dmg = self.dir / "app.dmg"
+        self.dmg.write_bytes(b"not a real image")
+
+    def run_gate(self, dmg: Path | None = None) -> subprocess.CompletedProcess:
+        runner_temp = self.dir / "runner-temp"
+        runner_temp.mkdir(exist_ok=True)
+        env = {"PATH": f"{self.bin}:/usr/bin:/bin", "RUNNER_TEMP": str(runner_temp),
+               "GITHUB_STEP_SUMMARY": str(self.dir / "summary.md"), "NIGHTLY_MATRIX_TART_HOME": str(self.home),
+               "NIGHTLY_MATRIX_TART_BIN": str(self.tart), "NIGHTLY_MATRIX_ROOT": str(self.dir / "root")}
+        return subprocess.run(["bash", str(GATE), str(dmg or self.dmg)], env=env, capture_output=True, text=True, timeout=120)
+
+    def test_a_host_without_the_tart_home_warns_and_holds_nothing(self) -> None:
+        run = self.run_gate()
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("::warning", run.stdout)
+
+    def test_a_gate_host_without_a_pinned_image_holds_the_build_and_names_it(self) -> None:
+        self.home.mkdir()
+        images = json.loads(IMAGES.read_text())["images"]
+        self.listed.write_text("".join(f"{i['ref']}@{i['digest']}\n" for i in images if i["major"] != "14.0"))
+        run = self.run_gate()
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("::error", run.stdout)
+        self.assertIn("macOS 14.0", run.stdout)
+
+    def test_a_gate_host_with_no_dmg_or_no_tart_holds_the_build(self) -> None:
+        self.home.mkdir()
+        self.assertEqual(self.run_gate(dmg=self.dir / "missing.dmg").returncode, 1)
+        self.tart.unlink()
+        self.assertEqual(self.run_gate().returncode, 1)
 
 
 class GateWiringTest(unittest.TestCase):
@@ -153,6 +202,11 @@ class GateWiringTest(unittest.TestCase):
             step = next(s for s in self.jobs[job]["steps"] if s.get("name") == STEP)
             for seconds, minutes in zip(both(step["env"]["NIGHTLY_MATRIX_SECONDS"]), both(step["timeout-minutes"])):
                 self.assertLessEqual(seconds + 300, minutes * 60, job)
+            # A gate host needs the whole bound whichever runner the job has (five VMs take about 25 minutes in two
+            # lanes): the step's own limit stays inside the job's, with CI_NIGHTLY_MINI set and without it.
+            for step_minutes, job_minutes in zip(both(step["timeout-minutes"]), both(self.jobs[job]["timeout-minutes"])):
+                self.assertLessEqual(step_minutes + 15, job_minutes, job)
+            self.assertGreaterEqual(min(both(step["env"]["NIGHTLY_MATRIX_SECONDS"])), 2400, job)
 
     def test_the_verify_job_gates_before_the_tested_digests(self) -> None:
         steps, names, index = self.gate("verify-final-dmg-nightly", "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg")
@@ -162,6 +216,14 @@ class GateWiringTest(unittest.TestCase):
 
     def test_the_gate_is_a_shell_script_that_parses(self) -> None:
         subprocess.run(["bash", "-n", str(GATE)], check=True)
+
+    def test_the_gate_reaps_the_clone_of_every_pinned_image(self) -> None:
+        """vm.sh names a clone fuzz-<major>-<pid>; the 14.0 floor's name has a dot, and a clone left behind holds
+        about 50 GB of the nightly Mac's disk."""
+        pattern = re.search(r"grep -E '(\^fuzz-[^']+)'", GATE.read_text(encoding="utf-8")).group(1)
+        for image in json.loads(IMAGES.read_text())["images"]:
+            self.assertRegex(f"fuzz-{image['major']}-48213", pattern)
+        self.assertNotRegex("fuzz-14-48213-copy", pattern)
 
 
 if __name__ == "__main__":
