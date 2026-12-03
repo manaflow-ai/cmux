@@ -118,21 +118,10 @@ final class BrowserAgentLeaseCard: NSView {
         row.edgeInsets.right = button == nil ? Metrics.space3 : 0
     }
 
-    /// The person's input was kept off the page: the card shakes once, as a refused login does
-    /// (a fade under Reduce Motion), so the eye finds Take Over.
+    /// The person's input was kept off the page: the card shakes once, as a refused login does, so the
+    /// eye finds Take Over (the overlays' Motion gate: nothing moves under Reduce Motion or calm mode).
     func answerRefusedInput() {
-        guard let layer else { return }
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            let fade = CAKeyframeAnimation(keyPath: "opacity")
-            fade.values = [1, 0.6, 1]
-            fade.duration = 0.24
-            layer.add(fade, forKey: "refused")
-            return
-        }
-        let shake = CAKeyframeAnimation(keyPath: "transform.translation.x")
-        shake.values = [0, -5, 5, -3, 3, 0]
-        shake.duration = 0.28
-        shake.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        guard let layer, let shake = Motion.overlays.shakeAnimation(amplitude: 5) else { return }
         layer.add(shake, forKey: "refused")
     }
 
