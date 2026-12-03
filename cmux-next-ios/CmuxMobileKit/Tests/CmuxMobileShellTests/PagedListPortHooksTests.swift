@@ -168,6 +168,9 @@ struct PagedListFocusTests {
 @Suite(.serialized) struct PagedListPortHooksTests {
     struct Row: Identifiable, Equatable {
         let id: Int
+        /// A value-only change: the same row, drawn expanded (taller) or with another label.
+        var expanded = false
+        var label = 0
     }
 
     struct RowView: View {
@@ -444,6 +447,48 @@ struct PagedListFocusTests {
         host.settle()
         #expect(host.controller.rowMeasures > 0)
         #expect(host.indexPath(of: 0).flatMap { host.list.layoutAttributesForItem(at: $0)?.frame.height }.map { $0 > 20 } == true)
+    }
+
+    // MARK: I8-6
+
+    /// A UIKit row takes a new value of the same row (Show more, Read/Unread): it draws the new content
+    /// at the new value's height, and a change that keeps the height draws the new content too.
+    @Test(.timeLimit(.minutes(1))) func aUIKitRowRedrawsAndResizesOnAValueOnlyChange() throws {
+        let host = Host { controller in
+            controller.uikitContent = { row in
+                var content = UIListContentConfiguration.cell()
+                content.text = "UIKit \(row.id) \(row.expanded ? "expanded" : "short") \(row.label)"
+                return content
+            }
+            controller.uikitHeight = { row, _ in row.expanded ? 175 : 55 }
+        }
+        var rows = Host.rows(0 ..< 20)
+        host.controller.update(items: rows, edge: .end)
+        host.settle()
+        func text(_ id: Int) -> String? {
+            host.indexPath(of: id).flatMap { host.list.cellForItem(at: $0) }
+                .flatMap { ($0.contentConfiguration as? UIListContentConfiguration)?.text }
+        }
+        func height(_ id: Int) -> CGFloat? {
+            host.indexPath(of: id).flatMap { host.list.layoutAttributesForItem(at: $0)?.frame.height }
+        }
+        #expect(text(2) == "UIKit 2 short 0")
+        #expect(height(2) == 55)
+
+        rows[2].expanded = true
+        host.controller.update(items: rows, edge: .end)
+        host.settle()
+        #expect(text(2) == "UIKit 2 expanded 0", "the expanded row still draws \(String(describing: text(2)))")
+        let grown = height(2)
+        #expect(grown == 175, "the expanded row is \(String(describing: grown)) pt, not 120 pt taller")
+        let cell = try #require(host.indexPath(of: 2).flatMap { host.list.cellForItem(at: $0) })
+        #expect(abs(cell.frame.height - 175) < 0.5, "the cell is \(cell.frame.height) pt")
+
+        rows[3].label = 1
+        host.controller.update(items: rows, edge: .end)
+        host.settle()
+        #expect(text(3) == "UIKit 3 short 1", "the relabeled row still draws \(String(describing: text(3)))")
+        #expect(height(3) == 55)
     }
 }
 #endif
