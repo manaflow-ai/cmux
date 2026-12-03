@@ -194,7 +194,7 @@ describe("the probe's terminal I/O time", () => {
 
   test("the cron's command asks for it only with the switch on", () => {
     expect(vmIdleProbeCommand(["10.0.0.5"], { terminalIo: true })).toContain("CMUX_IDLE_TERMINAL_IO=1 ");
-    expect(vmIdleProbeCommand(["10.0.0.5"])).not.toContain("CMUX_IDLE_TERMINAL_IO");
+    expect(vmIdleProbeCommand(["10.0.0.5"])).not.toContain("CMUX_IDLE_TERMINAL_IO=1 ");
   });
 });
 

@@ -181,6 +181,7 @@ import {
   type VmPauseReason,
 } from "./idlePause";
 import { PROVIDER_IDLE_BACKSTOP_SECONDS, PROVIDER_IDLE_TIMER_OFF, vmIdlePauseV2Enabled } from "./idlePausePolicy";
+import type { ProviderInventoryVm } from "./health/types";
 
 export {
   homeVolumeNameForUser,
@@ -666,15 +667,10 @@ export function reconcileVmProviderStatuses(input: {
     }
 
     const realIdle = input.realIdle ?? vmIdlePauseV2Enabled();
-    const sweep = realIdle ? yield* providerListSweep(repo, providers) : null;
-    const oldest = yield* repo.reconciliationCandidates({
+    const sweep = yield* realIdleSweep(repo, providers, realIdle);
+    const candidates = mismatchedFirst(sweep, yield* repo.reconciliationCandidates({
       limit: boundedVmStatusReconcileLimit(input.limit),
-    });
-    // Rows the provider's list contradicts go first: ordering by updated_at alone
-    // revisits the same unchanged rows every run and never reaches a paused row
-    // whose machine woke later.
-    const mismatchedIds = new Set((sweep?.mismatched ?? []).map((vm) => vm.id));
-    const candidates = [...(sweep?.mismatched ?? []), ...oldest.filter((vm) => !mismatchedIds.has(vm.id))];
+    }));
     const firstPass = yield* Effect.forEach(
       candidates,
       (vm) => reconcileObservedProviderStatus(repo, providers, getStatus, vm, "provider_status_cron", input.modelPlane, true),
@@ -683,10 +679,9 @@ export function reconcileVmProviderStatuses(input: {
     const outcomes = yield* settleUnexpectedWakes(repo, providers, getStatus, candidates, firstPass, {
       confirmMs: input.unexpectedWakeConfirmMs ?? UNEXPECTED_WAKE_CONFIRM_MS,
       modelPlane: input.modelPlane,
-      limit: realIdle ? UNEXPECTED_WAKE_REPAUSE_LIMIT_REAL_IDLE : UNEXPECTED_WAKE_REPAUSE_LIMIT,
-      concurrency: realIdle ? 20 : 10,
+      ...unexpectedWakeBudget(realIdle),
     });
-    const idleTimersSet = sweep ? yield* setIdleBackstops(providers, sweep.running) : 0;
+    const idleTimersSet = yield* setIdleBackstops(providers, sweep?.running ?? []);
     // Network heal moved here from the create path: re-create the members
     // rule of every owner network this batch touches if it went missing.
     const ensureNetwork = providers.ensureNetwork;
@@ -724,7 +719,7 @@ export function reconcileVmProviderStatuses(input: {
       skipped: tally("skipped"),
       repaused: tally("repaused"),
       skippedNoGetStatus: false,
-      ...(sweep ? { providerMismatched: sweep.mismatched.length, idleTimersSet } : {}),
+      ...realIdleTally(sweep, idleTimersSet),
     };
   });
 }
@@ -3832,6 +3827,40 @@ function reconcileObservedProviderStatus(
   });
 }
 
+function realIdleSweep(repo: VmRepositoryShape, providers: VmProviderGatewayShape, realIdle: boolean) {
+  return realIdle ? providerListSweep(repo, providers) : Effect.succeed(null);
+}
+
+/**
+ * Rows the provider's list contradicts go first: ordering by updated_at alone
+ * revisits the same unchanged rows every run and never reaches a paused row
+ * whose machine woke later.
+ */
+function mismatchedFirst(sweep: ProviderListSweep | null, oldest: readonly CloudVmRow[]): CloudVmRow[] {
+  if (!sweep) return [...oldest];
+  const ids = new Set(sweep.mismatched.map((vm) => vm.id));
+  return [...sweep.mismatched, ...oldest.filter((vm) => !ids.has(vm.id))];
+}
+
+function unexpectedWakeBudget(realIdle: boolean): { readonly limit: number; readonly concurrency: number } {
+  return realIdle
+    ? { limit: UNEXPECTED_WAKE_REPAUSE_LIMIT_REAL_IDLE, concurrency: 20 }
+    : { limit: UNEXPECTED_WAKE_REPAUSE_LIMIT, concurrency: 10 };
+}
+
+function realIdleTally(sweep: ProviderListSweep | null, idleTimersSet: number) {
+  return sweep ? { providerMismatched: sweep.mismatched.length, idleTimersSet } : {};
+}
+
+/** Where the provider's list puts a live row: contradicting it, running on both sides, or neither. */
+function providerListPlace(row: CloudVmRow, providerVm: ProviderInventoryVm | undefined): "mismatched" | "running" | null {
+  if (!providerVm || !row.providerVmId || isRetiredProviderRow(row)) return null;
+  const providerRunning = providerVm.state === "running";
+  if (row.status === "paused" && providerRunning) return "mismatched";
+  if (row.status === "running" && (providerVm.state === "paused" || providerVm.state === "stopped")) return "mismatched";
+  return row.status === "running" && providerRunning ? "running" : null;
+}
+
 type ProviderListSweep = {
   /** Live rows whose status the provider's list contradicts (paused here, running there, or the reverse). */
   readonly mismatched: readonly CloudVmRow[];
@@ -3861,25 +3890,25 @@ function providerListSweep(
     const mismatched: CloudVmRow[] = [];
     const running: { row: CloudVmRow; providerVmId: string; current: number | null; wanted: number }[] = [];
     for (const row of rows) {
-      const providerVm = row.providerVmId ? states.get(row.providerVmId) : undefined;
-      if (!providerVm || !row.providerVmId || isRetiredProviderRow(row)) continue;
-      const providerRunning = providerVm.state === "running";
-      if ((row.status === "paused" && providerRunning) || (row.status === "running" && (providerVm.state === "paused" || providerVm.state === "stopped"))) {
-        mismatched.push(row);
-      } else if (row.status === "running" && providerRunning) {
-        running.push({
-          row,
-          providerVmId: row.providerVmId,
-          current: providerVm.idleTimeoutSeconds,
-          wanted: vmIdlePauseMinutesFromRow(row) === 0 ? PROVIDER_IDLE_TIMER_OFF : PROVIDER_IDLE_BACKSTOP_SECONDS,
-        });
-      }
+      const providerVm = states.get(row.providerVmId ?? "");
+      const place = providerListPlace(row, providerVm);
+      if (place === "mismatched") mismatched.push(row);
+      if (place === "running" && providerVm) running.push(backstopTarget(row, providerVm));
     }
     yield* Effect.logInfo("Cloud provider list sweep", { listed: listed.vms.length, complete: listed.complete, rows: rows.length, mismatched: mismatched.length });
     return { mismatched, running };
   }).pipe(
     Effect.catchAll((error) => Effect.logWarning("Cloud provider list sweep failed", { error: String(error) }).pipe(Effect.as(null))),
   );
+}
+
+function backstopTarget(row: CloudVmRow, providerVm: ProviderInventoryVm) {
+  return {
+    row,
+    providerVmId: providerVm.id,
+    current: providerVm.idleTimeoutSeconds,
+    wanted: vmIdlePauseMinutesFromRow(row) === 0 ? PROVIDER_IDLE_TIMER_OFF : PROVIDER_IDLE_BACKSTOP_SECONDS,
+  };
 }
 
 /**
