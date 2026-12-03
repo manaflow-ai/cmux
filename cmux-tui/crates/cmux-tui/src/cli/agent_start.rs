@@ -32,6 +32,7 @@
 //! `blocked` with `dialog` and `reason` (exit 4), `timeout` (exit 124),
 //! `exited` (exit 1), or `started` under `--no-wait` (exit 0).
 
+pub(in crate::cli) mod agy_model;
 mod dialog_options;
 pub(in crate::cli) mod launch;
 pub(in crate::cli) mod placement;
@@ -656,13 +657,16 @@ fn exited_target(snapshot: &Value, target: &ResumeTarget) -> Result<Exited, Fail
 /// recorded launcher, the `-- ARGS` of this resume, then the harness's resume
 /// arguments. The recorded extra arguments are not run again: they may hold
 /// the first prompt (`agent start alpha -- 'Fix the test'`), which a resume
-/// must not send twice. Launcher flags belong in `--cmd`.
+/// must not send twice. Launcher flags belong in `--cmd`. An Antigravity
+/// resume adds `--model <model>`, the model its conversation last ran
+/// (`model`), when neither the launcher nor these arguments name one.
 pub(in crate::cli) fn resume_launch(
     recorded: Option<Launch>,
     env: &Env,
     options: &Options,
     harness: &str,
     session_id: &str,
+    model: Option<&str>,
 ) -> Result<Launch, Failure> {
     let tail = launch::resume_args(harness, session_id).ok_or_else(|| {
         Failure::local(
@@ -686,6 +690,11 @@ pub(in crate::cli) fn resume_launch(
             Launch { shell: env.shell.clone(), launcher, args: options.args.clone() }
         }
     };
+    if let Some(model) = model.filter(|_| harness_name(harness) == "antigravity")
+        && !launch::names_model(&launch)
+    {
+        launch.args.extend(["--model".to_owned(), model.to_owned()]);
+    }
     launch.args.extend(tail);
     Ok(launch)
 }
@@ -749,7 +758,12 @@ pub(in crate::cli) fn resume<D: Daemon + ?Sized>(
                 2,
             )
         })?;
-    let launch = resume_launch(recorded, env, options, &harness, &session_id)?;
+    // agy starts a resumed conversation on its global default model, not the
+    // one the conversation ran (agy_model.rs).
+    let model = (harness_name(&harness) == "antigravity")
+        .then(|| agy_model::last_model_of(&session_id))
+        .flatten();
+    let launch = resume_launch(recorded, env, options, &harness, &session_id, model.as_deref())?;
     let cwd = options
         .cwd
         .clone()
