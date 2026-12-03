@@ -52,7 +52,7 @@ trk_occl_reads, trk_clip_builds, trk_clip_hits, trk_clip_ms, trk_posts, trk_skip
 frames (page_frames), of `debug.layers` divider catcher panel updates and child window reorders (catcher_updates, reorders), and
 the fork geometry posts per moving frame (posts_per_frame). A layout whose page never runs fails one row and is skipped.
 The report's `in_tree` is the app's page mode (`debug.cef` `in_tree`, in_tree_mode.py), read once the first Chromium
-page runs: `on` (in-tree pages, the default), `off`, or `unsupported_fork: ...` (an engine before fork API 39 keeps
+page runs: `on` (in-tree pages), `off` (the default), or `unsupported_fork: ...` (an engine before fork API 39 keeps
 child-window pages). This script keeps the mode the app was launched with.
 
 Usage: pane-perf-terminal.py --tag <tag> --app PATH [--layouts 1x2,4x2,6x5] [--browser]

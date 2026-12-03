@@ -139,8 +139,9 @@ it and stop when the app reports in-tree pages active (or does not answer); an e
 (`unsupported_fork`) counts as off. The media tours that key a page (`scripts/cmux-next/media/tours/`: composer-status-dot,
 image-copy-menu, key-style-vim-newtab, new-tab-resume, new-tab-return-navigates, new-tab-slash-menu) set it in their
 `env`, which `tour.py` honors; `cmux-ci capture --state tour:NAME` (cmuxterm-hq build-fleet/pr-capture) does not pass a
-tour's `env` to its launch yet, so captured there these tours launch in tree and fail their page keys. They drop that
-pin once those routes have in-tree forms (the page click has one).
+tour's `env` to its launch yet, so captured there these tours launch in the build's mode: with the default off they
+keep child-window pages, and with in-tree pages on they fail their page keys. They drop that pin once those routes have
+in-tree forms (the page click has one).
 
 Swift suites that test the child-window path (page child windows, divider catchers, the overlay panel and the dialogs
 and toasts on it) carry `.inTreePagesOff`, and suites that set the switch in their bodies carry `.inTreePagesHeld`
@@ -153,9 +154,9 @@ held test takes the slot alone, so a test that turns the mode on never runs besi
   {"action":"scroll","target":"page"}` and `perf.drive.keys` (PerfKeyDriver types only into a key window with a
   parent), then the harnesses above (typing-frame-bench's agentpane, update-harness idle_e2e, chats-felt-fleet's key
   drive, burst-bench's Chromium rows, held-new-tab's letter cases, browser-focus-mode-toggle-live's `--key-window
-  page` among them) measure the default. Until then the perf cron's typing-load part (typing-frame-bench agentpane)
-  and chat-size part (chat-size-ratio) keep measuring child-window pages, not the pages people get (unlike
-  cef-resize). Until then too the capture states
+  page` among them) measure in-tree pages. Until then the perf cron's typing-load part (typing-frame-bench agentpane)
+  and chat-size part (chat-size-ratio) keep measuring child-window pages; while the default is off those are the
+  pages people get, and cef-resize's in-tree rows are not. Until then too the capture states
   `scripts/cmux-next/media/states/browser-shortcuts-{cmd-b,focus-mode,in-focus-mode}.json` and the six media tours
   above, captured with `cmux-ci capture --state tour:NAME`, fail their page keys on an in-tree build (`cmux-ci capture`
   passes no in-tree pin to them: cmuxterm-hq pr-capture does not carry a tour's `env`), so they wait on these routes

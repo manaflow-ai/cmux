@@ -7,8 +7,9 @@ of things". cef-resize-sync-bench.py measured a hosted page's resize wait only i
 
 This runs that bench's `light` command on the cron's app: pane-perf-terminal.py --browser (the top-left pane is a
 Chromium page), layouts 1x2 and 4x2, actions `drag` (a pane divider dragged out and back, one event per 120 Hz frame)
-and `window` (Window > Zoom and back, the window's own animated resize). It runs the build as it ships, in-tree pages
-on (the default since cmux#72530), and asks for them (`--in-tree`, on unless a caller names another mode, so on every
+and `window` (Window > Zoom and back, the window's own animated resize). It runs the build with in-tree pages on (the
+default from cmux#72530 until it went back off on 2026-12-02, so these rows now measure a mode the build does not ship
+by default), and asks for them (`--in-tree`, on unless a caller names another mode, so on every
 cron route; perf-cron.py's part args also name `--in-tree=on`): a run whose app reports another mode (an engine before
 fork API 39, x86_64 included, keeps layer-hosted child windows) gives no rows and fails. Rows from before cmux#72530
 measured layer-hosted child windows, where no resize waits on the page (CEFLayerHosting's defaults; the

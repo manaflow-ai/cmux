@@ -298,11 +298,12 @@ PARTS = [
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "terminal-throughput",
      "goal": "terminal-throughput", "run_seconds": 1800},  # a cold bench-configuration build alone took 800 s (2026-11-15)
     # Late frames and the frame's commit time while a pane divider drags and the window zooms beside a Chromium page
-    # (cef-resize-cron.py: cef-resize-sync-bench.py's light bench on the build as it ships): cef_resize.<action>.<layout>
+    # (cef-resize-cron.py: cef-resize-sync-bench.py's light bench on the bench build): cef_resize.<action>.<layout>
     # .missed (budget 0) and .commit_p95_ms (budget half a display frame; in tree the window's own resize one frame,
     # rounded up, at least 8 ms: CEFInTreeHosting.fenceTimeoutMs), from plans/cmux-next/cef-layer-hosting-DESIGN.md
-    # "Live resize". The bench build, like memory-agents and throughput: the frames people see are Release frames. Since
-    # cmux#72530 the build ships in-tree pages (layer-hosted child windows before it), and the part asks for them
+    # "Live resize". The bench build, like memory-agents and throughput: the frames people see are Release frames. The
+    # part measures in-tree pages (layer-hosted child windows before cmux#72530; the default is off again since
+    # 2026-12-02, so these rows measure the opt-in mode, not what the build ships by default), which it asks for
     # (cef-resize-cron.py's `--in-tree` is on unless a caller names another mode; a run of another mode gives no rows).
     # `--in-tree=on` here names it; the rows' part_config carries the mode the report names (`mode_in_config`,
     # part_rows_named), so in-tree rows rebase instead of being compared with layer-hosted ones, a commit from before
