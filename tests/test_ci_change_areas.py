@@ -4929,6 +4929,16 @@ OVERFLOW_ADMISSION = ("(github.run_attempt == 1 && !contains(inputs.pr_owned_job
                       "inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner) || inputs.pr_retry_runner)")
 OVERFLOW_ADMISSION_FIRST = OVERFLOW_ADMISSION.replace("fromJSON(inputs.pr_admission_runner)",
                                                       "fromJSON(inputs.pr_admission_runner)[0]")
+# The side lane's capability array (tests/test_ci_side_lane_capability_labels.py): runs-on reads the array,
+# CMUX_PRODUCT_RUNNER its first label, the side pool label.
+SIDE_LANE_LABELS = "fromJSON(vars.CI_SIDE_LANE_LABELS)"
+
+
+def product_route(restated: str) -> str:
+    """CMUX_PRODUCT_RUNNER read as the runs-on it restates: each array it indexes with [0], whole."""
+    return (restated.replace(WARM_ADMISSION_FIRST, WARM_ADMISSION)
+            .replace(OVERFLOW_ADMISSION_FIRST, OVERFLOW_ADMISSION)
+            .replace(SIDE_LANE_LABELS + "[0]", SIDE_LANE_LABELS))
 
 
 def admission_route(runs_on: str) -> str:
@@ -4963,8 +4973,7 @@ def product_consumer_route_violations(workflow: dict) -> list[str]:
     """
     producer = workflow["jobs"]["macos-compile-admission"]
     violations = []
-    restated = (workflow_jobs.effective_env(workflow, producer).get("CMUX_PRODUCT_RUNNER") or "") \
-        .replace(WARM_ADMISSION_FIRST, WARM_ADMISSION).replace(OVERFLOW_ADMISSION_FIRST, OVERFLOW_ADMISSION)
+    restated = product_route(workflow_jobs.effective_env(workflow, producer).get("CMUX_PRODUCT_RUNNER") or "")
     if [restated] != workflow_jobs.runs_on_cells(producer):
         violations.append("macos-compile-admission: CMUX_PRODUCT_RUNNER does not restate runs-on")
     outputs = producer.get("outputs", {})
@@ -5029,8 +5038,7 @@ def test_product_consumer_guard_follows_a_new_admission_route() -> None:
         assert pull_request in producer_env[key], key
         producer_env[key] = producer_env[key].replace(pull_request, new_route, 1)
     producer["env"] = producer_env
-    producer_route = producer_env["CMUX_PRODUCT_RUNNER"].replace(WARM_ADMISSION_FIRST, WARM_ADMISSION) \
-        .replace(OVERFLOW_ADMISSION_FIRST, OVERFLOW_ADMISSION)
+    producer_route = product_route(producer_env["CMUX_PRODUCT_RUNNER"])
     producer["runs-on"] = producer_route
     assert product_consumer_route_violations(workflow) == []
     consumer = workflow["jobs"]["cli-product-tests"]
