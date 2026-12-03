@@ -902,7 +902,6 @@ fn crash_child_worker() {
     let w = overlay.lookup(overlay.root(), "w").unwrap().ino;
     let mut journal =
         std::fs::OpenOptions::new().create(true).append(true).open(dir.join("journal")).unwrap();
-    use std::io::Write as _;
     let mut rng = Rng::new(env_u64("STRESS_CRASH_SEED", 1));
     let tag = env_u64("STRESS_CRASH_SEED", 1);
     let mut live: Vec<String> = overlay
@@ -918,7 +917,7 @@ fn crash_child_worker() {
         let roll = rng.below(10);
         let pick = if live.is_empty() { None } else { Some(rng.below(live.len())) };
         // The line is one write, so the parent reads whole lines or a torn last one.
-        let line = |text: String| journal_line(&mut journal, &text);
+        let mut line = |text: String| journal_line(&mut journal, &text);
         match (roll, pick) {
             (0..=3, _) => {
                 let name = format!("c{tag}x{n}");
