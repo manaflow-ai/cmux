@@ -431,6 +431,9 @@ final class HomeRowsList {
         made += 1
         #if DEBUG
         HomeListProbeHook.shared.memory = { [weak model] in (model?.valuesInMemory ?? 0, model?.total ?? 0) }
+        HomeListProbeHook.shared.windowMoves = { [weak model] in
+            (model?.windowMoves ?? 0, model?.preparedMoves ?? 0, model?.unpreparedMoves ?? 0)
+        }
         HomeListProbeHook.shared.hasMore = { [weak model] older in
             guard let model else { return false }
             return (older ? model.edge : model.newerEdge) != .end

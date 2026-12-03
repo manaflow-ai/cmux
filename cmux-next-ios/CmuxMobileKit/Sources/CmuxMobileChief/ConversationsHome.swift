@@ -929,6 +929,8 @@ public final class HomeListProbeHook {
     /// read, or a windowed model's rows on disk): the list rig's pass carries on to the real end,
     /// as base's whole list was scrolled end to end.
     public var hasMore: (@MainActor (_ older: Bool) -> Bool)?
+    /// Rig (I9-4): the model's window moves, and how many had their rows sized ahead.
+    public var windowMoves: (@MainActor () -> (moves: Int, prepared: Int, unprepared: Int))?
 
     public init() {}
 }

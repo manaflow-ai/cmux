@@ -741,6 +741,11 @@ final class HomeStressHUD {
                     hud.maxInMemory = max(hud.maxInMemory, memory.inMemory)
                     hud.total = memory.total
                 }
+                if let moves = HomeListProbeHook.shared.windowMoves?() {
+                    hud.windowMoves = moves.moves
+                    hud.preparedMoves = moves.prepared
+                    hud.unpreparedMoves = moves.unprepared
+                }
                 label.accessibilityValue = hud.json(edge: "end", changes: changes())
                 _ = probe
                 try? await Task.sleep(for: .milliseconds(250))
