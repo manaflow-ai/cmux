@@ -365,6 +365,16 @@ def _gh_json(args: list[str], runner=subprocess.run, sleep=time.sleep, attempts:
     return json.loads(_gh_api(args, runner=runner, sleep=sleep, attempts=attempts))
 
 
+def _refused(stderr: str, detail: str) -> str:
+    """GitHub's reason for a refused `gh api` call: its message line (scripts/ci/github_refusal.py gh_reason), else
+    DETAIL."""
+    try:
+        from github_refusal import gh_reason  # noqa: PLC0415 - a log line only; a checkout without it says less
+    except ImportError:
+        return detail
+    return gh_reason(stderr) if (stderr or "").strip() else detail
+
+
 def _gh_api(args: list[str], runner=subprocess.run, sleep=time.sleep, attempts: int = 4) -> str:
     """`gh api ARGS`'s stdout, with _gh_json's retries."""
     detail = ""
@@ -374,12 +384,12 @@ def _gh_api(args: list[str], runner=subprocess.run, sleep=time.sleep, attempts: 
             return r.stdout
         detail = (r.stderr or r.stdout or "").strip()
         if not _TRANSIENT.search(detail):
-            print(f"gh api {' '.join(args)}: {detail}", file=sys.stderr)
+            print(f"gh api {' '.join(args)}: {_refused(r.stderr, detail)}", file=sys.stderr)
             raise subprocess.CalledProcessError(r.returncode, r.args, r.stdout, r.stderr)
         if attempt + 1 < attempts:
             wait = 10 * 2 ** attempt  # 10 s, 20 s, 40 s: inside a secondary limit's usual window
-            print(f"::warning::gh api {args[0]}: {detail}; retry {attempt + 1}/{attempts - 1} in {wait}s",
-                  file=sys.stderr)
+            print(f"::warning::gh api {args[0]}: {_refused(r.stderr, detail)}; retry {attempt + 1}/{attempts - 1} "
+                  f"in {wait}s", file=sys.stderr)
             job_deadline.sleep(wait, "gh api (rate limit)", sleep=sleep)
     raise GitHubUnavailable(detail)
 
