@@ -528,6 +528,9 @@ pub struct Session {
     /// the first run's end: every redelivery of an inbox message timed out, forever (2026-11-25).
     pub(super) accepted_prompts:
         StdMutex<std::collections::VecDeque<(String, usize, serde_json::Value)>>,
+    /// The turn the chat's log has open, as records are stored (`turn_terminal.rs`): a record
+    /// that opens another ends this one first.
+    pub(super) open_turns: StdMutex<super::turn_terminal::OpenTurns>,
     /// Pending first-run acceptances that fell out of the bounded receipt ring. They live only
     /// while the matching prompt outcome is pending, so a burst cannot evict a live inbox receipt
     /// and cannot grow this map after the prompt settles (`turns.rs`).

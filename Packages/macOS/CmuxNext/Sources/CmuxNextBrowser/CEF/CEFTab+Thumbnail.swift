@@ -48,6 +48,13 @@ enum CEFThumbnail {
 }
 
 extension CEFTab {
+    /// A page whose window in-tree hosting owns (``CEFInTreeHosting/holdsPageWindow``, attached or still waiting) is not
+    /// pictured at its hide: `Page.captureScreenshot` holds a capturer (`IncrementCapturerCount(stay_hidden,
+    /// stay_awake)`) until a redraw it forces is presented (`GetSnapshotFromBrowser`), and a page the in-tree swap
+    /// hides, shows and hides again in one switch often presents none until its next show. Until then Chromium counts
+    /// it hidden but painting, and `stay_awake` keeps the display awake. A child-window page answers while hidden.
+    public var picturesAtHide: Bool { !host.hostView.inTree.holdsPageWindow }
+
     public func snapshot() async throws -> CGImage { try await CEFThumbnail.start(self, CEFThumbnail.png, evenHidden: true).image() }
     public func thumbnail() async throws -> CGImage { try await beginThumbnail().image() }
     public func beginThumbnail() -> BrowserPictureRequest { CEFThumbnail.start(self, CEFThumbnail.params, evenHidden: false) }

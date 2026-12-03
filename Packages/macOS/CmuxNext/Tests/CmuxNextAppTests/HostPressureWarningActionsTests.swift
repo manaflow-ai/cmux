@@ -10,7 +10,7 @@ import Testing
 
 /// Show / Hide Host Pressure Warning (Lawrence 2026-11-02: "get rid of host-pressure warning by default, can be
 /// enabled in cmd shift p tho"): the palette pair sets the Debug toggle `hostPressure.enabled`, and a window's
-/// indicator follows the store with no other call: Show subscribes it (the monitor and its 15 s timer start) and
+/// indicator follows the store with no other call: Show subscribes it (the monitor starts) and
 /// shows the gauge; Hide unsubscribes it (the monitor stops) and hides the gauge.
 @MainActor @Suite(.closesItsWindows) struct HostPressureWarningActionsTests {
     @Test func showAndHideSetTheToggleAndTheIndicatorFollows() async {

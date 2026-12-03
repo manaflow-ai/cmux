@@ -94,15 +94,15 @@ for proof in $PROOFS; do
     newtab-chrome) out=$(run_one python3 new-tab-typeahead-proof.py "$TAG" "$ROUNDS" chrome://extensions 300) ;;
     cold)
       out=$(bash new-tab-cold-proof.sh "$TAG" "$TAG" "$ROUNDS" 2>/dev/null | grep cold_field)
-      ok=$(grep -c '"ok": true' <<<"$out")
+      ok=$(grep -c '"ok": true' < <(printf '%s\n' "$out"))
       echo "cold: ok $ok of $ROUNDS"
-      grep '"ok": false' <<<"$out" | cut -c1-200 | sed 's/^/cold-bad: /'
+      grep '"ok": false' < <(printf '%s\n' "$out") | cut -c1-200 | sed 's/^/cold-bad: /'
       [ "$ok" = "$ROUNDS" ] || status=1
       continue ;;
     *) echo "typeahead-gate: unknown proof $proof" >&2; status=2; continue ;;
   esac
-  grep -E '"summary"|"ok": false' <<<"$out" | cut -c1-600 | sed "s/^/$proof: /"
-  all_ok <<<"$out" || status=1
+  grep -E '"summary"|"ok": false' < <(printf '%s\n' "$out") | cut -c1-600 | sed "s/^/$proof: /"
+  all_ok < <(printf '%s\n' "$out") || status=1
 done
 uptime
 rm -rf "${ROOT:?}/$TAG" "${ROOT:?}/$TAG.zip"

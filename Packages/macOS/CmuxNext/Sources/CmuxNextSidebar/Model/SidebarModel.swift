@@ -345,8 +345,8 @@ public final class SidebarModel {
     /// The machines a workspace row's chat can move to (its Move to… targets; none for a row that is no lone chat),
     /// from the App: a drag of that one row may drop on them, which moves the chat (`SidebarChatMove`).
     @ObservationIgnored public var chatMoveTargets: ((WorkspaceID) -> [MachineID])?
-    /// A workspace's pin state and Pin/Unpin Workspace from the App (a row's hover pin); `workspaceSetPinned` runs it in a named direction (a row drawn pinned only unpins).
-    @ObservationIgnored public var workspacePin: (isPinned: (WorkspaceID) -> Bool, toggle: (WorkspaceID) -> Void)?
+    /// A workspace's pin state (nil: a workspace the App does not have, a closed one) and Pin/Unpin Workspace from the App (a row's hover pin); `workspaceSetPinned` runs it in a named direction (a row drawn pinned only unpins).
+    @ObservationIgnored public var workspacePin: (isPinned: (WorkspaceID) -> Bool?, toggle: (WorkspaceID) -> Void)?
     @ObservationIgnored public var workspaceSetPinned: ((WorkspaceID, Bool) -> Void)?
     /// The sections another space shows (R99: the page beside the current
     /// one during a horizontal swipe). Read when a swipe reaches that page.
