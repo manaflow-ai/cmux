@@ -254,31 +254,11 @@ struct QuickSlideLayer: View {
 
     private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
 
-    /// The dock: a dimmed page, a glass shelf under the bar, the pane's tabs magnified around the
-    /// finger, and the preview card riding above the tab under it. Everything is placed by
-    /// `DockGeometry` from the animated focus, open and landing values: one function of three
-    /// numbers, drawn each display frame, so it never reflows.
+    /// The dock, drawn by `DockStage`: the layer itself reads none of the dock's per-frame values
+    /// (focus, open, landing), so a finger move re-evaluates only the stage, never this layer.
     private var dock: some View {
-        let fisheye = g.dockFisheye
-        let previewEntry = state.landingTarget ?? state.hover ?? activeIndex
-        return ZStack(alignment: .topLeading) {
-            Color.black.opacity(0.22)
-                .frame(width: g.size.width, height: g.size.height)
-                .modifier(DockFade(open: state.dockOpen, land: state.landProgress))
-                .allowsHitTesting(false)
-            DockRow(fisheye: fisheye, entries: entries, activeIndex: activeIndex, hover: state.hover, top: g.dockTop,
-                    width: g.size.width, focus: state.dockFocus, open: state.dockOpen, land: state.landProgress,
-                    colors: theme.colors, probe: state.frames)
-                .allowsHitTesting(false)
-            DockPreviewCard(entry: previewEntry, count: entries.count, title: title(previewEntry), glyph: { glyph($0, size: 12) },
-                            preview: preview(previewEntry), reduceMotion: reduceMotion, colors: theme.colors, probe: state.frames)
-                .modifier(DockPreviewPlacement(fisheye: fisheye, entry: previewEntry, top: g.dockTop, size: g.size,
-                                               focus: state.dockFocus, open: state.dockOpen, land: state.landProgress,
-                                               reduceMotion: reduceMotion))
-                .allowsHitTesting(false)
-        }
-        .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
-        .accessibilityHidden(true)
+        DockStage(state: state, geometry: g, entries: entries, activeIndex: activeIndex, preview: preview,
+                  reduceMotion: reduceMotion, colors: theme.colors)
     }
 
     /// The release: the preview card grows into the page on a spring (Reduce Motion: it fades in
@@ -585,6 +565,89 @@ struct QuickSlideLayer: View {
 
 // MARK: Dock pieces
 
+/// The dock: a dimmed page, a glass shelf under the bar, the pane's tabs magnified around the
+/// finger, and the preview card riding above the tab under it. Everything is placed from the
+/// animated focus, open and landing values: one function of three numbers, so it never reflows.
+///
+/// What runs on the main thread per frame is kept to the row's one `Canvas` and the card's
+/// placement. The shelf (glass) redraws only while the dock opens; the preview card's page
+/// re-renders only when the tab under the finger changes (`DockPreviewCard` is equatable on it).
+private struct DockStage: View {
+    var state: QuickSlideState
+    var geometry: QuickSlideGeometry
+    var entries: [StripEntry]
+    var activeIndex: Int
+    var preview: (Int) -> AnyView?
+    var reduceMotion: Bool
+    var colors: TabsKitTheme.Colors
+
+    var body: some View {
+        let g = geometry
+        let fisheye = g.dockFisheye
+        let previewEntry = state.landingTarget ?? state.hover ?? activeIndex
+        ZStack(alignment: .topLeading) {
+            Color.black.opacity(0.22)
+                .frame(width: g.size.width, height: g.size.height)
+                .modifier(DockFade(open: state.dockOpen, land: state.landProgress))
+                .allowsHitTesting(false)
+            DockShelf(height: fisheye.baseTile + 16, top: g.dockTop, width: g.size.width,
+                      open: state.dockOpen, land: state.landProgress)
+                .allowsHitTesting(false)
+            DockRow(fisheye: fisheye, glyphs: entries.map(Self.symbol), activeIndex: activeIndex, hover: state.hover,
+                    top: g.dockTop, width: g.size.width, focus: state.dockFocus, open: state.dockOpen,
+                    land: state.landProgress, colors: colors, probe: state.frames)
+                .allowsHitTesting(false)
+            DockPreviewCard(entry: previewEntry, count: entries.count, title: Self.title(entries, previewEntry),
+                            symbol: entries.indices.contains(previewEntry) ? Self.symbol(entries[previewEntry]) : "plus",
+                            preview: preview, reduceMotion: reduceMotion, colors: colors, probe: state.frames)
+                .equatable()
+                .modifier(DockPreviewPlacement(fisheye: fisheye, entry: previewEntry, top: g.dockTop, size: g.size,
+                                               focus: state.dockFocus, open: state.dockOpen, land: state.landProgress,
+                                               reduceMotion: reduceMotion))
+                .allowsHitTesting(false)
+        }
+        .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
+        .accessibilityHidden(true)
+    }
+
+    static func symbol(_ entry: StripEntry) -> String {
+        if case .tab(let tab) = entry { tab.systemImage } else { "plus" }
+    }
+
+    static func title(_ entries: [StripEntry], _ i: Int) -> String {
+        guard entries.indices.contains(i) else { return "" }
+        switch entries[i] {
+        case .tab(let tab): return tab.title.isEmpty ? "Untitled" : tab.title
+        case .newTab: return "New Tab"
+        }
+    }
+}
+
+/// The dock's glass shelf. Its own view, animatable only on open and landing, so the glass is
+/// not redrawn while the finger moves the fisheye.
+private nonisolated struct DockShelf: View, Animatable {
+    var height: CGFloat
+    var top: CGFloat
+    var width: CGFloat
+    var open: CGFloat
+    var land: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(open, land) }
+        set { open = newValue.first; land = newValue.second }
+    }
+
+    @MainActor var body: some View {
+        RoundedRectangle(cornerRadius: height / 2, style: .continuous)
+            .fill(.clear)
+            .glassEffect(.regular, in: .rect(cornerRadius: height / 2))
+            .frame(width: width - 16, height: height)
+            .position(x: width / 2, y: top + height / 2 + (1 - open) * -16)
+            .frame(width: width, height: top + height + 20, alignment: .topLeading)
+            .opacity(Double(open) * Double(1 - land))
+    }
+}
+
 /// The dim behind the dock: in with the dock, out as the preview becomes the page.
 /// Nonisolated: `Animatable` is a nonisolated protocol; only the body runs on the main actor.
 private nonisolated struct DockFade: ViewModifier, Animatable {
@@ -597,12 +660,13 @@ private nonisolated struct DockFade: ViewModifier, Animatable {
     @MainActor func body(content: Content) -> some View { content.opacity(Double(open * (1 - land))) }
 }
 
-/// The dock's row: a glass shelf and one tile per entry, each placed and sized by the fisheye from
-/// the animated focus. Animatable, so a spring on the focus redraws the row every display frame;
-/// the tiles are glyphs on fills, cheap to draw 41 of.
+/// The dock's row: one tile per entry, each placed and sized by the fisheye from the animated
+/// focus. Animatable, so a spring on the focus redraws it every display frame; drawn as one
+/// `Canvas` (rounded squares and resolved glyphs), not 41 views to diff and lay out per frame.
 private nonisolated struct DockRow: View, Animatable {
     var fisheye: QuickSlideFisheye
-    var entries: [StripEntry]
+    /// Each entry's SF Symbol.
+    var glyphs: [String]
     var activeIndex: Int
     var hover: Int?
     var top: CGFloat
@@ -620,78 +684,68 @@ private nonisolated struct DockRow: View, Animatable {
 
     @MainActor var body: some View {
         let _ = probe.count("row")
-        // Closed, the row sits flat in the strip; open, it drops 10 points and magnifies.
+        // Closed, the row sits flat in the strip; open, it drops into the shelf and magnifies.
         let lift = (1 - open) * -16
-        let shelfHeight = fisheye.baseTile + 16
         let effective = QuickSlideFisheye(track: fisheye.track, magnification: 1 + (fisheye.magnification - 1) * open,
                                           radius: fisheye.radius)
-        ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: shelfHeight / 2, style: .continuous)
-                .fill(.clear)
-                .glassEffect(.regular, in: .rect(cornerRadius: shelfHeight / 2))
-                .frame(width: width - 16, height: shelfHeight)
-                .position(x: width / 2, y: top + shelfHeight / 2 + lift)
-            ForEach(entries.indices, id: \.self) { i in
-                let item = effective.item(i, focus: focus)
+        let glyphs = glyphs, hover = hover, activeIndex = activeIndex, focus = focus, top = top, colors = colors
+        Canvas(rendersAsynchronously: false) { context, _ in
+            var resolved: [String: GraphicsContext.ResolvedImage] = [:]
+            // Small tiles first, so the magnified ones draw over their neighbours.
+            let order = glyphs.indices.map { ($0, effective.item($0, focus: focus)) }.sorted { $0.1.size < $1.1.size }
+            for (i, item) in order {
+                let size = item.size
+                // Anchored at the shelf's top edge, growing downward (the Dock grows up from its edge).
+                let rect = CGRect(x: item.center - size / 2, y: top + 8 + lift, width: size, height: size)
+                let shape = Path(roundedRect: rect, cornerRadius: size * 0.28, style: .continuous)
                 let hovered = hover == i
-                DockTile(entry: entries[i], size: item.size, hovered: hovered, active: i == activeIndex, colors: colors)
-                    // Anchored at the shelf's top edge, growing downward (the Dock grows up from its edge).
-                    .position(x: item.center, y: top + 8 + item.size / 2 + lift)
-                    .zIndex(Double(item.size))
-            }
-        }
-        .frame(width: width, height: top + 140, alignment: .topLeading)
-        .opacity(Double(open) * Double(1 - land))
-    }
-}
-
-/// One tile: the tab's glyph on a rounded square; the one under the finger lit, the current one
-/// ringed. Sizes below 12 points draw a dot (40 tabs on a phone's width).
-private struct DockTile: View {
-    var entry: StripEntry
-    var size: CGFloat
-    var hovered: Bool
-    var active: Bool
-    var colors: TabsKitTheme.Colors
-
-    var body: some View {
-        let r = size * 0.28
-        ZStack {
-            RoundedRectangle(cornerRadius: r, style: .continuous)
-                .fill(hovered ? colors.accent : colors.label.opacity(0.12))
-            if active {
-                RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(colors.accent, lineWidth: max(1, size * 0.05))
-            }
-            if size >= 12 {
-                Group {
-                    if case .tab(let tab) = entry {
-                        Image(systemName: tab.systemImage)
-                    } else {
-                        Image(systemName: "plus")
-                    }
+                context.fill(shape, with: .color(hovered ? colors.accent : colors.label.opacity(0.12)))
+                if i == activeIndex {
+                    let w = max(1, size * 0.05)
+                    context.stroke(Path(roundedRect: rect.insetBy(dx: w / 2, dy: w / 2), cornerRadius: size * 0.28 - w / 2,
+                                        style: .continuous), with: .color(colors.accent), lineWidth: w)
                 }
-                .font(.system(size: size * 0.46, weight: .semibold))
-                .foregroundStyle(hovered ? Color.white : colors.label)
+                // Under 12 points a tile is a dot (40 tabs on a phone's width).
+                guard size >= 12 else { continue }
+                let key = glyphs[i]
+                if resolved[key] == nil {
+                    resolved[key] = context.resolve(Image(systemName: key).renderingMode(.template))
+                }
+                guard var image = resolved[key] else { continue }
+                image.shading = .color(hovered ? .white : colors.label)
+                let natural = image.size
+                let side = size * 0.5
+                let scale = side / max(natural.width, natural.height, 1)
+                let w = natural.width * scale, h = natural.height * scale
+                context.draw(image, in: CGRect(x: rect.midX - w / 2, y: rect.midY - h / 2, width: w, height: h))
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: width, height: top + 140)
+        .opacity(Double(open) * Double(1 - land))
     }
 }
 
 /// The live preview of the tab under the finger: its page, scaled down, and its title. A change of
 /// tab morphs: the new page scales up out of the old one as it fades in (Reduce Motion: a plain
 /// crossfade). Held still while the dock moves: only `DockPreviewPlacement` changes per frame.
-private struct DockPreviewCard<Glyph: View>: View {
+/// Nonisolated like the other dock pieces, so its `Equatable` conformance is not main-actor isolated.
+private nonisolated struct DockPreviewCard: View, Equatable {
     var entry: Int
     var count: Int
     var title: String
-    var glyph: (Int) -> Glyph
-    var preview: AnyView?
+    var symbol: String
+    /// Called only when the card's body runs, which `Equatable` keeps to a change of entry.
+    var preview: (Int) -> AnyView?
     var reduceMotion: Bool
     var colors: TabsKitTheme.Colors
     var probe: QuickSlideFrameProbe
 
-    var body: some View {
+    static func == (a: Self, b: Self) -> Bool {
+        a.entry == b.entry && a.count == b.count && a.title == b.title && a.symbol == b.symbol
+            && a.reduceMotion == b.reduceMotion
+    }
+
+    @MainActor var body: some View {
         let _ = probe.count("card")
         return ZStack(alignment: .bottom) {
             ZStack {
@@ -700,8 +754,8 @@ private struct DockPreviewCard<Glyph: View>: View {
                 // the preview and the grown page (fleet run f5525c1e, 2026-12-03).
                 Color(uiColor: .systemBackground)
                 colors.pageBackground
-                if let preview {
-                    preview
+                if let page = preview(entry) {
+                    page
                 } else {
                     Image(systemName: "plus").font(.system(size: 34, weight: .regular)).foregroundStyle(colors.label)
                 }
@@ -709,7 +763,7 @@ private struct DockPreviewCard<Glyph: View>: View {
             .id(entry)
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
             HStack(spacing: 5) {
-                glyph(entry)
+                Image(systemName: symbol).font(.system(size: 12, weight: .semibold))
                 Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 Text("\(entry + 1) of \(count)").font(.system(size: 11, weight: .medium).monospacedDigit()).opacity(0.7)
             }
