@@ -1,0 +1,137 @@
+#if os(iOS) && DEBUG
+@testable import CmuxMobileDesign
+import SwiftUI
+import Testing
+import UIKit
+
+/// A scroll from code (VoiceOver's three-finger swipe, an auto-scroller, the list rig) is the reader's
+/// as a finger's is (I7-5): the list reports the row being read, so a windowed model moves its window
+/// with it and the rows past it come back from disk, and the list stops following its newest row, so
+/// a row that arrives at the top keeps the reader in place.
+@MainActor
+@Suite(.serialized, .timeLimit(.minutes(1))) struct PagedListCodeScrollWindowTests {
+    struct Row: Identifiable, Equatable, Sendable, Codable {
+        let id: Int
+    }
+
+    struct RowView: View {
+        let row: Row
+        var body: some View {
+            Text("Row \(row.id)")
+                .font(.body)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @MainActor final class Source: PagedListSource {
+        let rows: [Row]
+        init(rows: [Row]) { self.rows = rows }
+        func firstPageNow() -> PagedListPage<Row>? { PagedListPage(items: rows, nextCursor: nil) }
+        func page(after cursor: String?) async throws -> PagedListPage<Row> { PagedListPage(items: cursor == nil ? rows : [], nextCursor: nil) }
+    }
+
+    /// The controller wired to a windowed model as ``PagedList`` wires it: the row being read, the
+    /// read-ahead at both edges, and the model's rows shown after each change.
+    @MainActor final class Host {
+        let window: UIWindow
+        let controller: PagedListController<Row, RowView>
+        let model: PagedListModel<Row>
+        let source: Source
+        var list: PagedListCollectionView { controller.collectionView }
+        private var shown: [Int] = []
+
+        init(rows: Int, window size: Int) {
+            window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+            let root = UIViewController()
+            window.rootViewController = root
+            let holder = UIView(frame: CGRect(x: 0, y: 100, width: 402, height: 620))
+            root.view.addSubview(holder)
+            controller = PagedListController(direction: .down, row: { RowView(row: $0) }, edgeView: { _, _ in AnyView(EmptyView()) })
+            controller.animatesNewest = false
+            controller.collectionView.frame = holder.bounds
+            holder.addSubview(controller.collectionView)
+            window.makeKeyAndVisible()
+            source = Source(rows: (0 ..< rows).map { Row(id: $0) })
+            model = PagedListModel(direction: .down, source: source, memory: .window(size))
+            let model = model
+            controller.onReading = { model.reading($0) }
+            controller.loadMore = { Task { await model.loadMore() } }
+            controller.loadNewer = { model.loadNewer() }
+            show()
+        }
+
+        isolated deinit {
+            window.isHidden = true
+        }
+
+        /// The model's rows, when they changed.
+        func show() {
+            let ids = model.items.map(\.id)
+            guard ids != shown || controller.applies == 0 else { return }
+            shown = ids
+            controller.update(items: model.items, edge: model.edge, newerEdge: model.newerEdge)
+        }
+
+        /// One display frame: the model's disk reads land, the list shows its rows and lays out.
+        func frame() async throws {
+            try await Task.sleep(for: .milliseconds(4))
+            show()
+            list.layoutIfNeeded()
+            CATransaction.flush()
+        }
+
+        func top(_ id: Int) -> CGFloat? {
+            for item in 0 ..< list.numberOfItems(inSection: 0) {
+                let path = IndexPath(item: item, section: 0)
+                guard controller.rowID(at: path) == id, let attributes = list.layoutAttributesForItem(at: path) else { continue }
+                return list.convert(attributes.frame.origin, to: nil).y
+            }
+            return nil
+        }
+
+        /// The first row whose top is in view.
+        func reading() -> Int? {
+            let top = list.contentOffset.y + list.adjustedContentInset.top
+            return list.indexPathsForVisibleItems.sorted().first { path in
+                (list.layoutAttributesForItem(at: path)?.frame.minY ?? -1) >= top - 0.5
+            }.flatMap { controller.rowID(at: $0) }
+        }
+    }
+
+    /// 2,000 rows, a window of 200, scrolled from code 300 pt at a time with no finger: the list reaches
+    /// the last row, never holds more than the window, and a row that arrives at the top mid-way keeps
+    /// the row being read in place.
+    @Test func aScrollFromCodeReadsAWindowedListToItsEnd() async throws {
+        let rows = 2000
+        let size = 200
+        let host = Host(rows: rows, window: size)
+        for _ in 0 ..< 6 { try await host.frame() }
+        var arrivedAt: Int?
+        var steps = 0
+        var held = 0
+        while steps < 1500 {
+            steps += 1
+            let maxY = host.list.contentSize.height + host.list.adjustedContentInset.bottom - host.list.bounds.height
+            host.list.setContentOffset(CGPoint(x: 0, y: min(maxY, host.list.contentOffset.y + 300)), animated: false)
+            try await host.frame()
+            held = max(held, host.model.items.count, host.list.numberOfItems(inSection: 0))
+            if host.top(rows - 1) != nil, host.model.edge == .end { break }
+            // Mid-way, the list rested and read: a row arrives at the newest end, above the reader.
+            if arrivedAt == nil, host.reading().map({ $0 > rows / 2 }) == true {
+                let reading = try #require(host.reading())
+                let before = try #require(host.top(reading))
+                host.model.receiveNewest([Row(id: 10000)])
+                for _ in 0 ..< 4 { try await host.frame() }
+                let after = try #require(host.top(reading))
+                #expect(abs(after - before) <= 0.5, "row \(reading) moved \(after - before) pt as a row arrived at the top")
+                #expect(!host.controller.followsNewest, "the list still followed its newest row after a scroll from code")
+                arrivedAt = steps
+            }
+        }
+        #expect(host.top(rows - 1) != nil, "stopped at row \(host.reading() ?? -1) after \(steps) steps: offset \(host.list.contentOffset.y), content \(host.list.contentSize.height), rows held \(host.model.items.count)")
+        #expect(held <= size, "held \(held) rows, more than the window of \(size)")
+        #expect(arrivedAt != nil, "the scroll never passed the middle")
+    }
+}
+#endif

@@ -15,6 +15,8 @@ import UIKit
         let id: Int
         var tall = false
         var tick = 0
+        /// Room under the row's text (a row that grows by a known height).
+        var extra: CGFloat = 0
     }
 
     struct RowView: View {
@@ -23,6 +25,7 @@ import UIKit
             Text(row.tall ? "Row \(row.id) · \(row.tick)\nsecond line" : "Row \(row.id) · \(row.tick)")
                 .font(.body)
                 .padding(.vertical, 10)
+                .padding(.bottom, row.extra)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -110,8 +113,9 @@ import UIKit
         }
     }
 
-    /// Under a finger, rows on screen change value many times (one grows, one shrinks back): every
-    /// update draws in place, the grown row is taller, and the row being read never moves.
+    /// Under a finger, rows on screen change value many times (one grows, one shrinks back): an update
+    /// that keeps every row's height draws in place, one that changes a row's height on screen sizes it
+    /// inside the update, the grown row is taller, and the row being read never moves.
     @Test func valuesChangeInPlaceUnderAFingerAndTheReaderStays() throws {
         let host = Host()
         host.show()
@@ -122,6 +126,7 @@ import UIKit
         let short = try #require(host.height(43))
         let applies = host.controller.applies
         let inPlace = host.controller.inPlaceApplies
+        let resized = host.controller.resizedValueApplies
         for tick in 1 ... 24 {
             for id in [40, 41, 42, 43, 44] { host.change(id) { $0.tick = tick } }
             // Row 43 grows on odd ticks and stays tall from tick 21 on.
@@ -131,11 +136,25 @@ import UIKit
             let now = try #require(host.top(40))
             #expect(abs(now - before) <= 0.5, "tick \(tick): the row being read moved \(now - before) pt")
         }
-        host.list.tracksInTests = false
-        #expect(host.controller.applies == applies + 24)
-        #expect(host.controller.inPlaceApplies == inPlace + 24, "every value-only update drew in place")
         let tall = try #require(host.height(43))
-        #expect(tall > short + 8, "row 43's new value showed in place (\(tall) pt, \(short) pt before)")
+        // What the cell draws and would size to, for a failure's message.
+        let cell = host.indexPath(of: 43).flatMap { host.list.cellForItem(at: $0) as? UICollectionViewCell & PagedListSizingView }
+        let fits = cell.map { $0.contentView.systemLayoutSizeFitting(CGSize(width: $0.bounds.width, height: 0),
+                                                                     withHorizontalFittingPriority: .required,
+                                                                     verticalFittingPriority: .fittingSizeLevel).height }
+        let current = cell?.sizing.isCurrent?()
+        host.list.tracksInTests = false
+        host.settle()
+        let lifted = host.height(43)
+        #expect(host.controller.applies == applies + 24)
+        // Ticks 1-21 change row 43's height (it toggles, then stays tall); 22-24 keep every height.
+        #expect(host.controller.resizedValueApplies - resized >= 21, "\(host.controller.resizedValueApplies - resized) updates sized a row inside the update")
+        #expect(host.controller.inPlaceApplies - inPlace + host.controller.resizedValueApplies - resized == 24)
+        #expect(host.controller.inPlaceApplies - inPlace >= 3, "the updates that kept every height did not draw in place")
+        let detail = "row 43's new value showed in place (\(tall) pt, \(short) pt before; "
+            + "cell fits \(String(describing: fits)), current \(String(describing: current)), "
+            + "after the finger lifts \(String(describing: lifted)), measures \(host.controller.rowMeasures))"
+        #expect(tall > short + 8, "\(detail)")
     }
 
     /// The row the top edge cuts grows and shrinks at rest: the rows below it, the ones read, stay put.
@@ -159,6 +178,95 @@ import UIKit
             let now = try #require(host.top(41))
             #expect(abs(now - before) <= 0.5, "tick \(tick): the row read under the cut row moved \(now - before) pt")
         }
+    }
+
+    enum Motion: CaseIterable {
+        case rest, fling, slide
+    }
+
+    /// A row redrawn in place grows by 40 pt at rest, under a fling, and while the list slides to its
+    /// newest end: it sizes inside the update, and the rows read stay within half a point (the frame
+    /// measure judges every frame of the slide, which moves the rows on purpose).
+    @Test(arguments: Motion.allCases) func aRowThatGrowsInPlaceKeepsTheReader(_ motion: Motion) throws {
+        let host = Host()
+        var worst: CGFloat = 0
+        var detail = ""
+        let probe = PagedListProbe()
+        probe.frameShift = { shift in worst = max(worst, abs(shift)) }
+        probe.shiftDetail = { shift, text in if abs(shift) >= worst { detail = text } }
+        host.controller.probe = probe
+        host.show()
+        host.settle()
+        let resized = host.controller.resizedValueApplies
+        switch motion {
+        case .rest, .fling:
+            // The row cut by the top edge grows: the rows under it, the ones read, stay put.
+            host.list.tracksInTests = true
+            host.place(40, below: -12)
+            host.list.tracksInTests = false
+            host.controller.scrollViewDidEndDragging(host.list, willDecelerate: false)
+            host.settle()
+            if motion == .fling { host.list.deceleratesInTests = true }
+            defer { host.list.deceleratesInTests = false }
+            let before = try #require(host.top(41))
+            worst = 0
+            host.change(40) { $0.extra = 40 }
+            host.show()
+            host.settle()
+            let after = try #require(host.top(41))
+            #expect(abs(after - before) <= 0.5, "\(motion): the row read under the grown row moved \(after - before) pt")
+        case .slide:
+            // At the top, rows arrive and the list slides to them; mid-slide, a row on screen grows.
+            host.controller.animatesNewest = true
+            host.a.insert(contentsOf: [Row(id: 900), Row(id: 901)], at: 0)
+            host.show()
+            worst = 0
+            host.change(3) { $0.extra = 40 }
+            host.show()
+            for _ in 0 ..< 40 {
+                host.list.layoutIfNeeded()
+                CATransaction.flush()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.016))
+            }
+            #expect(worst <= 0.5, "slide: a row moved \(worst) pt in a frame the slide does not explain (\(detail))")
+        }
+        #expect(host.controller.resizedValueApplies == resized + 1, "\(motion): the grown row did not size inside its update")
+        let grown = try #require(host.height(motion == .slide ? 3 : 40))
+        #expect(grown > 70, "\(motion): the row drew \(grown) pt, not its grown height")
+        if motion != .slide {
+            #expect(worst <= 0.5, "\(motion): a row moved \(worst) pt in a frame the scroll does not explain (\(detail))")
+        }
+    }
+
+    /// A row just above the top edge, whose cell UIKit still holds (prepared ahead of an upward scroll),
+    /// grows by 40 pt in place: it sizes inside the update, and the rows read stay within half a point.
+    @Test func aPreparedRowAboveTheTopEdgeThatGrowsInPlaceKeepsTheReader() throws {
+        let host = Host()
+        host.show()
+        host.settle()
+        host.place(45)
+        // An upward scroll, a few steps: UIKit prepares the rows above ahead of it.
+        host.list.tracksInTests = true
+        defer { host.list.tracksInTests = false }
+        for _ in 0 ..< 3 {
+            host.list.contentOffset.y -= 6
+            host.list.layoutIfNeeded()
+        }
+        let top = host.list.contentOffset.y + host.list.adjustedContentInset.top
+        let held = host.list.subviews.compactMap { $0 as? UICollectionViewCell & PagedListSizingView }
+            .filter { !$0.isHidden && $0.frame.maxY <= top - 0.5 }
+            .compactMap { cell in host.list.indexPath(for: cell).flatMap { host.controller.rowID(at: $0) } }
+        let id = try #require(held.max(), "UIKit held no cell above the top edge")
+        let reading = try #require(host.list.indexPathsForVisibleItems.sorted().compactMap { host.controller.rowID(at: $0) }
+            .first { (host.top($0) ?? 0) >= host.list.convert(CGPoint(x: 0, y: top), to: nil).y - 0.5 })
+        let before = try #require(host.top(reading))
+        let resized = host.controller.resizedValueApplies
+        host.change(id) { $0.extra = 40 }
+        host.show()
+        host.settle()
+        let after = try #require(host.top(reading))
+        #expect(host.controller.resizedValueApplies == resized + 1, "row \(id), held above the top edge, did not size inside its update")
+        #expect(abs(after - before) <= 0.5, "row \(reading), read under row \(id) that grew above the top edge, moved \(after - before) pt")
     }
 
     /// A row whose value changes while it is off screen (perhaps prepared ahead of the scroll) shows
@@ -257,13 +365,19 @@ import UIKit
         #expect(host.rows(inSection: "a").contains(5))
         host.list.layoutIfNeeded()
         let atRest = try #require(host.top(40))
+        // Where row 40 and the offset are at each step, for a failure's message.
+        var steps = ["held: top \(atRest) offset \(host.list.contentOffset.y) applies \(host.controller.applies)"]
         // The rig stops: the rest check lands the reorder within its 0.1 s window.
         RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+        steps.append("rested: top \(host.top(40) ?? -1) offset \(host.list.contentOffset.y) applies \(host.controller.applies) restores \(host.controller.restores)")
         host.settle()
+        steps.append("settled: top \(host.top(40) ?? -1) offset \(host.list.contentOffset.y) row 5 \(host.top(5) ?? -1) row 41 \(host.top(41) ?? -1)")
         #expect(host.controller.restedReorders == 1)
         #expect(host.rows(inSection: "b").first == 5, "the reorder landed at rest")
         let after = try #require(host.top(40))
-        #expect(abs(after - atRest) <= 0.5, "the row being read moved \(after - atRest) pt as the held reorder landed")
+        let moved = "the row being read moved \(after - atRest) pt as the held reorder landed "
+            + "(\(steps.joined(separator: "; ")))"
+        #expect(abs(after - atRest) <= 0.5, "\(moved)")
     }
 }
 #endif
