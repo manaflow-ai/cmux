@@ -1387,8 +1387,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // PagedList keeps a reader away from the newest row in place through the rows that came, went
         // or changed height above them (its anchor, taken before the layout takes `items`).
         layout.staged = items
-        // Turns that landed behind a reader's window never reach the list: the store counts them.
-        // Turns that arrived behind a reader's window stay unseen until the reader follows the newest.
+        // Turns that landed behind a reader's window never reach the list: the store counts them,
+        // unseen until the reader follows the newest turn.
         if surface.following, store.showsNewest { store.newestSeen() }
         paged.beyondWindow = source.pagesHistory ? store.arrivedBehindWindow : 0
         paged.update(items: ids.map { ChatTranscriptRowItem(id: $0, stamp: stamps[$0] ?? 0) }, edge: olderEdge, newerEdge: newerEdge)
