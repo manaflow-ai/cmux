@@ -270,12 +270,15 @@ nonisolated enum AcpmuxPersonKey {
     /// Whether the daemon `status` describes was started by another launch of this app that still
     /// runs and started after this one (`supervisor.ownerApp`). The newest launch keeps its daemon:
     /// an older launch that handed it off would have its own handed off by the newer one in turn,
-    /// for as long as both run. A daemon of no app, of a launch that exited, of this launch (an
-    /// adopted relaunch), or whose launch's start cannot be read, is not.
+    /// for as long as both run. A daemon of no app, of a launch that exited, or of this launch (an
+    /// adopted relaunch) is not. A running launch whose start, or this one's, cannot be read is
+    /// taken as the newer one: stopping a newer launch's daemon is what loops.
     static func newerLaunchOwns(_ status: AcpmuxStatus, me: pid_t = getpid()) -> Bool {
-        guard let owner = status.ownerApp, !owner.gone, owner.pid != me, agentPaneProcessIsRunning(owner.pid),
-              let theirs = EventSourceProcesses.startTime(owner.pid), let mine = EventSourceProcesses.startTime(me) else {
+        guard let owner = status.ownerApp, !owner.gone, owner.pid != me, agentPaneProcessIsRunning(owner.pid) else {
             return false
+        }
+        guard let theirs = EventSourceProcesses.startTime(owner.pid), let mine = EventSourceProcesses.startTime(me) else {
+            return true
         }
         return theirs > mine
     }

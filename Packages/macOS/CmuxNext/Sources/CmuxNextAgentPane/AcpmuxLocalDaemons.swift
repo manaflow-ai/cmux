@@ -101,7 +101,7 @@ public nonisolated final class AcpmuxLocalDaemons: Sendable {
     /// launch made ``automaticStopLimit`` of them within ``automaticStopWindow`` already, and the
     /// caller then keeps the daemon that runs. A claim counts whether or not the stop then happens.
     func claimAutomaticStop(home: URL, pid: Int32, why: String, at now: ContinuousClock.Instant = .now) -> Bool {
-        let claimed = Self.claim(automaticStops, home: home, limit: Self.automaticStopLimit, at: now)
+        let claimed = claimTime(in: automaticStops, home: home, limit: Self.automaticStopLimit, at: now)
         if !claimed {
             Self.logger.error("acpmux \(pid) \(why, privacy: .public), but this launch stopped the daemon of \(home.path, privacy: .public) \(Self.automaticStopLimit) times in the last \(String(describing: Self.automaticStopWindow), privacy: .public); it keeps running")
         }
@@ -123,25 +123,12 @@ public nonisolated final class AcpmuxLocalDaemons: Sendable {
     func launch(_ environment: AcpmuxEnvironment, adoption: AcpmuxAdoptionGate,
                 at now: ContinuousClock.Instant = .now) async throws -> AcpmuxDaemonLauncher.Launched {
         let byPerson = stoppedByPerson(home: environment.home, at: now)
-        guard Self.claim(starts, home: environment.home, limit: byPerson ? .max : Self.startLimit, at: now) else {
+        guard claimTime(in: starts, home: environment.home, limit: byPerson ? .max : Self.startLimit, at: now) else {
             let why = "this app started it \(Self.startLimit) times in 10 minutes; it starts again later, or on Restart acpmux"
             Self.logger.error("acpmux of \(environment.home.path, privacy: .public) not started: \(why, privacy: .public)")
             throw AcpmuxDaemonLauncher.Failure.refused(why)
         }
         return try await AcpmuxDaemonLauncher.launchReporting(environment, adoption: adoption)
-    }
-
-    /// Adds `now` to `home`'s times in `table` unless `limit` of them fall within ``automaticStopWindow``.
-    private static func claim(_ table: borrowing Mutex<[String: [ContinuousClock.Instant]]>, home: URL, limit: Int,
-                              at now: ContinuousClock.Instant) -> Bool {
-        let path = home.standardizedFileURL.path
-        return table.withLock { times in
-            var recent = (times[path] ?? []).filter { now - $0 < automaticStopWindow }
-            defer { times[path] = recent.isEmpty ? nil : recent }
-            guard recent.count < limit else { return false }
-            recent.append(now)
-            return true
-        }
     }
 
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-pane.acpmux")
@@ -155,5 +142,20 @@ public nonisolated final class AcpmuxLocalDaemons: Sendable {
             stops[path] = nil
             return false
         }
+    }
+}
+
+/// Adds `now` to `home`'s times in `table` unless `limit` of them fall within
+/// ``AcpmuxLocalDaemons/automaticStopWindow`` (``AcpmuxLocalDaemons/claimAutomaticStop(home:pid:why:at:)``,
+/// ``AcpmuxLocalDaemons/launch(_:adoption:at:)``).
+nonisolated private func claimTime(in table: borrowing Mutex<[String: [ContinuousClock.Instant]]>, home: URL, limit: Int,
+                                   at now: ContinuousClock.Instant) -> Bool {
+    let path = home.standardizedFileURL.path
+    return table.withLock { times in
+        var recent = (times[path] ?? []).filter { now - $0 < AcpmuxLocalDaemons.automaticStopWindow }
+        defer { times[path] = recent.isEmpty ? nil : recent }
+        guard recent.count < limit else { return false }
+        recent.append(now)
+        return true
     }
 }
