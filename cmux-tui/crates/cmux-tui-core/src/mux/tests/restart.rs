@@ -102,8 +102,7 @@ fn persistent_mux_restart_keeps_public_topology_and_browser_tabs() {
             assert_eq!(surface.size(), (expected_browser.cols, expected_browser.rows));
         }
     });
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -188,8 +187,7 @@ fn restart_finishes_a_close_committed_before_live_state_detach() {
             ["workspaces"],
         serde_json::json!([])
     );
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -353,8 +351,7 @@ fn persistent_mux_restart_restores_auxiliary_resources_and_exact_replay() {
     assert_eq!(defaults_value["cursor_style"], "bar");
     assert_eq!(defaults_value["cursor_blink"], true);
     assert_eq!(defaults_value["palette"]["1"], "#abcdef");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let registry = WorkspaceRegistry::open(&root, session).unwrap();
     let reopened = Mux::from_workspace_registry(
@@ -447,8 +444,7 @@ fn persistent_mux_restart_restores_auxiliary_resources_and_exact_replay() {
         1
     );
 
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
 
     let registry = WorkspaceRegistry::open(&root, session).unwrap();
     registry.insert_corrupt_terminal_defaults_for_test();
@@ -622,7 +618,6 @@ fn resource_layout_undo_confirmation_is_restart_safe() {
             .is_none()
     );
     drop(registry);
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     std::fs::remove_dir_all(root).unwrap();
 }

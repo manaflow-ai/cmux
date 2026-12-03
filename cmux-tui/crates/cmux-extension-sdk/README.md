@@ -115,6 +115,23 @@ Events (from `cmux-app-host/schema/v2/events.json`; each `.changed` is an invali
 | `theme.changed` | `settings:read` | the theme, app theme, theme file or edits, accent, hue, saturation or highlight color changes |
 | `github.changed` | `integration:github:read` | a pull request, review, check run or suite, or commit status changes on a repository a GitHub connection covers (the Cloud's GitHub App webhooks, within seconds); its body is `{"live": bool}` when the push channel goes up or down, and a new subscriber hears that first. `cmux.watch("github.pulls")` already re-reads on it |
 
+Streams: an op that opens a stream (`terminal.attach`) takes an item callback and resolves once
+the stream is open, with `{value, ended, close()}`. Items arrive in order, at your pace (cmux
+holds at most 4 you have not finished handling); `ended` resolves with the end, or `{reason:
+"canceled"}` after `close()`. Leaving the view that opened it, or `options.signal`, closes it.
+An extension holds at most 8 open streams, and all extensions together 16.
+
+```ts
+const attach = await cmux.terminal.attach({ terminal }, (item) => {
+  // snapshot first, then patch and scroll items; render.cursor has x and y
+  if (item.kind !== "scroll") moveTo(item.render.cursor)
+})
+// later: attach.close()
+```
+
+`terminal.attach` from an extension only reads (scope `terminal:execute`): it never resizes the
+terminal and takes no input lease, so `cols`, `rows` and `read_only` change nothing.
+
 ## Test it
 
 `cmux-extension-sdk/testing` runs an extension the way cmux does, with no cmux running: the fake
