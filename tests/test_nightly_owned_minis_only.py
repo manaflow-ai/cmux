@@ -127,7 +127,6 @@ HOSTED_DISPATCH_RUNS_ON = f"${{{{ github.repository_owner != 'manaflow-ai' && 'u
 # A fork takes GitHub-hosted Ubuntu.
 CMUX_LINUX_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}"
 CMUX_LINUX_JOBS = ("prepare-nightly-variant-primary", "prepare-nightly-variant", "await-nightly-tree-marker",
-                   "check-nightly-app-store-shelf",
                    "check-nightly-webviews", "early-nightly-webviews",
                    # The hedge's one-row-per-signer summary (#63757): reads run state only, no secret.
                    "nightly-next-hedge-verdict")
@@ -140,6 +139,12 @@ CMUX_LINUX_READ_SECRETS: dict[str, set[str]] = {}
 NIGHTLY_PINNED_JOBS = ("resolve-nightly-cmux-tui-client", "prepare-nightly-variant-primary", "prepare-nightly-variant",
                        "published-build")
 NIGHTLY_PINNED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-gcp-nightly-x64' || 'cmux-linux' }}"
+# Secret-free advisory controls whose cold build has one rustc bigger than a cmux-linux elastic slot's 8 GiB
+# memory.max (acpmux's lib peaks at 12.9 GiB, cmux run 47004098296): the reserved nightly Linux label on every
+# attempt, which no elastic slot serves, as a rerun on cmux-linux dies the same way. A departure from RFD 0021 for
+# these advisory jobs only (docs/ci/nightly-workflow-notes.md#note-52).
+RESERVED_MEMORY_JOBS = ("check-nightly-app-store-shelf",)
+RESERVED_MEMORY_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-x64' }}"
 # The pinned ones that hold the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917, tests/test_gh_budget_wait.py):
 # no credential reaches cmux-linux, which pull request jobs share, so a rerun or loop retry takes decide's
 # nightly-only route instead (test_nightly_trusted_routing.py).
@@ -237,6 +242,10 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 # Attempt 1 the reserved nightly label no PR job can name; else decide's nightly-only route.
                 if workflow_jobs.runs_on_cells(job) != [NIGHTLY_PINNED_CREDENTIALED_RUNS_ON]:
                     failures[name] = "a credentialed pinned control takes the reserved label, then the nightly-only minis"
+                continue
+            if name in RESERVED_MEMORY_JOBS:
+                if workflow_jobs.runs_on_cells(job) != [RESERVED_MEMORY_RUNS_ON] or workflow_jobs.secret_names(job):
+                    failures[name] = "a memory-heavy control takes the reserved nightly Linux label and holds no secret"
                 continue
             if name in CMUX_LINUX_JOBS:
                 expected = NIGHTLY_PINNED_RUNS_ON if name in NIGHTLY_PINNED_JOBS else CMUX_LINUX_RUNS_ON
