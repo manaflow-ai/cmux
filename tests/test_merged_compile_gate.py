@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import shlex
 import stat
 import subprocess
 import sys
@@ -163,6 +164,17 @@ class Stale(unittest.TestCase):
         self.assertEqual(verdict["verdict"], "stale")
         self.assertIn(LATER_TIP, verdict["why"])
 
+    def test_a_tip_that_changes_other_compile_files_during_the_compile_passes(self):
+        # several Swift merges an hour: a compile of minutes must not go stale on every one
+        gh = FakeGitHub(tips=(TIP, LATER_TIP), compares={
+            f"{TIP}...{LATER_TIP}": {"status": "ahead",
+                                     "files": [{"filename": "Packages/macOS/CmuxNext/Sources/Other/Other.swift"}]}})
+        self.assertEqual(check(gh, FakeFleet({MERGE: (0, FLEET_PASS)}))["verdict"], "pass")
+
+    def test_a_tip_that_rewrites_history_during_the_compile_is_stale(self):
+        gh = FakeGitHub(tips=(TIP, LATER_TIP), compares={f"{TIP}...{LATER_TIP}": {"status": "diverged", "files": []}})
+        self.assertEqual(check(gh, FakeFleet({MERGE: (0, FLEET_PASS)}))["verdict"], "stale")
+
     def test_a_tip_with_only_docs_during_the_compile_passes(self):
         gh = FakeGitHub(tips=(TIP, LATER_TIP), compares={
             f"{TIP}...{LATER_TIP}": {"status": "ahead", "files": [{"filename": "docs/a.md"}]}})
@@ -208,25 +220,45 @@ class Cli(unittest.TestCase):
             gh = FakeGitHub()
             answers = {r: gh(r) for r in (f"repos/{REPO}/pulls/73303", f"repos/{REPO}/branches/feat-cmux-next",
                                           f"repos/{REPO}/commits/{MERGE}")}
+            files = [{"filename": f} for f in FILES_73303]
             self.write(d / "gh", "#!/usr/bin/env python3\nimport json, sys\n"
-                       f"answers = {json.dumps(answers)!s}\n"
+                       f"answers = json.loads({json.dumps(json.dumps(answers))})\n"
+                       f"files = json.loads({json.dumps(json.dumps(files))})\n"
                        "assert sys.argv[1] == 'api', sys.argv\n"
-                       "print(json.dumps(answers[sys.argv[2]]))\n")
+                       "route = sys.argv[2]\n"
+                       "print(json.dumps(files if route.startswith('repos/manaflow-ai/cmux/pulls/73303/files') "
+                       "else answers[route]))\n")
             self.write(d / "cmux-ci", "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FLEET_LOG\"\n"
-                       f"case \"$*\" in *--app*) printf '%s' {json.dumps(FLEET_73303)}; exit 1;; esac\n"
+                       f"case \"$*\" in *--app*) printf '%s' {shlex.quote(FLEET_73303)}; exit 1;; esac\n"
                        "printf 'compile check CmuxNext: passed (200 s)\\n'\n")
             changed = d / "changed"
             changed.write_text("\n".join(FILES_73303) + "\n")
             env = {**os.environ, "PATH": f"{d}{os.pathsep}{os.environ['PATH']}", "FLEET_LOG": str(d / "fleet.log")}
-            done = subprocess.run([sys.executable, str(SCRIPT), "--repo", REPO, "--pr", "73303", "--head", HEAD,
-                                   "--base", "feat-cmux-next", "--changed-files", str(changed),
-                                   "--cmux-ci", str(d / "cmux-ci")],
-                                  env=env, capture_output=True, text=True, timeout=60)
-            self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-            verdict = json.loads(done.stdout.strip().splitlines()[-1])
-            self.assertEqual((verdict["verdict"], verdict["merge"]), ("fail", MERGE))
-            self.assertIn("invalid redeclaration of 'pick'", done.stderr)
-            self.assertIn(f"--ref {MERGE}", (d / "fleet.log").read_text())
+            # with the file list given (gh-merge-green), and read from GitHub (a lander running it by hand)
+            for given in (["--changed-files", str(changed)], []):
+                with self.subTest(given=given):
+                    done = subprocess.run([sys.executable, str(SCRIPT), "--repo", REPO, "--pr", "73303", "--head",
+                                           HEAD, "--base", "feat-cmux-next", *given, "--cmux-ci", str(d / "cmux-ci")],
+                                          env=env, capture_output=True, text=True, timeout=60)
+                    self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                    verdict = json.loads(done.stdout.strip().splitlines()[-1])
+                    self.assertEqual((verdict["verdict"], verdict["merge"]), ("fail", MERGE))
+                    self.assertIn("invalid redeclaration of 'pick'", done.stderr)
+                    self.assertIn(f"--ref {MERGE}", (d / "fleet.log").read_text())
+
+    def test_an_unreviewed_forks_compile_change_is_refused_without_compiling(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            self.write(d / "cmux-ci", "#!/bin/sh\ntouch \"$FLEET_LOG\"\nexit 0\n")
+            env = {**os.environ, "FLEET_LOG": str(d / "fleet.log")}
+            for files, code in ((FILES_73303, 4), (["docs/a.md"], 0)):
+                with self.subTest(files=files):
+                    done = subprocess.run([sys.executable, str(SCRIPT), "--repo", REPO, "--pr", "73303", "--head", HEAD,
+                                           "--base", "feat-cmux-next", "--changed-files", "-", "--untrusted-fork",
+                                           "--cmux-ci", str(d / "cmux-ci")], input="\n".join(files) + "\n",
+                                          env=env, capture_output=True, text=True, timeout=60)
+                    self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+            self.assertFalse((d / "fleet.log").exists())
 
 
 if __name__ == "__main__":

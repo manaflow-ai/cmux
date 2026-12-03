@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Compile a pull request's merge commit with the current feat-cmux-next tip before a lander merges it.
+
+Each pull request's compile gates run on its own head merged with the base it last saw. Two pull requests that are
+each green that way can still break the base together: cmux#73209 and cmux#73303 (2026-12-03) both changed
+CloudMoveCore, each compiled alone, and the merge of #73303 after #73209 left two `pick` parameters, so
+feat-cmux-next did not compile until cmux#73355. The same class: cmux#73001 and #73024 (a removed property one still
+read), cmux#72870 (a test target).
+
+feat-cmux-next has no required checks (ruleset 26534979 is off; that choice is Lawrence's), so this check runs in the
+lander: scripts/gh-merge-green calls it right before `gh pr merge` (tests/test_merged_compile_gate.py,
+tests/test_gh_merge_green.py). It:
+
+1. Skips (exit 0) when no compile input changed (cmux_next_fast_gates' SWIFT_COMPILE_PATHS, RUST_COMPILE_PATHS).
+2. Reads GitHub's merge commit for the pull request (`pulls/N` merge_commit_sha: the head merged with the base). The
+   commit must merge the exact head; its first parent must be the tip, or the tip's commits since then must touch no
+   compile input. Otherwise the verdict is stale (exit 3: run again, GitHub remakes the merge commit when it is read).
+3. Compiles that commit on the build fleet: `cmux-ci compile-check --ref MERGE --app --release` (the app and every
+   target it links, plus the cmux-tui crates it bundles), and for a Swift change `--package CmuxNext` beside it (the
+   test targets). Both run at once.
+4. Reads the tip again. A change to one of this pull request's files that landed during the compile makes the
+   verdict stale (exit 3); other changes do not (the compile takes minutes, and the branch takes several Swift
+   merges an hour).
+
+Exit 0 pass or skip, 1 the merge commit does not compile, 3 stale, 4 an unreviewed fork's compile inputs (the
+lander refuses until the head is reviewed: compiling runs its code), 75 no verdict (GitHub or the fleet did not
+answer: the lander warns and goes on, the post-merge check scripts/ci/merged_before_compile.py still runs). The last
+stdout line is the verdict as JSON; the errors also go to stderr.
+
+What is left: a pull request that merges during the compile and breaks this one without sharing a file with it, or
+in the seconds between this check and `gh pr merge`. The post-merge `cmux-next/compile` status and
+merged_before_compile.py catch those; a merge queue or the required-checks ruleset would close them, and both are
+Lawrence's choice.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Callable, Iterable, Mapping, Sequence
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_pages  # noqa: E402
+from cmux_next_fast_gates import RUST_COMPILE_PATHS, SWIFT_COMPILE_PATHS  # noqa: E402
+
+SWIFT = re.compile(SWIFT_COMPILE_PATHS)
+RUST = re.compile(RUST_COMPILE_PATHS)
+EXIT = {"pass": 0, "skip": 0, "fail": 1, "stale": 3, "untrusted": 4, "unknown": 75}
+# GitHub's compare lists at most 300 files: a full list may hide a compile input.
+COMPARE_FILE_CAP = 300
+FAILED_LINE = re.compile(r"^compile check \S+: failed\b", re.M)
+PASSED_LINE = re.compile(r"^compile check \S+: passed\b", re.M)
+ERROR_LINE = re.compile(r"^\s*\[[^\]]+\] .*\berror\b.*$", re.M)
+COMPILE_TIMEOUT_S = 40 * 60
+
+Api = Callable[[str], Any]
+Compile = Callable[[Sequence[str]], "tuple[int, str]"]
+
+
+def compile_inputs(paths: Iterable[str]) -> dict[str, bool]:
+    paths = list(paths)
+    return {"swift": any(SWIFT.match(p) for p in paths), "rust": any(RUST.match(p) for p in paths)}
+
+
+def touches_compile(api: Api, repo: str, old: str, new: str, only: Iterable[str] | None = None) -> str:
+    """Why OLD...NEW may change what compiles ("" when it does not): a compile input changed (one of ONLY, when
+    given), the compare lists the file cap, or NEW does not descend from OLD."""
+    diff = api(f"repos/{repo}/compare/{old}...{new}") or {}
+    if diff.get("status") not in ("ahead", "identical"):
+        return f"{new[:12]} does not descend from {old[:12]} ({diff.get('status')})"
+    files = [str(f.get("filename") or "") for f in diff.get("files") or []]
+    if len(files) >= COMPARE_FILE_CAP:
+        return f"{old[:12]}...{new[:12]} changes {len(files)}+ files"
+    hit = [f for f in files if SWIFT.match(f) or RUST.match(f)]
+    if only is not None:
+        hit = [f for f in hit if f in set(only)]
+        return f"{old[:12]}...{new[:12]} changes files this pull request changes ({', '.join(hit[:3])})" if hit else ""
+    return f"{old[:12]}...{new[:12]} changes compile inputs ({', '.join(hit[:3])})" if hit else ""
+
+
+def tip_of(api: Api, repo: str, base: str) -> str:
+    return str(((api(f"repos/{repo}/branches/{base}") or {}).get("commit") or {}).get("sha") or "")
+
+
+def parse_fleet(code: int, output: str) -> tuple[str, list[str]]:
+    """("pass" | "fail" | "unknown", error lines) from one `cmux-ci compile-check` run."""
+    if code == 0 and not FAILED_LINE.search(output):
+        return "pass", []
+    if code == 1 and FAILED_LINE.search(output):
+        errors = [line.strip() for line in ERROR_LINE.findall(output)]
+        return "fail", errors or [line.strip() for line in FAILED_LINE.findall(output)]
+    return "unknown", [line.strip() for line in output.strip().splitlines()[-3:]]
+
+
+def fleet_calls(merge: str, routes: Mapping[str, bool]) -> list[list[str]]:
+    calls = [["compile-check", "--ref", merge, "--app", "--release", "--priority", "agent"]]
+    if routes["swift"]:
+        calls.append(["compile-check", "--ref", merge, "--package", "CmuxNext", "--priority", "agent"])
+    return calls
+
+
+def check(repo: str, number: int, head: str, base: str, changed: Iterable[str], *, api: Api,
+          compile_check: Compile) -> dict[str, Any]:
+    """The verdict for merging HEAD of pull request NUMBER into BASE now."""
+    changed = [p for p in changed if p]
+    routes = compile_inputs(changed)
+    out: dict[str, Any] = {"pr": number, "head": head, "base": base, "merge": "", "tip": "", "errors": []}
+    if not (routes["swift"] or routes["rust"]):
+        return {**out, "verdict": "skip", "why": "no compile input changed"}
+    try:
+        pr = api(f"repos/{repo}/pulls/{number}") or {}
+        if str((pr.get("head") or {}).get("sha") or "") != head:
+            return {**out, "verdict": "stale", "why": f"the head moved from {head[:12]}"}
+        merge = str(pr.get("merge_commit_sha") or "")
+        if not merge or pr.get("mergeable") is False:
+            return {**out, "verdict": "stale",
+                    "why": "GitHub has no merge commit for this head yet, or the head does not merge cleanly"}
+        out["merge"] = merge
+        tip = tip_of(api, repo, base)
+        out["tip"] = tip
+        parents = [str(p.get("sha") or "") for p in (api(f"repos/{repo}/commits/{merge}") or {}).get("parents") or []]
+        if len(parents) != 2 or parents[1] != head:
+            return {**out, "verdict": "stale", "why": f"merge commit {merge[:12]} does not merge head {head[:12]}"}
+        if parents[0] != tip:
+            why = touches_compile(api, repo, parents[0], tip)
+            if why:
+                return {**out, "verdict": "stale",
+                        "why": f"merge commit {merge[:12]} was made on {parents[0][:12]}, and {why}"}
+    except (RuntimeError, ValueError, TypeError, KeyError, AttributeError, OSError,
+            subprocess.SubprocessError) as error:
+        return {**out, "verdict": "unknown", "why": f"cannot read GitHub: {error}"}
+
+    calls = fleet_calls(merge, routes)
+    with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+        results = list(pool.map(compile_check, calls))
+    verdicts = [parse_fleet(code, text) for code, text in results]
+    failed = [errors for what, errors in verdicts if what == "fail"]
+    if failed:
+        return {**out, "verdict": "fail", "errors": [e for errors in failed for e in errors],
+                "why": f"merge commit {merge[:12]} (head {head[:12]} on {base} {tip[:12]}) does not compile"}
+    unknown = [errors for what, errors in verdicts if what == "unknown"]
+    if unknown:
+        return {**out, "verdict": "unknown", "errors": [e for errors in unknown for e in errors],
+                "why": "the build fleet gave no verdict"}
+    # The compile takes minutes (CmuxNext's test targets: 758 s on cmux#73355), and feat-cmux-next takes several
+    # Swift merges an hour: refusing on any compile input that lands meanwhile could refuse forever. A tip that
+    # changed a file this pull request changes (cmux#73209 and cmux#73303 both changed CloudMoveCore.swift) is
+    # stale; other moves pass, and the post-merge compile of the merge commit covers them.
+    try:
+        now = tip_of(api, repo, base)
+        if now != tip:
+            why = touches_compile(api, repo, tip, now, only=changed)
+            if why:
+                return {**out, "verdict": "stale", "tip": now,
+                        "why": f"{base} moved to {now} during the compile, and {why}"}
+    except (RuntimeError, ValueError, TypeError, KeyError, AttributeError, OSError,
+            subprocess.SubprocessError) as error:
+        return {**out, "verdict": "unknown", "why": f"cannot read GitHub after the compile: {error}"}
+    return {**out, "verdict": "pass", "why": f"merge commit {merge[:12]} compiles"}
+
+
+def gh_api(route: str) -> Any:
+    done = subprocess.run(["gh", "api", route], capture_output=True, text=True, timeout=60)
+    if done.returncode != 0:
+        raise RuntimeError(f"gh api {route}: {done.stderr.strip()[:300]}")
+    return json.loads(done.stdout or "null")
+
+
+def fleet_runner(cmux_ci: str) -> Compile:
+    def run(args: Sequence[str]) -> tuple[int, str]:
+        try:
+            done = subprocess.run([cmux_ci, *args], capture_output=True, text=True, timeout=COMPILE_TIMEOUT_S)
+        except (OSError, subprocess.SubprocessError) as error:
+            return 124, f"{cmux_ci} {' '.join(args)}: {error}"
+        return done.returncode, done.stdout + done.stderr
+    return run
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--repo", required=True)
+    ap.add_argument("--pr", type=int, required=True)
+    ap.add_argument("--head", required=True, help="the exact head SHA the lander merges")
+    ap.add_argument("--base", required=True)
+    ap.add_argument("--changed-files", default="",
+                    help="the pull request's changed paths, one per line (- stdin; default: read from GitHub)")
+    ap.add_argument("--cmux-ci", default="", help="the cmux-ci client (default: cmux-ci on PATH)")
+    ap.add_argument("--untrusted-fork", action="store_true",
+                    help="the head is an unreviewed fork's: refuse (exit 4) rather than compile its code on the fleet")
+    a = ap.parse_args(argv)
+    empty = {"pr": a.pr, "head": a.head, "base": a.base, "merge": "", "tip": "", "errors": []}
+    changed, unread = [], ""
+    if a.changed_files:
+        text = sys.stdin.read() if a.changed_files == "-" else Path(a.changed_files).read_text()
+        changed = [line.strip() for line in text.splitlines()]
+    else:
+        try:
+            changed = [str(f.get("filename") or "") for f in gh_pages.items(gh_api, f"repos/{a.repo}/pulls/{a.pr}/files")]
+        except (RuntimeError, ValueError, TypeError, AttributeError, OSError, subprocess.SubprocessError) as error:
+            unread = f"cannot read the changed files: {error}"
+    cmux_ci = a.cmux_ci or shutil.which("cmux-ci") or ""
+    needed = any(compile_inputs(changed).values())
+    if unread:
+        verdict = {**empty, "verdict": "unknown", "why": unread}
+    elif needed and a.untrusted_fork:
+        verdict = {**empty, "verdict": "untrusted", "why": "an unreviewed fork's compile inputs changed"}
+    elif needed and not cmux_ci:
+        verdict = {**empty, "verdict": "unknown", "why": "no cmux-ci client on PATH"}
+    else:
+        verdict = check(a.repo, a.pr, a.head, a.base, changed, api=gh_api, compile_check=fleet_runner(cmux_ci))
+    print(f"merged compile: {verdict['verdict']}: {verdict['why']}", file=sys.stderr)
+    for line in verdict["errors"]:
+        print(f"  {line}", file=sys.stderr)
+    print(json.dumps(verdict, sort_keys=True), flush=True)
+    return EXIT[verdict["verdict"]]
+
+
+if __name__ == "__main__":
+    sys.exit(main())
