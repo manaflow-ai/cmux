@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The cmux chevron mark, drawn as a shape so it takes any fill.
 public struct CmuxMark: Shape {
@@ -25,17 +26,51 @@ public struct CmuxMark: Shape {
     }
 }
 
-/// The mark beside the "cmux" wordmark.
-public struct Wordmark: View {
-    public init() {}
+/// The app icon's chevron in its own colors (cyan to indigo, left to right), `height` tall.
+public struct BrandChevron: View {
+    let height: CGFloat
+
+    public init(height: CGFloat) {
+        self.height = height
+    }
 
     public var body: some View {
-        HStack(spacing: Spacing.s) {
-            CmuxMark().fill(Palette.label).frame(width: 18, height: 24)
-            Text(verbatim: "cmux").font(Typeface.wordmark).foregroundStyle(Palette.label)
+        BrandMark.path(at: .zero, height: height)
+            .fill(LinearGradient(stops: BrandMark.ramp, startPoint: .leading, endPoint: .trailing))
+            .frame(width: height * BrandMark.aspect, height: height)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The lockup: the app icon's chevron beside the word "cmux", as the welcome settles on it.
+///
+/// The chevron is 1.42 x-heights tall, centered on the word's x-height, 0.42 x-heights before it.
+/// The welcome draws the word in its own bundled face; here it is the system's semibold.
+public struct Wordmark: View {
+    @ScaledMetric(relativeTo: .title2) private var scaledSize: CGFloat = 22
+    let fixedSize: CGFloat?
+
+    /// - Parameter size: The word's point size; nil is the `wordmark` role's 22 pt, growing with the text.
+    public init(size: CGFloat? = nil) {
+        self.fixedSize = size
+    }
+
+    public var body: some View {
+        let size = fixedSize ?? scaledSize
+        let xHeight = UIFont.systemFont(ofSize: size, weight: .semibold).xHeight
+        let chevron = xHeight * 1.42
+        HStack(alignment: .firstTextBaseline, spacing: xHeight * 0.42) {
+            BrandChevron(height: chevron)
+                // Centered on the x-height: it reaches as far under the baseline as over the x.
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - (chevron - xHeight) / 2 }
+            Text(verbatim: "cmux")
+                .font(.system(size: size, weight: .semibold))
+                .tracking(-size * 0.025)
+                .foregroundStyle(Palette.label)
         }
         .accessibilityElement()
         .accessibilityLabel("cmux")
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -43,12 +78,14 @@ public struct Wordmark: View {
 public struct StatusDot: View {
     public enum Kind: Sendable, CaseIterable {
         case online, offline, working, needsYou, failed, unread
+        /// A workspace whose agent waits for the person: the list's yellow disc.
+        case waiting
 
         var token: ColorToken {
             switch self {
             case .online: Palette.success
             case .offline: Palette.offline
-            case .working: Palette.warning
+            case .working, .waiting: Palette.warning
             case .needsYou: Palette.needsYou
             case .failed: Palette.danger
             case .unread: Palette.label
@@ -60,7 +97,7 @@ public struct StatusDot: View {
             case .online: "Online"
             case .offline: "Offline"
             case .working: "Working"
-            case .needsYou: "Needs you"
+            case .needsYou, .waiting: "Needs you"
             case .failed: "Failed"
             case .unread: "Unread"
             }
@@ -79,42 +116,72 @@ public struct StatusDot: View {
         Circle()
             .fill(state.token)
             .frame(width: size, height: size)
+            .animation(Motion.snap.animation.unlessReduceMotion, value: state)
             .accessibilityElement()
             .accessibilityLabel(state.name)
     }
 }
 
-/// A round avatar: a symbol or the name's initial on `surfaceRaised`. Never a brand color.
+/// A round avatar.
+///
+/// - `monogram`: white rounded initials on the slate gradient. A Chief, a contact.
+/// - `initial(of:)`: a name's initials (up to two) on `surfaceRaised`. The person's own account.
+/// - `symbol`: a symbol on `surfaceRaised`.
+/// - `mark`: the cmux mark on `surfaceRaised`.
+///
+/// Never a brand color.
 public struct Avatar: View {
     public enum Content: Sendable, Equatable {
         case symbol(String)
         case initial(of: String)
-        /// The cmux mark, for a Chief.
+        /// The cmux mark. The app draws a Chief as a `monogram`; this is for cmux itself.
         case mark
+        /// The given text (one or two letters) on the monogram gradient.
+        case monogram(String)
     }
 
     let content: Content
     let size: CGFloat
+    let background: ColorToken
 
-    public init(_ content: Content, size: CGFloat = Sizing.avatar) {
+    /// - Parameter background: The circle under a symbol, initials or the mark; `avatarOnGrouped`
+    ///   where the avatar sits on the grouped ground with no row behind it.
+    public init(_ content: Content, size: CGFloat = Sizing.avatar, background: ColorToken = Palette.surfaceRaised) {
         self.content = content
         self.size = size
+        self.background = background
+    }
+
+    /// A name's initials: the first letters of its first two words, uppercased; "?" for no name.
+    public static func initials(of name: String) -> String {
+        let letters = name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined()
+        return letters.isEmpty ? "?" : letters.uppercased()
     }
 
     public var body: some View {
         ZStack {
-            Circle().fill(Palette.surfaceRaised)
             switch content {
             case let .symbol(name):
+                Circle().fill(background)
                 Image(systemName: name)
                     .font(.system(size: size * 0.42, weight: .regular))
                     .foregroundStyle(Palette.label)
             case let .initial(name):
-                Text(verbatim: String(name.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased())
-                    .font(.system(size: size * 0.44, weight: .semibold))
+                Circle().fill(background)
+                Text(verbatim: Self.initials(of: name))
+                    .font(.system(size: size * 0.38, weight: .semibold))
                     .foregroundStyle(Palette.label)
             case .mark:
+                Circle().fill(background)
                 CmuxMark().fill(Palette.label).frame(width: size * 0.3, height: size * 0.42)
+            case let .monogram(text):
+                Circle().fill(LinearGradient(
+                    colors: [Palette.monogramTop.color, Palette.monogramBottom.color],
+                    startPoint: .top, endPoint: .bottom
+                ))
+                Text(verbatim: text)
+                    .font(.system(size: size * 0.4, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
             }
         }
         .frame(width: size, height: size)
@@ -123,40 +190,67 @@ public struct Avatar: View {
 }
 
 /// A team's avatar: a continuous rounded square in the team's color with its glyph centered.
-/// A nil glyph draws the name's first letter; an empty one draws the color alone.
+///
+/// `glyph` is the stored glyph: nil draws the name's first letter, `""` draws nothing (the color
+/// alone), and any other value is the one character the person typed: an emoji at emoji size, or
+/// a letter, digit or symbol in white like the initial.
+///
+/// `transparent` (only with a typed character) drops the fill: the character sits on whatever is
+/// behind the badge, inside a hairline outline, and a letter, digit or symbol is drawn in `label`.
 public struct TeamAvatar: View {
     let name: String
     let colorHex: String?
     let glyph: String?
     let size: CGFloat
+    let transparent: Bool
 
-    public init(name: String, colorHex: String?, glyph: String? = nil, size: CGFloat = Sizing.teamAvatar) {
+    public init(
+        name: String,
+        colorHex: String?,
+        glyph: String? = nil,
+        size: CGFloat = Sizing.teamAvatar,
+        transparent: Bool = false
+    ) {
         self.name = name
         self.colorHex = colorHex
         self.glyph = glyph
         self.size = size
+        self.transparent = transparent
     }
+
+    /// Transparent only over a typed character: never an empty badge.
+    private var isTransparent: Bool { transparent && glyph?.isEmpty == false }
 
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * (Radius.avatar / Sizing.teamAvatar), style: .continuous)
-        let text = glyph ?? String(name.prefix(1)).uppercased()
         ZStack {
-            if let colorHex {
+            if isTransparent {
+                shape.strokeBorder(Palette.separator, lineWidth: 1)
+            } else if let colorHex {
                 shape.fill(Palette.team(hex: colorHex))
             } else {
-                shape.fill(Palette.fillSelected)
+                shape.fill(Palette.fill)
             }
-            if Self.isEmoji(text) {
-                Text(verbatim: text).font(.system(size: size * 0.61))
-            } else {
-                Text(verbatim: text)
-                    .font(.system(size: size * 0.47, weight: .semibold))
-                    .foregroundStyle(colorHex == nil ? AnyShapeStyle(Palette.label) : AnyShapeStyle(.white))
-                    .minimumScaleFactor(0.5)
+            switch glyph {
+            case nil:
+                letter(String(name.prefix(1)).uppercased())
+            case let glyph? where glyph.isEmpty:
+                EmptyView()
+            case let glyph? where Self.isEmoji(glyph):
+                Text(verbatim: glyph).font(.system(size: size * 0.61))
+            case let glyph?:
+                letter(glyph)
             }
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
+    }
+
+    private func letter(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(.system(size: size * 0.47, weight: .semibold))
+            .foregroundStyle(isTransparent ? AnyShapeStyle(Palette.label) : AnyShapeStyle(.white))
+            .minimumScaleFactor(0.5)
     }
 
     /// True for a grapheme that draws as color emoji (keycaps, flags and joined sequences included).
@@ -164,6 +258,7 @@ public struct TeamAvatar: View {
         guard let character = glyph.first else { return false }
         let scalars = character.unicodeScalars
         if scalars.contains(where: { $0.properties.isEmojiPresentation }) { return true }
+        // Text-default emoji become emoji with a variation selector or in a sequence.
         return scalars.count > 1 && scalars.contains(where: { $0.properties.isEmoji && $0.value > 0x7F })
     }
 }

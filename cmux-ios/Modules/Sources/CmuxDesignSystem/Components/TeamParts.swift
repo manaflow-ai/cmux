@@ -1,0 +1,125 @@
+import SwiftUI
+
+/// Up to five 7 pt dots, 4 pt apart, one per Mac (green online, gray offline), then "+N";
+/// "No Macs" when there are none.
+public struct MacPresenceDots: View {
+    let dots: [Bool]
+    let overflow: Int
+
+    /// - Parameters:
+    ///   - dots: One per Mac shown, true when it is online.
+    ///   - overflow: How many more Macs there are than dots.
+    public init(dots: [Bool], overflow: Int = 0) {
+        self.dots = dots
+        self.overflow = overflow
+    }
+
+    /// The dots and overflow for a team's Macs, online or not, in order.
+    public init(online: [Bool]) {
+        self.init(dots: Array(online.prefix(Sizing.macDotLimit)), overflow: max(0, online.count - Sizing.macDotLimit))
+    }
+
+    public var body: some View {
+        HStack(spacing: Sizing.macDotSpacing) {
+            if dots.isEmpty {
+                Text("No Macs").font(Typeface.meta).foregroundStyle(Palette.label2)
+            }
+            ForEach(Array(dots.enumerated()), id: \.offset) { _, online in
+                Circle()
+                    .fill(online ? Palette.success : Palette.offline)
+                    .frame(width: Sizing.macDot, height: Sizing.macDot)
+                    .animation(Motion.snap.animation.unlessReduceMotion, value: online)
+            }
+            if overflow > 0 {
+                Text(verbatim: "+\(overflow)")
+                    .font(Typeface.meta)
+                    .foregroundStyle(Palette.label2)
+                    .padding(.leading, Spacing.xxs)
+            }
+        }
+        .frame(height: 16)
+    }
+}
+
+/// A team's row in a list of teams: its 36 pt avatar, its name, and its Macs' presence dots.
+/// 60 pt tall; the selected row gets a `fillSelected` rounded background and a semibold name.
+public struct TeamRow: View {
+    let name: String
+    let colorHex: String?
+    let glyph: String?
+    let transparent: Bool
+    let dots: [Bool]
+    let overflow: Int
+    let isSelected: Bool
+
+    /// The gap from the avatar column to the name.
+    public static let avatarGap: CGFloat = 12
+    /// The name's x from the screen edge: the side margin, the avatar column, the gap.
+    public static let textLeading: CGFloat = Spacing.xl + Sizing.teamAvatar + avatarGap
+
+    public init(
+        name: String,
+        colorHex: String?,
+        glyph: String? = nil,
+        transparent: Bool = false,
+        dots: [Bool],
+        overflow: Int = 0,
+        isSelected: Bool
+    ) {
+        self.name = name
+        self.colorHex = colorHex
+        self.glyph = glyph
+        self.transparent = transparent
+        self.dots = dots
+        self.overflow = overflow
+        self.isSelected = isSelected
+    }
+
+    public var body: some View {
+        let online = dots.filter { $0 }.count
+        HStack(spacing: Self.avatarGap) {
+            TeamAvatar(name: name, colorHex: colorHex, glyph: glyph, size: Sizing.teamAvatar, transparent: transparent)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(name)
+                    .font(isSelected ? Typeface.rowTitleStrong : Typeface.rowTitle)
+                    .foregroundStyle(Palette.label)
+                    .lineLimit(1)
+                MacPresenceDots(dots: dots, overflow: overflow)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Spacing.xl - Sizing.selectedRowInset)
+        .frame(height: Sizing.teamRow)
+        .background {
+            RoundedRectangle(cornerRadius: Radius.selectedRow, style: .continuous)
+                .fill(Palette.fillSelected)
+                .opacity(isSelected ? 1 : 0)
+        }
+        .contentShape(.rect)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name)
+        .accessibilityValue(dots.isEmpty ? "No Macs" : "\(online) of \(dots.count + overflow) Macs online")
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// The tag that tells same-name Macs apart ("3F2A"), drawn next to the name wherever a row
+/// shows it. 11 pt at the default text size, growing with Dynamic Type up to twice that.
+public struct MacNameTag: View {
+    @ScaledMetric(relativeTo: .caption2) private var size: CGFloat = 11
+    let tag: String
+
+    public init(_ tag: String) {
+        self.tag = tag
+    }
+
+    public var body: some View {
+        Text(verbatim: tag)
+            .font(.system(size: min(size, 22), weight: .semibold, design: .monospaced))
+            .foregroundStyle(Palette.label2)
+            .padding(.horizontal, Spacing.xs)
+            .padding(.vertical, Spacing.xxs)
+            .background(Palette.fillSelected, in: .rect(cornerRadius: Radius.tag, style: .continuous))
+            .fixedSize()
+    }
+}

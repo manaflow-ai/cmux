@@ -159,6 +159,11 @@ public protocol WorkspaceTabs: AnyObject, Observable {
 }
 
 extension WorkspaceTabs {
+    /// Opens a tab outside any group.
+    public func create(_ kind: WorkspaceTab.Kind) async throws(UserFacingError) -> WorkspaceTab {
+        try await create(kind, inGroup: nil)
+    }
+
     public func tab(_ id: WorkspaceTab.ID) -> WorkspaceTab? { tabs.first { $0.id == id } }
 
     /// The group's member tabs, in tab order.
@@ -170,5 +175,99 @@ extension WorkspaceTabs {
     public var groups: [WorkspaceTabGroup] {
         var seen: Set<WorkspaceTabGroup.ID> = []
         return tabs.compactMap(\.group).filter { seen.insert($0.id).inserted }
+    }
+}
+
+/// The one line a person reads when the Mac would not open, close or change a tab.
+///
+/// An adapter builds its `UserFacingError` here from the Mac's (or the link's) own reason, so
+/// every adapter says the same thing. The Mac's reason is often internal ("cwd is refused: a
+/// remote WebSocket connection may use only a known project…"): it goes to the log as
+/// `detail`, never to the screen.
+public struct WorkspaceTabNotice: Equatable, Sendable {
+    public enum Action: Equatable, Sendable {
+        /// Opening a tab of a kind.
+        case open(WorkspaceTab.Kind)
+        /// Opening a copy of a tab of a kind (Duplicate Tab).
+        case duplicate(WorkspaceTab.Kind)
+        /// Closing the tab named `title`.
+        case close(title: String)
+        case rename(title: String)
+        case move(title: String)
+        /// A tab group action, by its menu title ("New Tab Group").
+        case group(String)
+        /// Another tab action: "Couldn't <verb> <title>."
+        case other(verb: String, title: String)
+    }
+
+    /// The line to show.
+    public let text: String
+    /// The Mac's reason, for the log.
+    public let detail: String
+
+    public init(action: Action, macName: String, reason: String) {
+        detail = reason
+        text = Self.text(action: action, macName: macName, reason: reason)
+    }
+
+    /// The notice as the error a port throws.
+    public var error: UserFacingError { UserFacingError(title: text, isRetryable: false) }
+
+    /// Why a request failed, from the Mac's or the link's wording.
+    enum Cause: Equatable {
+        case folderNotAllowed, offline, gone, notAllowed, other
+    }
+
+    static func cause(of reason: String) -> Cause {
+        let text = reason.lowercased()
+        func any(_ words: [String]) -> Bool { words.contains { text.contains($0) } }
+        if any(["cwd", "webroots", "known project", "working directory", "folder is not allowed", "outside the allowed"]) { return .folderNotAllowed }
+        if any(["offline", "not connected", "disconnected", "no connection", "timed out", "timeout", "unreachable", "link is down", "network connection was lost"]) { return .offline }
+        if any(["no longer", "not found", "no such workspace", "unknown workspace", "workspace is gone"]) { return .gone }
+        if any(["not_admitted", "not admitted", "unauthorized", "forbidden", "permission denied", "not allowed", "refused"]) { return .notAllowed }
+        return .other
+    }
+
+    static func thing(_ kind: WorkspaceTab.Kind) -> String {
+        switch kind {
+        case .agentChat: "an agent chat"
+        case .terminal: "a terminal"
+        case .browser: "a browser tab"
+        }
+    }
+
+    static func text(action: Action, macName: String, reason: String) -> String {
+        let cause = cause(of: reason)
+        switch action {
+        case let .open(kind), let .duplicate(kind):
+            let thing = thing(kind)
+            switch cause {
+            case .folderNotAllowed:
+                if kind == .agentChat { return "\(macName) doesn't allow agent chats in this folder from your iPhone yet." }
+                return "Can't open \(thing) in this folder from your iPhone yet."
+            case .offline: return "Connect to \(macName) first."
+            case .gone: return "This workspace is no longer on \(macName)."
+            case .notAllowed: return "\(macName) didn't allow \(thing) from your iPhone."
+            case .other: return "Couldn't open \(thing) on \(macName)."
+            }
+        case let .group(actionTitle):
+            switch cause {
+            case .offline: return "Connect to \(macName) first."
+            case .gone: return "This workspace is no longer on \(macName)."
+            default: return "\(actionTitle.replacingOccurrences(of: "…", with: "")) didn't work on \(macName)."
+            }
+        case let .close(title), let .rename(title), let .move(title), let .other(_, title):
+            let verb = switch action {
+            case .rename: "rename"
+            case .move: "move"
+            case let .other(verb, _): verb
+            default: "close"
+            }
+            switch cause {
+            case .offline: return "Connect to \(macName) first."
+            case .gone: return "This workspace is no longer on \(macName)."
+            default: return "Couldn't \(verb) \(title)."
+            }
+        }
     }
 }

@@ -8,6 +8,10 @@ import SwiftUI
 public enum Typeface {
     /// Centered toolbar titles. 17 semibold.
     public static let screenTitle = Font.headline
+    /// A drawer's leading title. 22 semibold.
+    public static let sidebarTitle = Font.title2.weight(.semibold)
+    /// A setup page's headline. 28 bold.
+    public static let heroTitle = Font.title.weight(.bold)
     /// The welcome headline. 28 semibold, never a serif.
     public static let welcomeTitle = Font.title.weight(.semibold)
     /// The "cmux" wordmark beside the mark. 22 semibold.
@@ -32,8 +36,14 @@ public enum Typeface {
     public static let chip = Font.subheadline.weight(.medium)
     /// Capsule button labels. 17 semibold.
     public static let cta = Font.headline
+    /// A tool call's line in a transcript. 15 regular.
+    public static let toolRow = Font.subheadline
     /// Code. 13 monospaced.
     public static let code = Font.system(.footnote, design: .monospaced)
+    /// A code card's file name or language. 13 medium.
+    public static let codeLabel = Font.footnote.weight(.medium)
+    /// A diff's line numbers. 11 monospaced.
+    public static let diffGutter = Font.system(.caption2, design: .monospaced)
     /// One digit of a pairing or sign-in code. 22 monospaced medium.
     public static let codeDigit = Font.system(.title2, design: .monospaced).weight(.medium)
     /// The legal line. 11 regular.
@@ -45,6 +55,8 @@ public enum Typeface {
     /// Every role with its name and what it is for, for the catalog.
     public static let all: [(name: String, font: Font, use: String)] = [
         ("screenTitle", screenTitle, "Toolbar titles"),
+        ("sidebarTitle", sidebarTitle, "Drawer titles"),
+        ("heroTitle", heroTitle, "Setup headlines"),
         ("welcomeTitle", welcomeTitle, "Welcome headline"),
         ("wordmark", wordmark, "cmux wordmark"),
         ("sheetTitle", sheetTitle, "Sheet titles"),
@@ -57,7 +69,10 @@ public enum Typeface {
         ("sectionHeader", sectionHeader, "Plain list headers"),
         ("chip", chip, "Chips and pills"),
         ("cta", cta, "Capsule buttons"),
+        ("toolRow", toolRow, "Tool call lines"),
         ("code", code, "Code"),
+        ("codeLabel", codeLabel, "Code card labels"),
+        ("diffGutter", diffGutter, "Diff line numbers"),
         ("codeDigit", codeDigit, "Code entry digits"),
         ("legal", legal, "Legal line"),
     ]

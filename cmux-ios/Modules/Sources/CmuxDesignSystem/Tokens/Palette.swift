@@ -4,7 +4,8 @@ import SwiftUI
 ///
 /// Chrome is neutral: true black in dark, white in light, and the accent is the foreground color
 /// (white in dark, black in light). There is no blue in chrome. The only saturated hues are status
-/// (system green, red, yellow, orange) and a team's own color, which is the person's content.
+/// (system green, red, yellow, orange), a team's own color, which is the person's content, and the
+/// colors of code (diffs and syntax), which are content too.
 ///
 /// Every color a screen draws comes from here. A literal color in a feature is a bug:
 /// `PaletteTests` holds the contrast floor for each text token on each ground.
@@ -25,6 +26,8 @@ public enum Palette {
     public static let bubble = pair(0x2C2C2E, 0xEDEDED)
     /// Code and diff cards.
     public static let codeBg = pair(0x1C1C1E, 0xF5F5F7)
+    /// A card on `bg` (permission, question, plan): `surface` in dark, a light gray in light.
+    public static let card = pair(0x1C1C1E, 0xF2F2F7)
 
     // MARK: Fills
 
@@ -78,6 +81,41 @@ public enum Palette {
     /// An offline Mac's dot.
     public static let offline = pair(0x48484A, 0xC7C7CC)
 
+    // MARK: Avatars
+
+    /// A monogram avatar's gradient (a Chief, a contact): a muted slate, lighter at the top.
+    /// Its initials are always white.
+    public static let monogramTop = ColorToken(
+        dark: RGBA(red: 0.33, green: 0.32, blue: 0.45), light: RGBA(red: 0.66, green: 0.68, blue: 0.75)
+    )
+    public static let monogramBottom = ColorToken(
+        dark: RGBA(red: 0.19, green: 0.18, blue: 0.27), light: RGBA(red: 0.53, green: 0.55, blue: 0.62)
+    )
+    /// An initials avatar that sits on `bgGrouped` with no row behind it (Account's header).
+    public static let avatarOnGrouped = pair(0x2C2C2E, 0xFFFFFF)
+
+    // MARK: Diffs
+
+    public static let diffAddText = pair(0x3FB950, 0x1A7F37)
+    public static let diffDelText = pair(0xF85149, 0xCF222E)
+    public static let diffAddRow = ColorToken(dark: RGBA(0x2EA043, alpha: 0.15), light: RGBA(0xDAFBE1))
+    public static let diffDelRow = ColorToken(dark: RGBA(0xF85149, alpha: 0.15), light: RGBA(0xFFEBE9))
+    public static let diffAddGutter = ColorToken(dark: RGBA(0x2EA043, alpha: 0.30), light: RGBA(0xCCFFD8))
+    public static let diffDelGutter = ColorToken(dark: RGBA(0xF85149, alpha: 0.30), light: RGBA(0xFFD7D5))
+    public static let diffAddWord = ColorToken(dark: RGBA(0x2EA043, alpha: 0.40), light: RGBA(0xACEEBB))
+    public static let diffDelWord = ColorToken(dark: RGBA(0xF85149, alpha: 0.40), light: RGBA(0xFFCECB))
+    public static let diffHunk = ColorToken(dark: RGBA(0xFFFFFF, alpha: 0.04), light: RGBA(0xDDF4FF, alpha: 0.5))
+
+    // MARK: Syntax
+
+    /// Code colors: Apple's system colors pushed toward readable on `codeBg`.
+    public static let syntaxKeyword = pair(0xFF7AB2, 0xAD3DA4)
+    public static let syntaxString = pair(0xFC6A5D, 0xD12F1B)
+    public static let syntaxNumber = pair(0xD9C97C, 0x272AD8)
+    public static let syntaxType = pair(0x5DD8FF, 0x0B4F79)
+    public static let syntaxFunction = pair(0x67B7A4, 0x326D74)
+    public static let syntaxComment = pair(0x7F8C98, 0x707F8C)
+
     // MARK: Overlays
 
     /// Dims content under a drawer or a modal layer.
@@ -90,12 +128,12 @@ public enum Palette {
     // MARK: Teams
 
     /// A team's color: Apple's system colors as dark and light pairs. A team stores the dark hex;
-    /// an unknown hex draws itself in both appearances.
+    /// an unknown hex draws itself in both appearances, and text that is not a color draws mid gray.
     public static func team(hex: String) -> ColorToken {
-        let key = hex.uppercased()
-        if let known = teamPairs.first(where: { $0.stored == key }) { return known.token }
-        guard let value = RGBA(hex: hex) else { return fillSelected }
-        return ColorToken(value)
+        if let known = teamPairs.first(where: { $0.stored.caseInsensitiveCompare(hex) == .orderedSame }) {
+            return known.token
+        }
+        return ColorToken(RGBA(hex: hex) ?? .unreadable)
     }
 
     /// The team colors a person can choose from, in display order.
@@ -127,15 +165,36 @@ public enum Palette {
 }
 
 extension Palette {
-    /// Every token with its name, for the catalog and the contrast tests.
-    public static let all: [(name: String, token: ColorToken)] = [
-        ("bg", bg), ("bgGrouped", bgGrouped), ("surface", surface), ("surfaceRaised", surfaceRaised),
-        ("sheet", sheet), ("bubble", bubble), ("codeBg", codeBg),
-        ("fill", fill), ("fillSelected", fillSelected), ("fillPressed", fillPressed), ("separator", separator),
-        ("label", label), ("label2", label2), ("label3", label3), ("legal", legal),
-        ("accent", accent), ("onAccent", onAccent),
-        ("success", success), ("danger", danger), ("dangerText", dangerText), ("warning", warning),
-        ("needsYou", needsYou), ("offline", offline),
-        ("scrim", scrim), ("cardStroke", cardStroke), ("shimmerBand", shimmerBand),
+    /// Every token with its name, grouped as the catalog shows them.
+    public static let groups: [(title: String, tokens: [(name: String, token: ColorToken)])] = [
+        ("Grounds", [
+            ("bg", bg), ("bgGrouped", bgGrouped), ("surface", surface), ("surfaceRaised", surfaceRaised),
+            ("sheet", sheet), ("bubble", bubble), ("codeBg", codeBg), ("card", card),
+        ]),
+        ("Fills", [
+            ("fill", fill), ("fillSelected", fillSelected), ("fillPressed", fillPressed), ("separator", separator),
+        ]),
+        ("Text", [("label", label), ("label2", label2), ("label3", label3), ("legal", legal)]),
+        ("Accent", [("accent", accent), ("onAccent", onAccent)]),
+        ("Status", [
+            ("success", success), ("danger", danger), ("dangerText", dangerText), ("warning", warning),
+            ("needsYou", needsYou), ("offline", offline),
+        ]),
+        ("Avatars", [
+            ("monogramTop", monogramTop), ("monogramBottom", monogramBottom), ("avatarOnGrouped", avatarOnGrouped),
+        ]),
+        ("Diffs", [
+            ("diffAddText", diffAddText), ("diffDelText", diffDelText), ("diffAddRow", diffAddRow),
+            ("diffDelRow", diffDelRow), ("diffAddGutter", diffAddGutter), ("diffDelGutter", diffDelGutter),
+            ("diffAddWord", diffAddWord), ("diffDelWord", diffDelWord), ("diffHunk", diffHunk),
+        ]),
+        ("Syntax", [
+            ("syntaxKeyword", syntaxKeyword), ("syntaxString", syntaxString), ("syntaxNumber", syntaxNumber),
+            ("syntaxType", syntaxType), ("syntaxFunction", syntaxFunction), ("syntaxComment", syntaxComment),
+        ]),
+        ("Overlays", [("scrim", scrim), ("cardStroke", cardStroke), ("shimmerBand", shimmerBand)]),
     ]
+
+    /// Every token with its name, for the catalog and the contrast tests.
+    public static let all: [(name: String, token: ColorToken)] = groups.flatMap(\.tokens)
 }

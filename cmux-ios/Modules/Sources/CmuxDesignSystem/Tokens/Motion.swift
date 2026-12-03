@@ -45,8 +45,18 @@ public enum Motion {
 
     /// One sweep of a skeleton's shimmer, in seconds.
     public static let shimmerPeriod: Double = 1.6
-    /// One turn of a spinner, in seconds.
-    public static let spinnerPeriod: Double = 0.9
+    /// One turn of a spinner, in seconds: the period every cmux spinner turns at, on the Mac and
+    /// in the conversation and tabs libraries too, so spinners side by side turn together.
+    public static let spinnerPeriod: Double = 2
+    /// Once a retry's spinner shows, it stays at least this long, so a fast answer reads as a
+    /// load and not as a flicker.
+    public static let retryMinimumSpin: Duration = .milliseconds(450)
+    /// How long a toast stays.
+    public static let toastDuration: Duration = .seconds(3)
+    /// A banner or toast enters from this far above its place.
+    public static let bannerEntryOffset: CGFloat = -12
+    /// The delay between one welcome button and the next as they arrive.
+    public static let staggerStep: Double = 0.05
     /// How long a list waits before it shows skeleton rows, so a fast load never flashes them.
     public static let skeletonDelay: Duration = .milliseconds(250)
     /// The x offsets of an "invalid" shake, over `shakeDuration`.
@@ -66,6 +76,47 @@ public enum Motion {
         ("gentle", gentle, "Screen-level crossfades"),
         ("springBack", springBack, "Rubber bands"),
     ]
+}
+
+extension Animation {
+    /// This animation, or nil (the change lands in one frame) when Reduce Motion is on. For a
+    /// change that only fades or recolors; a move takes `.motion(_:value:)`, which swaps it for
+    /// the `snap` crossfade instead.
+    @MainActor public var unlessReduceMotion: Animation? {
+        UIAccessibility.isReduceMotionEnabled ? nil : self
+    }
+}
+
+extension Optional where Wrapped == Animation {
+    /// The wrapped animation, or nil when Reduce Motion is on.
+    @MainActor public var unlessReduceMotion: Animation? {
+        flatMap { $0.unlessReduceMotion }
+    }
+}
+
+/// A horizontal shake for "that was wrong" (a refused code). Increment `trigger` inside
+/// `withAnimation(.linear(duration: Motion.shakeDuration))` to play it.
+public struct ShakeEffect: GeometryEffect {
+    public var animatableData: CGFloat
+
+    public init(trigger: Int) {
+        animatableData = CGFloat(trigger)
+    }
+
+    public func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: Self.offset(at: animatableData), y: 0))
+    }
+
+    /// The x offset at `progress` through a shake (its fraction; whole numbers are at rest).
+    public static func offset(at progress: CGFloat) -> CGFloat {
+        let offsets = Motion.shakeOffsets
+        let fraction = progress - progress.rounded(.down)
+        guard fraction > 0 else { return 0 }
+        let position = fraction * CGFloat(offsets.count - 1)
+        let index = Int(position)
+        let from = offsets[index], to = offsets[min(index + 1, offsets.count - 1)]
+        return from + (to - from) * (position - CGFloat(index))
+    }
 }
 
 extension View {

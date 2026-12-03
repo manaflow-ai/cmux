@@ -46,21 +46,20 @@ final class Watch<Value: Equatable & Sendable> {
     }
 }
 
-/// Waits until `condition` holds (re-read whenever something it read changes) or `timeout` passes.
-/// Returns whether it holds.
+/// Waits until `condition` holds (read again whenever something it read changes) or `timeout`
+/// passes. Returns whether it holds.
 @MainActor
 func waitUntil(timeout: Duration, _ condition: @escaping @MainActor () -> Bool) async -> Bool {
     if condition() { return true }
-    let met = AsyncStream<Void> { continuation in
-        let tracking = Tracking { if condition() { continuation.yield() } }
-        continuation.onTermination = { _ in Task { @MainActor in tracking.cancel() } }
+    let (met, continuation) = AsyncStream<Void>.makeStream()
+    let tracking = Tracking { if condition() { continuation.yield() } }
+    // A bound on the wait, not a way to wait: the condition ends it first.
+    let bound = Task {
+        try? await Task.sleep(for: timeout)
+        continuation.finish()
     }
-    await withTaskGroup(of: Void.self) { group in
-        group.addTask { for await _ in met { return } }
-        // A bound on the wait, not a way to wait: the condition ends it first.
-        group.addTask { try? await Task.sleep(for: timeout) }
-        await group.next()
-        group.cancelAll()
-    }
+    for await _ in met { break }
+    bound.cancel()
+    tracking.cancel()
     return condition()
 }

@@ -48,7 +48,7 @@ public enum BrandMark {
     /// `rampValues` as gradient stops.
     public static var ramp: [Gradient.Stop] {
         rampValues.enumerated().map { index, value in
-            Gradient.Stop(color: value.color, location: CGFloat(index) / CGFloat(rampValues.count - 1))
+            Gradient.Stop(color: color(value), location: CGFloat(index) / CGFloat(rampValues.count - 1))
         }
     }
 
@@ -61,13 +61,25 @@ public enum BrandMark {
     public static let gradientValues: [RGBA] = [RGBA(0x06CDFE), RGBA(0x2AA0F9), RGBA(0x5170F3)]
 
     /// `gradientValues` as a gradient.
-    public static var gradient: Gradient { Gradient(colors: gradientValues.map(\.color)) }
+    public static var gradient: Gradient { Gradient(colors: gradientValues.map(color)) }
 
-    /// The mark's glow (the gradient's middle stop).
-    public static let glow = RGBA(0x2AA0F9)
-}
+    /// The gradient's color at `fraction` (0 = cyan, 1 = indigo), for a mark that rides across it.
+    public static func gradientColor(at fraction: Double) -> Color {
+        let position = min(max(fraction, 0), 1) * Double(gradientValues.count - 1)
+        let index = min(Int(position), gradientValues.count - 2)
+        let a = gradientValues[index], b = gradientValues[index + 1], f = position - Double(index)
+        return color(RGBA(
+            red: a.red + (b.red - a.red) * f, green: a.green + (b.green - a.green) * f,
+            blue: a.blue + (b.blue - a.blue) * f
+        ))
+    }
 
-extension RGBA {
-    /// The value as a SwiftUI `Color`.
-    public var color: Color { Color(.sRGB, red: red, green: green, blue: blue, opacity: alpha) }
+    /// The mark's glow (the gradient's middle stop) at `opacity`.
+    public static func glow(opacity: Double) -> Color {
+        color(RGBA(red: gradientValues[1].red, green: gradientValues[1].green, blue: gradientValues[1].blue, alpha: opacity))
+    }
+
+    private static func color(_ value: RGBA) -> Color {
+        Color(.sRGB, red: value.red, green: value.green, blue: value.blue, opacity: value.alpha)
+    }
 }

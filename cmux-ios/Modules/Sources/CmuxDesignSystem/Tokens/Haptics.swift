@@ -1,4 +1,22 @@
+import SwiftUI
 import UIKit
+
+/// Whether the phone is in Low Power Mode: what the app turns off then (haptics) reads it here.
+///
+/// A DEBUG launch argument, `-cmux-mobile-low-power`, holds it on in the simulator, which has no
+/// Low Power Mode switch, so a UI test can run the Low Power path.
+public enum LowPowerMode {
+    public static var isOn: Bool {
+        #if DEBUG
+        if forced { return true }
+        #endif
+        return ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
+    #if DEBUG
+    private static let forced = ProcessInfo.processInfo.arguments.contains("-cmux-mobile-low-power")
+    #endif
+}
 
 /// Haptics, by what happened rather than by generator.
 ///
@@ -6,11 +24,12 @@ import UIKit
 /// Mode. The system's own haptics switch applies on top, as for every app.
 @MainActor
 public enum Haptics {
-    /// The `UserDefaults` key the Settings toggle writes. Absent means on.
-    public static let settingKey = "cmux.settings.hapticsEnabled"
+    /// The `UserDefaults` key the Settings toggle writes. Absent means on. It is the key the
+    /// app has always used, so the person's choice carries over.
+    public nonisolated static let settingKey = "cmuxMobile.settings.hapticsEnabled"
 
-    public static var isEnabled: Bool {
-        if ProcessInfo.processInfo.isLowPowerModeEnabled { return false }
+    public nonisolated static var isEnabled: Bool {
+        if LowPowerMode.isOn { return false }
         return UserDefaults.standard.object(forKey: settingKey) as? Bool ?? true
     }
 
@@ -40,5 +59,14 @@ public enum Haptics {
     private static func notify(_ type: UINotificationFeedbackGenerator.FeedbackType) {
         guard isEnabled else { return }
         UINotificationFeedbackGenerator().notificationOccurred(type)
+    }
+}
+
+extension View {
+    /// Plays `feedback` when `trigger` changes, only while haptics are enabled.
+    public func haptic<Trigger: Equatable>(_ feedback: SensoryFeedback, trigger: Trigger) -> some View {
+        sensoryFeedback(trigger: trigger) { _, _ in
+            Haptics.isEnabled ? feedback : nil
+        }
     }
 }

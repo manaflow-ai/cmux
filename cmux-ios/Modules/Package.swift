@@ -59,6 +59,8 @@ let package = Package(
         .target(
             name: "CmuxSessionFeature",
             dependencies: ["CmuxFeatureKit", "CmuxDomain", "CmuxDesignSystem"],
+            // The Google and GitHub marks and Geist SemiBold (the welcome's wordmark).
+            resources: [.process("Resources")],
             swiftSettings: swift
         ),
         .target(

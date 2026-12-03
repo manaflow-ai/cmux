@@ -73,6 +73,34 @@ public class FixtureList<Item: Identifiable & Equatable & Sendable & Codable>: P
         emit([.remove([id])])
     }
 
+    /// Puts the rows in the order of `ids` (rows `ids` does not name keep their order, after the
+    /// named ones) and tells every listening list which rows moved.
+    public func arrange(_ ids: [Item.ID]) {
+        let byID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let named = Set(ids)
+        let desired = ids.compactMap { byID[$0] } + rows.filter { !named.contains($0.id) }
+        let from = rows.map(\.id), to = desired.map(\.id)
+        guard from != to else { return }
+        // A row that moved up is one move from the front; one that moved down is one from the back.
+        let forward = Self.moves(from: from, to: to, backward: false)
+        let backward = Self.moves(from: from, to: to, backward: true)
+        rows = desired
+        emit(forward.count <= backward.count ? forward : backward)
+    }
+
+    private static func moves(from current: [Item.ID], to desired: [Item.ID], backward: Bool) -> [ListChange<Item>] {
+        var current = current
+        var changes: [ListChange<Item>] = []
+        let indices = backward ? Array(desired.indices.reversed()) : Array(desired.indices)
+        for index in indices where current[index] != desired[index] {
+            guard let from = current.firstIndex(of: desired[index]) else { continue }
+            current.remove(at: from)
+            current.insert(desired[index], at: index)
+            changes.append(.move(desired[index], after: index > 0 ? current[index - 1] : nil))
+        }
+        return changes
+    }
+
     private func emit(_ changes: [ListChange<Item>]) {
         for listener in listeners.values { listener.yield(changes) }
     }

@@ -2,118 +2,112 @@ import CmuxDesignSystem
 import CmuxDomain
 import SwiftUI
 
-/// Email sign-in in two steps on one sheet: the address, then the six-digit code sent to it.
+/// Email code sign-in: a large sheet with the "Email" step, then the "Code" step pushed inside
+/// the sheet. The keyboard is up from the first frame.
 struct EmailSignInSheet: View {
-    enum Step: Equatable { case email, code }
-
     let session: any SessionService
-    @Environment(\.dismiss) private var dismiss
-    @State private var step = Step.email
     @State private var email = ""
-    @State private var code = ""
-    @State private var isBusy = false
-    @State private var failure: UserFacingError?
-    @FocusState private var focus: Step?
+    /// The address a code was sent to, when the code step is on screen.
+    @State private var path: [String] = []
+    @State private var isSending = false
+    @State private var failure: String?
+    @FocusState private var emailFocused: Bool
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: Spacing.l) {
-                Text(step == .email ? "What's your email?" : "Enter the code")
-                    .font(Typeface.sheetTitle)
-                    .foregroundStyle(Palette.label)
-                Text(step == .email ? "We'll send you a code to sign in." : "We sent a six-digit code to \(email).")
-                    .font(Typeface.rowSubtitle)
-                    .foregroundStyle(Palette.label2)
-                field
-                if let failure {
-                    Label(failure.message ?? failure.title, systemImage: "exclamationmark.circle.fill")
-                        .font(Typeface.meta)
-                        .foregroundStyle(Palette.dangerText)
-                        .accessibilityIdentifier("email.failure")
-                }
-                CapsuleButton(step == .email ? "Continue" : "Sign In", isLoading: isBusy) { submit() }
-                    .disabled(!canSubmit)
-                if step == .code {
-                    CapsuleButton("Use a different email", kind: .text, size: .inline) {
-                        step = .email
-                        code = ""
-                        failure = nil
+        NavigationStack(path: $path) {
+            VStack(alignment: .leading, spacing: 0) {
+                // Scrolls at large text sizes; the button stays above the keyboard.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("What's your email?")
+                            .font(Typeface.sheetTitle)
+                            .foregroundStyle(Palette.label)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("We'll send you a code to sign in.")
+                            .font(Typeface.rowSubtitle)
+                            .foregroundStyle(Palette.label2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 6)
+                        TextField("Email", text: $email, prompt: Text(verbatim: "name@example.com").foregroundStyle(Palette.label3))
+                            .textContentType(.emailAddress)
+                            .keyboardType(.emailAddress)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .submitLabel(.continue)
+                            .focused($emailFocused)
+                            .font(Typeface.body)
+                            .sessionInputField()
+                            .padding(.top, Spacing.xl)
+                            .onSubmit(send)
+                            .accessibilityIdentifier("email.address")
+                        if let failure {
+                            Text(failure)
+                                .font(Typeface.meta)
+                                .foregroundStyle(Palette.dangerText)
+                                .padding(.top, 10)
+                                .accessibilityIdentifier("email.failure")
+                        }
                     }
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Spacer(minLength: 0)
+                .scrollBounceBehavior(.basedOnSize)
+                // The next screen says a code was sent.
+                SolidCapsuleButton("Continue", isLoading: isSending, action: send)
+                    .disabled(!isValidEmail)
+                    .padding(.vertical, Spacing.m)
+                    .accessibilityIdentifier("email.continue")
             }
-            .padding(Spacing.xl)
-            .background(Palette.sheet)
+            .padding(.horizontal, Spacing.xl)
+            .padding(.top, Spacing.s)
+            .modifier(SignInSheetBackground())
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Close", systemImage: "xmark") { dismiss() }
                 }
             }
-            .onAppear { focus = step }
-            .onChange(of: step) { _, new in focus = new }
-        }
-        .tint(Palette.label.color)
-        .presentationDetents([.medium, .large])
-    }
-
-    @ViewBuilder private var field: some View {
-        Group {
-            if step == .email {
-                TextField("name@example.com", text: $email)
-                    .textContentType(.emailAddress)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.continue)
-                    .focused($focus, equals: .email)
-                    .accessibilityIdentifier("email.address")
-            } else {
-                TextField("000000", text: $code)
-                    .textContentType(.oneTimeCode)
-                    .keyboardType(.numberPad)
-                    .font(Typeface.codeDigit)
-                    .focused($focus, equals: .code)
-                    .onChange(of: code) { _, new in
-                        let digits = String(new.filter(\.isNumber).prefix(6))
-                        if digits != new { code = digits }
-                    }
-                    .accessibilityIdentifier("email.code")
+            .navigationDestination(for: String.self) { address in
+                EmailCodeStep(session: session, email: address) { path.removeAll() }
             }
+            .defaultFocus($emailFocused, true)
+            .onAppear { emailFocused = true }
         }
-        .onSubmit { submit() }
-        .padding(.horizontal, Spacing.l)
-        .frame(minHeight: Sizing.input)
-        .background(Palette.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.input, style: .continuous))
+        .presentationDetents([.large])
+        .tint(Palette.label.color)
     }
 
-    private var canSubmit: Bool {
-        switch step {
-        case .email: email.contains("@") && email.contains(".")
-        case .code: code.count == 6
-        }
+    private var address: String { email.trimmingCharacters(in: .whitespaces) }
+
+    private var isValidEmail: Bool {
+        let parts = address.split(separator: "@")
+        return parts.count == 2 && parts[1].contains(".") && !parts[0].isEmpty && !address.contains(" ")
     }
 
-    private func submit() {
-        guard canSubmit, !isBusy else { return }
-        isBusy = true
+    private func send() {
+        guard isValidEmail, !isSending else { return }
+        let address = address
+        isSending = true
         failure = nil
         Task {
-            defer { isBusy = false }
+            defer { isSending = false }
             do throws(UserFacingError) {
-                switch step {
-                case .email:
-                    try await session.sendCode(to: email.trimmingCharacters(in: .whitespaces))
-                    step = .code
-                case .code:
-                    try await session.verifyCode(code)
-                    Haptics.success()
-                    dismiss()
-                }
+                try await session.sendCode(to: address)
+                // An address that needs no code is signed in already; the sheet leaves with the welcome.
+                if session.state.account == nil { path.append(address) }
             } catch {
+                failure = error.line
                 Haptics.error()
-                failure = error
             }
         }
+    }
+}
+
+/// The email sheet's background: `sheet` in dark; plain `bg` (white) in light, so the field and
+/// the code boxes (`surfaceRaised`) stand out from it.
+struct SignInSheetBackground: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content.background((colorScheme == .dark ? Palette.sheet : Palette.bg).color.ignoresSafeArea())
     }
 }

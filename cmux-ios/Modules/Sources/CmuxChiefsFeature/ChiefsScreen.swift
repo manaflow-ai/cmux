@@ -4,7 +4,10 @@ import CmuxFeatureKit
 import CmuxPagedList
 import SwiftUI
 
-/// The Chiefs tab's root: the account's Chiefs as a Messages-style list, newest activity first.
+/// The Chiefs tab's root: the account's Chiefs as Messages lists conversations. The pinned Chiefs
+/// are a grid of tiles, then every other Chief is a row, newest first, each with its avatar, name,
+/// where it runs, preview, time, unread dot and typing. The bar has compose; search is the
+/// drawer under the bar, shown by a pull-down.
 ///
 /// The list is paged and windowed (``PagedFeed``): an account with thousands of Chiefs opens as
 /// fast as one with three.
@@ -12,211 +15,120 @@ public struct ChiefsScreen: View {
     let chiefs: any ChiefRepository
     let open: @MainActor (Chief) -> Void
     @State private var feed: PagedFeed<Chief>
+    @State private var query = ""
+    @State private var chrome = ChiefsListChrome()
+    /// A row's change the repository refused.
     @State private var failure: UserFacingError?
-    @State private var isCreating = false
-    @State private var renaming: Chief?
-    @State private var newName = ""
+    /// Delete Conversation from List's question is up for this Chief.
+    @State private var deleting: Chief?
 
     public init(chiefs: any ChiefRepository, open: @escaping @MainActor (Chief) -> Void) {
         self.chiefs = chiefs
         self.open = open
-        _feed = State(initialValue: PagedFeed<Chief>(chiefs))
+        let feed = PagedFeed<Chief>(chiefs)
+        // A failed read says what the repository said, in its own words.
+        feed.model.message = { error in
+            (error as? UserFacingError)?.message ?? String(localized: "Check your connection and try again.")
+        }
+        _feed = State(initialValue: feed)
     }
 
     public var body: some View {
-        PagedList(feed.model) { chief in
-            ChiefRow(chief: chief)
-                .contextMenu { menu(for: chief) }
-        } empty: {
-            EmptyStateView(
-                symbol: "message",
-                title: "No Chiefs",
-                message: "A Chief runs your work and reports back. Start one to hand it a task.",
-                primary: StateAction("New Chief", isLoading: isCreating) { create() }
-            )
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let actions = ChiefRowActions(chiefs: chiefs, report: { failure = $0 }, askToDelete: { deleting = $0 })
+        Group {
+            if needle.isEmpty {
+                ChiefsList(feed: feed, isSearch: false, actions: actions, open: open, chrome: chrome, showHidden: showHidden)
+                    // Back on the list: its first page is read again, then it follows live changes.
+                    .task { await feed.run() }
+            } else {
+                // A new text is a new list: its own pages, window and scroll position.
+                ChiefsSearchResults(chiefs: chiefs, text: needle, actions: actions, open: open)
+                    .id(needle)
+            }
         }
-        .pagedOnSelect { open($0) }
-        .pagedSwipeActions { chief in
-            [
-                PagedListAction("Delete", systemImage: "trash", tint: Palette.danger.color, removesRow: true) {
-                    perform { try await chiefs.delete(chief.id) }
-                },
-                PagedListAction(
-                    chief.isMuted ? "Unmute" : "Mute", systemImage: chief.isMuted ? "bell" : "bell.slash",
-                    tint: Palette.offline.color
-                ) {
-                    perform { try await chiefs.setMuted(!chief.isMuted, for: chief.id) }
-                },
-            ]
+        .background { Palette.bg.color.ignoresSafeArea() }
+        // Rows kept while a refresh failed: the toast takes its own room and covers no row.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            ChiefsRefreshBanner(isShown: needle.isEmpty && feed.model.refreshFailure != nil) {
+                Task { await feed.refresh() }
+            }
         }
-        .pagedLabels(loading: "Loading Chiefs…", failure: "Couldn't load Chiefs")
-        .pagedRefresh { await feed.refresh() }
-        .pagedIdentifier("chiefs.list")
-        .background(Palette.bg)
+        // The search field, as the native drawer revealed by a pull-down.
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .background { ChiefsPullDownSearch(isReady: feed.model.phase == .loaded && !feed.model.items.isEmpty) }
+        // No visible title: the list sits right under the toolbar. The title still names the
+        // screen for VoiceOver and the back menu.
         .navigationTitle("Chiefs")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(removing: .title)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    create()
-                } label: {
-                    Image(systemName: "square.and.pencil")
-                }
-                .disabled(isCreating)
-                .accessibilityLabel("New Chief")
-                .accessibilityIdentifier("chiefs.new")
+                Button("New Chief", systemImage: "square.and.pencil") { create() }
+                    .disabled(chrome.isCreating)
+                    .accessibilityIdentifier("home.compose")
             }
         }
-        .task { await feed.run() }
-        .alert("Rename Chief", isPresented: renameShown) {
-            TextField("Name", text: $newName)
+        .confirmationDialog(
+            "Are you sure you want to delete this conversation?", isPresented: deletingShown, titleVisibility: .visible,
+            presenting: deleting
+        ) { chief in
+            Button("Delete", role: .destructive) { hide(chief) }
+                .accessibilityIdentifier("home.delete.confirm")
             Button("Cancel", role: .cancel) {}
-            Button("Rename") {
-                guard let chief = renaming else { return }
-                let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !name.isEmpty else { return }
-                perform { try await chiefs.rename(chief.id, to: name) }
-            }
+        } message: { _ in
+            Text("It leaves your Chiefs list on this iPhone. A new message brings it back, and Show Hidden Conversations lists it again.")
         }
         .alert(failure?.title ?? "", isPresented: failureShown, presenting: failure) { _ in
             Button("OK", role: .cancel) {}
         } message: { failure in
             if let message = failure.message { Text(message) }
         }
-    }
-
-    @ViewBuilder
-    private func menu(for chief: Chief) -> some View {
-        Button("Rename", systemImage: "pencil") {
-            newName = chief.name
-            renaming = chief
-        }
-        Button(chief.isMuted ? "Unmute" : "Mute", systemImage: chief.isMuted ? "bell" : "bell.slash") {
-            perform { try await chiefs.setMuted(!chief.isMuted, for: chief.id) }
-        }
-        if chief.isUnread || chief.needsYou {
-            Button("Mark as Read", systemImage: "checkmark.circle") {
-                Task { await chiefs.markRead(chief.id) }
+        .task {
+            for await count in chiefs.hiddenCount() {
+                chrome.hiddenCount = count
             }
         }
-        Button("Delete", systemImage: "trash", role: .destructive) {
-            perform { try await chiefs.delete(chief.id) }
-        }
     }
 
-    private var renameShown: Binding<Bool> {
-        Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
+    private var deletingShown: Binding<Bool> {
+        Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
     }
 
     private var failureShown: Binding<Bool> {
         Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
     }
 
-    /// Creating is instant: no form. The new Chief opens as soon as it exists.
+    /// Creating is instant: no form. The new Chief shows as a row at once and opens as soon as it exists.
     private func create() {
-        guard !isCreating else { return }
-        isCreating = true
+        guard !chrome.isCreating else { return }
+        chrome.isCreating = true
+        chrome.createError = nil
         Task {
-            defer { isCreating = false }
+            defer { chrome.isCreating = false }
             do throws(UserFacingError) {
                 let chief = try await chiefs.create()
-                Haptics.send()
                 open(chief)
             } catch {
-                Haptics.error()
+                chrome.createError = [error.title, error.message].compactMap { $0 }.joined(separator: " ")
+            }
+        }
+    }
+
+    private func hide(_ chief: Chief) {
+        Haptics.selection()
+        Task {
+            do throws(UserFacingError) {
+                try await chiefs.hide(chief.id)
+            } catch {
                 failure = error
             }
         }
     }
 
-    /// Runs one write and shows its failure. The closure's error is untyped (closures do not infer
-    /// a typed throw), so anything that is not the port's own error gets plain words.
-    private func perform(_ work: @escaping @MainActor () async throws -> Void) {
-        Task {
-            do {
-                try await work()
-            } catch {
-                Haptics.error()
-                failure = (error as? UserFacingError) ?? UserFacingError(title: "Something went wrong", message: "Try again.")
-            }
-        }
-    }
-}
-
-/// One Chief in the list: a gutter mark (needs you, unread or muted), the avatar, then the name
-/// with its time, where it lives, and two lines of the last message.
-struct ChiefRow: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    let chief: Chief
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 0) {
-            ZStack { gutter }.frame(width: 26)
-            Avatar(.mark)
-            VStack(alignment: .leading, spacing: Spacing.xxs) {
-                HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
-                    Text(chief.name)
-                        .font(chief.isUnread || chief.needsYou ? Typeface.rowTitleStrong : Typeface.rowTitle)
-                        .foregroundStyle(Palette.label)
-                        .lineLimit(1)
-                    Spacer(minLength: Spacing.s)
-                    if let lastActivity = chief.lastActivity {
-                        Text(RelativeTime.text(for: lastActivity))
-                            .font(Typeface.meta)
-                            .foregroundStyle(Palette.label2)
-                    }
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Palette.label3)
-                        .accessibilityHidden(true)
-                }
-                Text(preview)
-                    .font(Typeface.rowSubtitle)
-                    .foregroundStyle(Palette.label2)
-                    .lineLimit(2, reservesSpace: true)
-                    .multilineTextAlignment(.leading)
-            }
-            .padding(.leading, Spacing.m)
-        }
-        .padding(.trailing, Spacing.l)
-        .padding(.vertical, Spacing.s)
-        .frame(minHeight: 76)
-        .contentShape(.rect)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityText)
-        .accessibilityIdentifier("chiefs.row.\(chief.id)")
-    }
-
-    @ViewBuilder private var gutter: some View {
-        if chief.needsYou {
-            StatusDot(.needsYou, size: Sizing.unreadDot)
-        } else if chief.isUnread {
-            StatusDot(.unread, size: Sizing.unreadDot)
-        } else if chief.isMuted {
-            Image(systemName: "bell.slash.fill")
-                .font(.system(size: 11))
-                .foregroundStyle(Palette.label3)
-                .accessibilityLabel("Muted")
-        }
-    }
-
-    private var home: String {
-        switch chief.home {
-        case .cloud: "Cloud"
-        case let .mac(_, name): name
-        }
-    }
-
-    private var preview: String {
-        if chief.isTyping { return "\(home) · Typing…" }
-        guard let preview = chief.preview, !preview.isEmpty else { return "\(home) · No messages" }
-        return "\(home) · \(preview)"
-    }
-
-    private var accessibilityText: String {
-        var parts = [chief.name]
-        if chief.needsYou { parts.append("Needs you") } else if chief.isUnread { parts.append("\(chief.unreadCount) unread") }
-        parts.append(preview)
-        return parts.joined(separator: ", ")
+    private func showHidden() {
+        Task { await chiefs.showHidden() }
     }
 }

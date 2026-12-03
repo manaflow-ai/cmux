@@ -744,7 +744,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let context = PagedListSectionHead(id: id, text: text, info: head.info)
         if let custom = footer ? sectionFooter : sectionHeader {
             let drawn = custom(context)
-            view.contentConfiguration = UIHostingConfiguration { drawn }
+            // A screen's own head draws its own insets; the system's margins would add to them.
+            view.contentConfiguration = UIHostingConfiguration { drawn }.margins(.all, 0)
         } else {
             var content = footer ? UIListContentConfiguration.footer() : UIListContentConfiguration.header()
             content.text = text

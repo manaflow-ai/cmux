@@ -62,12 +62,42 @@ struct MainTabs: View {
                 needsYou = count
             }
         }
+        #if DEBUG
+        .task { await openRequestedAtLaunch() }
+        #endif
     }
+
+    #if DEBUG
+    /// `-cmux-open chief|workspace|macs` (DEBUG) pushes the first Chief, the first workspace or the
+    /// Macs page at launch, so a UI test or a screenshot can start on a pushed screen.
+    private func openRequestedAtLaunch() async {
+        switch UserDefaults.standard.string(forKey: "cmux-open") {
+        case "chief":
+            guard let chief = try? await scope.chiefs.page(after: nil).items.first else { return }
+            tab = .chiefs
+            chiefsPath = [.chief(chief)]
+        case "workspace":
+            guard let workspace = try? await scope.workspaces.list(.all).page(after: nil).items.first else { return }
+            tab = .workspaces
+            workspacesPath = [.workspace(workspace)]
+        case "macs":
+            tab = .settings
+            settingsPath = [.macs]
+        default:
+            break
+        }
+    }
+    #endif
 
     @ViewBuilder
     private func destination(_ route: Route) -> some View {
         switch route {
-        case let .chief(chief): ChiefDetailScreen(chief: chief)
+        case let .chief(chief):
+            if let conversations = scope.conversations {
+                ChiefConversationScreen(chief: chief, conversations: conversations)
+            } else {
+                ChiefDetailScreen(chief: chief)
+            }
         case let .workspace(workspace): WorkspaceDetailScreen(workspace: workspace)
         case .macs: MacsScreen(macs: scope.macs)
         }

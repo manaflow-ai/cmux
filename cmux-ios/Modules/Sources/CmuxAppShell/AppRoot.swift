@@ -1,6 +1,7 @@
 import CmuxDesignSystem
 import CmuxDomain
 import CmuxSessionFeature
+import CmuxSettingsFeature
 import SwiftUI
 
 /// The app's root view: the session gate.
@@ -18,6 +19,8 @@ public struct AppRoot: View {
     public var body: some View {
         content
             .tint(Palette.accent.color)
+            // The Light / Dark / System choice from Settings, held from the first frame.
+            .settingsAppearance()
             .animation(Motion.smooth.animation, value: stage)
     }
 

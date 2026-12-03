@@ -2,15 +2,17 @@ import CmuxDesignSystem
 import CmuxDomain
 import SwiftUI
 
-// First-hour Settings: the account, the Macs, haptics, the build, Sign Out. The exact port of
-// the current app's Settings replaces this file.
-
+/// The Settings tab's root: an inset grouped list on `bgGrouped` with a centered title. The shell
+/// supplies the `NavigationStack`; every page here is pushed onto it, so the edge swipe goes back.
+///
+/// A row is here only when its data and its action are real: the account and its teams
+/// (`SessionService`), the Macs (`MacDirectory`), this build (`BuildInfo`) and this iPhone's own
+/// preferences (``SettingsPreferences``).
 public struct SettingsScreen: View {
     let session: any SessionService
     let macs: any MacDirectory
     let build: BuildInfo
-    @AppStorage(Haptics.settingKey) private var hapticsEnabled = true
-    @State private var confirmsSignOut = false
+    @State private var preferences = SettingsPreferences()
 
     public init(session: any SessionService, macs: any MacDirectory, build: BuildInfo) {
         self.session = session
@@ -21,166 +23,194 @@ public struct SettingsScreen: View {
     public var body: some View {
         List {
             if let account = session.state.account {
-                Section {
-                    HStack(spacing: Spacing.m) {
-                        Avatar(.initial(of: account.displayName))
-                        VStack(alignment: .leading, spacing: Spacing.xxs) {
-                            Text(account.displayName).font(Typeface.rowTitleStrong).foregroundStyle(Palette.label)
-                            if let email = account.email {
-                                Text(email).font(Typeface.rowSubtitle).foregroundStyle(Palette.label2)
-                            }
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                }
+                AccountSection(account: account, session: session)
             }
-            if session.teams.count > 1 {
-                Section("Team") {
-                    ForEach(session.teams) { team in
-                        Button {
-                            Task { await session.selectTeam(team.id) }
-                        } label: {
-                            HStack(spacing: Spacing.m) {
-                                TeamAvatar(name: team.name, colorHex: team.colorHex, glyph: team.glyph)
-                                Text(team.name).font(Typeface.rowTitle).foregroundStyle(Palette.label)
-                                Spacer()
-                                if team.id == session.activeTeamID {
-                                    Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Palette.label)
-                                        .accessibilityLabel("Selected")
-                                }
-                            }
-                        }
-                    }
-                }
+            if let team = session.activeTeam {
+                TeamSection(team: team, session: session)
             }
-            Section {
-                NavigationLink {
-                    MacsScreen(macs: macs)
-                } label: {
-                    SettingsValueRow("Macs", symbol: "desktopcomputer", value: macsSummary)
-                }
-                Toggle(isOn: $hapticsEnabled) {
-                    SettingsLabel("Haptic Feedback", symbol: "hand.tap")
-                }
-                .switchTint()
-            }
-            Section("About") {
-                SettingsValueRow("Version", symbol: "info.circle", value: "\(build.version) (\(build.build))")
-                if let tag = build.tag { SettingsValueRow("Build Tag", symbol: "tag", value: tag) }
-                if let commit = build.commit { SettingsValueRow("Commit", symbol: "number", value: commit) }
-            }
-            Section {
-                Button(role: .destructive) {
-                    confirmsSignOut = true
-                } label: {
-                    SettingsLabel("Sign Out", symbol: "rectangle.portrait.and.arrow.right", role: .destructive)
-                }
-                .accessibilityIdentifier("settings.signOut")
-            }
+            ConnectionSection(macs: macs)
+            AppearanceSection(preferences: preferences)
+            #if DEBUG
+            DeveloperSection(build: build)
+            #endif
+            AboutSection(build: build)
+            SignOutSection(session: session, build: build)
         }
-        .scrollContentBackground(.hidden)
-        .background(Palette.bgGrouped)
-        .navigationTitle("Settings")
-        .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Sign out of cmux?", isPresented: $confirmsSignOut, titleVisibility: .visible) {
-            Button("Sign Out", role: .destructive) {
-                Task { await session.signOut() }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
-    }
-
-    private var macsSummary: String {
-        let connected = macs.connected.count
-        if macs.macs.isEmpty { return "None" }
-        return connected == 0 ? "\(macs.macs.count) offline" : "\(connected) connected"
+        .settingsPage("Settings")
+        .settingsAppearance()
+        .accessibilityIdentifier("settings")
     }
 }
 
-/// The account's Macs and the phone's link to each.
-public struct MacsScreen: View {
+/// The account card: initials, name and email. Opens the Account page.
+private struct AccountSection: View {
+    let account: Account
+    let session: any SessionService
+
+    var body: some View {
+        Section {
+            NavigationLink {
+                AccountScreen(session: session)
+            } label: {
+                HStack(spacing: 14) {
+                    InitialsBadge(InitialsBadge.initials(of: account.displayName), size: 40)
+                    VStack(alignment: .leading, spacing: 2) {
+                        UnbrokenText(account.displayName, weight: .semibold)
+                        if let email = account.email {
+                            EmailText(email).font(Typeface.meta).foregroundStyle(Palette.label2)
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            .accessibilityIdentifier("settings.account")
+        }
+    }
+}
+
+/// The active team, its avatar centered on the icon column so the name starts where the other
+/// titles do. Opens the team list, where a tap switches team.
+private struct TeamSection: View {
+    let team: Team
+    let session: any SessionService
+
+    var body: some View {
+        Section {
+            NavigationLink {
+                TeamsScreen(session: session)
+            } label: {
+                SettingsGutterRow {
+                    ScaledTeamAvatar(name: team.name, colorHex: team.colorHex, glyph: team.glyph, size: 28)
+                } content: {
+                    UnbrokenText(team.name)
+                }
+            }
+            .accessibilityIdentifier("settings.team")
+        }
+    }
+}
+
+/// Connection: the account's Macs, counted once they are known.
+private struct ConnectionSection: View {
     let macs: any MacDirectory
-    @State private var failure: UserFacingError?
 
-    public init(macs: any MacDirectory) {
-        self.macs = macs
-    }
-
-    public var body: some View {
-        Group {
-            switch macs.phase {
-            case .loading where macs.macs.isEmpty:
-                SkeletonList(rows: 4, mark: .dot)
-            case let .failed(error) where macs.macs.isEmpty:
-                EmptyStateView.failure(title: error.title, message: error.message, retry: { Task { await macs.refresh() } })
-            default:
-                if macs.macs.isEmpty {
-                    EmptyStateView(
-                        symbol: "desktopcomputer",
-                        title: "Connect your Mac",
-                        message: "Open cmux on your Mac and sign in with this account. It shows up here on its own."
-                    )
-                } else {
-                    list
-                }
+    var body: some View {
+        Section {
+            NavigationLink {
+                MacsScreen(macs: macs)
+            } label: {
+                SettingsRowLabel("Devices", symbol: "laptopcomputer.and.iphone", value: count)
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Palette.bgGrouped)
-        .navigationTitle("Macs")
-        .navigationBarTitleDisplayMode(.inline)
-        .alert(failure?.title ?? "", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            if let message = failure?.message { Text(message) }
+            .accessibilityIdentifier("settings.devices")
+        } header: {
+            Text("Connection")
         }
     }
 
-    private var list: some View {
-        List {
+    /// No value until the Macs load: "0" while loading would be a lie.
+    private var count: String? {
+        if macs.macs.isEmpty, macs.phase != .loaded { return nil }
+        return String(macs.macs.count)
+    }
+}
+
+/// Appearance: Light, Dark or System, and haptic feedback.
+private struct AppearanceSection: View {
+    @Bindable var preferences: SettingsPreferences
+
+    var body: some View {
+        Section {
+            AppearanceTiles(selection: $preferences.appearance)
+                .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
+            Toggle(isOn: $preferences.hapticsEnabled) {
+                SettingsRowLabel("Haptic feedback", symbol: "iphone.radiowaves.left.and.right")
+            }
+            .accessibilityIdentifier("settings.haptics")
+        } header: {
+            Text("Appearance")
+        }
+    }
+}
+
+#if DEBUG
+/// Developer (DEBUG builds): which commit this build is.
+private struct DeveloperSection: View {
+    let build: BuildInfo
+
+    var body: some View {
+        if let commit = build.commit {
             Section {
-                ForEach(macs.macs) { mac in
-                    HStack(spacing: Spacing.m) {
-                        StatusDot(Self.dot(for: mac.link))
-                        VStack(alignment: .leading, spacing: Spacing.xxs) {
-                            Text(mac.name).font(Typeface.rowTitle).foregroundStyle(Palette.label)
-                            Text(Self.words(for: mac.link)).font(Typeface.rowSubtitle).foregroundStyle(Palette.label2)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                    .swipeActions(edge: .trailing) {
-                        Button("Remove", systemImage: "trash", role: .destructive) {
-                            Task {
-                                do throws(UserFacingError) { try await macs.remove(mac.id) } catch { failure = error }
-                            }
-                        }
-                    }
+                HStack {
+                    SettingsRowLabel("Commit", symbol: "number")
+                    Spacer()
+                    Text(verbatim: commit)
+                        .foregroundStyle(Palette.label3)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
-            } footer: {
-                Text("A Mac shows up here when cmux is open on it and signed in with this account.")
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("settings.developer.commit")
+            } header: {
+                Text("Developer")
             }
         }
-        .scrollContentBackground(.hidden)
-        .refreshable { await macs.refresh() }
     }
+}
+#endif
 
-    static func dot(for link: MacLink) -> StatusDot.Kind {
-        switch link {
-        case .connected: .online
-        case .connecting: .working
-        case .waitingForApproval: .needsYou
-        case .trouble: .failed
-        case .offline: .offline
+/// About: help and community links, Copy Logs, the legal pages, Acknowledgements.
+private struct AboutSection: View {
+    let build: BuildInfo
+
+    var body: some View {
+        Section {
+            SettingsLinkRow("Help", symbol: "questionmark.circle", url: "https://cmux.com/docs")
+            SettingsLinkRow("Troubleshooting and Support", symbol: "lifepreserver", url: "https://cmux.com/support")
+            SettingsLinkRow("Join the cmux Discord", symbol: "bubble.left.and.bubble.right", url: "https://discord.gg/xsgFEVrWCZ")
+            SettingsLinkRow("Follow @cmux on X", symbol: "at", url: "https://x.com/cmux")
+            SettingsLinkRow("cmux on GitHub", symbol: "chevron.left.forwardslash.chevron.right", url: "https://github.com/manaflow-ai/cmux")
+            SettingsLinkRow("Send feedback", symbol: "envelope", url: "https://github.com/manaflow-ai/cmux/issues/new")
+                .accessibilityIdentifier("settings.sendFeedback")
+            CopyLogsRow(build: build)
+            SettingsLinkRow("Terms of Use", symbol: "doc.text", url: "https://cmux.com/terms-of-service")
+            SettingsLinkRow("Privacy Policy", symbol: "hand.raised", url: "https://cmux.com/privacy-policy")
+            NavigationLink {
+                AcknowledgementsScreen()
+            } label: {
+                SettingsRowLabel("Acknowledgements", symbol: "info.circle")
+            }
+            .accessibilityIdentifier("settings.acknowledgements")
+        } header: {
+            Text("About")
         }
     }
+}
 
-    static func words(for link: MacLink) -> String {
-        switch link {
-        case .connected: "Connected"
-        case .connecting: "Connecting…"
-        case .waitingForApproval: "Waiting for approval on the Mac"
-        case let .trouble(reason): reason
-        case .offline: "Offline"
+/// Sign out, behind a confirmation, with the version under it.
+private struct SignOutSection: View {
+    let session: any SessionService
+    let build: BuildInfo
+    @State private var confirmsSignOut = false
+
+    var body: some View {
+        Section {
+            Button(role: .destructive) {
+                confirmsSignOut = true
+            } label: {
+                SettingsGutterRow {
+                    SettingsIcon("rectangle.portrait.and.arrow.right").accessibilityHidden(true)
+                } content: {
+                    Text("Sign out").font(Typeface.rowTitle)
+                }
+                .foregroundStyle(Palette.danger)
+            }
+            .accessibilityIdentifier("settings.logout")
+            .confirmationDialog("Sign out of cmux?", isPresented: $confirmsSignOut, titleVisibility: .visible) {
+                Button("Sign out", role: .destructive) { Task { await session.signOut() } }
+                Button("Cancel", role: .cancel) {}
+            }
+        } footer: {
+            VersionFooter(build: build)
         }
     }
 }

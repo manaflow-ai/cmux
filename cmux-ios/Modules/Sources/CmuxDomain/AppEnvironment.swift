@@ -10,17 +10,22 @@ public struct AccountScope {
     public let macs: any MacDirectory
     public let chiefs: any ChiefRepository
     public let workspaces: any WorkspaceRepository
+    /// The conversation with each Chief. Nil while an adapter cannot open one yet: the shell then
+    /// says so on the page a Chief opens, instead of showing a conversation that does nothing.
+    public let conversations: (any ChiefConversations)?
 
     public init(
         account: Account,
         macs: any MacDirectory,
         chiefs: any ChiefRepository,
-        workspaces: any WorkspaceRepository
+        workspaces: any WorkspaceRepository,
+        conversations: (any ChiefConversations)? = nil
     ) {
         self.account = account
         self.macs = macs
         self.chiefs = chiefs
         self.workspaces = workspaces
+        self.conversations = conversations
     }
 }
 

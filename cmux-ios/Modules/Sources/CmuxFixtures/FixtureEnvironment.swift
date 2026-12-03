@@ -60,7 +60,8 @@ public final class FixtureEnvironment: AppEnvironment {
                 latency: latency
             ),
             chiefs: chiefs,
-            workspaces: workspaces
+            workspaces: workspaces,
+            conversations: FixtureConversations(scenario: scenario)
         )
     }
 }

@@ -16,6 +16,7 @@ extension UserFacingError {
 
     /// A failed sign-in step, said with the old sign-in model's own sentence for the failure
     /// (offline, timed out, a wrong code), or "Try again." when it has none.
+    @MainActor
     static func signIn(_ error: any Error, title: String) -> UserFacingError {
         UserFacingError(title: title, message: CmuxMobileAuthModel.message(for: error) ?? "Try again.")
     }
