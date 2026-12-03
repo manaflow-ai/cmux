@@ -19,6 +19,10 @@ Nothing reads the page through the socket, since any automated read marks
 the tab agent-driven and turns filling off: the page reports its own form
 (:autofill on both fields) to the test's local server.
 
+The typed sign-in (4) goes to the page's child window (`debug.key` target page), which exists only with
+in-tree pages off (on by default): the app launches with CMUX_IN_TREE_PAGES=0 (in_tree_mode.py) and the run
+stops when it reports another mode.
+
 Quits the app through the socket (by PID if it hangs) and stops the tag's daemons at the end.
 """
 import argparse, glob, http.server, json, os, plistlib, subprocess, sys, tempfile, threading, time
@@ -28,6 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
 from safe_log import safe_print  # noqa: E402  (a line before a kill never skips the kill)
 from state_wait import wait_stable  # noqa: E402
+import in_tree_mode  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -252,15 +257,22 @@ EMPTY_GHOSTTY = os.path.join(SCRATCH, "ghostty-config")
 write(EMPTY_GHOSTTY, "")
 teardown = TagTeardown(APP)
 teardown.install()
-app = subprocess.Popen([BINARY], env={**BASE_ENV, "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_TEST_WINDOW_SCREEN": "last",
+# The typed sign-in goes to the page's child window (debug.key target page), which exists only with in-tree pages off,
+# and they are on by default.
+app = subprocess.Popen([BINARY], env=in_tree_mode.apply("off", {
+                                      **BASE_ENV, "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_TEST_WINDOW_SCREEN": "last",
                                       "CMUX_NEXT_CONFIG_FILE": CONFIG, "CMUX_NEXT_GHOSTTY_CONFIG": EMPTY_GHOSTTY,
                                       # A DEV bundle stores passwords under Chromium's mock Keychain key, so the
                                       # import is off unless the data is throwaway (DEBUG builds only): it is.
-                                      "CMUX_NEXT_PASSWORD_IMPORT_MOCK_KEY": "throwaway"},
+                                      "CMUX_NEXT_PASSWORD_IMPORT_MOCK_KEY": "throwaway"}),
                        stdout=open(os.path.join(opts.out, "app.log"), "w"), stderr=subprocess.STDOUT)
 safe_print(f"app pid {app.pid}, scratch {SCRATCH}, origin {ORIGIN}, out {opts.out}", flush=True)
 try:
     wait_for(lambda: os.path.exists(SOCKET) and "error" not in rpc("debug.focus"), "app socket", 120)
+    in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc))
+    check(in_tree_problem is None, in_tree_problem or "in-tree pages are off (the typed sign-in's page window)")
+    if in_tree_problem:
+        raise SystemExit(1)
     to_workspace()  # the picker's keys go to a window's palette, not the first-launch Home page
     import_through("chrome", "passwords.csv")
     summary = wait_for(lambda: next((t for t in toasts() if "Imported:" in t), None), "the passwords toast", 60)

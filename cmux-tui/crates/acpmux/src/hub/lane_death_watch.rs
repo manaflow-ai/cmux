@@ -218,10 +218,9 @@ impl Hub {
     fn overloaded_not_dead(&self, notices: &mut [Notice]) {
         for n in notices.iter_mut().filter(|n| n.dead.host_down) {
             let direct = self.peer_by_name(&n.host).map(|p| p.summary()).and_then(|r| {
-                r["healthAt"]
-                    .as_u64()
-                    .filter(|_| !r["health"].is_null())
-                    .map(|at| (at, r["health"].clone()))
+                let at = r.get("healthAt").and_then(Value::as_u64)?;
+                let health = r.get("health").filter(|h| !h.is_null())?;
+                Some((at, health.clone()))
             });
             let hub = self.mesh_book_last_health(&n.host);
             // The newer of the two readings.
