@@ -163,6 +163,8 @@ import Testing
 
         await store.returnToNewest()
         #expect(store.newerOnDisk == 0)
+        // While it ran, the window's top rows and the pages it gathered stayed within the cap.
+        #expect(store.returnPeakRows <= Self.cap, "the return held \(store.returnPeakRows) rows")
         #expect(store.items.count == FeedStore.memoryLimit)
         #expect(store.items.first?.id == "e3149")
         #expect(store.unseenNewIDs.isEmpty)
@@ -186,6 +188,48 @@ import Testing
         #expect(store.items.count == FeedStore.memoryLimit)
         #expect(store.items.first?.id == "e3149")
         #expect(store.item(id: "e2900")?.isRead == true)
+    }
+
+    /// A list whose top and end show together (`loadOlder(slides: false)`) reads back to the cap and
+    /// stops, instead of sliding back and forth between its two edges.
+    @Test func aShortListReadsBackToTheCapAndStops() async {
+        let store = Self.store(events: 3000)
+        defer { store.useSpill(nil) }
+        var steps = 0
+        while steps < 100 {
+            let before = (store.olderOnDisk, store.items.count)
+            await store.loadOlderPage(slides: false)
+            steps += 1
+            if (store.olderOnDisk, store.items.count) == before { break }
+        }
+        #expect(store.items.count == Self.cap)
+        #expect(store.newerOnDisk == 0)
+        #expect(store.items.first?.id == "e2999")
+        #expect(store.olderOnDisk == 3000 - Self.cap)
+    }
+
+    /// The top reached while a page is still on its way (the pill's jump passes the first rows, which
+    /// ask for the next newer page): the return to the newest runs when that page lands.
+    @Test func reachingTheTopDuringAPageLoadStillReturnsToTheNewest() async {
+        let store = Self.store(events: 3000)
+        defer { store.useSpill(nil) }
+        while store.olderOnDisk > 0 { await store.loadOlderPage() }
+        let page = Task { await store.loadNewerPage() }
+        var spins = 0
+        while !store.isLoadingNewer, spins < 1000 {
+            await Task.yield()
+            spins += 1
+        }
+        #expect(store.isLoadingNewer)
+        store.restoreWindow()
+        await page.value
+        let deadline = Date().addingTimeInterval(10)
+        while store.newerOnDisk > 0 || store.isLoadingNewer, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.newerOnDisk == 0)
+        #expect(store.items.first?.id == "e2999")
+        #expect(store.items.count == FeedStore.memoryLimit)
     }
 
     /// An open ask never leaves memory as the window slides past it either way, and is never held twice.

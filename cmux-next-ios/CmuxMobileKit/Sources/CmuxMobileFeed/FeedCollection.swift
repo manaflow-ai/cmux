@@ -2263,14 +2263,15 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             if CACurrentMediaTime() - cell.timeDrawnAt > 30 { cell.refreshTime() }
         }
         // Near the end: the events that left memory come back from disk before the person gets there.
-        if indexPath.section != 0, store.olderOnDisk > 0,
-           indexPath.row >= tableView.numberOfRows(inSection: indexPath.section) - Self.loadOlderLead {
-            store.loadOlder()
-        }
-        // Near the top while newer events wait on disk (the reader went deep, MEM-CAP): they come
-        // back above the reader, whose row stays put (the apply keeps the anchor off the top).
-        if indexPath.section != 0, store.newerOnDisk > 0, indexPath.row < Self.loadOlderLead {
-            store.loadNewer()
+        if indexPath.section != 0 {
+            let nearEnd = indexPath.row >= tableView.numberOfRows(inSection: indexPath.section) - Self.loadOlderLead
+            let nearTop = indexPath.row < Self.loadOlderLead
+            // A list whose top and end show together (few rows: folded, filtered) reads back up to the
+            // store's cap and stops; sliding there would read back and forth between its two edges.
+            if nearEnd, store.olderOnDisk > 0 { store.loadOlder(slides: !nearTop) }
+            // Near the top while newer events wait on disk (the reader went deep, MEM-CAP): they come
+            // back above the reader, whose row stays put (the apply keeps the anchor off the top).
+            if nearTop, !nearEnd, store.newerOnDisk > 0 { store.loadNewer() }
         }
         #if DEBUG
         if FeedCellTiming.enabled { FeedCellTiming.logger.notice("FEEDCELL willDisplay \(indexPath.row, privacy: .public) y=\(Int(tableView.contentOffset.y), privacy: .public)") }

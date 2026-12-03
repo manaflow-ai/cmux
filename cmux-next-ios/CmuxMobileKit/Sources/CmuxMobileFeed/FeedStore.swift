@@ -322,7 +322,9 @@ public final class FeedStore {
 
     /// Where the events newer than the window go while the person reads deep in history
     /// (`loadOlderPage` past `memoryCap`): a second stack beside `spill`, its top the events just
-    /// above the window, so `loadNewer` reads them back nearest first.
+    /// above the window, so `loadNewer` reads them back nearest first. Past its cap a spill deletes
+    /// its first pushed pages, which here are the Feed's newest events: its cap (`useSpill`) is the
+    /// older spill's plus `memoryCap`, more than can ever be pushed to it. Keep it so.
     @ObservationIgnored private var newerSpill: RowSpill<FeedItem>?
     /// Rows in `newerSpill` (an estimate once its cap dropped pages).
     @ObservationIgnored private var newerSpillCount = 0
@@ -341,6 +343,12 @@ public final class FeedStore {
     public private(set) var isLoadingNewer = false
     /// A return to the newest events (`restoreWindow` with newer events on disk) is running.
     @ObservationIgnored private var returningToNewest = false
+    /// The person reached the top while a page load ran: the return runs when it ends.
+    @ObservationIgnored private var wantsNewest = false
+    /// Ids `returnToNewest` holds outside `items` while it runs: a re-report never re-arrives them.
+    @ObservationIgnored private var returningIDs: Set<String> = []
+    /// The most rows `returnToNewest` held at once (`items` and the pages it gathered), for tests.
+    @ObservationIgnored private(set) var returnPeakRows = 0
 
     /// An older event the window keeps: an open ask, one with an answer on its way or a refusal
     /// to show, and the one Undo can still bring back.
@@ -440,8 +448,9 @@ public final class FeedStore {
                 kept.append(item)
                 continue
             }
-            // Done before it left memory: it stays out (and comes back done).
-            if evictedDoneSet.contains(item.id) { continue }
+            // Done before it left memory: it stays out (and comes back done). One on the older spill
+            // (a return to the newest put it there) or held by that return is not new either.
+            if evictedDoneSet.contains(item.id) || spilledIDs.contains(item.id) || returningIDs.contains(item.id) { continue }
             // The source withdrew it while it was on disk, and now reports it again: it is back.
             removedWhileSpilled.remove(item.id)
             arrive(item)
@@ -540,18 +549,25 @@ public final class FeedStore {
 
     /// The person reached the end of the Feed: the newest page of spilled events comes back
     /// from disk, read off the main thread, and the window grows to hold it.
-    public func loadOlder() {
+    /// `slides` false: the list's top and end are on screen together (a few rows show, the rest
+    /// folded or hidden), so the window does not slide; it reads back up to the cap and stops there,
+    /// as a filtered Feed does. Sliding there would read back and forth between the two edges.
+    public func loadOlder(slides: Bool = true) {
         guard spill != nil, olderOnDisk > 0, !isLoadingOlder, !isLoadingNewer else { return }
-        Task { @MainActor in await loadOlderPage() }
+        Task { @MainActor in await loadOlderPage(slides: slides) }
     }
 
     /// `loadOlder`, returning once the page is in the Feed (tests).
-    func loadOlderPage() async {
+    func loadOlderPage(slides: Bool = true) async {
         guard let spill, olderOnDisk > 0, !isLoadingOlder, !isLoadingNewer else { return }
+        let slides = slides && filter == .all
         // A filter with few matches reaches its end at once: it reads at most this far back.
-        guard filter == .all || items.count < Self.filteredReachLimit else { return }
+        guard slides || items.count < Self.filteredReachLimit else { return }
         isLoadingOlder = true
-        defer { isLoadingOlder = false }
+        defer {
+            isLoadingOlder = false
+            resumeReturnToNewest()
+        }
         while olderOnDisk > 0 {
             let page = await spill.pop()
             // Another account's spill (sign-out, then sign-in) never takes this page.
@@ -577,12 +593,12 @@ public final class FeedStore {
             // ask, a reply on its way) goes below the page's newer events. Appended after it, the
             // page put that ask above newer events until the next re-sort moved it under the reader.
             var next = (items + back).sorted { $0.createdAt > $1.createdAt }
-            if filter == .all {
+            if slides {
                 // The window slides: past the cap its newest events go to disk, far above the reader.
                 windowLimit = Self.memoryCap
                 next = droppingNewest(next, to: Self.memoryCap)
             } else {
-                // A filtered Feed stops at the cap: the page's oldest rows go back to disk.
+                // A filtered (or short) Feed stops at the cap: the page's oldest rows go back to disk.
                 windowLimit = min(Self.memoryCap, max(windowLimit, next.count))
             }
             setItems(next)
@@ -648,17 +664,22 @@ public final class FeedStore {
     func loadNewerPage() async {
         guard spill != nil, newerOnDisk > 0, !isLoadingOlder, !isLoadingNewer else { return }
         isLoadingNewer = true
-        defer { isLoadingNewer = false }
+        defer {
+            isLoadingNewer = false
+            resumeReturnToNewest()
+        }
         while newerOnDisk > 0 {
             guard let popped = await popNewer() else { return }
             let (page, arrived) = popped
+            if arrived {
+                // The list counts them as new once they show above the reader: not twice. One the
+                // page drops (withdrawn, or already back) is not counted at all.
+                let ids = Set(page.map(\.id))
+                unseenNewIDs.removeAll { ids.contains($0) }
+            }
             let back = readBack(page, known: { itemIndex[$0] != nil })
             guard !back.isEmpty else { continue }
-            if arrived {
-                // The list counts them as new once they show above the reader: not twice.
-                let ids = Set(back.map(\.id))
-                unseenNewIDs.removeAll { ids.contains($0) }
-            } else {
+            if !arrived {
                 // Rows the list showed before it sent them up: not new.
                 readBackIDs.formUnion(back.map(\.id))
             }
@@ -672,13 +693,19 @@ public final class FeedStore {
 
     /// Back at the top with newer events on disk: the Feed shows its newest events again. The
     /// window and every newer page go onto the older spill in time order, keeping the newest
-    /// `memoryLimit` in memory; the Feed is written once, at the end, so the top never shows the
-    /// pages passing through. At most `memoryLimit` plus a page are held while it runs.
+    /// `memoryLimit` in memory; the Feed is written once more at the end, so the top never shows
+    /// the pages passing through. The window keeps only its top rows meanwhile (the reader is at
+    /// the top; the rest is far below), so `items` and the gathered pages stay within `memoryCap`.
     func returnToNewest() async {
         guard let spill, newerOnDisk > 0, !isLoadingOlder, !isLoadingNewer else { return }
         isLoadingNewer = true
-        defer { isLoadingNewer = false }
+        wantsNewest = false
+        defer {
+            isLoadingNewer = false
+            returningIDs = []
+        }
         let directory = spill.directory
+        let pageSize = newerSpill?.pageSize ?? spill.pageSize
         // The window (but what it keeps in memory anyway) is newer than all of the older spill.
         let leaving = items.filter { !keepsOutsideWindow($0) }
         let window = leaving.filter { !$0.isDone }
@@ -688,20 +715,28 @@ public final class FeedStore {
         spilledIDs.formUnion(windowIDs)
         spill.push(window)
         olderOnDisk += window.count
+        // On disk now: only the rows a reader at the top can see stay shown until the newest replace them.
+        let shown = Set(window.prefix(max(0, Self.memoryCap - Self.memoryLimit - pageSize)).map(\.id))
+        let showing = items.filter { shown.contains($0.id) || keepsOutsideWindow($0) }
+        if showing != items { items = showing }
+        returnPeakRows = items.count
         var top: [FeedItem] = []
         var arrivedIDs: Set<String> = []
         while newerOnDisk > 0 {
             guard let popped = await popNewer(), self.spill?.directory == directory else { return }
             let (page, arrived) = popped
+            if arrived { arrivedIDs.formUnion(page.map(\.id)) }
             let topIDs = Set(top.map(\.id))
             let back = readBack(page, known: { topIDs.contains($0) || (self.itemIndex[$0] != nil && !self.spilledIDs.contains($0)) })
-            if arrived { arrivedIDs.formUnion(back.map(\.id)) }
             top = (back + top).sorted { $0.createdAt > $1.createdAt }
+            returningIDs.formUnion(back.map(\.id))
+            returnPeakRows = max(returnPeakRows, items.count + top.count)
             guard top.count > Self.memoryLimit else { continue }
             // Older than the rest of `top`, newer than everything pushed before: the spill's order holds.
             let overflow = Array(top[Self.memoryLimit...])
             top.removeLast(overflow.count)
             spilledIDs.formUnion(overflow.map(\.id))
+            returningIDs.subtract(overflow.map(\.id))
             spill.push(overflow)
             olderOnDisk += overflow.count
         }
@@ -716,16 +751,29 @@ public final class FeedStore {
         setItems((top + stays).sorted { $0.createdAt > $1.createdAt })
     }
 
+    /// Starts the return to the newest the person asked for (`restoreWindow`) once no page load runs:
+    /// a load still on its way when the top was reached (the pill's jump passes the first rows) runs
+    /// it as it ends, or the list would stay at the window's top with the newest still on disk.
+    private func resumeReturnToNewest() {
+        guard wantsNewest else { return }
+        guard newerOnDisk > 0 else {
+            wantsNewest = false
+            return
+        }
+        guard !returningToNewest, !isLoadingOlder, !isLoadingNewer else { return }
+        returningToNewest = true
+        Task { @MainActor in
+            await returnToNewest()
+            returningToNewest = false
+        }
+    }
+
     /// The person is back at the top: the rows brought back for scrolling go back to disk, and
     /// with newer events on disk the Feed returns to its newest (`returnToNewest`).
     public func restoreWindow() {
         if newerOnDisk > 0 {
-            guard !returningToNewest else { return }
-            returningToNewest = true
-            Task { @MainActor in
-                await returnToNewest()
-                returningToNewest = false
-            }
+            wantsNewest = true
+            resumeReturnToNewest()
             return
         }
         // A filtered Feed is short: its top and its end are the same rows, and the window grows
@@ -1111,11 +1159,13 @@ public final class FeedStore {
 
     /// Drops an item the source withdrew (a duplicate of another event).
     public func remove(_ id: String) {
-        if spilledIDs.contains(id) || newerSpilledIDs.contains(id) || arrivalIDs.contains(id) { removedWhileSpilled.insert(id) }
         if let index = arrivals.firstIndex(where: { $0.id == id }) {
+            // An arrival still in memory just goes: nothing on disk has to be filtered.
             arrivals.remove(at: index)
             arrivalIDs.remove(id)
             newerOnDisk = max(0, newerOnDisk - 1)
+        } else if spilledIDs.contains(id) || newerSpilledIDs.contains(id) || arrivalIDs.contains(id) {
+            removedWhileSpilled.insert(id)
         }
         if items.contains(where: { $0.id == id }) { items.removeAll { $0.id == id } }
         if unseenNewIDs.contains(id) { unseenNewIDs.removeAll { $0 == id } }
