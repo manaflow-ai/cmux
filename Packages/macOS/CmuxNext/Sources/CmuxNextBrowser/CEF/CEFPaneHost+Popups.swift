@@ -49,7 +49,7 @@ extension CEFPaneHost {
     func reactivateVisibleTab() {
         guard let visible = visibleTab, !visible.awaitsWindowMove, let browser = visible.browserID else { return }
         lastActivated = browser
-        _ = runtime.shim?.tabActivate(browser)
+        hostView.inTree.movingPage { _ = runtime.shim?.tabActivate(browser) }
     }
 
     /// The panel shows a popup that is still in its opener's window: create
@@ -111,7 +111,7 @@ extension CEFPaneHost {
         }
         if let visible = visibleTab, !visible.awaitsWindowMove, let browser = visible.browserID {
             lastActivated = browser
-            _ = shim.tabActivate(browser)
+            hostView.inTree.movingPage { _ = shim.tabActivate(browser) }
             // The shown popup names the page window now: its placeholder closes below.
             hostView.layerHosting.pageShown(browser: browser)
             hostView.inTree.pageShown(browser: browser)

@@ -53,11 +53,30 @@ extension PaneHostView: PaneCommitMotionContentHost {
 }
 
 extension PaneCommitMotion {
-    /// The inner clip of a pane whose content is held gets the change of size of the pane's move. Its frame is the
-    /// pane's less a constant inset, so its edge goes with the pane's edge.
+    /// The inner clip of a pane gets the change of size of the pane's move when the pane's own edge would cut its content
+    /// in the wrong place. Its frame is the pane's less a constant inset, so its edge goes with the pane's edge.
+    ///
+    /// - A pane whose content is held: the content is larger than the clip, which cuts it at each frame's size.
+    /// - A pane that grows (a zoom's pane, a close's neighbour, a split's new pane) in a style that insets its clip
+    ///   (`borders`, `cards`) or rounds it (a whole card, or content that leaves its rounding to the clip): its content
+    ///   has its final size from the first frame, and the clip at its final frame is larger than the pane's moving rect,
+    ///   so only the pane's square edge cut the content, a padding past the outline that the ring draws there (the
+    ///   outline and the dim's hole go with the clip's rect). The content's edge and the outline now go together. Content
+    ///   that rounds itself (`PaneContentChrome`) keeps its corners at its final rect; a split's new pane, whose clip
+    ///   can lose no more than its own width, reaches the inset only halfway through its opening.
+    /// - A pane that gets smaller has content at its new size already inside the clip: no move, but for a clip that
+    ///   still moves from an act before (a second key in a zoom's move), which goes on with the pane's edge.
+    ///
+    /// A pane that comes starts with no room: its clip starts with none, never with less than none.
     func moveClip(of change: Change, _ token: MotionSpring) {
-        guard holds[ObjectIdentifier(change.host)] != nil, let clip = change.host.clipView.layer else { return }
-        move(clip, token, origin: .zero, size: change.size)
+        let host = change.host
+        guard change.size != .zero, let clip = host.clipView.layer else { return }
+        let held = holds[ObjectIdentifier(host)] != nil
+        let grows = change.size.width <= 0 && change.size.height <= 0
+        let moving = moved.contains { $0.layer === clip }
+        guard held || moving || (grows && (host.clipView.frame != host.bounds || clip.cornerRadius > 0)) else { return }
+        let size = CGSize(width: max(change.size.width, -clip.bounds.width), height: max(change.size.height, -clip.bounds.height))
+        move(clip, token, origin: .zero, size: size)
     }
 
     /// The end of one hold. The holder hears it, and a page's view passes it to the host that it is in. That view

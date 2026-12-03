@@ -8,7 +8,7 @@ import Testing
 /// are plain views on top of its content view, not an `OverlayHostPanel`. A click goes by the window's own hit test,
 /// from its frame view down, the way AppKit sends it; nothing is taken from below and no panel orders in. With the mode
 /// off the same presenters use the panel, as before.
-@MainActor @Suite(.closesItsWindows, .serialized) struct InTreeOverlayTests {
+@MainActor @Suite(.closesItsWindows, .serialized, .inTreePagesHeld) struct InTreeOverlayTests {
     private static func window() -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 900, height: 600), styleMask: [.titled],
                               backing: .buffered, defer: false)
@@ -22,7 +22,8 @@ import Testing
         return window
     }
 
-    /// Runs `body` with in-tree pages on (an engine with the calls), and turns the mode back off after it.
+    /// Runs `body` with in-tree pages on (an engine with the calls) or off, and gives the mode back unlatched (the
+    /// process default) after it.
     private static func inTree<T>(_ on: Bool = true, _ body: () throws -> T) rethrows -> T {
         InTreePages.shared.setForTesting(requested: on, engine: on ? .supported : .unknown)
         defer { InTreePages.shared.setForTesting(requested: nil) }
@@ -133,6 +134,22 @@ import Testing
             let beside = Self.hit(window, at: NSPoint(x: 20, y: 20))
             #expect(beside?.identifier?.rawValue == "pane", "a click beside the toast hits \(beside.map { String(describing: type(of: $0)) } ?? "nothing")")
             #expect(Self.visiblePanels(of: window).isEmpty)
+        }
+    }
+
+    /// `debug.toast` reports the toasts drawn over a window from the overlay root, wherever it is: on the window with the
+    /// mode on (the panel then keeps an empty content view, and the report was empty), in the panel with it off.
+    @Test(arguments: [true, false]) func theToastReportFindsTheToastInEitherMode(inTree on: Bool) throws {
+        try Self.inTree(on) {
+            let window = Self.window()
+            defer { window.close() }
+            let host = WindowOverlayHost.host(for: window)
+            let toast = CmuxToastView(toast: CmuxToast(id: "t", message: "Saved"))
+            toast.frame = NSRect(x: 0, y: 0, width: 200, height: 60)
+            let handle = host.present(toast, options: OverlayOptions(kind: .toast, anchor: NSRect(x: 600, y: 400, width: 1, height: 1)))
+            defer { handle.dismiss() }
+            #expect(host.isRootInWindow == on)
+            #expect(CmuxToastOverlayHost.drawnToastFrames(in: window) == [toast.convert(toast.bounds, to: nil)])
         }
     }
 
