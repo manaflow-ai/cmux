@@ -1195,6 +1195,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         fullApplies += 1
         let distanceBefore = distanceToNewest
+        var phT = CACurrentMediaTime()
+        let phMeasures = rowMeasures
+        func phase(_ name: String) {
+            let now = CACurrentMediaTime()
+            probeMs["ph.\(name)", default: 0] += (now - phT) * 1000
+            probeCounts["ph.\(name)", default: 0] += 1
+            phT = now
+        }
 
         // Rows that arrived at the newest end: the rows now on the newest side of the old newest row.
         let oldNewest = newestID(in: order)
@@ -1242,6 +1250,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             }
         }
 
+        phase("prep")
         var snapshot = NSDiffableDataSourceSnapshot<PagedListSectionKey, CellID>()
         for (key, ids) in keys {
             snapshot.appendSections([key])
@@ -1252,6 +1261,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         if edgeChanged, present.contains(.edge), newShowsEdge { reconfigure.append(.edge) }
         if newerEdgeChanged, present.contains(.newerEdge), newShowsNewerEdge { reconfigure.append(.newerEdge) }
         snapshot.reconfigureItems(reconfigure)
+        phase("build")
         applies += 1
         // The new rows' move to the newest end is the slide (or, without motion, the jump) below,
         // the list's own: the layout pass doesn't pin them first.
@@ -1271,13 +1281,18 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // slides on the collection view's own move animation (the place is taken again after it).
         if slides { kept = nil }
         dataSource.apply(snapshot, animatingDifferences: slides)
+        phase("apply")
         if !changedHeads.isEmpty { redrawHeads(Set(changedHeads)) }
         collectionView.layoutIfNeeded()
+        phase("layout")
         arriving = false
         // Rows that came or went: put the reader back now, also mid-fling (an `.up` list's older page
         // lands above a reader who is still scrolling into it).
         if anchor != nil { restores += 1 }
         let used = anchor.flatMap { restore($0) }
+        phase("restore")
+        probeCounts["ph.measures", default: 0] += rowMeasures - phMeasures
+        probeMs["ph.measures", default: 0] += 0
         let landingTrail = probe?.landingDetail == nil ? "" : trail.joined(separator: ",")
         placing = false
         // The update placed the reader with its own anchor: the place kept from before it is older
