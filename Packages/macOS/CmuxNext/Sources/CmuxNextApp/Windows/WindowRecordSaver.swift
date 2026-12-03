@@ -59,6 +59,44 @@ final class WindowRecordSaver {
     /// Every window's layout, for the next launch to draw already placed.
     private(set) lazy var layoutCache = LayoutCacheWriter(bundleID: host?.environment.launch.bundleID, work: work,
         restored: { [weak self] in self?.host?.windows.restored ?? false }, snapshot: { [weak self] in self?.host?.layoutCacheJSON() })
+    /// The document stack before Sparkle orders its windows out. A temporary key change while the
+    /// windows leave must not become the next launch's front window.
+    private var updateWindowOrder: [String] = []
+    func preserveUpdateWindowOrder(_ visible: [NSWindow], key: NSWindow?) {
+        guard let manager = owner else { return }
+        if visible.isEmpty, !updateWindowOrder.isEmpty {
+            // The install was abandoned. Its temporary key changes end with the original stack.
+            manager.registry.apply { registry in
+                for id in updateWindowOrder.reversed() where registry.window(id)?.isOpen == true { registry.activate(id) }
+                return WindowRegistry.Changes()
+            }
+        }
+        var seen = Set<String>()
+        updateWindowOrder = visible.compactMap { window in
+            guard let id = manager.owner(of: window)?.state.id, seen.insert(id).inserted else { return nil }
+            return id
+        }
+        // A background link may order a document in front without taking the keyboard. Preserve
+        // the document that actually had focus, including when a sheet or browser owns the key.
+        if let key, let id = manager.owner(of: key)?.state.id, let index = updateWindowOrder.firstIndex(of: id), index != 0 {
+            updateWindowOrder.remove(at: index)
+            updateWindowOrder.insert(id, at: 0)
+        }
+        layoutCache.note()
+        launchRecord.schedule()
+    }
+    fileprivate var controllersForLaunch: [WindowController] {
+        guard let manager = owner else { return [] }
+        let controllers = manager.controllers.filter { !manager.isIncognito(window: $0.state.id) }
+        guard !updateWindowOrder.isEmpty else {
+            let front = manager.active
+            return controllers.filter { $0 === front } + controllers.filter { $0 !== front }
+        }
+        var remaining = Dictionary(uniqueKeysWithValues: controllers.map { ($0.state.id, $0) })
+        let visible = updateWindowOrder.compactMap { remaining.removeValue(forKey: $0) }
+        return visible + controllers.filter { remaining[$0.state.id] != nil }
+    }
+
     private var selectedTabsCache: [String: TabSelectionRecord] = [:]
     /// Panes whose remembered tab a record build read on the main thread (`SpaceSwitchRecordSaveTests`).
     var paneReads: Int { selectedTabsCache.values.reduce(0) { $0 + $1.paneReads } }
@@ -222,7 +260,7 @@ final class WindowRecordSaver {
         guard let manager = owner else { return [] }
         let value = manager.registry.value
         let states = manager.states
-        let order = Dictionary(value.recency.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+        let order = Dictionary((updateWindowOrder + value.recency).enumerated().map { ($1, $0) }, uniquingKeysWith: min)
         return value.windows.compactMap { window in
             let controller = manager.controller(for: window.id)
             var record = value.record(window.id, state: states[window.id], order: order[window.id] ?? order.count,
@@ -269,10 +307,7 @@ extension AppServices {
     }
 
     func launchRecordSnapshot(images: [String: LaunchRecordImage], socketPath: String) -> LaunchRecordSnapshot {
-        let manager = windows
-        let front = manager.active
-        let controllers = manager.controllers.filter { !manager.isIncognito(window: $0.state.id) }
-        let ordered = controllers.filter { $0 === front } + controllers.filter { $0 !== front }
+        let ordered = windows.recordSaver.controllersForLaunch
         let shown = Set(ordered.flatMap { $0.mountedContents.filter { !$0.isParked }.map { $0.workspace.id } })
         var seen = Set<String>()
         let sidebars = ordered.flatMap { controller in
@@ -295,9 +330,7 @@ extension AppServices {
     /// The layout cache's JSON for every window but incognito ones, front first (LayoutCacheWriter), from values
     /// already computed. TODO: each pane's kind, scroll, terminal grid and chat anchor; the sidebar's scroll; pictures.
     func layoutCacheJSON() -> String? {
-        let manager = windows, front = manager.active
-        let controllers = manager.controllers.filter { !manager.isIncognito(window: $0.state.id) }
-        let layouts = (controllers.filter { $0 === front } + controllers.filter { $0 !== front }).compactMap { controller -> LayoutCacheWindow? in
+        let layouts = windows.recordSaver.controllersForLaunch.compactMap { controller -> LayoutCacheWindow? in
             guard let window = controller.window else { return nil }
             let color = controller.themeScope.tokens.surfaceBackground, content = controller.content
             let panes = content?.layoutModel.layoutCacheNode { id in

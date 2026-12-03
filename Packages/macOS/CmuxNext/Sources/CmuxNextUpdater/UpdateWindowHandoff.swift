@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 import Foundation
 public import CmuxNextDesign
 
@@ -27,6 +27,9 @@ public final class UpdateWindowHandoff {
 
     /// Front first (`NSApp.orderedWindows`), so ``restore()`` brings them back in the same order.
     private var hidden: [Hidden] = []
+    /// Supplies the visible stack before hiding, and releases it if the install is abandoned.
+    public var preserveWindowOrder: ([NSWindow]) -> Void = { _ in }
+    private weak var originalKey: NSWindow?
     private let unsaved: QuitUnsavedRegistry
 
     public init(unsaved: QuitUnsavedRegistry) {
@@ -46,12 +49,17 @@ public final class UpdateWindowHandoff {
     @discardableResult
     public func hide() -> Bool {
         guard hidden.isEmpty, unsaved.unsaved().isEmpty else { return false }
-        hidden = NSApp.orderedWindows.filter(\.isVisible).map {
+        let visible = NSApp.orderedWindows.filter(\.isVisible)
+        guard !visible.isEmpty else { return false }
+        preserveWindowOrder(visible)
+        originalKey = NSApp.keyWindow
+        hidden = visible.map {
             Hidden(window: $0, ignoresMouse: $0.ignoresMouseEvents, animation: $0.animationBehavior)
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for entry in hidden {
+        // The key document goes last so AppKit cannot transfer its keys to a document behind it.
+        for entry in hidden.reversed() {
             guard let window = entry.window else { continue }
             window.ignoresMouseEvents = true
             window.animationBehavior = .none
@@ -66,12 +74,16 @@ public final class UpdateWindowHandoff {
 
     /// Brings the hidden windows back as they were, in their old order (the front one last, so it is front).
     public func restore() {
+        guard !hidden.isEmpty else { return }
         for entry in hidden.reversed() {
             guard let window = entry.window else { continue }
             window.ignoresMouseEvents = entry.ignoresMouse
             window.orderFront(nil)
             window.animationBehavior = entry.animation
         }
+        if NSApp.isActive, let originalKey, originalKey.isVisible { originalKey.makeKey() }
+        originalKey = nil
         hidden = []
+        preserveWindowOrder([])
     }
 }

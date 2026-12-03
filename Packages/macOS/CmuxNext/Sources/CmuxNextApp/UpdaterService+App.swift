@@ -33,6 +33,7 @@ extension UpdaterService {
         // restores them the normal way; a failed install brings them back (`UpdateWindowHandoff`).
         let handoff = UpdateWindowHandoff(unsaved: services.quitUnsaved)
         willRelaunch = { [weak services] in services?.quit.origins.record(.explicit(.keep)); services?.windows.recordSaver.layoutCache.flushNow() } // layout first (LayoutCacheWriter)
+        handoff.preserveWindowOrder = { [weak services] in services?.windows.recordSaver.preserveUpdateWindowOrder($0, key: NSApp.keyWindow) }
         handoff.attach(to: self)
         isSheetPresented = { sheet.isPresented }
         sheet.onDismiss = { [weak self] in self?.updateSheetClosed() }
