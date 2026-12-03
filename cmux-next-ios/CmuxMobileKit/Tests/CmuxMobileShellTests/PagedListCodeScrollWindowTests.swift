@@ -31,6 +31,43 @@ import UIKit
         func page(after cursor: String?) async throws -> PagedListPage<Row> { PagedListPage(items: cursor == nil ? rows : [], nextCursor: nil) }
     }
 
+    /// The spill's answers, held for the test's frame to run on the main thread (``Host/frame()``): the
+    /// test turns the main thread itself and never suspends, so neither the main queue nor a block posted
+    /// to the main run loop is a delivery it can count on (cfe47955, the whole CmuxMobileShellTests
+    /// target at once: the first read never landed in 3 s). Each answer's queue time is kept for the
+    /// stall message.
+    final class Inbox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var answers: [(posted: Date, run: @Sendable () -> Void)] = []
+        private(set) var posted = 0
+        private(set) var ran = 0
+        private(set) var lastPosted: Date?
+
+        func post(_ answer: @escaping @Sendable () -> Void) {
+            lock.lock()
+            answers.append((posted: Date(), run: answer))
+            posted += 1
+            lastPosted = Date()
+            lock.unlock()
+        }
+
+        /// Runs every answer posted so far, on the caller's (the main) thread.
+        func drain() {
+            lock.lock()
+            let due = answers
+            answers.removeAll()
+            ran += due.count
+            lock.unlock()
+            for answer in due { answer.run() }
+        }
+
+        var counts: (posted: Int, ran: Int, last: Date?) {
+            lock.lock()
+            defer { lock.unlock() }
+            return (posted, ran, lastPosted)
+        }
+    }
+
     /// The controller wired to a windowed model as ``PagedList`` wires it: the row being read, the
     /// read-ahead at both edges, and the model's rows shown after each change.
     @MainActor final class Host {
@@ -38,6 +75,7 @@ import UIKit
         let controller: PagedListController<Row, RowView>
         let model: PagedListModel<Row>
         let source: Source
+        let inbox = Inbox()
         var list: PagedListCollectionView { controller.collectionView }
         private var shown: [Int] = []
 
@@ -53,15 +91,13 @@ import UIKit
             holder.addSubview(controller.collectionView)
             window.makeKeyAndVisible()
             source = Source(rows: (0 ..< rows).map { Row(id: $0) })
-            // The spill's answers go to the main run loop: this test turns it from the main actor (a
-            // main-queue job), where Core Foundation doesn't drain the main queue, so the app's
-            // `DispatchQueue.main.async` never landed a read here (fleet 8a5ceca7: the reader waited
-            // at row 185 of 57...199 until the budget ran out).
-            model = PagedListModel(direction: .down, source: source, memory: .window(size), deliver: { answer in
-                let main = CFRunLoopGetMain()
-                CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue, answer)
-                CFRunLoopWakeUp(main)
-            })
+            // The spill's answers wait in the test's inbox for its next frame: this test turns the main
+            // thread from the main actor (a main-queue job), where Core Foundation doesn't drain the main
+            // queue, so the app's `DispatchQueue.main.async` never landed a read here (fleet 8a5ceca7),
+            // and a block posted to the main run loop didn't land either with the whole test target
+            // running (cfe47955: the reader waited at row 185 of 57...199 for 3 s).
+            let inbox = inbox
+            model = PagedListModel(direction: .down, source: source, memory: .window(size), deliver: { inbox.post($0) })
             let model = model
             controller.onReading = { model.reading($0) }
             controller.loadMore = { Task { await model.loadMore() } }
@@ -89,6 +125,7 @@ import UIKit
         /// (fleet dac49ea1, ultra1-guest).
         func frame() {
             RunLoop.main.run(until: Date().addingTimeInterval(0.004))
+            inbox.drain()
             show()
             list.layoutIfNeeded()
             CATransaction.flush()
@@ -139,7 +176,12 @@ import UIKit
             let p50 = sorted.isEmpty ? 0 : sorted[sorted.count / 2] * 1000
             let max = (sorted.last ?? 0) * 1000
             let open = waiting.map { String(format: ", one still waiting %.0f ms", Date().timeIntervalSince($0.since) * 1000) } ?? ""
+            // Answers the spill posted and the frames ran: posted == ran with a wait open means the spill
+            // itself had not answered (its queue), not that the answer was lost on the way.
+            let inbox = host.inbox.counts
+            let last = inbox.last.map { String(format: ", last %.0f ms ago", Date().timeIntervalSince($0) * 1000) } ?? ""
             return String(format: "window waits n=%ld p50=%.0f ms max=%.0f ms", sorted.count, p50, max) + open
+                + ", spill answers posted \(inbox.posted) ran \(inbox.ran)\(last)"
         }
         var furthest = -1
         // Its own budget inside the suite's minute: a slow or stuck run stops and says where.
