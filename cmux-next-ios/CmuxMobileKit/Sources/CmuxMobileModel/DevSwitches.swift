@@ -162,16 +162,24 @@ public enum DevSwitches {
 
     /// Stores launch-argument switches and takes them out of the (process-wide) argument domain.
     static func storeLaunchArguments(_ defaults: UserDefaults) {
-        var arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
-        let launched = arguments.filter { $0.key.hasPrefix(keyPrefix) }
-        guard !launched.isEmpty else { return }
-        for key in launched.keys { arguments.removeValue(forKey: key) }
+        let split = splitLaunchArguments(defaults.volatileDomain(forName: UserDefaults.argumentDomain))
+        guard !split.switches.isEmpty else { return }
         // A volatile domain is replaced whole: setting a name that is already set is refused.
         defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
-        defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
-        for (key, value) in launched {
-            if let value = value as? String { defaults.set(value, forKey: key) }
+        defaults.setVolatileDomain(split.remaining, forName: UserDefaults.argumentDomain)
+        for (key, value) in split.switches { defaults.set(value, forKey: key) }
+    }
+
+    /// The launch arguments' switches (`devswitch.*` with a String value) and every other argument.
+    /// Pure, so it is tested without the process-wide argument domain.
+    static func splitLaunchArguments(_ arguments: [String: Any]) -> (switches: [String: String], remaining: [String: Any]) {
+        var switches: [String: String] = [:]
+        var remaining = arguments
+        for (key, value) in arguments where key.hasPrefix(keyPrefix) {
+            remaining.removeValue(forKey: key)
+            if let value = value as? String { switches[key] = value }
         }
+        return (switches, remaining)
     }
 }
 

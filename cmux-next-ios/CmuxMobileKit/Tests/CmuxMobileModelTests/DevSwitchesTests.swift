@@ -114,8 +114,18 @@ import Testing
         }
     }
 
-    /// The legacy move alone: the argument-domain half is process-wide, tested in the serialized
-    /// DeveloperOptionsTests (a parallel suite would take its launch key).
+    /// A launch argument's switch is stored and leaves the argument domain, so a later link or pick
+    /// is not hidden behind it; other arguments stay. The pure half: no process-wide state.
+    @Test func launchArgumentsSplitIntoSwitchesAndTheRest() {
+        let split = DevSwitches.splitLaunchArguments([
+            "devswitch.tabs.history": "today", "devswitch.bad": 3, "cmuxMobile.setupComplete": "YES", "AppleLanguages": ["en"],
+        ])
+        #expect(split.switches == ["devswitch.tabs.history": "today"])
+        #expect(Set(split.remaining.keys) == ["cmuxMobile.setupComplete", "AppleLanguages"])
+        #expect(DevSwitches.splitLaunchArguments(["AppleLanguages": ["en"]]).switches.isEmpty)
+    }
+
+    /// The legacy move alone: the argument-domain half is process-wide, so its logic is tested pure above.
     @Test func launchMovesTheOldTabHistoryKeyIntoItsSwitch() throws {
         try withDefaults { defaults in
             defaults.set("split", forKey: "tabs-history-style")
