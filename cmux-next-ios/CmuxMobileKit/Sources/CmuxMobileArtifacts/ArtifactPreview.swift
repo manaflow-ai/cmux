@@ -5,7 +5,6 @@ import CmuxSpinner
 import PDFKit
 import QuickLook
 import SwiftUI
-import Synchronization
 import WebKit
 
 /// The best preview for each kind: rendered HTML and Markdown with a Source
@@ -435,29 +434,21 @@ struct PDFPreview: UIViewRepresentable {
 /// WKWebView for HTML artifacts (JavaScript off) and links.
 public struct WebPreview: UIViewRepresentable {
     public enum Mode: Equatable { case html(String), url(URL) }
-    static let maxIdlePerKind = 2
-    nonisolated static let aliveWebViews = Atomic<Int>(0)
-    nonisolated static let madeWebViews = Atomic<Int>(0)
-    nonisolated static var liveWebViewCount: Int { aliveWebViews.load(ordering: .relaxed) }
-    nonisolated static var webViewsCreated: Int { madeWebViews.load(ordering: .relaxed) }
-    @MainActor static var idleWebViewCount: Int { WebPreviewPool.shared.idleCount }
     let mode: Mode
 
     public init(mode: Mode) { self.mode = mode }
 
-    private var isHTML: Bool {
-        if case .html = mode { return true }
-        return false
-    }
-
     public func makeUIView(context: Context) -> WKWebView {
-        let web = WebPreviewPool.shared.checkout(isHTML: isHTML)
+        let configuration = WKWebViewConfiguration()
+        if case .html = mode {
+            configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        }
+        let web = WKWebView(frame: .zero, configuration: configuration)
         web.isOpaque = false
         web.backgroundColor = .systemBackground
         web.scrollView.contentInsetAdjustmentBehavior = .automatic
         load(web)
         context.coordinator.mode = mode
-        context.coordinator.isHTML = isHTML
         return web
     }
 
@@ -467,16 +458,9 @@ public struct WebPreview: UIViewRepresentable {
         load(web)
     }
 
-    public static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
-        WebPreviewPool.shared.giveBack(web, isHTML: coordinator.isHTML)
-    }
-
     public func makeCoordinator() -> Coordinator { Coordinator() }
 
-    public final class Coordinator {
-        var mode: Mode?
-        var isHTML = false
-    }
+    public final class Coordinator { var mode: Mode? }
 
     private func load(_ web: WKWebView) {
         switch mode {
@@ -842,71 +826,6 @@ struct MarkdownHTML {
             out = out.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
         }
         return out
-    }
-}
-
-
-/// Bounded pool of reusable `WKWebView`s for `WebPreview`, segregated by JavaScript policy
-/// (HTML artifacts stay JS-off with a non-persistent store; URL previews keep default navigation).
-@MainActor
-final class WebPreviewPool {
-    static let shared = WebPreviewPool()
-    private var idleHTML: [PreviewWebView] = []
-    private var idleURL: [PreviewWebView] = []
-
-    var idleCount: Int { idleHTML.count + idleURL.count }
-
-    private init() {
-        NotificationCenter.default.addObserver(
-            forName: UIApplication.didReceiveMemoryWarningNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.trim() }
-        }
-    }
-
-    func checkout(isHTML: Bool) -> WKWebView {
-        if isHTML, let web = idleHTML.popLast() { return web }
-        if !isHTML, let web = idleURL.popLast() { return web }
-        let configuration = WKWebViewConfiguration()
-        if isHTML {
-            configuration.websiteDataStore = .nonPersistent()
-            configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-        }
-        return PreviewWebView(frame: .zero, configuration: configuration)
-    }
-
-    func giveBack(_ web: WKWebView, isHTML: Bool) {
-        web.stopLoading()
-        web.navigationDelegate = nil
-        web.loadHTMLString("", baseURL: nil)
-        guard let pooled = web as? PreviewWebView else { return }
-        if isHTML {
-            if idleHTML.count < WebPreview.maxIdlePerKind { idleHTML.append(pooled) }
-        } else {
-            if idleURL.count < WebPreview.maxIdlePerKind { idleURL.append(pooled) }
-        }
-    }
-
-    func trim() {
-        idleHTML.removeAll()
-        idleURL.removeAll()
-    }
-}
-
-private final class PreviewWebView: WKWebView {
-    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
-        super.init(frame: frame, configuration: configuration)
-        WebPreview.aliveWebViews.add(1, ordering: .relaxed)
-        WebPreview.madeWebViews.add(1, ordering: .relaxed)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    deinit {
-        WebPreview.aliveWebViews.subtract(1, ordering: .relaxed)
     }
 }
 #endif

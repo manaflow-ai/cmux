@@ -283,3 +283,12 @@ jobs:
           CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
           KEY: ${{ needs.key.outputs.key }}
         run: bash scripts/ci/r2-cache.sh save cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework "$KEY"
+
+  # GitHub holds the dependency until the copy finishes or skips on a hit. The caller and callee use the
+  # same push commit, so the Mac can take the exact FFI the copy job prepared.
+  derived-data:
+    needs: [key, r2]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && needs.key.outputs.key != '' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ios-fast-verdict-seed.yml
