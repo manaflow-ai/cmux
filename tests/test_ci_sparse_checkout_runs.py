@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -99,14 +100,38 @@ def gaps(workflow: dict) -> list[str]:
     return bad
 
 
+def cone_file_entries(workflow: dict, tracked_files: set[str]) -> list[str]:
+    """Git rejects file entries in cone mode when they already exist in the checkout."""
+    bad = []
+    for name, job in ((workflow or {}).get("jobs") or {}).items():
+        for step in job.get("steps") or []:
+            if not str(step.get("uses", "")).startswith("actions/checkout@"):
+                continue
+            opts = step.get("with") or {}
+            if opts.get("repository") not in (None, "", "manaflow-ai/cmux", "${{ github.repository }}"):
+                continue
+            if str(opts.get("sparse-checkout-cone-mode", True)).lower() == "false":
+                continue
+            for line in str(opts.get("sparse-checkout", "")).splitlines():
+                entry = line.strip().strip("/")
+                if entry in tracked_files:
+                    bad.append(f"job {name}: {entry} is a file; use sparse-checkout-cone-mode: false")
+    return bad
+
+
 class SparseCheckoutsCarryWhatTheyRun(unittest.TestCase):
     def test_every_workflow(self):
         import yaml
 
+        # The working tree can itself be sparse. Gitlinks represent directories.
+        tree = subprocess.check_output(["git", "ls-tree", "-r", "-z", "HEAD"], cwd=ROOT, text=True, timeout=60)
+        tracked_files = {row.split("\t", 1)[1] for row in tree.split("\0") if " blob " in row.partition("\t")[0]}
         bad = []
         for wf in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
-            bad += [f"{wf.relative_to(ROOT)} {g}" for g in gaps(yaml.safe_load(wf.read_text()))]
-        self.assertEqual(bad, [], "add each started script to that job's sparse-checkout patterns")
+            workflow = yaml.safe_load(wf.read_text())
+            findings = gaps(workflow) + cone_file_entries(workflow, tracked_files)
+            bad.extend(f"{wf.relative_to(ROOT)} {finding}" for finding in findings)
+        self.assertEqual(bad, [], "\n".join(bad))
 
     def test_the_gesture_shape_is_caught(self):
         wf = {"jobs": {"g": {"steps": [
