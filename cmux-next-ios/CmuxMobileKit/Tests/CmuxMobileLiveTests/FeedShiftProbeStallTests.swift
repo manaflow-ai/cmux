@@ -163,6 +163,52 @@ import Testing
         #expect(verdicts[4].gated)
     }
 
+    // MARK: Judged on what the reader saw (PagedList reports its own offset moves, I8-10)
+
+    /// A step that undoes the list's correction moves the read row back on screen, against the fling: still a
+    /// jump when judged on the row (it moved 30 pt the wrong way).
+    @Test func aStepThatUndoesTheCorrectionMovesTheRowBackAndStaysAJump() {
+        var frames = (0..<6).map { Frame(at: 10 + Double($0) / 60, steps: [(10, 10 + Double($0) / 60 - 0.001)]) }
+        frames[3].listActed = true
+        frames[4].steps = [(-30, frames[4].at - 0.001)]
+        let verdict = Self.replay(frames)[4]
+        #expect(verdict.against != nil)
+        let seen = verdict.seenAgainst(rowScroll: -30)
+        #expect(seen.map { abs($0 - 30) < 0.01 } == true, "seen \(String(describing: seen))")
+    }
+
+    /// I13's scratch run (FEED-15 with the hook, Fling pressure84, 5.68): mid-fling, a content change, and a
+    /// step slower than half the last frame's speed (+11.1 after 60 pt frames). The read row moved with the
+    /// scroll (-11.0 on screen): the reader saw it slow, not jump. Judged on the row it is no shift.
+    @Test func aSlowerStepWithTheRowMovingWithTheScrollIsNoShift() {
+        var frames = (0..<6).map { Frame(at: 10 + Double($0) / 60, steps: [(60, 10 + Double($0) / 60 - 0.001)]) }
+        frames[4].moved = true
+        frames[5].steps = [(11.1, frames[5].at - 0.001)]
+        let verdict = Self.replay(frames)[5]
+        #expect(verdict.against != nil, "the step's own speed reads as a drop")
+        #expect(verdict.seenAgainst(rowScroll: 11.0) == nil)
+    }
+
+    /// A 33 ms frame with no move at all after a content change (I13's run, 9.95 and 13.61): a dropped frame,
+    /// no row moved.
+    @Test func aFrameWithNoMoveIsNoShift() {
+        var frames = (0..<6).map { Frame(at: 10 + Double($0) / 60, steps: [(20, 10 + Double($0) / 60 - 0.001)]) }
+        frames[4].moved = true
+        frames[5] = Frame(at: frames[4].at + 0.033, steps: [], moved: true)
+        let verdict = Self.replay(frames)[5]
+        #expect(verdict.seenAgainst(rowScroll: 0) == nil)
+    }
+
+    /// The half-point bar holds on the row: a row back by 0.3 pt is not a shift; by 0.8 pt it is.
+    @Test func theHalfPointBarHoldsOnTheRow() {
+        var frames = (0..<6).map { Frame(at: 10 + Double($0) / 60, steps: [(10, 10 + Double($0) / 60 - 0.001)]) }
+        frames[3].listActed = true
+        frames[4].steps = [(-30, frames[4].at - 0.001)]
+        let verdict = Self.replay(frames)[4]
+        #expect(verdict.seenAgainst(rowScroll: -0.3) == nil)
+        #expect(verdict.seenAgainst(rowScroll: -0.8) != nil)
+    }
+
     /// The window's edge: a step that undoes a correction three frames after it is not judged against the
     /// deceleration (``FeedDecelerationJudge/movedFrames``); the row's own check is all that judges it.
     @Test func aStepThreeFramesAfterTheCorrectionIsPastTheWindow() {

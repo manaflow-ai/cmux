@@ -63,6 +63,29 @@ struct FeedDecelerationJudge {
         /// Something other than UIKit's step moved the list in this frame or the `movedFrames` before it:
         /// the frame was judged against the deceleration.
         var gated = false
+        /// What the frame was judged with, so it can be judged again on what the reader saw
+        /// (``seenAgainst(rowScroll:)``): the deceleration's way, whether the list looked still, and whether
+        /// the span held a stall.
+        var direction: CGFloat = 0
+        var calm = false
+        var span = false
+
+        /// The frame judged again on the read row's own move on screen (`rowScroll`: the row's move as an offset
+        /// move, the negative of its on-screen move), not the scroll's: what the reader saw go against the
+        /// deceleration, else nil. Only a move back, or once the list looks still a move 2 pt past its speed,
+        /// counts, and only past half a point: a frame that only ran slower than the last (UIKit's clock, a
+        /// short frame, a dropped one) moved no row against the reader. Used once PagedList reports its own
+        /// moves of the offset (`PagedListProbe.offsetCorrected`, I8-10): then a correction a step undoes shows
+        /// as the row's own move.
+        func seenAgainst(rowScroll: CGFloat) -> CGFloat? {
+            guard against != nil, let seconds else { return nil }
+            let given = (previousVelocity ?? 0) * CGFloat(seconds)
+            let reversed = direction != 0 && rowScroll * direction < -0.5
+            let jumped = calm && (span ? abs(rowScroll) - abs(given) > 2 : abs(rowScroll - given) > 2)
+            guard reversed || jumped else { return nil }
+            let seen = reversed ? abs(rowScroll) : abs(rowScroll - given)
+            return seen > 0.5 ? seen : nil
+        }
     }
 
     /// The scroll's move since the last judged frame (a stall's is carried into the next).
@@ -125,6 +148,8 @@ struct FeedDecelerationJudge {
         if direction == 0 { direction = dragDirection != 0 ? dragDirection : abs(move) > 0.5 ? (move > 0 ? 1 : -1) : 0 }
         let wasCalm = calm
         var verdict = Verdict(move: move)
+        verdict.direction = direction
+        verdict.calm = wasCalm
         if let previous = last, now > previous.at {
             // This frame's own length (the span below may include a stall before it).
             let length = now - previousFrame
@@ -150,6 +175,7 @@ struct FeedDecelerationJudge {
                 verdict.velocity = move / CGFloat(dt)
                 if let sinceMoved, sinceMoved <= Self.movedFrames {
                     verdict.gated = true
+                    verdict.span = span
                     verdict.against = Self.against(move: move, seconds: dt, previousVelocity: previous.velocity,
                                                    direction: direction, calm: wasCalm, stall: span)
                 }
