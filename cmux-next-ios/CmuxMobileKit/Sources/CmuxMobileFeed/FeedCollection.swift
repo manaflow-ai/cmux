@@ -412,6 +412,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// `rectForRow(at:)`, `indexPathForRow(at:)`) ends nothing and is read freely.
     private var shownCells: [ObjectIdentifier: FeedRowCell] = [:]
     private var visibleCells: [FeedRowCell] { Array(shownCells.values) }
+    /// How many cells the list's own record holds (tests: an accessibility walk adds none for rows off screen).
+    var shownCellCount: Int { shownCells.count }
 
     // MARK: Store updates
 
@@ -1841,6 +1843,12 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         }
     }
 
+    /// The screen and one screen above and below it: where a row the table shows, or is taking in or letting go
+    /// through an update, can be.
+    private static func nearScreen(_ table: UITableView) -> CGRect {
+        table.bounds.insetBy(dx: 0, dy: -table.bounds.height)
+    }
+
     /// A row deleted with an animation (a stack folding away): its cell is still drawn on screen, its row gone.
     private static func animatesOut(_ cell: UITableViewCell, in table: UITableView) -> Bool {
         cell.superview != nil && !cell.isHidden && table.indexPath(for: cell) == nil && cell.frame.intersects(table.bounds)
@@ -1976,7 +1984,32 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     #endif
 
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
-        if let row = cell as? FeedRowCell { shownCells[ObjectIdentifier(row)] = row }
+        // Only a row on or near the screen: an accessibility walk (XCTest's snapshot, VoiceOver) is handed a
+        // prepared cell for every row, off screen too, announced here and never ended (didEndDisplaying), and the
+        // record kept them all (#72334: a 5,000-row snapshot timed out). The row's rect is geometry and ends nothing.
+        if let row = cell as? FeedRowCell {
+            let near = Self.nearScreen(tableView)
+            let rect = tableView.rectForRow(at: indexPath)
+            if near.intersects(rect) {
+                // At most two cells a row: this one and one other, the one at the row's rect when there is one. A
+                // walk repeated over the same rows (each snapshot prepares new copies) never grows the record.
+                if let id = row.layout?.key.item.id {
+                    let others = shownCells.filter { $0.value !== row && $0.value.layout?.key.item.id == id }
+                    let keep = others.first { abs($0.value.frame.minY - rect.minY) < 0.5 }?.key ?? others.first?.key
+                    for key in others.keys where key != keep { shownCells[key] = nil }
+                }
+                shownCells[ObjectIdentifier(row)] = row
+            }
+            // A walk's copy of a row on screen is recorded too: it goes when its row leaves the screen's reach.
+            shownCells = shownCells.filter { _, cell in
+                // A cell whose row is gone (deleted, or never configured) stays only while it animates out; a walk's
+                // copy of a deleted row gets no didEndDisplaying and would be kept for good.
+                guard let id = cell.layout?.key.item.id, let path = dataSource?.indexPath(for: id) else {
+                    return Self.animatesOut(cell, in: tableView)
+                }
+                return near.intersects(tableView.rectForRow(at: path))
+            }
+        }
         // A reused cell may have missed redraws (a read flag, the minute) while off screen.
         if let cell = cell as? FeedRowCell, let shown = cell.layout?.key, let item = items[shown.item.id] {
             // A cell the table kept just off screen through a width or text size change (a relayout
