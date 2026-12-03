@@ -196,6 +196,10 @@ public enum TabsKitQuickSlide: String, Sendable, Equatable, CaseIterable {
     /// The strip without its one-chip cap: a throw carries over many chips, a hard throw goes
     /// to the end, a slow drag out onto New Tab opens one.
     case fling
+    /// Hold the strip: it opens into a dock of the pane's tabs under the bar that magnifies around
+    /// the finger like the macOS Dock, following it on a spring, with a live preview of the tab
+    /// under it; lift and the preview grows into that tab.
+    case dock
 
     /// Its name in Settings and the switch's catalog.
     public var label: String {
@@ -205,6 +209,7 @@ public enum TabsKitQuickSlide: String, Sendable, Equatable, CaseIterable {
         case .scrub: "Hold-and-scrub strip"
         case .drop: "Pull-down tab drawer"
         case .fling: "Momentum fling"
+        case .dock: "Fisheye dock"
         }
     }
 }

@@ -92,4 +92,73 @@ struct QuickSlideMathTests {
         #expect(last.maxY <= 700)
         #expect(grid.index(at: CGPoint(x: last.midX, y: last.midY)) == 40)
     }
+
+    // MARK: Fisheye dock
+
+    @Test func theFocusPointStaysUnderTheFocus() {
+        let f = QuickSlideFisheye.make(count: 13, start: 16, length: 361)
+        for focus in stride(from: CGFloat(16), through: 377, by: 9.5) {
+            #expect(abs(f.position(of: focus, focus: focus) - focus) < 0.001)
+        }
+    }
+
+    @Test func entriesKeepTheirOrderAndNeverOverlap() {
+        for count in [3, 12, 13, 40, 41] {
+            let f = QuickSlideFisheye.make(count: count, start: 16, length: 361)
+            for focus in stride(from: CGFloat(0), through: 400, by: 7) {
+                var previousRight = -CGFloat.infinity
+                for i in 0..<count {
+                    let item = f.item(i, focus: focus)
+                    #expect(item.center - item.size / 2 >= previousRight - 0.5, "count \(count) focus \(focus) item \(i)")
+                    previousRight = item.center + item.size / 2
+                }
+            }
+        }
+    }
+
+    @Test func theTileUnderTheFingerIsTheLargestAndFarOnesKeepTheirSize() {
+        let f = QuickSlideFisheye.make(count: 41, start: 16, length: 361)
+        let focus = f.track.center(of: 20)
+        let sizes = (0..<41).map { f.item($0, focus: focus).size }
+        #expect(sizes.firstIndex(of: sizes.max()!) == 20)
+        #expect(abs(sizes[0] - f.baseTile) < 0.001)
+        #expect(sizes[20] > f.baseTile * 2.5)
+    }
+
+    @Test func theRowMovesContinuouslyWithTheFocus() {
+        // A small step of the focus moves every tile by a small amount: no jumps anywhere.
+        let f = QuickSlideFisheye.make(count: 13, start: 16, length: 361)
+        for focus in stride(from: CGFloat(16), through: 376, by: 1) {
+            for i in 0..<13 {
+                let a = f.item(i, focus: focus), b = f.item(i, focus: focus + 0.5)
+                #expect(abs(a.center - b.center) < 2 && abs(a.size - b.size) < 2)
+            }
+        }
+    }
+
+    @Test func pastTheEndsTheFocusPullsWithAQuarterOfTheFinger() {
+        let f = QuickSlideFisheye.make(count: 13, start: 16, length: 361)
+        let last = f.track.center(of: 12)
+        #expect(f.focus(forFinger: last + 40) == last + 10)
+        #expect(f.focus(forFinger: f.track.center(of: 0) - 40) == f.track.center(of: 0) - 10)
+        #expect(f.focus(forFinger: 200) == 200)
+    }
+
+    @Test func manyTabsLimitTheSpreadSoTheRowMostlyFits() {
+        let f = QuickSlideFisheye.make(count: 41, start: 16, length: 361)
+        #expect((f.magnification - 1) * f.radius <= 0.6 * 361 + 0.001)
+    }
+
+    // MARK: Frame stats
+
+    @Test func frameStatsSummarizeIntervalsAndHitches() {
+        var s = QuickSlideFrameStats()
+        for _ in 0..<98 { s.add(1.0 / 120, budget: 1.0 / 120) }
+        s.add(1.0 / 60, budget: 1.0 / 120)
+        s.add(0.05, budget: 1.0 / 120)
+        #expect(s.intervals.count == 100)
+        #expect(s.hitches == 2)
+        #expect(s.summary.contains("fps 120"))
+        #expect(s.summary.hasPrefix("frames 100 p50 8.3"))
+    }
 }

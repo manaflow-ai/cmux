@@ -65,6 +65,8 @@ struct PagedTabStrip: View {
     @State private var dragPulls: Bool?
 
     private var quickMode: TabsKitQuickSlide { quick?.mode ?? .off }
+    /// A hold on the strip opens the quick slide (the scrubber, the dock).
+    private var holdOpens: Bool { quickMode == .scrub || quickMode == .dock }
 
     private var activeIndex: Int { entries.firstIndex { $0.id == activeID } ?? 0 }
 
@@ -104,11 +106,18 @@ struct PagedTabStrip: View {
         .clipped()
         .mask(StripEdgeFade(width: frame.width, fade: theme.metrics.stripEdgeFade))
         // `scrub`: a hold turns the strip into a scrubber; a drag that moves first pages as before.
-        .highPriorityGesture(scrub.exclusively(before: drag), isEnabled: quickMode == .scrub)
-        .highPriorityGesture(drag, isEnabled: quickMode != .scrub)
+        // `scrub` and `dock`: a hold opens them; a drag that moves first pages as before.
+        .highPriorityGesture(scrub.exclusively(before: drag), isEnabled: holdOpens)
+        .highPriorityGesture(drag, isEnabled: !holdOpens)
         .onChange(of: scrubLive) { _, live in
-            guard !live, let q = quick, q.state.phase == .scrubbing else { return }
-            DispatchQueue.main.async { if !scrubLive, q.state.phase == .scrubbing { q.state.end() } }
+            guard !live, let q = quick, q.state.phase == .scrubbing || q.state.phase == .docking else { return }
+            DispatchQueue.main.async {
+                // The system took the touch: close with no jump.
+                guard !scrubLive, q.state.phase == .scrubbing || q.state.phase == .docking else { return }
+                q.state.frames.stop()
+                withAnimation(.easeOut(duration: 0.15)) { q.state.dockOpen = 0 }
+                q.state.end()
+            }
         }
         .onChange(of: activeID) { _, _ in if dragBase == nil { rest() } }
         .onChange(of: p) { _, _ in if dragBase == nil { rest() } }
@@ -205,30 +214,75 @@ struct PagedTabStrip: View {
                 switch value {
                 // The hold is done (a long press's own change fires at touch-down, so not there).
                 case .second(true, nil):
-                    if q.state.phase != .scrubbing { q.state.begin(.scrubbing, hover: activeIndex) }
+                    openHold(q, finger: nil)
                 case .second(true, let drag?):
-                    if q.state.phase != .scrubbing { q.state.begin(.scrubbing, hover: activeIndex) }
+                    openHold(q, finger: drag.location)
                     q.state.finger = drag.location
-                    q.state.setHover(q.geometry.scrubTrack.index(at: drag.location.x))
+                    if q.mode == .dock {
+                        let fisheye = q.geometry.dockFisheye
+                        q.state.setHover(q.geometry.dockTrack.index(at: drag.location.x))
+                        // The fisheye follows the finger on a spring (Reduce Motion: it is the finger).
+                        let focus = fisheye.focus(forFinger: drag.location.x)
+                        if UIAccessibility.isReduceMotionEnabled {
+                            q.state.dockFocus = focus
+                        } else {
+                            withAnimation(.interactiveSpring(response: 0.2, dampingFraction: 0.8)) { q.state.dockFocus = focus }
+                        }
+                    } else {
+                        q.state.setHover(q.geometry.scrubTrack.index(at: drag.location.x))
+                    }
                 default:
                     break
                 }
             }
             .onEnded { value in
-                guard let q = quick, q.state.phase == .scrubbing else { return }
+                guard let q = quick, q.state.phase == .scrubbing || q.state.phase == .docking else { return }
+                let track = q.mode == .dock ? q.geometry.dockTrack : q.geometry.scrubTrack
                 let index: Int = if case .second(true, let drag?) = value {
-                    q.geometry.scrubTrack.index(at: drag.location.x)
+                    track.index(at: drag.location.x)
                 } else {
                     q.state.hover ?? activeIndex
                 }
                 dragEnded = Date()
-                q.state.trace = "scrub -> \(index) of \(entries.count) ticks \(q.state.ticks)"
+                let frames = q.state.frames.stop()
+                q.state.trace = "\(q.mode.rawValue) -> \(index) of \(entries.count) ticks \(q.state.ticks) detents \(q.state.detents) | \(frames)"
+                if q.mode == .dock {
+                    // The layer grows the preview into the page, then jumps (`QuickSlideLayer.land`).
+                    q.state.didJump()
+                    q.state.landingTarget = index
+                    q.state.phase = .landing
+                    return
+                }
                 q.state.end()
                 if index != activeIndex {
                     q.state.didJump()
                     q.onJump(index)
                 }
             }
+    }
+
+    /// The hold finished: the scrubber or the dock opens once, counting frames from here.
+    private func openHold(_ q: QuickSlideContext, finger: CGPoint?) {
+        let phase: QuickSlideState.Phase = q.mode == .dock ? .docking : .scrubbing
+        guard q.state.phase != phase else { return }
+        q.state.begin(phase, hover: activeIndex)
+        q.state.frames.start()
+        guard q.mode == .dock else { return }
+        let lastTab = entries.lastIndex { !$0.isNewTab } ?? 0
+        q.state.detentIndices = [0, lastTab, entries.count - 1]
+        let fisheye = q.geometry.dockFisheye
+        var t = Transaction()
+        t.disablesAnimations = true
+        // It opens centered on the tab the strip shows, wherever the finger came down.
+        withTransaction(t) {
+            q.state.dockFocus = fisheye.track.center(of: activeIndex)
+            q.state.landProgress = 0
+            q.state.landingTarget = nil
+        }
+        withAnimation(UIAccessibility.isReduceMotionEnabled ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.78)) {
+            q.state.dockOpen = 1
+            if let finger { q.state.dockFocus = fisheye.focus(forFinger: finger.x) }
+        }
     }
 
     /// `drop`: the finger pulled the strip down and slides over the drawer's tiles.
