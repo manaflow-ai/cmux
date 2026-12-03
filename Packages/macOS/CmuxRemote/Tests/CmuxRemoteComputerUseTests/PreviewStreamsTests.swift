@@ -24,4 +24,10 @@ import Testing
                                            scaleFactor: 2, buffer: buffer) == CGRect(origin: .zero, size: buffer))
         #expect(WindowStream.contentPixels(contentRect: .zero, scaleFactor: 2, buffer: buffer) == nil)
     }
+
+    @Test func onlyAResizeOfMoreThanTwoPixelsRefits() {
+        #expect(!WindowStream.needsRefit(current: (800, 520), wanted: (801, 522)))
+        #expect(WindowStream.needsRefit(current: (800, 520), wanted: (1600, 1040)), "moved to a 2x display")
+        #expect(WindowStream.needsRefit(current: (800, 520), wanted: (800, 300)))
+    }
 }

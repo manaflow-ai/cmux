@@ -105,11 +105,13 @@ final class WindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     private let lock = NSLock()
     private var stream: SCStream?
     private var stopped = false
-    /// The output size the stream has (pixels) and the window's display scale, to follow a resize.
+    /// The output size the stream has (pixels), to follow a resize.
     private var size: (width: Int, height: Int) = (0, 0)
-    private var pointPixelScale: Double = 1
     /// A reconfiguration is in flight: no second one until it lands.
     private var refitting = false
+    /// The newest window size (points) and display scale seen while a reconfiguration ran: checked
+    /// again once it lands, so a resize during it is never dropped.
+    private var latest: (points: CGSize, scale: Double)?
     private let queue = DispatchQueue(label: "remote-cu-preview-frames", qos: .utility)
     private static let logger = Logger(subsystem: "com.cmuxterm.remote", category: "computer-use-preview")
 
@@ -140,7 +142,6 @@ final class WindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
                     guard !stopped else { return false }
                     self.stream = stream
                     self.size = size
-                    self.pointPixelScale = scale
                     return true
                 }
                 guard keep else { return }
@@ -171,13 +172,19 @@ final class WindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         return configuration
     }
 
-    /// The window is now `points` big: when that needs another output size (it was resized after
-    /// the stream started), the stream takes it, so the next frames fill the frame again.
-    private func refit(points: CGSize) {
+    /// The window is now `points` big on a display of `scale` pixels per point: when that needs
+    /// another output size (it was resized, or moved to another display, after the stream started),
+    /// the stream takes it, so the next frames fill the frame again. A size that comes while a
+    /// reconfiguration runs is kept and checked once it lands.
+    private func refit(points: CGSize, scale: Double) {
         let update = lock.withLock { () -> (SCStream, (width: Int, height: Int))? in
-            guard !stopped, !refitting, let stream else { return nil }
-            let wanted = Self.outputSize(points: points, pointPixelScale: pointPixelScale, longSide: longSide)
-            guard abs(wanted.width - size.width) > 2 || abs(wanted.height - size.height) > 2 else { return nil }
+            guard !stopped, let stream else { return nil }
+            guard !refitting else {
+                latest = (points, scale)
+                return nil
+            }
+            let wanted = Self.outputSize(points: points, pointPixelScale: scale, longSide: longSide)
+            guard Self.needsRefit(current: size, wanted: wanted) else { return nil }
             refitting = true
             return (stream, wanted)
         }
@@ -186,11 +193,20 @@ final class WindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         // task-owner: one reconfiguration; `refitting` lets no second one start until it lands.
         Task.detached(priority: .utility) { [self] in
             let done = (try? await stream.updateConfiguration(configuration)) != nil
-            lock.withLock {
+            let next = lock.withLock { () -> (points: CGSize, scale: Double)? in
                 if done { size = wanted }
                 refitting = false
+                defer { latest = nil }
+                return latest
             }
+            if let next { refit(points: next.points, scale: next.scale) }
         }
+    }
+
+    /// Whether an output of `current` pixels must change to `wanted`: more than 2 px off on a side
+    /// (rounding of a fractional scale never restarts it).
+    static func needsRefit(current: (width: Int, height: Int), wanted: (width: Int, height: Int)) -> Bool {
+        abs(wanted.width - current.width) > 2 || abs(wanted.height - current.height) > 2
     }
 
     func stop() {
@@ -222,8 +238,11 @@ final class WindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
                crop.size != buffer, let cropped = image.cropping(to: crop) {
                 image = cropped
             }
-            if contentScale > 0 {
-                refit(points: CGSize(width: rect.width / contentScale, height: rect.height / contentScale))
+            // The window's size in points (content rect over its scale into the output), on the
+            // frame's own display scale: a degenerate rect (a window going away) never refits.
+            if contentScale > 0, scaleFactor > 0, rect.width >= 2, rect.height >= 2 {
+                refit(points: CGSize(width: rect.width / contentScale, height: rect.height / contentScale),
+                      scale: scaleFactor)
             }
         }
         guard let jpeg = Self.jpeg(image) else { return }
