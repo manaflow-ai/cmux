@@ -303,7 +303,8 @@ public struct TerminalTabCard: View {
                         .clipped()
                         // A frame from an earlier launch stands in, dimmed like a page
                         // that is not live, until the Mac's screen arrives (T-TABS-01).
-                        .opacity(content.isCurrent ? 1 : 0.55)
+                        // A frozen preview is the page as it was left, drawn as the page is.
+                        .opacity(content.isCurrent || prefersFrame ? 1 : 0.55)
                     }
                 case .placeholder:
                     VStack(alignment: .leading, spacing: 4) {

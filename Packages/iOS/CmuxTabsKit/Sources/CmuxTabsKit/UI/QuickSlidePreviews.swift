@@ -39,6 +39,11 @@ import SwiftUI
     @ObservationIgnored private var target: LinkTarget?
     /// Stills drawn since launch (the trace).
     @ObservationIgnored private(set) var renders = 0
+    /// When each still was last drawn: a tab whose card keeps changing (a streaming chat, a
+    /// terminal printing) is drawn again at most every `minInterval`, not every frame.
+    @ObservationIgnored private var drawnAt: [TabsKitTab.ID: CFTimeInterval] = [:]
+    @ObservationIgnored private var retry: Task<Void, Never>?
+    static let minInterval: CFTimeInterval = 0.5
 
     /// A quick slide, a swipe or a zoom runs: no still is drawn in their frames.
     @ObservationIgnored var held = false {
@@ -96,6 +101,7 @@ import SwiftUI
         renderers[id] = nil
         watches[id] = nil
         stale.remove(id)
+        drawnAt[id] = nil
         if stills[id] != nil { stills[id] = nil }
     }
 
@@ -114,14 +120,28 @@ import SwiftUI
         target = nil
     }
 
-    /// Draws the next stale still; false when none is left.
+    /// Draws the next stale still that is due; false when none is (a later one waits for its turn).
     private func step() -> Bool {
-        guard !held, let next = order.first(where: { stale.contains($0) }) else {
+        let now = CACurrentMediaTime()
+        let due = { (id: TabsKitTab.ID) in now - (self.drawnAt[id] ?? 0) >= Self.minInterval }
+        guard !held, let next = order.first(where: { stale.contains($0) && due($0) }) else {
             stopLink()
+            if !held, !stale.isEmpty { wakeLater() }
             return false
         }
         draw(next)
         return true
+    }
+
+    /// Stale stills drawn too recently: the link starts again once the soonest is due.
+    private func wakeLater() {
+        retry?.cancel()
+        // A redraw cadence for still pictures, not synchronization.
+        retry = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(Self.minInterval * 1000)))
+            guard !Task.isCancelled else { return }
+            self?.wake()
+        }
     }
 
     private func draw(_ id: TabsKitTab.ID) {
@@ -150,6 +170,7 @@ import SwiftUI
         let image = renderer.uiImage
         drawing = false
         renders += 1
+        drawnAt[id] = CACurrentMediaTime()
         if let image { stills[id] = image }
     }
 }
