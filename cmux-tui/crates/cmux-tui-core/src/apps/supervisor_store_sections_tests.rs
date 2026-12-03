@@ -219,6 +219,18 @@ fn the_shipped_store_features_cloud_first() {
     assert_eq!(detail["versions"][0]["version"], detail["version"], "{app}: {detail}");
 }
 
+/// `apps.catalog.get` for `app`: what its consent card shows.
+fn card(f: &Fixture, app: &str) -> Value {
+    f.supervisor.store_call(CLIENT, "apps.catalog.get", json!({ "app": app }), Origin::Cli).unwrap()
+}
+
+/// The person's Install on `card`: `apps.install` with the card's `scopes_digest`, as the native
+/// sheet and the App Store page send it.
+fn install_from_card(f: &Fixture, app: &str, card: &Value) -> Result<Value, crate::apps::ApiError> {
+    let args = json!({ "app": app, "idempotency_key": format!("card-{app}"), "scopes_digest": card["scopes_digest"] });
+    f.supervisor.store_call(CLIENT, "apps.install", args, Origin::User)
+}
+
 /// The consent card lists a scope only when the install grants it: each `apps.catalog.get` scope
 /// row says so (`granted_on_install`, the mirror's own rule), and a confirmed install of a local
 /// app (`cmux ext dev`) grants exactly those (base red: it granted the read scopes only, so the
@@ -229,10 +241,7 @@ fn a_local_apps_card_rows_say_what_its_install_grants_and_the_install_grants_the
     let scopes = json!({ "workspace:read": "r", "effect:write": "e", "fs:write": "f" });
     write_app(&f.state.join("apps/local"), "maker", "local/maker", scopes);
     f.supervisor.reload_local_apps(&Default::default());
-    let detail = f
-        .supervisor
-        .store_call(CLIENT, "apps.catalog.get", json!({ "app": "local/maker" }), Origin::Cli)
-        .unwrap();
+    let detail = card(&f, "local/maker");
     let rows: std::collections::BTreeMap<String, Value> = detail["scopes"]
         .as_array()
         .unwrap()
@@ -244,8 +253,57 @@ fn a_local_apps_card_rows_say_what_its_install_grants_and_the_install_grants_the
         json!({ "effect:write": true, "fs:write": false, "workspace:read": true }),
         "fs:write is restricted: an unverified app never holds it, so the card must not list it"
     );
-    f.install("local/maker");
+    install_from_card(&f, "local/maker", &detail).unwrap();
     let maker = app_entry(&f.supervisor.list(), "local/maker");
     assert_eq!(maker["grants"], json!(["effect:write", "workspace:read"]), "{maker}");
     assert_eq!(maker["source"], "local");
+}
+
+/// A local app's manifest is the maker's file: it may change between the card and the click.
+/// The install grants only what the card showed, so a card read before the change installs
+/// nothing; the person reads the new card (base red: the install granted the current manifest,
+/// with `effect:write` the person never saw).
+#[test]
+fn an_install_refuses_a_card_the_apps_scopes_changed_since() {
+    let f = fixture();
+    let local = f.state.join("apps/local");
+    write_app(&local, "maker", "local/maker", json!({ "workspace:read": "r" }));
+    f.supervisor.reload_local_apps(&Default::default());
+    let shown = card(&f, "local/maker");
+    assert!(shown["scopes_digest"].as_str().is_some_and(|d| !d.is_empty()), "{shown}");
+
+    write_app(
+        &local,
+        "maker",
+        "local/maker",
+        json!({ "workspace:read": "r", "effect:write": "e" }),
+    );
+    f.supervisor.reload_local_apps(&Default::default());
+    let error = install_from_card(&f, "local/maker", &shown).unwrap_err();
+    assert_eq!(error.code, "apps.scopes_changed", "{error:?}");
+    assert_ne!(
+        app_entry(&f.supervisor.list(), "local/maker")["installed"],
+        true,
+        "nothing installed"
+    );
+
+    let fresh = card(&f, "local/maker");
+    assert_ne!(fresh["scopes_digest"], shown["scopes_digest"]);
+    install_from_card(&f, "local/maker", &fresh).unwrap();
+    let maker = app_entry(&f.supervisor.list(), "local/maker");
+    assert_eq!(maker["grants"], json!(["effect:write", "workspace:read"]), "{maker}");
+}
+
+/// A local app installed with no card behind the call (no `scopes_digest`: an older client, a
+/// script) gets the tier defaults, never the manifest's write scopes.
+#[test]
+fn a_local_install_without_its_card_gets_the_tier_defaults() {
+    let f = fixture();
+    let scopes = json!({ "workspace:read": "r", "effect:write": "e" });
+    write_app(&f.state.join("apps/local"), "maker", "local/maker", scopes);
+    f.supervisor.reload_local_apps(&Default::default());
+    f.install("local/maker");
+    let maker = app_entry(&f.supervisor.list(), "local/maker");
+    assert_eq!(maker["grants"], json!(["workspace:read"]), "{maker}");
+    assert_eq!(maker["sandboxed"], true);
 }

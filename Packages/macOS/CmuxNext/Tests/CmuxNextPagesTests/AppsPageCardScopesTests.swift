@@ -17,6 +17,12 @@ struct AppsPageCardScopesTests {
         ],
     ]
 
+    private func adding(_ extra: [String: JSONValue]) -> JSONValue {
+        guard case .object(var fields) = detail else { return detail }
+        for (key, value) in extra { fields[key] = value }
+        return .object(fields)
+    }
+
     private func listed(_ op: String, _ params: JSONValue, _ detail: JSONValue) -> [String]? {
         AppsPageConfirmations().confirmation(op: op, params: params, detail: detail)?.scopes.map(\.scope)
     }
@@ -27,6 +33,20 @@ struct AppsPageCardScopesTests {
         #expect(listed("cmux.apps.install", ["app": "local/power-mode", "grant_optional": true], detail) == granted,
                 "an elevated optional scope keeps its own sheet")
         #expect(listed("cmux.apps.update", ["app": "local/power-mode"], detail) == granted)
+    }
+
+    /// The approved install carries the digest of the scopes the card showed, so the daemon
+    /// refuses it if the app asks for other scopes by the click (a local app's manifest is the
+    /// maker's file; base red: the install carried nothing, and granted the current manifest).
+    @Test func theApprovedInstallCarriesTheScopesTheCardShowed() {
+        let shown = adding(["scopes_digest": "d1"])
+        let card = AppsPageConfirmations().confirmation(op: "cmux.apps.install", params: ["app": "local/power-mode"], detail: shown)
+        #expect(card?.bind == ["scopes_digest": "d1"])
+        #expect(AppsPageConfirmations().confirmation(op: "cmux.apps.install", params: ["app": "local/power-mode"], detail: detail)?.bind == [:],
+                "a daemon from before the digest sends none: nothing to bind")
+        let git = adding(["scopes_digest": "d1", "repository": "https://github.com/acme/hello", "commit": "abc123"])
+        #expect(AppsPageConfirmations().confirmation(op: "cmux.apps.install", params: ["app": "github.com/acme/hello"], detail: git)?.bind
+                == ["commit": "abc123", "scopes_digest": "d1"])
     }
 
     @Test func aRowWithoutTheMarkIsListedAsBefore() {

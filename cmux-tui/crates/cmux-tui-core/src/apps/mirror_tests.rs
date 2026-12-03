@@ -13,17 +13,27 @@ fn facts(tier: Tier, source: Source) -> Facts {
     }
 }
 
+/// The install of the card `facts` showed (its `scopes_digest`).
 fn install(facts: &Facts, grant_optional: bool) -> Record {
+    install_with(facts, grant_optional, Some(facts.scopes_digest())).expect("install")
+}
+
+fn install_with(
+    facts: &Facts,
+    grant_optional: bool,
+    scopes_digest: Option<String>,
+) -> Result<Record, Reject> {
     let op = Op::Set(SetOp {
         key: "install".into(),
         app: "cmux/weather".into(),
         origin: Origin::User,
         installed: Some(true),
         grant_optional,
+        scopes_digest,
         ..SetOp::default()
     });
-    let outcome = reduce(&Mirror::default(), &op, Some(facts)).expect("install");
-    outcome.mirror.apps["cmux/weather"].clone()
+    let outcome = reduce(&Mirror::default(), &op, Some(facts))?;
+    Ok(outcome.mirror.apps["cmux/weather"].clone())
 }
 
 fn names(grants: &BTreeSet<String>) -> Vec<&str> {
@@ -78,7 +88,10 @@ fn a_confirmed_install_without_network_scopes_stays_sandboxed() {
 fn a_confirmed_local_install_grants_what_its_card_listed() {
     let local = facts(Tier::Unverified, Source::Local);
     let record = install(&local, true);
-    assert_eq!(names(&record.grants), ["net:api.open-meteo.com", "settings:read", "workspace:read"]);
+    assert_eq!(
+        names(&record.grants),
+        ["net:api.open-meteo.com", "settings:read", "workspace:read"]
+    );
     assert!(!record.sandboxed, "the card granted the network: the sandbox must not refuse it");
     assert_eq!(record.source, Source::Local, "a local app stays local: ext dev reloads it");
     for scope in ["workspace:read", "net:api.open-meteo.com", "settings:read"] {
@@ -88,11 +101,43 @@ fn a_confirmed_local_install_grants_what_its_card_listed() {
     assert!(!local.grants_on_install("terminal:backend"), "elevated: its own sheet");
 }
 
-/// A local app installed with no card (the customization folder's `seed_customize`) keeps the
-/// tier defaults: read scopes, sandboxed.
+/// A local app installed with no card digest (an older client, `cmux apps set`) keeps the tier
+/// defaults, read scopes and sandboxed: its manifest is the maker's file, and no card showed it.
+/// A store app with no digest still gets its card's scopes (its manifest is the catalog's).
 #[test]
 fn a_local_app_installed_without_a_card_keeps_the_tier_defaults() {
-    let (grants, sandboxed) = facts(Tier::Unverified, Source::Local).install_defaults();
-    assert_eq!(names(&grants), ["workspace:read"]);
-    assert!(sandboxed);
+    let record = install_with(&facts(Tier::Unverified, Source::Local), true, None).unwrap();
+    assert_eq!(names(&record.grants), ["workspace:read"]);
+    assert!(record.sandboxed);
+    assert_eq!(record.source, Source::Local);
+    let store = install_with(&facts(Tier::Unverified, Source::Bundled), false, None).unwrap();
+    assert_eq!(names(&store.grants), ["net:api.open-meteo.com", "workspace:read"]);
+}
+
+/// The card's digest names the tier and both scope lists: a scope added (or a tier changed)
+/// after the card was shown refuses the install, for any source.
+#[test]
+fn an_install_from_a_card_the_app_changed_since_is_refused() {
+    let shown = facts(Tier::Unverified, Source::Local);
+    let mut changed = shown.clone();
+    changed.requested.insert("effect:write".into());
+    assert_ne!(shown.scopes_digest(), changed.scopes_digest());
+    assert_eq!(
+        install_with(&changed, false, Some(shown.scopes_digest())).unwrap_err(),
+        Reject::ScopesChanged
+    );
+    let mut moved = shown.clone();
+    moved.optional.remove("settings:read");
+    moved.requested.insert("settings:read".into());
+    assert_ne!(
+        shown.scopes_digest(),
+        moved.scopes_digest(),
+        "an optional scope made required is a change"
+    );
+    let verified = Facts { tier: Tier::Verified, ..shown.clone() };
+    assert_ne!(shown.scopes_digest(), verified.scopes_digest());
+    let mut store = facts(Tier::Unverified, Source::Bundled);
+    let card = store.scopes_digest();
+    store.requested.insert("workspace:write".into());
+    assert_eq!(install_with(&store, false, Some(card)).unwrap_err(), Reject::ScopesChanged);
 }

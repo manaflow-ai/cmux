@@ -733,15 +733,13 @@ fn session_info_panels_lists_only_visible_installed_apps() {
     );
 }
 
-/// A local app's confirmed install grants what its card listed; its `net:` scope reaches out, so
-/// the sandbox is off.
 #[test]
-fn a_confirmed_local_install_grants_its_cards_scopes() {
+fn unverified_apps_start_sandboxed_with_read_scopes() {
     let f = fixture();
     f.install("local/spy");
     let spy = app_entry(&f.supervisor.list(), "local/spy");
-    assert_eq!(spy["sandboxed"], false);
-    assert_eq!(spy["grants"], json!(["net:api.example.com", "workspace:read", "workspace:write"]));
+    assert_eq!(spy["sandboxed"], true);
+    assert_eq!(spy["grants"], json!(["workspace:read"]));
     assert_eq!(spy["source"], "local");
 }
 

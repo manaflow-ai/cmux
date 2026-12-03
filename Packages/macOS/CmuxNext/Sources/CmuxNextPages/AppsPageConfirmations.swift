@@ -41,7 +41,7 @@ public nonisolated struct AppsPageConfirmations {
             if fromPage, !optional, params["deploy"] == nil { return nil }
             return PageConfirmation(kind: .install, name: name, scopes: granted.filter { optional || !$0.optional }.map(\.sheet),
                                     detail: sourceLine(detail), deployTarget: params["deploy"]?["target"]?.stringValue,
-                                    bind: boundCommit(detail))
+                                    bind: bound(detail))
         case "cmux.apps.update":
             return PageConfirmation(kind: .update, name: name, scopes: granted.filter { !$0.optional }.map(\.sheet), detail: sourceLine(detail))
         case "cmux.apps.uninstall":
@@ -70,12 +70,20 @@ public nonisolated struct AppsPageConfirmations {
         }
     }
 
-    /// The commit a git-sourced card listed: the approved install carries it, so what installs is
-    /// what the person saw even if the repository's branch moved since.
-    private func boundCommit(_ detail: JSONValue?) -> [String: String] {
-        guard detail?["repository"]?.stringValue?.isEmpty == false,
-              let commit = detail?["commit"]?.stringValue, !commit.isEmpty else { return [:] }
-        return ["commit": commit]
+    /// What the approved install carries from the card, so what installs is what the person saw:
+    /// a git-sourced card's `commit` (the repository's branch may move since), and the listing's
+    /// `scopes_digest` (the daemon refuses the install if the app asks for other scopes by then; a
+    /// local app's manifest is the maker's file and may change after the card).
+    private func bound(_ detail: JSONValue?) -> [String: String] {
+        var bind: [String: String] = [:]
+        if detail?["repository"]?.stringValue?.isEmpty == false,
+           let commit = detail?["commit"]?.stringValue, !commit.isEmpty {
+            bind["commit"] = commit
+        }
+        if let digest = detail?["scopes_digest"]?.stringValue, !digest.isEmpty {
+            bind["scopes_digest"] = digest
+        }
+        return bind
     }
 
     private struct Scope {
