@@ -99,6 +99,11 @@ with open({log}, 'a') as f:
     f.write(json.dumps([int(time.time() * 1000), args]) + '\n')
 mode = {mode}
 if args[:3] == ['vm', 'new', '--wait']:
+    # The Cloud takes the create as it is asked: a create cut after this made its machine all
+    # the same, and the same key asked again answers that machine (`created` keeps each ask's key).
+    key = args[args.index('--idempotency-key') + 1] if '--idempotency-key' in args else ''
+    with open({log} + '.created', 'a') as f:
+        f.write(key + '\n')
     time.sleep({vm_delay})
     print(json.dumps({{"ok": True, "result": {{"machine_id": "m-fake"}}}}))
     sys.exit(0)
@@ -137,6 +142,15 @@ sys.exit(2)
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     path
+}
+
+/// The create key of each `vm new` the fake was asked, in order (`''`: none).
+pub(super) fn create_keys(dir: &Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join("calls.log.created"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The fake's calls, the daemon's `--json auth token` reads aside (`hosted_mcp.rs` asks for a
@@ -521,6 +535,55 @@ async fn duress_b_offline_during_the_move() {
     assert_eq!(undo["chats"][0]["reason"], "this chat has no move to undo", "{undo}");
     let got = src.call("_acpmux/place_get", json!({"sessionId": id})).await;
     assert_eq!(got["mode"]["mode"], "auto", "after undo: {got}");
+}
+
+/// (b, death) The source dies while the move's fresh Cloud machine is being made (the create
+/// asked, its answer not back) and comes back. The machine exists but its id never reached this
+/// daemon: the restarted one asks the create again under the key it saved before asking, gets
+/// that machine, and the move lands on it. It used to end the move with the id unknown, so the
+/// machine was left running with no chat on it.
+#[tokio::test]
+async fn duress_b_source_dies_while_its_cloud_machine_starts() {
+    let n = "b-dies-creating";
+    let mut rig = rig("bc", 4.0, "ok").await;
+    let mut src = Rpc::connect(&rig.source.socket).await;
+    let id = new_chat(&rig, &mut src).await;
+    two_turns(&mut src, &id).await;
+    let set = src
+        .call(
+            "_acpmux/place_set",
+            json!({"sessionId": id, "place": {"mode": "cloud"}, "confirm": true}),
+        )
+        .await;
+    report(n, "place_set_state", &set["state"]);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while create_keys(rig.scratch.path()).is_empty() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    drop(src);
+    let vars: Vec<(String, String)> =
+        rig.source_vars().iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let vars: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    die_and_restart(&mut rig.source, &vars).await;
+    let mut src = Rpc::connect(&rig.source.socket).await;
+    let moved = wait_closed(&mut src, &id, Duration::from_secs(45)).await;
+    let info = src.call("_acpmux/info", json!({"sessionId": id})).await;
+    let keys = create_keys(rig.scratch.path());
+    let calls = verbs(rig.scratch.path());
+    let lines = moved_lines(&mut src, &id).await;
+    report(n, "moved_after_restart", moved.is_some());
+    report(n, "keys", json!(keys));
+    report(n, "calls", json!(calls));
+    assert!(moved.is_some(), "the move cut mid-create was not taken up: {info} {calls:?}");
+    // Two asks of one create: the cut one and the one that found its machine, by one key.
+    assert_eq!(keys.len(), 2, "{keys:?}");
+    assert!(keys[0].starts_with("place-move-") && keys[0] == keys[1], "{keys:?}");
+    // The move ran on that machine, so nothing was left to pause, and one line says so.
+    assert!(calls.iter().any(|v| v.starts_with("move")), "{calls:?}");
+    assert!(!calls.iter().any(|v| v == "cloud pause-machine"), "{calls:?}");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_ne!(lines[0]["failed"], json!(true), "{lines:?}");
 }
 
 /// (b, death) The source dies 2 s into the move (power off, the app killed) and comes back.

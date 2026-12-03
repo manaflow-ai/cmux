@@ -51,6 +51,10 @@ pub(super) struct NewWait {
     pub(super) name: String,
     /// A machine config is applied (`--machine-config`, or `--repo`'s checkout).
     pub(super) configured: bool,
+    /// The caller's `--idempotency-key`: the create's own, so the same `vm new --wait` asked
+    /// again (a driver that died mid-create taking it up) joins or replays that create instead of
+    /// making a second machine. Only the create carries it, never the waits after it.
+    pub(super) key: Option<String>,
 }
 
 /// `Some` when `tail` (the words after `vm new`) asks for `--wait`; `Err` for a bad `--timeout`.
@@ -101,7 +105,7 @@ pub(super) fn parse(
             made
         }
     };
-    Some(Ok(NewWait { create, timeout, name, configured }))
+    Some(Ok(NewWait { create, timeout, name, configured, key: None }))
 }
 
 /// A refusal this command prints, with what to run next.
@@ -116,7 +120,12 @@ fn words(list: &[&str]) -> Vec<String> {
 /// `cmux vm new … --wait`: the create, then [`wait_until_ready`].
 pub(super) fn new_and_wait(runner: &mut dyn Runner, request: &NewWait) -> Result<Value, Value> {
     let started = runner.now();
-    let mut create = words(&["cloud", "new-machine"]);
+    // A global, so before the verb (`parse_globals`).
+    let mut create = match &request.key {
+        Some(key) => vec!["--idempotency-key".to_owned(), key.clone()],
+        None => Vec::new(),
+    };
+    create.extend(words(&["cloud", "new-machine"]));
     create.extend(request.create.iter().cloned());
     create.push("--json".to_owned());
     let created = step_result(&runner.cmux(&create))?;
@@ -369,7 +378,7 @@ pub(super) fn print(global: &GlobalArgs, result: Result<Value, Value>, timings: 
 /// was given (taken out of `tail`).
 pub(super) fn run_if_requested(global: &GlobalArgs, tail: &[String], timings: bool) -> Option<i32> {
     let request = match parse(tail, fresh_vm_name)? {
-        Ok(request) => request,
+        Ok(request) => NewWait { key: global.idempotency_key.clone(), ..request },
         Err(message) => {
             return Some(super::app::failure(
                 "usage.invalid",

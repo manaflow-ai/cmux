@@ -1,8 +1,9 @@
 //! A move `place_set` owes a chat, kept on disk from the pick until the move ends
 //! (`ACPMUX_HOME/place-moves/<chat>.json`), so a daemon that dies meanwhile (power off, the app
-//! killed) finds it on its next start and ends it (`place_set::resume`): a move that was waiting
-//! for the turn goes on, one cut mid-start or mid-move says why in the chat, and its fresh Cloud
-//! machine is paused. In memory alone it was lost: no line, the machine left running.
+//! killed) finds it on its next start and takes it up (`place_set::resume`): a move that was
+//! waiting for the turn or cut mid-move goes on, one cut mid-start finds its fresh Cloud machine
+//! by the create's key and goes on, and one that cannot says why in the chat with its machine
+//! paused. In memory alone it was lost: no line, the machine left running.
 //!
 //! Kept in this machine's home, not in the chat's metadata where its pin lives: the metadata
 //! travels with the chat, and a copy that arrived on the target must never start a move there.
@@ -17,7 +18,8 @@ const DIR: &str = "place-moves";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Stage {
-    /// Its fresh Cloud machine is starting; its id is not known yet.
+    /// Its fresh Cloud machine is starting; its id is not known yet, but its create runs under
+    /// `place_move::create_key(move_id)`, saved here first, so it is found by that key.
     Starting,
     /// Waiting for the chat's turn to end (its Cloud machine, if any, is up).
     Waiting,
