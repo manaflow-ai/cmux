@@ -206,7 +206,28 @@ enum PagedListEnd: Sendable {
 /// sees in place when a row above them changes height: a row that came in with an estimated height
 /// and measured on its way into view, a reconfigure, a text-size change. UIKit's own layout moves
 /// the rows under the reader by the difference (the "jump while scrolling up" every chat list has).
+/// PROBE: calls and time of the layout's per-item work, by name (an edit reads them around its pass).
+@MainActor enum PLProbeL {
+    static var counts: [String: Int] = [:]
+    static var ms: [String: Double] = [:]
+    static func time<T>(_ key: String, _ body: () -> T) -> T {
+        let t = CACurrentMediaTime()
+        defer {
+            counts[key, default: 0] += 1
+            ms[key, default: 0] += (CACurrentMediaTime() - t) * 1000
+        }
+        return body()
+    }
+}
+
 final class PagedListLayout: UICollectionViewCompositionalLayout {
+    override func prepare() { PLProbeL.time("prepare") { super.prepare() } }
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        PLProbeL.time("elementsInRect") { super.layoutAttributesForElements(in: rect) }
+    }
+    override func invalidateLayout(with context: UICollectionViewLayoutInvalidationContext) {
+        PLProbeL.time("invalidate") { super.invalidateLayout(with: context) }
+    }
     /// Corrections made (tests and the lab).
     private(set) var corrections = 0
     /// Each correction as it is made, with the row or section header it is for (the frame-shift
@@ -215,7 +236,7 @@ final class PagedListLayout: UICollectionViewCompositionalLayout {
 
     override func invalidationContext(forPreferredLayoutAttributes preferred: UICollectionViewLayoutAttributes,
                                       withOriginalAttributes original: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutInvalidationContext {
-        let context = super.invalidationContext(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original)
+        let context = PLProbeL.time("prefContext") { super.invalidationContext(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original) }
         guard let collectionView else { return context }
         guard context.contentOffsetAdjustment == .zero else {
             // UIKit's own adjustment for this row: a correction for the measure, not a scroll.
@@ -249,7 +270,9 @@ final class PagedListCell: UICollectionViewCell, PagedListSizingView {
     }
 
     override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
-        sizing.fit(attributes, textSize: traitCollection.preferredContentSizeCategory) { super.preferredLayoutAttributesFitting($0) }
+        PLProbeL.time("cellFit") {
+            sizing.fit(attributes, textSize: traitCollection.preferredContentSizeCategory) { super.preferredLayoutAttributesFitting($0) }
+        }
     }
 }
 
@@ -768,7 +791,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         collectionView = PagedListCollectionView(frame: .zero, collectionViewLayout: layout)
         super.init()
-        box.section = { [weak self] index, environment in self?.layoutSection(index, environment) }
+        box.section = { [weak self] index, environment in PLProbeL.time("sectionProvider") { self?.layoutSection(index, environment) } }
         layout.corrected = { [weak self] delta, attributes in
             guard let self else { return }
             self.ledger.corrected(delta, item: self.ledgerKey(attributes))
@@ -850,9 +873,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         seekSpring.apply = { [weak self] y in self?.moveOffset(to: y) }
         seekSpring.finished = { [weak self] _ in self?.endSeek(.arrived) }
         collectionView.onWindow = { [weak self] in self?.cameBack() }
-        collectionView.willLayout = { [weak self] in self?.willLayout() }
-        collectionView.didLayout = { [weak self] in self?.didLayout() }
-        collectionView.didLayoutLayer = { [weak self] in self?.didLayoutLayer() }
+        collectionView.willLayout = { [weak self] in PLProbeL.time("willLayout") { self?.willLayout() } }
+        collectionView.didLayout = { [weak self] in PLProbeL.time("didLayout") { self?.didLayout() } }
+        collectionView.didLayoutLayer = { [weak self] in PLProbeL.time("didLayoutLayer") { self?.didLayoutLayer() } }
         collectionView.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { [weak self] (_: PagedListCollectionView, _: UITraitCollection) in
             self?.textSizeChanged()
         }
@@ -878,7 +901,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             }
         }
         var sizing = PagedListSizing()
-        sizing.sized = { [weak self] attributes, height in self?.rowSized(attributes, height) }
+        sizing.sized = { [weak self] attributes, height in PLProbeL.time("rowSized") { self?.rowSized(attributes, height) } }
         sizing.isCurrent = { [weak self] in self?.items[id] == item }
         sizing.redraw = { [weak self, weak cell] in
             guard let self, let cell else { return }
@@ -958,7 +981,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         cell.contentConfiguration = UIHostingConfiguration { view }.margins(.all, 0)
         cell.backgroundConfiguration = .clear()
         var sizing = PagedListSizing()
-        sizing.sized = { [weak self] attributes, height in self?.rowSized(attributes, height) }
+        sizing.sized = { [weak self] attributes, height in PLProbeL.time("rowSized") { self?.rowSized(attributes, height) } }
         cell.sizing = sizing
     }
 
@@ -988,7 +1011,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         view.backgroundConfiguration = .clear()
         view.accessibilityIdentifier = "\(collectionView.accessibilityIdentifier ?? "pagedList").\(footer ? "footer" : "header").\(id)"
         var sizing = PagedListSizing()
-        sizing.sized = { [weak self] attributes, height in self?.rowSized(attributes, height) }
+        sizing.sized = { [weak self] attributes, height in PLProbeL.time("rowSized") { self?.rowSized(attributes, height) } }
         let info = head.info
         sizing.knownHeight = { [weak self] width, size in
             self?.headHeights[HeadKey(id: id, footer: footer, text: text, info: info, width: width, textSize: size)]
@@ -1583,8 +1606,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // snapshot applied without animation (kit units at 44d6b2a6: every such update missed).
         let readOffset = plan.readOffset
         ePhase("state")
+        let (ac0, ams0) = (PLProbeL.counts, PLProbeL.ms)
         dataSource.apply(plan.snapshot, animatingDifferences: false)
         ePhase("apply")
+        for (key, n) in PLProbeL.counts where n != (ac0[key] ?? 0) {
+            probeAdd("ph.\(eTag).A.\(key)", n - (ac0[key] ?? 0), (PLProbeL.ms[key] ?? 0) - (ams0[key] ?? 0))
+        }
         eConfigured("apply")
         querying += 1
         let placed = layout.layoutAttributesForItem(at: plan.readAfter)?.frame.minY
@@ -1596,8 +1623,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         if !changedHeads.isEmpty { redrawHeads(Set(changedHeads)) }
         redrawStaleCells()
         ePhase("redraw")
+        let (lc0, lms0) = (PLProbeL.counts, PLProbeL.ms)
         collectionView.layoutIfNeeded()
         ePhase("layout")
+        for (key, n) in PLProbeL.counts where n != (lc0[key] ?? 0) {
+            probeAdd("ph.\(eTag).L.\(key)", n - (lc0[key] ?? 0), (PLProbeL.ms[key] ?? 0) - (lms0[key] ?? 0))
+        }
         eConfigured("total")
         // A row sized in the pass: put the row back, and count it (a restore).
         querying += 1
