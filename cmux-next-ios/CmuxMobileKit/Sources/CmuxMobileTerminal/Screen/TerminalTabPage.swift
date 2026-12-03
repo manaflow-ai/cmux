@@ -96,9 +96,12 @@ public struct TerminalTabPage: View {
         EmbeddedTerminalControllerView(host: host, insets: insets, isInteractive: isInteractive)
             // Sideways, the grid, key row and composer keep clear of the
             // Dynamic Island and the corners: TabsKit's side insets (zero in
-            // portrait). The black below fills the sides.
+            // portrait). The terminal's own background fills the sides, as
+            // on its tab card.
             .padding(.leading, insets.leading)
             .padding(.trailing, insets.trailing)
+            .background(Color(uiColor: (model.hostTheme ?? CmuxMobileTerminalThemes.shared.theme(for: model.hostMacID))?.backgroundColor
+                ?? CmuxMobileGhosttyApp.background))
             // Zoomed into the grid or mid-swipe, the page is a picture: its
             // composer and key bar are not controls then (R4-3).
             .accessibilityHidden(!isInteractive)
