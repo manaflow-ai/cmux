@@ -1015,7 +1015,8 @@ final class ShellModel {
 /// The shape an invite address must have before Send: the service's own check
 /// (`EMAIL` in cmux-next-ios/backend/src/index.ts), plus a dotted domain.
 enum InviteEmail {
-    static let invalidMessage = "Enter an email address like name@example.com."
+    /// Two lines at most in the toast's capsule at the largest accessibility text size.
+    static let invalidMessage = "Enter an email like name@example.com."
 
     static func isPlausible(_ text: String) -> Bool {
         let address = text.trimmingCharacters(in: .whitespacesAndNewlines)
