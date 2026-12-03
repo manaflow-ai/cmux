@@ -126,6 +126,9 @@ impl Hub {
         // Closed sessions' temporary folders, now and every hour (`closed_tmp.rs`).
         #[cfg(unix)]
         self.sweep_closed_tmps();
+        // Live chats move onto their MCP servers' new registrations (`mcp_swap.rs`).
+        #[cfg(unix)]
+        self.sweep_mcp_swaps();
         self.bg_notify_resume_in_background();
     }
 

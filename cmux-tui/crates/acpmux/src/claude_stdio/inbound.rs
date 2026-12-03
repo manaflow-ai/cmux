@@ -767,6 +767,21 @@ impl Translator {
                     // A step stopped for a steer sent now (`MUX_STEP_NOW`).
                     let id: Id = serde_json::from_str(acp).unwrap_or(Value::String(acp.to_owned()));
                     out.push(Message::ok(id, json!({"interrupted": ok})));
+                } else if let Some(acp) =
+                    rid.strip_prefix("mst-").or_else(|| rid.strip_prefix("mset-"))
+                {
+                    // An mcp_status or mcp_set_servers answer (`MCP_STATUS`, `MCP_SET_SERVERS`):
+                    // Claude Code's own, whole.
+                    let id: Id = serde_json::from_str(acp).unwrap_or(Value::String(acp.to_owned()));
+                    out.push(if ok {
+                        Message::ok(id, inner)
+                    } else {
+                        let why = resp.get("error").and_then(Value::as_str);
+                        Message::err(
+                            id,
+                            RpcError::internal(why.unwrap_or("Claude Code refused it")),
+                        )
+                    });
                 } else if let Some(acp) = rid.strip_prefix("mcp-") {
                     // An mcp_reconnect's answer (`MCP_RECONNECT`).
                     let id: Id = serde_json::from_str(acp).unwrap_or(Value::String(acp.to_owned()));

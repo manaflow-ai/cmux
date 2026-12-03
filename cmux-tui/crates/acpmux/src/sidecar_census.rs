@@ -222,6 +222,17 @@ impl LaunchServers {
         }
     }
 
+    /// Whether a server the harness started with is in none of `now`'s (its configs read again):
+    /// a registration that changed since its start, which a running Claude Code never reads
+    /// (`hub/mcp_swap.rs`). False when either is not known.
+    pub(crate) fn dropped_from(&self, now: &Self) -> bool {
+        let (Self::Known { servers: was, .. }, Self::Known { servers: now, .. }) = (self, now)
+        else {
+            return false;
+        };
+        was.iter().any(|s| !now.iter().any(|n| n.command == s.command && n.args == s.args))
+    }
+
     /// For a running harness whose start no daemon kept the servers of (a host an older build
     /// started, before `StoredLaunch`): read from the harness itself, its argv and the
     /// environment it was started with as the kernel has them (`tree::argv`, `tree::environ`),

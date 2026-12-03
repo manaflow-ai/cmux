@@ -432,6 +432,22 @@ pub const FOREGROUND_WORK: &str = "_acpmux/claude/foreground_work";
 /// or Claude Code's error.
 pub const MCP_RECONNECT: &str = "_acpmux/claude/mcp_reconnect";
 
+/// The internal ACP request for Claude Code's `mcp_status` (`hub/mcp_swap.rs`), `{sessionId}`:
+/// its answer, `{mcpServers: [{name, status, config, scope, transport, ...}]}`, as Claude Code
+/// gave it, or Claude Code's error. A host before this build answers it `method_not_found`.
+pub const MCP_STATUS: &str = "_acpmux/claude/mcp_status";
+
+/// The internal ACP request for Claude Code's `mcp_set_servers` (`hub/mcp_swap.rs`),
+/// `{sessionId, servers: {NAME: config}}`: the servers set this way, which replace every server
+/// an earlier `mcp_set_servers` set (a name left out is removed), never one of the `--mcp-config`
+/// files. A user-scope server of the same name is shadowed, its process left running. The answer
+/// is Claude Code's `{added, removed, errors}`. Refused during a turn ([`MCP_SWAP_BUSY`]): a tool
+/// call running on the server it replaces would lose its answer.
+pub const MCP_SET_SERVERS: &str = "_acpmux/claude/mcp_set_servers";
+
+/// `data.reason` of an [`MCP_SET_SERVERS`] refused because a turn runs: the next pass tries again.
+pub const MCP_SWAP_BUSY: &str = "mcp.swap.busy";
+
 /// The internal ACP request for Claude Code's native, transcript-free `/btw`
 /// control request. The translator turns this into a `side_question`
 /// `control_request` on Claude's running stream-json process.

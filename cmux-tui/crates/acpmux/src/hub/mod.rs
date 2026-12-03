@@ -87,8 +87,6 @@ pub(crate) mod cloud_offload;
 pub mod cmux_tools_answer;
 mod cold_archive;
 mod cold_segments;
-mod live_rows;
-// A wake onto a cold, large chat: one batch on an interval, compacted first.
 pub(crate) mod cold_wake;
 mod complete;
 pub mod composers;
@@ -103,6 +101,8 @@ mod digest;
 pub(crate) mod dispatch;
 pub(crate) mod draft_attachments;
 mod drafts;
+mod live_rows;
+mod mcp_swap;
 // RFD 0002 steps 1 and 2: nothing consumes the rung until step 3's row field.
 mod acp_version;
 #[cfg_attr(not(test), allow(dead_code))]

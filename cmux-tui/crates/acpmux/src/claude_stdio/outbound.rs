@@ -379,6 +379,28 @@ impl Translator {
                             json!({"type": "control_request", "request_id": format!("mcp-{}", id), "request": {"subtype": "mcp_reconnect", "serverName": server}}),
                         ])
                     }
+                    MCP_STATUS => Outbound::Lines(vec![
+                        json!({"type": "control_request", "request_id": format!("mst-{}", id), "request": {"subtype": "mcp_status"}}),
+                    ]),
+                    MCP_SET_SERVERS => {
+                        let Some(servers) = p.get("servers").filter(|s| s.is_object()) else {
+                            return Outbound::Reply(Message::err(
+                                id.clone(),
+                                RpcError::invalid_params("servers (an object) is required"),
+                            ));
+                        };
+                        if self.in_turn.load(Ordering::SeqCst) {
+                            return Outbound::Reply(Message::err(
+                                id.clone(),
+                                RpcError::new(-32000, "a turn is running")
+                                    .with_data(json!({"reason": MCP_SWAP_BUSY})),
+                            ));
+                        }
+                        // As `MCP_RECONNECT`: the answer carries the ACP id (`mset-<id>`).
+                        Outbound::Lines(vec![
+                            json!({"type": "control_request", "request_id": format!("mset-{}", id), "request": {"subtype": "mcp_set_servers", "servers": servers}}),
+                        ])
+                    }
                     SIDE_QUESTION => {
                         // Check at the writer as well as the hub: the main turn
                         // may have ended after the hub selected the native path.
