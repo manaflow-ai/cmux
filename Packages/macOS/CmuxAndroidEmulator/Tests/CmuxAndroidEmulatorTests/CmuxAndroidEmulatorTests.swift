@@ -413,6 +413,15 @@ actor FrameCounter {
 }
 
 @Suite struct ReviewFollowUpTests {
+    @Test func missingAVDIDNeverMatchesARealAVD() throws {
+        let emulator = try #require(RunningEmulator.parse(
+            discoveryFile: "grpc.port=8554\nport.serial=5554\navd.name=Pixel_9\n", pid: 42
+        ))
+        #expect(emulator.avdName == "Pixel_9")
+        #expect(emulator.avdID != "Pixel_9")
+        #expect(emulator.avdID.contains(":"))
+    }
+
     @Test func discoveryRejectsInvalidPidsAndPorts() {
         func parse(pid: Int32, grpc: Int, console: Int) -> RunningEmulator? {
             RunningEmulator.parse(discoveryFile: "avd.id=X\ngrpc.port=\(grpc)\nport.serial=\(console)\n", pid: pid)

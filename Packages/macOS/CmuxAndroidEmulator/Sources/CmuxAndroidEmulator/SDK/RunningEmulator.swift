@@ -38,7 +38,10 @@ public struct RunningEmulator: Sendable, Equatable, Identifiable, Codable {
         let token = values["grpc.token"].flatMap { $0.isEmpty ? nil : $0 }
         return RunningEmulator(
             pid: pid,
-            avdID: values["avd.id"] ?? values["avd.name"] ?? "unknown",
+            // Without `avd.id` the AVD is unknown. A display name could equal another AVD's
+            // ID, so use a placeholder no AVD ID can match (they never contain ":"); the
+            // emulator is then attachable only explicitly, never by ID.
+            avdID: values["avd.id"].flatMap { $0.isEmpty ? nil : $0 } ?? "unknown-avd:\(pid)",
             avdName: values["avd.name"] ?? values["avd.id"] ?? "Android Emulator",
             grpcPort: grpc,
             consolePort: console,
