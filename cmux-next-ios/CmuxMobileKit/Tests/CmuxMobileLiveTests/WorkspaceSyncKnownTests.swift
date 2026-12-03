@@ -17,7 +17,7 @@ import Testing
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         var published = 0
         sync.onTree = { _ in published += 1 }
-        await sync.bind(channel, macID: "mac")
+        await sync.bind(channel, macID: "mac", owner: MockMacLink())
         let first = try await sync.listNow()
         #expect(first.workspaces.count == 1_000)
         let wholeLists = channel.wholeReplies
@@ -44,7 +44,7 @@ import Testing
         channel.bumpRevision()
         _ = try await sync.listNow()
         #expect(channel.wholeReplies == wholeLists + 1)
-        await sync.bind(nil, macID: "mac")
+        await sync.unbind()
     }
 
     /// A daemon that does not advertise the capability gets no `known` (its Mac
@@ -53,7 +53,7 @@ import Testing
         let channel = KnownDaemonChannel(workspaces: 3, advertisesKnown: false)
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
-        await sync.bind(channel, macID: "mac")
+        await sync.bind(channel, macID: "mac", owner: MockMacLink())
         let lists = channel.wholeReplies
         _ = try await sync.listNow()
         _ = try await sync.listNow()
@@ -61,14 +61,14 @@ import Testing
         #expect(channel.refusedKnown == 0)
         #expect(channel.wholeReplies >= lists + 2)
         #expect(sync.tree?.workspaces.count == 3)
-        await sync.bind(nil, macID: "mac")
+        await sync.unbind()
     }
 }
 
 /// A daemon behind its Mac lane: `list-workspaces` answers `unchanged` to a
 /// current `known` when it advertises `list-workspaces-known-v1`, and refuses
 /// `known` (as an older lane does) when it does not.
-private final class KnownDaemonChannel: LinkChannel, @unchecked Sendable {
+final class KnownDaemonChannel: LinkChannel, @unchecked Sendable {
     let id: UInt32 = 1
     private let advertisesKnown: Bool
     private let rows: String

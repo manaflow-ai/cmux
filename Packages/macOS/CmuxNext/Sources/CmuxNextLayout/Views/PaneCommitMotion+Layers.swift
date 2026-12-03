@@ -117,8 +117,15 @@ extension PaneCommitMotion {
 
     /// A pane's ring (its border, focus ring and dim, in the layout's overlay plane) gets the pane's move, and each
     /// of its layers the change of size.
+    ///
+    /// The ring takes its pane's new size first: the root gives the overlay its frame after this pass
+    /// (`LayoutRootView+Overlay`), so a new pane's ring and its layers still had their old sizes here (none, for a pane
+    /// that comes), and a layer that a move starts narrower than nothing (``hideUntilItHasRoom(_:_:size:)``) read its rest
+    /// from them: the outline of a split's new pane stayed hidden for its whole opening. The root sets the same size.
     func moveRing(of change: Change, _ token: MotionSpring) {
-        guard let ring = change.host.chrome.layer else { return }
+        let chrome = change.host.chrome
+        guard let ring = chrome.layer else { return }
+        if chrome.frame.size != change.host.bounds.size { chrome.setFrameSize(change.host.bounds.size) }
         move(ring, token, origin: change.origin, size: change.size)
         guard change.size != .zero else { return }
         for layer in ring.sublayers ?? [] { move(layer, token, origin: .zero, size: change.size) }
