@@ -135,29 +135,27 @@ there (lib request I9-3: Home measured a 120 pt shift at its top, `trail=n+60.0 
   screen adds with `safeAreaInset`, which then covers no row). Its top edge is where the rows start
   in the window: the list's frame plus its top inset. A navigation bar's search drawer, a banner or
   the refresh slot moves that edge, by the frame (the safe area changes) or by the inset. A `.down`
-  list at its newest end keeps its newest rows right under the edge when it moves, as an `.up` list
-  rides its bottom edge: the edge's move is the rows' move (the measure explains it), and at rest
-  the list puts the offset at the new top (a correction). Mid-slide the edge's move is explained the
-  same way (the bar opens its drawer as the slide scrolls toward the top) and the slide retargets to
-  the new top itself. Home's 120 pt: `PullDownSearch`'s tuck scrolls the list by the drawer's height
-  (`n+60`) and the drawer then collapses, moving the list's frame up as far; nothing put the rows
-  back under the edge, so they went up twice the drawer's height. A reader away from the newest end
-  is kept where they are instead (the anchor).
+  list at its newest end keeps its newest rows right under the edge, as an `.up` list rides its
+  bottom edge: at rest the list puts the offset at the new top (a correction), and a running slide
+  retargets to it on its own. Home's 120 pt: `PullDownSearch`'s tuck scrolls the list by the
+  drawer's height (`n+60`) and the drawer then collapses, moving the list's frame up as far; nothing
+  put the rows back under the edge, so they went up twice the drawer's height. A reader away from
+  the newest end is kept where they are instead (the anchor).
 - **The header at the newest end.** The list's header (`pagedHeader`, Home's tiles growing or
-  shrinking by a preview bubble) changing height while the list rests at its newest end is treated
-  as rows arriving there: the layout pass puts the rows below it back where they were drawn (the
-  header's old bottom), then the list slides to its new top on its spring (a jump with Reduce
-  Motion). The list holds them itself rather than through the layout's offset adjustment: at the top
-  a shrink's adjustment would take the offset past the content's start, and UIKit clamps it. Without
-  this the header, which starts at the reader's top edge and not above it, pushed every row under it
-  in one frame. Under a finger or a fling it is a row like any other.
+  shrinking by a preview bubble) growing while the list rests at its newest end is treated as rows
+  arriving there: the layout pass puts the rows below it back where they were drawn (the header's
+  old bottom), then the list slides to its new top on its spring (a jump with Reduce Motion).
+  Without this the header, which starts at the reader's top edge and not above it, pushed every row
+  under it in one frame. A header that shrinks there takes its rows up with it: nothing sits above
+  the content's start to keep them, and holding them would put the offset past it, which a
+  navigation bar reads as a pull and opens its search drawer. That is the header's own change in
+  view at the newest end, not a shift of what is read. Under a finger or a fling the header is a row
+  like any other.
 
-A navigation bar whose search drawer collapses as the list scrolls under it can answer the list's own
-correction inside the same set of the offset, moving it again by the drawer's height (Home mid-slide:
-`r+71,c+71,c+60`, the rows 60 pt off). The restore reads the row again after it corrects and puts it
-back (at most three times, `r~` in the trail).
-
-The trail letter `h` is a header sized at the newest end (the hold and the slide follow).
+The measure judges a `.down` list at its newest end against its top edge: the edge's move is the rows'
+(`eF` in the trail for the frame, under a finger too; `eI` for the inset, at rest or mid-slide, where
+UIKit or the list moves the offset with it). A shrinking header at the newest end is explained the same
+way. `h` is a header sized at the newest end.
 
 ## Memory
 
