@@ -141,6 +141,55 @@ def page_area(tab):
     return x, y + top, w, h
 
 
+def screen_windows():
+    """On-screen windows, front to back (CGWindowListCopyWindowInfo): pid, owner, layer, alpha, bounds in points."""
+    import ctypes, ctypes.util
+    cf, cg, vp = ctypes.CDLL(ctypes.util.find_library("CoreFoundation")), ctypes.CDLL(ctypes.util.find_library("CoreGraphics")), ctypes.c_void_p
+    cg.CGWindowListCopyWindowInfo.restype, cg.CGWindowListCopyWindowInfo.argtypes = vp, [ctypes.c_uint32, ctypes.c_uint32]
+    cf.CFArrayGetCount.restype, cf.CFArrayGetCount.argtypes = ctypes.c_long, [vp]
+    cf.CFArrayGetValueAtIndex.restype, cf.CFArrayGetValueAtIndex.argtypes = vp, [vp, ctypes.c_long]
+    cf.CFDictionaryGetValue.restype, cf.CFDictionaryGetValue.argtypes = vp, [vp, vp]
+    cf.CFStringCreateWithCString.restype, cf.CFStringCreateWithCString.argtypes = vp, [vp, ctypes.c_char_p, ctypes.c_uint32]
+    cf.CFNumberGetValue.restype, cf.CFNumberGetValue.argtypes = ctypes.c_bool, [vp, ctypes.c_int, vp]
+    cf.CFStringGetCString.restype, cf.CFStringGetCString.argtypes = ctypes.c_bool, [vp, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+    cf.CFRelease.argtypes = [vp]
+    key = lambda name: cf.CFStringCreateWithCString(None, name.encode(), 0x08000100)
+    def num(d, name, default=0.0):
+        v = cf.CFDictionaryGetValue(d, key(name))
+        out = ctypes.c_double()
+        return out.value if v and cf.CFNumberGetValue(v, 13, ctypes.byref(out)) else default
+    def text(d, name):
+        v, buf = cf.CFDictionaryGetValue(d, key(name)), ctypes.create_string_buffer(512)
+        return buf.value.decode(errors="replace") if v and cf.CFStringGetCString(v, buf, 512, 0x08000100) else ""
+    rows, info = [], cg.CGWindowListCopyWindowInfo(1 | 16, 0)  # on screen only, no desktop elements
+    for i in range(cf.CFArrayGetCount(info) if info else 0):
+        d = cf.CFArrayGetValueAtIndex(info, i)
+        b = cf.CFDictionaryGetValue(d, key("kCGWindowBounds"))
+        rows.append({"pid": int(num(d, "kCGWindowOwnerPID")), "owner": text(d, "kCGWindowOwnerName"),
+                     "id": int(num(d, "kCGWindowNumber")), "layer": int(num(d, "kCGWindowLayer")),
+                     "alpha": num(d, "kCGWindowAlpha", 1.0),
+                     "bounds": [num(b, k) for k in ("X", "Y", "Width", "Height")] if b else [0, 0, 0, 0]})
+    if info:
+        cf.CFRelease(info)
+    return rows
+
+
+def window_on_top_at(x, y):
+    """The window a click at (x, y) points reaches: the frontmost visible one there (menu bar and status layers aside)."""
+    for w in screen_windows():
+        bx, by, bw, bh = w["bounds"]
+        if 0 <= w["layer"] < 24 and w["alpha"] > 0 and bx <= x < bx + bw and by <= y < by + bh:
+            return w
+    return None
+
+
+def bring_app_front():
+    """Asks CuaDriver to make the test app's largest window the focused, frontmost one."""
+    mine = [w for w in screen_windows() if w["pid"] == app.pid and w["layer"] == 0]
+    window = max(mine, key=lambda w: w["bounds"][2] * w["bounds"][3])["id"] if mine else None
+    return cua("bring_to_front", {"pid": app.pid, **({"window_id": window} if window else {})})
+
+
 def real_click_element(element_id, tab):
     """A real click (CuaDriver) on an element of page `tab`; False when the page did not give its place."""
     rect, area = js(f"JSON.stringify(document.getElementById('{element_id}').getBoundingClientRect())", tab), page_area(tab)
@@ -149,7 +198,14 @@ def real_click_element(element_id, tab):
         return False
     r = json.loads(rect)
     x, y = area[0] + r["x"] + r["width"] / 2, area[1] + r["y"] + r["height"] / 2
-    front = cua("bring_to_front", {"pid": app.pid})
+    front = bring_app_front()
+    # A real click goes to whatever window is on top there: never into another app (on cmux-lawrence-2, 2026-12-02,
+    # a cmux NIGHTLY window and a system memory dialog covered the test app, and the clicks went into the NIGHTLY).
+    top = window_on_top_at(x, y)
+    if not top or top["pid"] != app.pid:
+        print(f"real click on #{element_id} at ({x:.0f}, {y:.0f}): NOT SENT, the window on top there is "
+              f"{(top or {}).get('owner')!r} pid {(top or {}).get('pid')} (front: {json.dumps(front)[:160]})", flush=True)
+        return False
     reply = cua("click", {"x": round(x * SCALE), "y": round(y * SCALE), "scope": "desktop"})
     print(f"real click on #{element_id} at ({x:.0f}, {y:.0f}):", (reply.get("summary") or json.dumps(reply))[:120],
           "| front:", (front.get("summary") or json.dumps(front))[:80], flush=True)
@@ -329,7 +385,8 @@ try:
         # The click's point comes from the page's own screen place, which can lag a window move: up to 3 clicks.
         opened, clicked = None, time.monotonic()
         for attempt in range(3):
-            real_click_element("open", tab_a)
+            if not real_click_element("open", tab_a):
+                continue
             clicked = time.monotonic()
             opened = until(lambda: len(tabs()) > count and "opened", 4)
             if opened:
