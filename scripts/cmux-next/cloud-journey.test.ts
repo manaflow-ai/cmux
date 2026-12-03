@@ -2133,6 +2133,11 @@ describe("clean-room provider key probe", () => {
       "home/cmux/.codex/.tmp/plugins/p/skills/oauth/SKILL.md": `  "refresh_token": "${tok("", 24)}",\n`,
       "home/cmux/.codex/.tmp/plugins/p/state.json": `{"refresh_token": "${tok("", 24)}"}\n`,
       "home/cmux/.claude/plugins/q/README.md": `MISTRAL_API_KEY=${MISTRAL}\n`,
+      // Only skill Markdown is exempt: a plugin's own state folder (CLAUDE_PLUGIN_DATA) can hold a real OAuth reply in
+      // any file, even under a `skills/` name, and a doc outside `skills/` is not a skill's sample.
+      "home/cmux/.claude/plugins/data/q/session.txt": `{"refresh_token": "${tok("", 24)}"}\n`,
+      "home/cmux/.claude/plugins/data/q/skills/notes.md": `  "refresh_token": "${tok("", 24)}",\n`,
+      "home/cmux/.codex/.tmp/plugins/p/notes.md": `  "refresh_token": "${tok("", 24)}",\n`,
       // AWS's documented stand-in is not a key anywhere; a real-shaped id is.
       "home/cmux/aws.txt": "id AKIAIOSFODNN7EXAMPLE\nid AKIA2E0A8F3B244C9986\n",
       "home/cmux/.claude/.credentials.json": JSON.stringify({ claudeAiOauth: { accessToken: OAUTH } }),
