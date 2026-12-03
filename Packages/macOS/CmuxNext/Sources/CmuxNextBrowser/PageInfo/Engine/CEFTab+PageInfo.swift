@@ -151,10 +151,7 @@ extension CEFTab: PageInfoProviding {
 
     /// The default value clears Chromium's exception ("Ask (default)");
     /// others store one. Automatic downloads stay with cmux's gate, which
-    /// reads the shared store itself (`leaveAutomaticDownloadsToCmux`). A
-    /// location Allow, while the helper serves location, stays in the store:
-    /// the shim keeps it out of Chromium (`shim_site.mm`), so it answers each
-    /// prompt and the helper's session gets that answer's consent.
+    /// reads the shared store itself (`leaveAutomaticDownloadsToCmux`).
     private func applyToChromium(_ kind: SitePermissionKind, _ setting: SitePermissionSetting, origin: String) {
         guard let browserID, kind != .automaticDownloads else { return }
         let value: CEFContentSetting = setting == kind.defaultSetting ? .default : CEFContentSetting(setting)
