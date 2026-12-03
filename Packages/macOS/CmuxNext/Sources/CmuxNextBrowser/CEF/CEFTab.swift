@@ -745,6 +745,21 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
 
     public func reload() { reload(bypassingCache: false) }
 
+    public var loadedAgentChatDocument: Int? {
+        guard !isClosed, !state.isLoading, state.processExit == nil, documentLoaded, !committedIsErrorPage,
+              CEFOwnChatRenderer.isAgentChat(committedURL), pageBackdropDocument > 0 else { return nil }
+        return pageBackdropDocument
+    }
+
+    @ObservationIgnored private var isolatedReloadDocument: Int?
+
+    public func startIsolatedReload(ofAgentChatDocument document: Int) -> Bool {
+        guard loadedAgentChatDocument == document, isolatedReloadDocument != document,
+              reloadWithIsolatedAgentChatRenderer() else { return false }
+        isolatedReloadDocument = document
+        return true
+    }
+
     /// Starts a same-entry reload with a dedicated renderer reservation. The caller must observe the new
     /// document and confirm its renderer is exclusive before using it for measurement.
     public func reloadWithIsolatedAgentChatRenderer() -> Bool {
