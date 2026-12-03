@@ -1004,6 +1004,17 @@ run_suite() {
     configuration+=(--sanitize="$CMUX_SWIFT_SANITIZE" --scratch-path "$suite_package/.build-sanitize-$CMUX_SWIFT_SANITIZE"
       "${sanitize_link_flags[@]}")
   fi
+  # A filter that names no test this configuration compiles (a helper type named *Tests, a suite inside an #if
+  # the build leaves out) fails the step at discovery, after the build: refuse it now, in seconds, from the
+  # source (scripts/ci/swift_static_suites.py; 2026-12-03 an omnibar gate lost two 13-minute CmuxNext builds
+  # per shard this way). The build-time guard below still reads what the build really holds.
+  # CMUX_SWIFT_STATIC_SUITE_CHECK=0 skips it should the reader ever be wrong.
+  if [ "$lane_os" != Linux ] && [ "${CMUX_SWIFT_STATIC_SUITE_CHECK:-1}" != 0 ]; then
+    local static_configuration=debug
+    [ "${CMUX_SWIFT_SUITE_CONFIGURATION:-debug}" != release ] || static_configuration=release
+    python3 scripts/ci/swift_static_suites.py check "$suite_package" "${suite_filters[@]}" \
+      --configuration "$static_configuration" || exit 1
+  fi
   local suite_outcome_state outcome_status=0 outcome_filter outcome_configuration outcome_args=()
   suite_outcome_state="$(mktemp -t swift-suite-outcome.XXXXXX)"
   for outcome_filter in "${suite_filters[@]}"; do

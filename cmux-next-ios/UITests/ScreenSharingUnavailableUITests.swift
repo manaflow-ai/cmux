@@ -18,7 +18,8 @@ final class ScreenSharingUnavailableUITests: XCTestCase {
                                 "-cmux-mobile-screen-sharing-demo", "unavailable"]
         app.launch()
 
-        app.passFirstRunSetup()
+        let choose = app.scrollViews["setup.teams.choose"]
+        if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
         let row = app.buttons["workspace.row.ws-cmux"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
         row.tap()

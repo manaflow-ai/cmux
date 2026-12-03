@@ -54,44 +54,18 @@ final class ShellModel {
             updateShownMacs()
         }
     }
-    var homePath = NavigationPath() {
-        didSet {
-            holdRootTransition(.home, wasEmpty: oldValue.isEmpty, isEmpty: homePath.isEmpty)
-            updateInteractiveOpen()
-        }
-    }
+    var homePath = NavigationPath() { didSet { updateInteractiveOpen() } }
     /// Typed: a workspace page must not nest a SwiftUI NavigationStack (the
     /// terminal tab hosts its own page), or SwiftUI traps with
     /// `comparisonTypeMismatch` when the nested stack joins this path.
     var workspacesPath: [Workspace] = [] {
         didSet {
-            holdRootTransition(.workspaces, wasEmpty: oldValue.isEmpty, isEmpty: workspacesPath.isEmpty)
-            if let workspace = workspacesPath.last {
-                let id = store.resolvedWorkspaceID(workspace.id)
-                lastWorkspace.save(id)
-                if lastWorkspaceID != id { lastWorkspaceID = id }
-            }
             updateInteractiveOpen()
             updateShownMacs()
         }
     }
-    var feedPath: [AgentChatDestination] = [] {
-        didSet {
-            holdRootTransition(.feed, wasEmpty: oldValue.isEmpty, isEmpty: feedPath.isEmpty)
-            updateInteractiveOpen()
-        }
-    }
-    var settingsPath: [SettingsRoute] = [] {
-        didSet {
-            holdRootTransition(.settings, wasEmpty: oldValue.isEmpty, isEmpty: settingsPath.isEmpty)
-            updateInteractiveOpen()
-        }
-    }
-    /// Tabs whose navigation stack is mid-transition (a swipe back, held or let go, or Back).
-    /// SwiftUI empties a path as a swipe back starts, so a tab's root chrome drawn outside its
-    /// stack (the tab bar, New Task) waits for the page to finish leaving instead of showing
-    /// over it (Leo, 2026-11-25: "tons of bullshit overlap ... esp near composer bar").
-    var stackMoving: Set<RootTab> = []
+    var feedPath: [AgentChatDestination] = [] { didSet { updateInteractiveOpen() } }
+    var settingsPath: [SettingsRoute] = [] { didSet { updateInteractiveOpen() } }
 
     var toast: CmuxMobileToast?
     var editingTeam: Team?
@@ -115,8 +89,6 @@ final class ShellModel {
     private(set) var deviceDirectory: (any SettingsDeviceDirectory)?
     /// The Macs' terminal sizing policies (Settings and Connected Devices).
     var sizingService: (any TerminalSizingService)? { live }
-    /// The Macs that install a pull request's cmux Dev on this phone (Settings → Developer).
-    var tryPullRequestService: (any TryPullRequestService)? { live }
     /// Screen Sharing with the account's Macs while signed in (Settings → Screen Sharing).
     private(set) var screenSharing: ScreenSharingService?
     /// DEBUG mock mode (Settings → Developer → Mock): sample content only.
@@ -145,24 +117,10 @@ final class ShellModel {
         let id = UUID()
         let attention: CloudChatAttention?
     }
-    /// A Mac screen link being opened: Screen Sharing as a sheet, that device's share asked for.
-    var macScreenLink: MacScreenLinkPresentation?
-    /// The ``macScreenLink`` Screen Sharing already opened: the sheet's page appears again when
-    /// the viewer's full-screen cover closes, and that must not ask the Mac again.
-    @ObservationIgnored var macScreenLinkOpened: UUID?
-
-    struct MacScreenLinkPresentation: Identifiable {
-        let id = UUID()
-        let link: CmuxLink.MacScreenLink
-    }
     /// Debug-driven scroll target for the Settings list.
     var settingsScrollTarget: String?
     /// Where the user was, kept across launches (design/terminal P10).
     @ObservationIgnored let lastOpen: LastOpenMemory
-    /// The workspace last visited, kept when the user backs out to the list.
-    @ObservationIgnored let lastWorkspace: LastWorkspaceMemory
-    /// The same id, observed: the computer dot in the team drawer and the Workspaces header follows it.
-    private(set) var lastWorkspaceID: String?
     /// A launch restore still waiting for its workspace to be listed.
     @ObservationIgnored private var pendingRestore: LastOpenLocation?
     /// One launch restore per model.
@@ -183,11 +141,8 @@ final class ShellModel {
         let surface: Int
     }
 
-    init(store: AppStore, auth: CmuxMobileAuthModel, settings: SettingsStore, sidebar: SidebarModel,
-         lastOpen: LastOpenMemory = .standard, lastWorkspace: LastWorkspaceMemory = .standard) {
+    init(store: AppStore, auth: CmuxMobileAuthModel, settings: SettingsStore, sidebar: SidebarModel, lastOpen: LastOpenMemory = .standard) {
         self.lastOpen = lastOpen
-        self.lastWorkspace = lastWorkspace
-        self.lastWorkspaceID = lastWorkspace.load()
         self.store = store
         self.auth = auth
         // New Message names this account and its team by the Cloud's own ids, derived from the project.
@@ -284,16 +239,8 @@ final class ShellModel {
         offlineCreation = UnavailableWorkspaceCreationBackend()
         #endif
         // New Task's drafts: on disk for a signed-in account, in memory on sample data.
-        #if DEBUG
-        // `CMUX_MOBILE_TASK_DRAFTS_ON_DISK=N`: N saved drafts in a folder (the drafts list's
-        // captures and memory checks with thousands of drafts; at most a window of them in memory).
-        let draftsFolder = ProcessInfo.processInfo.environment["CMUX_MOBILE_TASK_DRAFTS_ON_DISK"].flatMap(Int.init)
-            .flatMap { $0 > 0 ? TaskDraftStore.sampleFolder(drafts: $0) : nil }
-            ?? (mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id))
-        #else
-        let draftsFolder = mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)
-        #endif
-        creator = WorkspaceCreator(store: store, backend: offlineCreation, taskDrafts: TaskDraftStore(directory: draftsFolder))
+        creator = WorkspaceCreator(store: store, backend: offlineCreation,
+                                   taskDrafts: TaskDraftStore(directory: mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)))
         terminalTabs.mockDataEnabled = mockMode || reviewDemo
         terminalTabs.reviewDemo = reviewDemo
         terminalTabs.macName = { [weak store] workspace in
@@ -497,10 +444,6 @@ final class ShellModel {
             terminalTabs.macLinkUp = { [weak store] macID in store?.macConnection[macID].map { $0 == .connected } ?? true }
             terminalTabs.artifactSourceProvider = { [weak live] tab, macID in live?.terminalArtifactSource(tabID: tab.id, macID: macID) }
             terminalTabs.uploaderProvider = { [weak live] tab, macID in live?.terminalUploader(tabID: tab.id, macID: macID) }
-            terminalTabs.attachmentSenderProvider = { [weak live] tab, macID in
-                EngineAttachmentSender { [weak live] in live?.terminalAttachmentDestination(tabID: tab.id, macID: macID) }
-            }
-            terminalTabs.uploaderDirectoryProvider = { [weak live] tab, macID in live?.terminalDirectory(tabID: tab.id, macID: macID) }
             terminalTabs.screenTextProvider = { [weak live] tab, macID in await live?.terminalScreenText(tabID: tab.id, macID: macID) }
             // Grid cards and the close prompt's programs follow the Mac's output, not a timer.
             live.onTerminalOutput = { [weak terminalTabs] tab, macID in terminalTabs?.macOutput(tabID: tab, macID: macID) }
@@ -535,40 +478,14 @@ final class ShellModel {
             // Browser tabs opened on this iPhone follow the Macs' tab lists.
             StreamedBrowserDirectory.shared.tabsRetained = { NativeBrowserTabs.shared.retain(tabs: $0) }
             StreamedBrowserDirectory.shared.tabRenamed = { NativeBrowserTabs.shared.rename(tab: $0, to: $1) }
-            // New browser tabs open on the phone or stream (Settings → Browser → Open New Pages),
-            // and an HTML file on the Mac reads over its link to show here.
-            StreamedBrowserDirectory.shared.browserTabsListed = { NativeBrowserTabs.shared.listed(macID: $0, browserTabs: $1) }
-            NativeBrowserTabs.shared.readMacHTML = { [weak live] url, macID in
-                guard let live else { throw CancellationError() }
-                return try await live.macHTMLPage(url, macID: macID)
-            }
             // Their `localhost:<port>` pages, forwarded to the Mac when it serves `localhost`.
             NativeBrowserTabs.shared.forwarder = StreamedBrowserDirectory.shared.localhost
-            // An agent on the Mac drives a tab shown on this iPhone (`tab_…@phone`, RFD 0089).
-            PhonePageChannel.answer = { method, params, macID in
-                await NativeBrowserTabs.shared.answerPageVerb(method: method, params: params, macID: macID)
-                    .mapError { PhonePageChannel.PageError(code: $0.code, message: $0.message) }
-            }
             NativeBrowserTabs.shared.macForwardsLocalhost = { [store] macID in
                 macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.forwardCapability) ?? false
-            }
-            NativeBrowserTabs.shared.macForwardsPrivateHost = { [store] macID in
-                macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.privateHostForwardCapability) ?? false
-            }
-            // Open on iPhone's sign-in hand-off, when the Mac's person turned it on.
-            NativeBrowserTabs.shared.siteData = { macID, tab, url in
-                await StreamedBrowserDirectory.shared.siteData(macID: macID, tab: tab, url: url)
-            }
-            NativeBrowserTabs.shared.macHandsSiteData = { [store] macID in
-                macID.flatMap { store.macCapabilities[$0] }?.contains(NativeBrowserTabs.siteDataCapability) ?? false
             }
         } else {
             StreamedBrowserDirectory.shared.opener = nil
             StreamedBrowserDirectory.shared.macOpener = nil
-            PhonePageChannel.answer = nil
-            StreamedBrowserDirectory.shared.browserTabsListed = nil
-            NativeBrowserTabs.shared.readMacHTML = nil
-            NativeBrowserTabs.shared.macForwardsPrivateHost = { _ in false }
             ChiefComputer.shared.source = nil
             FeedRouting.shared.clearAllNotifications = nil
             FeedRouting.shared.markAllNotificationsRead = nil
@@ -580,8 +497,6 @@ final class ShellModel {
             terminalTabs.macLinkUp = nil
             terminalTabs.artifactSourceProvider = nil
             terminalTabs.uploaderProvider = nil
-            terminalTabs.attachmentSenderProvider = nil
-            terminalTabs.uploaderDirectoryProvider = nil
             terminalTabs.screenTextProvider = nil
             creator.backend = offlineCreation
         }
@@ -763,14 +678,8 @@ final class ShellModel {
         lastOpen.save(location)
     }
 
-    /// Hold the root before SwiftUI renders an emptied path. UIKit may begin the pop later;
-    /// the tab-bar enforcer releases this only when its transition or nonanimated pop settles.
-    private func holdRootTransition(_ tab: RootTab, wasEmpty: Bool, isEmpty: Bool) {
-        if !SwipeBackWholePage.legacy, !wasEmpty, isEmpty { stackMoving.insert(tab) }
-    }
-
     /// How many screens are pushed on `tab`'s stack.
-    func depth(of tab: RootTab) -> Int {
+    private func depth(of tab: RootTab) -> Int {
         switch tab {
         case .home: homePath.count
         case .workspaces: workspacesPath.count
@@ -792,20 +701,12 @@ final class ShellModel {
     /// showed over the bar, and a screen that hid it in some branches only
     /// (a conversation still loading) showed it in the others.
     func showsTabBar(on tab: RootTab) -> Bool {
-        tab == .settings || (depth(of: tab) == 0 && !stackMoving.contains(tab))
-    }
-
-    /// Whether a tab's root shows on its own: its stack empty and no page still leaving it.
-    func atRoot(_ tab: RootTab) -> Bool {
-        depth(of: tab) == 0 && !stackMoving.contains(tab)
+        tab == .settings || depth(of: tab) == 0
     }
 
     /// The drawer pan only opens from a tab root (stack depth 1).
     private func updateInteractiveOpen() {
         sidebar.allowsInteractiveOpen = depth(of: tab) == 0
-        // A path change pushes or pops (Back, a link, a tab re-tap): panes follow the
-        // transition it starts, which no appearance callback reaches them for.
-        NotificationCenter.default.post(name: PaneLayerNotes.navigationWillChange, object: nil)
     }
 
     /// A team switch (a tap or a follow): screens that show the old team's Macs close (an
@@ -1089,15 +990,6 @@ extension ShellModel {
             buildSpace: hubSpace
         )
         let service = ScreenSharingService(configuration: configuration)
-        // Mac Screen over Link: the Macs this phone holds a link to, by name, with what their hosts
-        // list in `version` (a Mac listing `mac-display-v1` can show its screen on the link).
-        service.linkedMacs = { [weak self] in
-            guard let self, let live = self.live else { return [] }
-            let names = Dictionary(self.store.teams.flatMap(\.macs).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-            return live.linkedMacIDs.compactMap { macID in
-                names[macID].map { ScreenSharingLinkedMac(macID: macID, name: $0, capabilities: self.store.macCapabilities[macID]) }
-            }
-        }
         #if DEBUG
         if let demo = ScreenSharingService.demoMode() { service.useDemo(demo) }
         #endif

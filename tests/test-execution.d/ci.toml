@@ -557,10 +557,6 @@ path = "tests/test_ci_ios_fast_dispatch.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_ios_link_ffi_inputs_key.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_ios_fast_verdict.py"
 lane = "linux-guard"
 
@@ -570,6 +566,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_launch_tti_intent.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_link_ffi_inputs_key.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1015,6 +1015,14 @@ path = "tests/test_ci_post_merge_checks.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_post_merge_tooling_gap.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pr_context_shadow.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_pr_diff_first_parent.py"
 lane = "linux-guard"
 
@@ -1065,11 +1073,6 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_pr_runner_pool.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_pr_context_shadow.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_pr_context_shadow.py"
 
 [[test]]
 path = "tests/test_ci_pr_runs_cancel_superseded.py"
@@ -1475,15 +1478,15 @@ path = "tests/test_ci_spec_checks.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_stable_next_ui_journey_viewers.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_staging_journey_builds_bounded.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_standalone_files.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_stable_next_ui_journey_viewers.py"
 lane = "linux-guard"
 
 [[test]]

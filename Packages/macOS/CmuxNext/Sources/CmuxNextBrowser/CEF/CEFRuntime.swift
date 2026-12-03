@@ -23,7 +23,7 @@ final class CEFRuntime {
         case shutDown
     }
 
-    var state: State = .idle
+    var state: State = .idle, refusedAsSecondCopy = false  // the latter: `CEFSecondCopy`, whatever language `state` says it in
     private(set) var shim: CEFShimLibrary?
     /// Whether first-party pages serve the live web loop (``setLivePages(_:)``), kept until the shim loads.
     var livePages = false
