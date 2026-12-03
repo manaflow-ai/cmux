@@ -1321,6 +1321,15 @@ jobs:
           pattern='(^|/)Cargo\.(toml|lock)$|^scripts/cmux-next/remote-browser-host\.pin\.json$|^cmux-tui/build-support/notices/|^scripts/cmux-next/generate-third-party-notices\.sh$|^scripts/cmux-next/notices/|^Packages/macOS/CmuxNext/Package\.resolved$'
           if grep -qE "$pattern" <<<"$changed"; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
 
+      # The generation runs `cargo tree` over cmux-tui (edition 2024, pinned in cmux-tui/rust-toolchain.toml) and
+      # the other Rust workspaces, so it needs the pinned toolchain, not whatever cargo the runner carries. With no
+      # toolchain step it used the runner's: a cmux-linux runner whose PATH has a distro cargo 1.75 and no rustup
+      # cannot parse an edition 2024 manifest (job 143704540853, 2026-12-02: "feature `edition2024` is required").
+      # Set it up as this workflow's other cargo jobs do.
+      - name: Set up pinned cmux-tui Rust
+        if: steps.inputs.outputs.run == 'true'
+        uses: ./.github/actions/setup-cmux-tui-rust
+
       - name: Generate the Rust notices from this tree (as the nightly does)
         if: steps.inputs.outputs.run == 'true'
         env:
@@ -2675,6 +2684,12 @@ jobs:
         id: tt-media-merge-base
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-media-merge-base ')) }}
         run: bash scripts/ci/tests/media-merge-base.test.sh
+
+      # The gallery host (cmux-lawrence, also the controller host) built every gallery itself and panicked under its load.
+      - name: gallery-build.sh builds the gallery for the gallery host on a fleet Mac
+        id: tt-gallery-build
+        if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-gallery-build ')) }}
+        run: bash scripts/ci/tests/gallery-build.test.sh
 
       # One dropped ghostty-next clone lost every What's New before at 8f9660c2 (run 45837430593).
       - name: media_tree_submodules.sh takes a tour tree's submodules from the head's clones, three tries

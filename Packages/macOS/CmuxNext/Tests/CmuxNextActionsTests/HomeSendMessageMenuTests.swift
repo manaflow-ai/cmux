@@ -4,8 +4,9 @@ import Testing
 
 /// u5402 (Oct 20): "Make sure we can send messages in the iMessage UI via right clicking." The
 /// right-click on a workspace, a tab and an agent chat offers Send Message… (the Chief's chat,
-/// about it); selected text in a terminal or a page offers Send to Chief and Send To…; the
-/// palette and `cmux chat send` (and so MCP) offer Send Message To…. Each row runs its catalog
+/// about it); selected text in a terminal or a page offers Send To… (Send to Chief is gone,
+/// Lawrence 2026-12-01: Send To… reaches Chief too); the palette and `cmux chat send` (and so
+/// MCP) offer Send Message To…. Each row runs its catalog
 /// action through the registry, with the right-clicked object as its target.
 @MainActor
 struct HomeSendMessageMenuTests {
@@ -19,7 +20,7 @@ struct HomeSendMessageMenuTests {
 
     private func menu(_ context: ActionMenuContext, _ target: ActionTargetRef?, arguments: [String: ActionValue] = [:]) -> NSMenu {
         let registry = ActionRegistry.standard()
-        for id: ActionID in ["home.messageAbout", "home.sendSelectionToChief", "home.sendSelectionTo"] { registry.bind(id, invoke: { _ in }) }
+        for id: ActionID in ["home.messageAbout", "home.sendSelectionTo"] { registry.bind(id, invoke: { _ in }) }
         registry.context = ActionContext(rawValue: .max)
         return registry.makeContextMenu(for: context, target: target, entries: ContextMenuCatalog.shared.entries(for: context),
                                         implied: [], arguments: arguments)
@@ -40,14 +41,12 @@ struct HomeSendMessageMenuTests {
     }
 
     @Test(arguments: [ActionMenuContext.terminalSelection, .browserSelection])
-    func selectedTextOffersSendToChiefAndSendTo(context: ActionMenuContext) {
+    func selectedTextOffersSendTo(context: ActionMenuContext) {
         let arguments: [String: ActionValue] = context == .browserSelection ? ["text": .string("hello")] : [:]
         let runs = allActions(menu(context, ActionTargetRef(kind: .tab, id: "tab_1"), arguments: arguments))
-        let ids = runs.map(\.id)
-        #expect(ids.contains("home.sendSelectionToChief"))
-        #expect(ids.contains("home.sendSelectionTo"))
+        #expect(runs.map(\.id).contains("home.sendSelectionTo"))
         if context == .browserSelection {
-            #expect(runs.first { $0.id == "home.sendSelectionToChief" }?.arguments["text"] == .string("hello"))
+            #expect(runs.first { $0.id == "home.sendSelectionTo" }?.arguments["text"] == .string("hello"))
         }
     }
 
