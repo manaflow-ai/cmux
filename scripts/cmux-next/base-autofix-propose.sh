@@ -58,17 +58,26 @@ else
   echo "Pushed the repair to $proposal ($(git rev-parse --short HEAD))."
 fi
 
+# The label and the title's "base autofix" are how the land queue and reviewers know this pull request.
+label="${PROPOSAL_LABEL:-base-autofix}"
 number="$(with_pr_token gh pr list --repo "${GITHUB_REPOSITORY:?}" --base "$branch" --head "$proposal" --state open \
   --json number --jq '.[0].number // empty' 2>/dev/null || true)"
 if [[ -z "$number" ]]; then
+  title="base autofix: repair of $branch, waiting for review"
+  body="$(printf 'The base autofix could not push this repair to %s (a ruleset there requires a pull request and the push App has no bypass), so it waits here. One pull request is kept open: a newer run replaces its head. Made by %s.\n\nThis pull request needs a human review like any other while the branch requires one; the autofix does not bypass it.\n\n%s\n\n## Changelog\n\nnone\n' \
+    "$branch" "${RUN_URL:-the base autofix}" "$(sed 's/^/- /' <<<"$files")")"
+  # A missing label must not lose the pull request: open it without the label then.
   url="$(with_pr_token gh pr create --repo "$GITHUB_REPOSITORY" --base "$branch" --head "$proposal" \
-    --title "chore(next): base autofix repair, waiting for review" \
-    --body "$(printf 'The base autofix could not push this repair to %s (a ruleset there requires a pull request and the push App has no bypass), so it waits here. One pull request is kept open: a newer run replaces its head. Made by %s.\n\n%s\n\n## Changelog\n\nnone\n' \
-      "$branch" "${RUN_URL:-the base autofix}" "$(sed 's/^/- /' <<<"$files")")" 2>&1)" || {
+    --title "$title" --label "$label" --body "$body" 2>&1)" \
+    || url="$(with_pr_token gh pr create --repo "$GITHUB_REPOSITORY" --base "$branch" --head "$proposal" \
+      --title "$title" --body "$body" 2>&1)" || {
     echo "::warning title=Base autofix proposal::could not open the pull request for $proposal into $branch; open it by hand: $url" >&2
     exit 1
   }
   number="${url##*/}"
+else
+  with_pr_token gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --add-label "$label" >/dev/null 2>&1 \
+    || echo "::warning title=Base autofix proposal::could not label #$number $label" >&2
 fi
 echo "Its pull request #$number holds the repair for review."
 echo "proposed=$number"

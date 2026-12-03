@@ -293,7 +293,7 @@ jobs:
           out="$(bash scripts/cmux-next/base-autofix-push-preflight.sh "$GITHUB_REF_NAME")"
           echo "$out" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
           if grep -qx 'push=refused' <<<"$out"; then
-            echo "::warning title=base autofix push refused::$(sed -n 's/^why=//p' <<<"$out"); the repair waits for review in one pull request (base-autofix-propose.sh); the Mac exports and the graph/pin pushes are skipped."
+            echo "::warning title=base autofix push refused::$(sed -n 's/^why=//p' <<<"$out"); the repair waits for review in one pull request (base-autofix-propose.sh); the Mac exports and the graph/pin pushes are skipped; the Linux repairs (fmt, clippy, cargo) still run into it."
           fi
 
   # Whether the Mac action-exports job runs: the paths changed since the last
@@ -964,7 +964,7 @@ jobs:
     name: webviews vp fmt
     needs: [window, push-preflight]
     if: >-
-      ${{ !cancelled() && needs.window.result == 'success' && needs.window.outputs.run == 'true' && needs.push-preflight.outputs.push != 'refused' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
+      ${{ !cancelled() && needs.window.result == 'success' && needs.window.outputs.run == 'true' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
@@ -1036,7 +1036,7 @@ jobs:
     name: cargo clippy --fix (read-only)
     needs: [window, push-preflight]
     if: >-
-      ${{ !cancelled() && needs.window.result == 'success' && needs.window.outputs.run == 'true' && needs.push-preflight.outputs.push != 'refused' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
+      ${{ !cancelled() && needs.window.result == 'success' && needs.window.outputs.run == 'true' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
     runs-on: cmux-linux
     # The seed restore (6) plus the clippy budget (15) and the toolchain.
     timeout-minutes: 30
@@ -1170,7 +1170,7 @@ jobs:
     name: cargo repairs (read-only, warm target)
     needs: [window, push-preflight]
     if: >-
-      ${{ !cancelled() && needs.window.result == 'success' && needs.window.outputs.run == 'true' && needs.push-preflight.outputs.push != 'refused' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
+      ${{ !cancelled() && needs.window.result == 'success' && needs.window.outputs.run == 'true' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
     runs-on: cmux-linux
     # Each cargo step keeps the autofix job's 15-minute budget; warm, they take a few minutes together.
     timeout-minutes: 40
