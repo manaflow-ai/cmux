@@ -840,7 +840,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             var sizing = PagedListSizing()
             sizing.sized = { [weak self] attributes, height in self?.rowSized(attributes, height) }
             let height = uikitHeight
-            sizing.knownHeight = { width, _ in height?(item, width) }
+            // The screen's height is for the full width: a row showing its delete control (narrower
+            // content) is measured instead.
+            sizing.knownHeight = { [weak self] width, _ in
+                guard let self, !self.showsDeleteControl(id) else { return nil }
+                return height?(item, width)
+            }
             sizing.measured = { [weak self] _, _, _ in self?.rowMeasures += 1 }
             setEditAccessory(cell, item, id)
             cell.sizing = sizing

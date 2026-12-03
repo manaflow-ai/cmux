@@ -107,6 +107,10 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     @ObservationIgnored private var windowIDs: [Item.ID] = []
     /// The row being read (the list reports it), which the window keeps in its middle half.
     @ObservationIgnored private var reader: Item.ID?
+    /// The row ``focus(on:)`` brought in, until the list reports it or about a second passes: the
+    /// list's reports of other rows (the old rows it still shows while the new window is read from
+    /// disk, or the new window's first row) don't move the window off it meanwhile.
+    @ObservationIgnored private var focused: (id: Item.ID, until: Date)?
     @ObservationIgnored private var reads: Set<Item.ID> = []
     /// Disk reads belong to this generation: a list read again from its first page drops older answers.
     @ObservationIgnored private var readGeneration = 0
@@ -338,6 +342,15 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     /// The row being read (the list reports it as the reader scrolls): a windowed model keeps it in
     /// the middle half of its window, reading rows back from disk ahead of the reader.
     public func reading(_ id: Item.ID?) {
+        if let hold = focused {
+            // The focused row is the reader until the list reports it, or the hold runs out with its
+            // value in memory (the list may never scroll to it).
+            if id == hold.id || (Date() >= hold.until && values[hold.id] != nil) {
+                focused = nil
+            } else {
+                return
+            }
+        }
         guard windowSize != nil, id != reader else { return }
         reader = id
         guard let id, let size = windowSize, let at = windowIDs.firstIndex(of: id) else { return }
@@ -359,6 +372,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         guard order.contains(id) else { return false }
         guard windowSize != nil else { return true }
         reader = id
+        focused = (id, Date().addingTimeInterval(1))
         rebuild()
         return true
     }
@@ -369,6 +383,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         guard windowSize != nil else { return }
         reader = nil
         windowStart = nil
+        focused = nil
         rebuild()
     }
 
@@ -459,6 +474,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         spill?.removeAll()
         windowStart = nil
         reader = nil
+        focused = nil
         unseenNewest = 0
         for item in fresh {
             order.append(item.id)
@@ -551,6 +567,12 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
             while low > 0, values[ids[low - 1]] != nil { low -= 1 }
             while high + 1 < ids.count, values[ids[high + 1]] != nil { high += 1 }
             newestFirst = ids[low...high].compactMap { values[$0] }
+        } else if !reads.isEmpty, !newestFirst.isEmpty, newestFirst.allSatisfy({ order.contains($0.id) }) {
+            // The window jumped to rows still on their way from disk (``focus(on:)``): the rows shown
+            // stay until they land, rather than an empty list for a moment. Their edges spin.
+            newerEdge = .loading
+            edge = .loading
+            return
         } else {
             newestFirst = []
         }
