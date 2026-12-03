@@ -155,11 +155,17 @@ struct QuickSlideLayer: View {
         // (fleet shots, 2026-12-03); under the finger the full rail with each tab's glyph.
         let width: CGFloat = live ? f.width - 4 : 12
         return ZStack(alignment: .topLeading) {
-            Capsule()
-                .fill(theme.colors.pageBackground.opacity(live ? 0.9 : 0.75))
-                .glassEffect(.regular, in: .capsule)
-                .frame(width: width, height: f.height)
-                .offset(x: f.width - width - 2)
+            // A neutral gray reads on a black terminal and on a white page alike (the page's own
+            // ground did not: fleet shots, 2026-12-03); glass only while the finger is on it.
+            Group {
+                if live {
+                    Capsule().fill(theme.colors.pageBackground.opacity(0.9)).glassEffect(.regular, in: .capsule)
+                } else {
+                    Capsule().fill(Color(white: 0.5, opacity: 0.38))
+                }
+            }
+            .frame(width: width, height: f.height)
+            .offset(x: f.width - width - 2)
             ForEach(Array(entries.indices), id: \.self) { i in
                 let hovered = live && state.hover == i
                 Group {
@@ -169,8 +175,8 @@ struct QuickSlideLayer: View {
                         Circle().frame(width: i == activeIndex ? 5 : 3, height: i == activeIndex ? 5 : 3)
                     }
                 }
-                .foregroundStyle(i == activeIndex ? theme.colors.accent : theme.colors.label)
-                .opacity(live || i == activeIndex ? 1 : 0.5)
+                .foregroundStyle(i == activeIndex ? theme.colors.accent : (live ? theme.colors.label : Color.white))
+                .opacity(live || i == activeIndex ? 1 : 0.85)
                 .position(x: f.width - 2 - width / 2, y: track.center(of: i) - f.minY)
             }
         }
