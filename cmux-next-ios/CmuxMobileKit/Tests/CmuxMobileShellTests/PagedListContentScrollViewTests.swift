@@ -58,7 +58,6 @@ import UIKit
             }
             window.rootViewController = navigation
             window.makeKeyAndVisible()
-            settle()
         }
 
         isolated deinit {
@@ -66,13 +65,10 @@ import UIKit
             window.isHidden = true
         }
 
-        func settle(_ seconds: TimeInterval = 0.4) {
-            let end = Date().addingTimeInterval(seconds)
-            while Date() < end {
-                window.layoutIfNeeded()
-                CATransaction.flush()
-                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-            }
+        /// Frames pass with the main queue free: SwiftUI's updates and transitions, posted to the main
+        /// queue, run (a nested run loop inside the test's own main-queue job never runs them).
+        func settle(_ seconds: TimeInterval = 0.4) async {
+            await PagedListContentScrollViewTests.frames(window, seconds)
         }
 
         func list(_ identifier: String) -> PagedListCollectionView? {
@@ -86,27 +82,51 @@ import UIKit
         }
     }
 
-    @Test func theListIsItsScreensContentScrollViewForBothEdges() throws {
+    static func frames(_ window: UIWindow, _ seconds: TimeInterval) async {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            window.layoutIfNeeded()
+            CATransaction.flush()
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// The controllers that name a content scroll view, for a failure's message.
+    static func named(_ window: UIWindow) -> String {
+        var lines: [String] = []
+        func walk(_ controller: UIViewController, _ depth: Int) {
+            let top = controller.contentScrollView(for: .top).map { "\(type(of: $0))" } ?? "nil"
+            lines.append(String(repeating: "  ", count: depth) + "\(type(of: controller)) top=\(top)")
+            for child in controller.children { walk(child, depth + 1) }
+        }
+        if let root = window.rootViewController { walk(root, 0) }
+        return lines.joined(separator: "; ")
+    }
+
+    @Test func theListIsItsScreensContentScrollViewForBothEdges() async throws {
         let host = Host()
+        await host.settle()
         let list = try #require(host.list("contentScroll.main"), "no list in the screen")
         #expect(host.screen.contentScrollView(for: .top) === list,
-                "the screen in the navigation stack doesn't name the list (\(String(describing: host.screen.contentScrollView(for: .top))))")
+                "the screen in the navigation stack doesn't name the list: \(Self.named(host.window))")
         #expect(host.screen.contentScrollView(for: .bottom) === list)
     }
 
     /// With an accessory the list sits in the library's host controller, a child of the screen: both
     /// name it.
-    @Test func aListWithAnAccessoryIsTheScreensContentScrollView() throws {
+    @Test func aListWithAnAccessoryIsTheScreensContentScrollView() async throws {
         let host = Host(accessory: true)
+        await host.settle()
         let list = try #require(host.list("contentScroll.main"), "no list in the screen")
         #expect(host.screen.contentScrollView(for: .top) === list)
         #expect(host.screen.contentScrollView(for: .bottom) === list)
     }
 
     /// A screen that names its own scroll view keeps it.
-    @Test func aScreenThatNamesAnotherScrollViewKeepsIt() throws {
+    @Test func aScreenThatNamesAnotherScrollViewKeepsIt() async throws {
         let other = UIScrollView()
         let host = Host(screenNames: other)
+        await host.settle()
         _ = try #require(host.list("contentScroll.main"), "no list in the screen")
         #expect(host.screen.contentScrollView(for: .top) === other, "a chat's keyboard dock keeps its own scroll view")
         #expect(host.screen.contentScrollView(for: .bottom) === other)
@@ -114,29 +134,31 @@ import UIKit
 
     /// A screen that named its own scroll view for one edge only (the chat's dock names `.top`) keeps
     /// both edges: the list doesn't split them.
-    @Test func aScreenThatNamedOneEdgeKeepsBoth() throws {
+    @Test func aScreenThatNamedOneEdgeKeepsBoth() async throws {
         let other = UIScrollView()
         let host = Host(screenNames: other, edges: [.top])
+        await host.settle()
         let list = try #require(host.list("contentScroll.main"), "no list in the screen")
         #expect(host.screen.contentScrollView(for: .top) === other)
         #expect(host.screen.contentScrollView(for: .bottom) !== list, "the list took the bottom edge of a screen that names its own")
     }
 
     /// A scroll view the screen named that left the screen is stale: the list takes the place.
-    @Test func aStaleScrollViewIsReplaced() throws {
+    @Test func aStaleScrollViewIsReplaced() async throws {
         let other = UIScrollView()
         let host = Host(screenNames: other)
+        await host.settle()
         let list = try #require(host.list("contentScroll.main"))
         #expect(host.screen.contentScrollView(for: .top) === other)
         other.removeFromSuperview()
         list.nameAsContentScrollView()
-        #expect(host.screen.contentScrollView(for: .top) === list)
+        #expect(host.screen.contentScrollView(for: .top) === list, "\(Self.named(host.window))")
         #expect(host.screen.contentScrollView(for: .bottom) === list)
     }
 
     /// The list in a page of a container (TabsKit's pages, a page view): the page's controller names
     /// it, the container's screen keeps its own.
-    @Test func aListInAContainersPageNamesOnlyItsPage() throws {
+    @Test func aListInAContainersPageNamesOnlyItsPage() async throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         defer { window.isHidden = true }
         let container = UIViewController()
@@ -152,15 +174,11 @@ import UIKit
             page.didMove(toParent: container)
             pages.append(page)
         }
-        for _ in 0 ..< 20 {
-            window.layoutIfNeeded()
-            CATransaction.flush()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-        }
+        await Self.frames(window, 0.4)
         let lists = pages.map { page in Host.find(in: page.view) { $0 is PagedListCollectionView } }
         #expect(lists.allSatisfy { $0 != nil })
         for (page, list) in zip(pages, lists) {
-            #expect(page.contentScrollView(for: .top) === list)
+            #expect(page.contentScrollView(for: .top) === list, "\(Self.named(window))")
         }
         for list in lists {
             #expect(container.contentScrollView(for: .top) !== list, "a page's list named the container's screen")
@@ -169,49 +187,56 @@ import UIKit
 
     /// The screen swaps another list in (a search's own feed): the new one takes the place of the one
     /// that left the window, and the first takes it back when it returns.
-    @Test func aListSwappedInTakesThePlaceOfTheOneThatLeft() throws {
+    @Test func aListSwappedInTakesThePlaceOfTheOneThatLeft() async throws {
         let host = Host()
+        await host.settle()
         let main = try #require(host.list("contentScroll.main"))
         host.screen.rootView = Screen(searching: true)
-        host.settle()
+        await host.settle()
         let search = try #require(host.list("contentScroll.search"), "the search list never showed")
         withExtendedLifetime(main) {
             #expect(host.screen.contentScrollView(for: .top) === search)
             #expect(host.screen.contentScrollView(for: .bottom) === search)
         }
         host.screen.rootView = Screen(searching: false)
-        host.settle()
+        await host.settle()
         let back = try #require(host.list("contentScroll.main"))
         #expect(host.screen.contentScrollView(for: .top) === back)
     }
 
     /// The same swap on an animation: the new list joins while the old one still fades out; once the
     /// old one leaves, the new one holds the place.
-    @Test func anAnimatedSwapEndsOnTheNewList() throws {
+    @Test func anAnimatedSwapEndsOnTheNewList() async throws {
         let search = Search()
         let host = Host(search: search)
+        await host.settle()
         _ = try #require(host.list("contentScroll.main"))
         withAnimation(.easeInOut(duration: 0.3)) { search.on = true }
-        host.settle(1)
+        await host.settle(1)
         #expect(host.list("contentScroll.main") == nil, "the old list never left")
         let found = try #require(host.list("contentScroll.search"), "the search list never showed")
         #expect(host.screen.contentScrollView(for: .top) === found)
         #expect(host.screen.contentScrollView(for: .bottom) === found)
         withAnimation(.easeInOut(duration: 0.3)) { search.on = false }
-        host.settle(1)
+        await host.settle(1)
         let back = try #require(host.list("contentScroll.main"))
         #expect(host.screen.contentScrollView(for: .top) === back)
     }
 
     // MARK: VoiceOver focus
 
-    @Test func accessibilityFocusPostsTheHeldRowsCell() throws {
+    struct FixedRow: View {
+        let row: Row
+        var body: some View { Text("Row \(row.id)").frame(height: 44) }
+    }
+
+    @Test func accessibilityFocusPostsTheHeldRowsCell() async throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         defer { window.isHidden = true }
         let root = UIViewController()
         window.rootViewController = root
-        let controller = PagedListController<Row, Text>(direction: .down, row: { Text("Row \($0.id)") },
-                                                        edgeView: { _, _ in AnyView(EmptyView()) })
+        let controller = PagedListController<Row, FixedRow>(direction: .down, row: { FixedRow(row: $0) },
+                                                            edgeView: { _, _ in AnyView(EmptyView()) })
         controller.animatesNewest = false
         let control = PagedListControl<Int>()
         controller.attach(control)
@@ -222,10 +247,7 @@ import UIKit
         root.view.addSubview(controller.collectionView)
         window.makeKeyAndVisible()
         controller.update(items: (0 ..< 200).map { Row(id: $0) }, edge: .end)
-        for _ in 0 ..< 6 {
-            controller.collectionView.layoutIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-        }
+        await Self.frames(window, 0.2)
         #expect(control.accessibilityFocus(3))
         let path = try #require(controller.collectionView.indexPathsForVisibleItems.first { controller.rowID(at: $0) == 3 })
         let cell = try #require(controller.collectionView.cellForItem(at: path))
@@ -236,11 +258,8 @@ import UIKit
         // Held, scrolled to, then focused, as Reveal in List does.
         var result: PagedListScrollResult?
         control.scrollTo(150, at: .center, animated: false) { result = $0 }
-        for _ in 0 ..< 10 where result == nil {
-            controller.collectionView.layoutIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-        }
-        #expect(result == .arrived)
+        for _ in 0 ..< 10 where result == nil { await Self.frames(window, 0.02) }
+        #expect(result == .arrived, "\(controller.seekTrace)")
         #expect(control.accessibilityFocus(150))
         #expect(posted.count == 2)
         // A control the list let go of posts nothing.
@@ -299,18 +318,11 @@ import UIKit
         root.view.addSubview(controller.collectionView)
         window.makeKeyAndVisible()
         let list = controller.collectionView
-        // RunLoop.run is unavailable from async code: the frames run in a sync helper.
-        func frames() {
-            for _ in 0 ..< 3 {
-                list.layoutIfNeeded()
-                CATransaction.flush()
-                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-            }
-        }
+        // Frames pass with the main queue free (the list's and the model's main-queue work runs).
         func sync() async {
             await drain(model)
             controller.update(items: model.items, edge: model.edge, newerEdge: model.newerEdge)
-            frames()
+            await PagedListContentScrollViewTests.frames(window, 0.06)
         }
         await sync()
         await sync()
@@ -327,10 +339,11 @@ import UIKit
         #expect(model.focus(on: 2_100))
         var result: PagedListScrollResult?
         let reportedBefore = reports.count
+        let asked = Date()
         control.scrollTo(2_100, at: .top, animated: false) { result = $0 }
         #expect(result == nil, "the scroll did not wait for its row")
         for _ in 0 ..< 40 where result == nil { await sync() }
-        #expect(result == .arrived, "the scroll ended \(String(describing: result))")
+        #expect(result == .arrived, "the scroll ended \(String(describing: result)) after \(Date().timeIntervalSince(asked)) s: \(controller.seekTrace)")
         let during = Array(reports[reportedBefore...])
         #expect(during.allSatisfy { $0 == 2_100 }, "rows reported while the scroll waited or ran: \(during.prefix(8))")
         let frame = try #require(control.frame(of: 2_100))
