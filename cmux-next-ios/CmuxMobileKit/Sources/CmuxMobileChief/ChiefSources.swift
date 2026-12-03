@@ -475,7 +475,6 @@ public final class ChiefSources {
                 record = fresh
             }
         }
-        // retry-prompt-ok: a write conflict on the person's own change; they choose whether it still applies
         throw ChiefCloudError.badReply(String(localized: "This Chief changed on another device. Try again."))
     }
 

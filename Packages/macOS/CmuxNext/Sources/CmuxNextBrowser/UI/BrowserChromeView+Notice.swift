@@ -12,17 +12,26 @@ extension BrowserChromeView {
         showNotice(text, action: nil)
     }
 
-    /// Shows `text` with one action button (`title`, `run`), or none.
-    public func showNotice(_ text: String, action: (title: String, run: () -> Void)?) {
+    /// Shows `text` with one action button (`title`, `run`), or none; `stays`: no time of its own
+    /// (``BrowserNoticeView/stays``).
+    public func showNotice(_ text: String, action: (title: String, run: () -> Void)?, stays: Bool = false) {
         let notice = currentNotice ?? makeNotice()
         notice.text = text
         notice.action = action
+        notice.stays = stays
         // Shown again, or replaced: its time starts over.
         notice.restartTimer()
         syncPageOverlays()
     }
 
-    /// Removes the notice, if any.
+    /// The person closes the notice: it goes from the tab it shows for too, so no chrome shows it again
+    /// (`BrowserChromeTabState.notice`).
+    public func closeNotice() {
+        if let text = currentNotice?.text, boundState?.notice?.text == text { boundState?.notice = nil }
+        hideNotice()
+    }
+
+    /// Removes the notice, if any; the tab it shows for keeps it (``closeNotice()`` is the person's close).
     public func hideNotice() {
         guard let notice = currentNotice else { return }
         notice.isDismissing = true
@@ -55,11 +64,11 @@ extension BrowserChromeView {
 
     private func makeNotice() -> BrowserNoticeView {
         let notice = BrowserNoticeView(clock: pageOverlays.clock)
-        notice.onClose = { [weak self] in self?.hideNotice() }
-        // Its time ended: it fades as the close button does, unless another notice took its place since.
+        notice.onClose = { [weak self] in self?.closeNotice() }
+        // Its time ended: it goes as the close button does (from its tab too), unless another notice took its place since.
         notice.onTimeout = { [weak self, weak notice] in
             guard let self, let notice, currentNotice === notice else { return }
-            hideNotice()
+            closeNotice()
         }
         pageOverlays.add(notice)
         notice.alphaValue = 0
