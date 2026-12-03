@@ -7,7 +7,7 @@
 # Sourced by a shard's `run`:  . scripts/ci/tt_pool.sh; if want tt-x; then tt_run tt-x 'cmd ...'; fi; ...; tt_wait
 # tt_run starts the command in the background (at most TT_POOL_JOBS at once, default a quarter of the cores, at least
 # 2; TT_POOL_JOBS=1 runs them in a row again); tt_wait waits for all, prints each one's output as its own block in the
-# order they were started, a line of seconds per tt- step, and returns 1 when any failed. Bash 4.3+ (wait -n).
+# order they were started, a line of seconds per tt- step, and returns 1 when any failed. Bash 3.2 parses it (no wait -n: the pool polls).
 
 TT_POOL_DIR="$(mktemp -d)"
 TT_POOL_NAMES=()
@@ -19,7 +19,7 @@ fi
 tt_run() {
   local name="$1" cmd="$2"
   while [ "$(jobs -rp | wc -l)" -ge "$TT_POOL_JOBS" ]; do
-    wait -n 2>/dev/null || true
+    sleep 0.2
   done
   TT_POOL_NAMES+=("$name")
   (
