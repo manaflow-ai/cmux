@@ -194,7 +194,7 @@ test("the resume offer's choices: Ask for each hook agent but Claude Code and Co
 });
 
 test("withAsk puts an agent on the never list or takes it off, once", async () => {
-  const { withAsk } = await import("./components/AgentIntegrations");
+  const { withAsk } = await import("./components/agentResumeAsk");
   expect(withAsk([], "amp", false)).toEqual(["amp"]);
   expect(withAsk(["amp"], "amp", false)).toEqual(["amp"]);
   expect(withAsk(["amp", "kimi"], "amp", true)).toEqual(["kimi"]);

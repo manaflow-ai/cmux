@@ -23,6 +23,7 @@ import { useRowState, useStore } from "../context";
 import { Switch } from "../editors/ToggleEditor";
 import type { IntegrationRow, IntegrationsRun, IntegrationsState } from "../ops";
 import { t } from "../strings";
+import { ASK_ALL, NEVER_ASK, SHIMMED, neverList, withAsk } from "./agentResumeAsk";
 
 type Gesture = Exclude<IntegrationsRun["action"], "refresh">;
 
@@ -53,23 +54,6 @@ function gestureLabel(gesture: Gesture, link: boolean): string {
   if (!link) return t(`settingsWindow.agentIntegrations.${gesture}`);
   const word = gesture === "install" ? "connect" : gesture === "repair" ? "reconnect" : "disconnect";
   return t(`settingsWindow.agentIntegrations.links.${word}`);
-}
-
-/** The settings of the resume offer. */
-const ASK_ALL = "sessions.askAgentResume";
-const NEVER_ASK = "sessions.agentResumeNeverAsk";
-/** Agents whose cmux shims hook every session: never asked about. */
-const SHIMMED = new Set(["claude", "codex"]);
-
-/** The ids in a `sessions.agentResumeNeverAsk` value. */
-function neverList(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
-}
-
-/** The never list with `id` asked about again (`ask`) or never. */
-export function withAsk(never: readonly string[], id: string, ask: boolean): string[] {
-  const rest = never.filter((entry) => entry !== id);
-  return ask ? rest : [...rest, id];
 }
 
 /** What a row offers: Install when absent, Repair and Remove when partial, Remove when installed. */
@@ -303,7 +287,12 @@ export function AgentIntegrations({ focus }: { focus: string | null }) {
                   <div className="row-help">{t("settingsWindow.agentIntegrations.offer.help")}</div>
                 </div>
                 <div className="row-control">
-                  <Switch checked={askAll} disabled={false} labelId={askAllId} onToggle={(next) => void store.set(ASK_ALL, next)} />
+                  <Switch
+                    checked={askAll}
+                    disabled={false}
+                    labelId={askAllId}
+                    onToggle={(next) => void store.set(ASK_ALL, next)}
+                  />
                 </div>
               </div>
             </div>
