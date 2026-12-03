@@ -18,7 +18,7 @@ is `-cmux-mobile-paged-lab DIRECTION:SCENARIO` (`CmuxMobileShell/PagedListLabRoo
 | Every state | First page: loading, failed (read again on its own, `AutoRetry`; past the quiet bound it says why, with no button), empty. Edge: more/loading (spinner), failed + Try Again, end (optional label). The spinner and the end are one height (52 pt); the failed state is taller (its message, then Try Again). An edge that changes state on screen moves no row being read: in an `.up` list read at its oldest end the edge grows upward, its Try Again stays in view | `testLoadingFirstPage`, `testFirstPageFailureRetriesOnItsOwn`, `testEmpty`, `testEdgeFailureThenTryAgain`, `testEndOfList`, `PagedListEdgeStateTests` |
 | Bounded memory | Cells are reused (O(rows on screen) views). Row heights are kept per text size (three sizes) in an LRU table bounded by `heightCap(rows:)` (four times the rows held, at least 1000); a row that leaves keeps its height (and the value it was measured for) up to `absentHeightCap(rows:)` (as many as the rows held, at least 250), so a cleared filter measures nothing again ("Heights per text size"). With `memory: .window(N)` the model keeps about N row values in memory and the rest on disk ("Memory") | `testWindowedHugeListKeepsMemoryBounded`, `PagedListModelGuardTests` |
 | No layout shift in any frame, under load | The per-frame shift measure ("Stress bench") fails a frame where the row being read moved for a reason other than the scroll | `PagedListStressUITests` (direction × speed × load), the `ios-pagedlist` bench |
-| New rows at the newest end slide in | A critically damped spring on the display link ("New rows at the newest end") | `testUpStaysOnNewestThroughKeyboardAndSend`, `testDownNewRowSlidesInAtTheTop` (slide frames > 5) |
+| New rows at the newest end slide in (`.up`); a `.down` list stays at its top | A critically damped spring on the display link ("New rows at the newest end"); a `.down` list at rest at its top is put back there after the update (I8-7) | `testUpStaysOnNewestThroughKeyboardAndSend` (slide frames > 5), `testDownNewRowShowsAtTheTop`, `PagedListDownArrivalTests` |
 | The rows ride a composer and the keyboard | `pagedBottomAccessory` pins any view to `keyboardLayoutGuide`; the list's bottom edge is its top ("Bottom edge", "Bottom accessory") | `testUpComposerRidesTheKeyboardMidList` |
 | Pages are read once | "Paging guards" | `PagedListModelGuardTests` |
 | Sections hold the reader too | A section, a section header or footer, or the list's header that comes, goes or resizes above the reader is kept like a row: the anchor, the restore and the shift measure place rows by their position in the list's flat order across sections ("Sections") | `PagedListSectionsTests`, the stress cases `STRESS-{down,up}-medium-sections` |
@@ -99,8 +99,12 @@ container safe area when an accessory is set, so the rows still stop under a nav
 
 A reader at the newest end sees rows that arrive slide in, as in Messages: an `.up` list keeps its
 offset for the frame the row lands (it is under the composer), then `PagedListScrollSpring` slides the
-offset to the new bottom; a `.down` list keeps the rows in place for that frame, then slides to the
-new top. The spring is critically damped (no overshoot), its response is the theme's `smooth` motion
+offset to the new bottom. A `.down` list at rest at its top stays there: the new rows show at the
+top and the ones read move down under them, as UIKit's table did (I8-7: holding the rows and sliding
+left the list off its top for each arrival, UIKit's offset restore inside the update moved it by the
+new rows' height first, and the list counted itself away from its newest row; with a row a second it
+never got back). Mid-slide (the indicator's jump), a `.down` list keeps its rows and the slide goes on
+to the new top. The spring is critically damped (no overshoot), its response is the theme's `smooth` motion
 (0.35 s), it runs on a `CADisplayLink` at up to 120 Hz and places the offset for each frame's
 `targetTimestamp`. The target is read every frame, so another arrival, a row that grows or the
 keyboard mid-slide retarget it with no seam, and the spring starts each frame from where the list
@@ -200,7 +204,43 @@ the shift measure counts it as explained, and the place it ends at is kept.
   the list; the rows' values and the headers update in place. It lands in one pass when the list rests
   (the scroll's end callbacks, or a 0.1 s rest check for a scroll that ends with none). At rest at the
   top the rows slide to their places (none with Reduce Motion); below it the row being read stays put.
-  Rows that arrive or leave apply at once.
+  Rows that arrive only above the reader while the list moves (the sections the same, rows that leave
+  out of view: a busy Mac's row from a page not read yet moving to the top of Recent) wait with the
+  order and land at rest the same way, as the old Workspaces list, which held every row, held them.
+  Rows that arrive at or below the reader, and arrivals at rest, apply at once.
+- **Live values.** An update that changes only rows' values (no row comes, leaves or moves, no header,
+  footer or edge changes) draws the changed rows in place, in the cells on screen and the ones the
+  collection view prepared ahead: no snapshot, no diff, no layout pass and no reader anchor for it (a
+  cell it misses takes the new value as it shows), and the
+  reader stays put. A changed row on screen whose new value draws at another height (read from the
+  height cache, else measured) takes the snapshot path instead, in every state (at rest, under a finger or
+  a fling, mid-slide): the row sizes inside that update, which keeps the reader with its anchor. Left to
+  UIKit's own self-sizing, the size landed outside any pass and moved the rows read. An `.up` list on its
+  newest row under a finger, a fling or its slide takes the snapshot path too, which keeps its newest
+  row's bottom.
+  A `reconfigureItems` snapshot per value made a busy Mac's Workspaces list re-solve its layout and put
+  the reader back on every tick (`PagedListLiveValuesTests`).
+- **Rows that come or go out of view.** An update where rows arrive or leave, any number of them, every
+  one above the reader's top edge or below the viewport, and no other row moves or changes section (a busy
+  Mac's row from a page not read yet moving to the top, a windowed model's move: a hundred rows dropped
+  above the reader and a hundred read back below), edits the shown snapshot: those rows inserted or
+  deleted (a run of new rows in one insert), nothing rebuilt or diffed. A paging edge that appears, leaves
+  or changes state out of view goes with them (the spinner of a window that left the newest rows). The
+  update's own pass keeps the row being read (its offset set from the layout's frame for that row after
+  the edit, before the pass), so no restore pass follows it; one that misses puts the row back and counts
+  as a restore. A row or an edge in view, a new section, or rows arriving at a followed newest end take
+  the full path: the whole snapshot and the reader's anchor. The full path cost 11.6 ms an update under
+  the Workspaces rig's scroll (ws-500-live8, 113 of them in 22 s), and each window move took it twice
+  (`PagedListMembershipTests`; tests count `fullApplies`, `membershipApplies`, `restores`).
+- **A scroll from code** (a screen's, VoiceOver's, an auto-scroller's, the list rig's): an offset move no one
+  in the list made (no finger, fling, correction, slide or layout of its own) counts as the reader scrolling
+  for 0.1 s, so reorders wait as under a finger and the rest check lands them, and it decides whether the
+  list follows its newest row as a finger's scroll does: only a move at rest with the list's size and
+  insets as its last pass left them, no slide, seek or owed correction (UIKit's own move for a keyboard,
+  an inset or a frame never ends following; `PagedListFollowGeometryTests`). The same move reports the
+  row being read (`onReading`), so a windowed model moves its window with a VoiceOver or code scroll
+  (`PagedListCodeScrollWindowTests`: 2,000 rows read to the end from code, never more than the window held) (the list it replaced did the
+  same; listperf otherwise measured every live reorder landing mid-scroll).
 
 ## Heights per text size
 
@@ -213,6 +253,19 @@ model's spilled values are not kept in memory here beyond that. Each size has a 
 by `heightCap(rows:)` (four times the rows held, at least 1000); the heights used longest ago go first.
 A row showing its delete control (edit mode) is narrower: its height is kept apart from the full-width
 one, and entering or leaving edit mode sizes rows again with the reader kept in place.
+
+**Heights by shape.** `.pagedHeightShape { item, textSize in AnyHashable? }` names a row's shape: rows the
+closure gives the same non-nil value draw at the same height at a width and text size (the Workspaces
+list's rows: icon kind, one line or two). The first row of a shape is measured; a row the list never
+showed takes that height at the same exact width, text size and edit-mode table, so a jump far down or
+a windowed model's rows read back from disk measure nothing (the ws-2000 probe measured 197 never-shown
+rows in 45 edits, about 26 ms each, before). A row's own measured height always wins over its shape's.
+Nil (the default, and for any row the closure can't promise, such as wrapping text at accessibility
+sizes: the closure is asked at the text size each row is sized at, so a change of size asks again)
+measures the row itself. Shapes are kept per table (at most 64; past that the table starts
+again) and dropped with their text size. In debug builds the second row of each shape per table is
+measured too, and a different height is logged (`shapeMismatches`), not asserted.
+`PagedListHeightShapeTests`.
 
 ## Context menu and edit mode
 
@@ -264,7 +317,7 @@ worst_frame_ms, dropped_frames, in_memory_rows, disk_bytes).
 
 | Optimization | Used | Why |
 |---|---|---|
-| Cell reuse, diffable data source, `reconfigureItems` (not reload) for changed rows | Yes | Changed rows keep their cell; no fade |
+| Cell reuse, diffable data source; a changed row's cells (on screen, prepared ahead) configured in place (no snapshot), `reconfigureItems` when rows also move | Yes | Changed rows keep their cell; no fade; a live value costs no layout pass |
 | Self-sizing with a per-value height cache | Yes | A row back in view takes its height without a sizing pass |
 | `contentOffsetAdjustment` on self-sizing | Yes | The reader stays put when a row above changes height |
 | `UICollectionViewDataSourcePrefetching` | Yes, `.pagedPrefetch { ids in } cancel:` | Screens with per-row images or avatars start loading before the row shows |
