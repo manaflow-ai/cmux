@@ -638,21 +638,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         var maxY: CGFloat
     }
     private var readingBand: ReadingBand?
-    /// The place last captured in a layout pass (``placeNow()``), with the layout's generation, the
-    /// list's origin in the window and the row being read then.
-    private struct PlaceTaken {
-        var anchor: Anchor
-        var generation: Int
-        var originY: CGFloat
-        var reading: CellID
-    }
-    private var placeTaken: PlaceTaken?
-    /// Where `kept` stands for (set with it in a layout pass): the generation, the list's bounds and
-    /// origin in the window, and the row being read. A pass at rest that finds them all the same has
-    /// nothing to put back and no new place to take.
-    private var keptAt: (generation: Int, bounds: CGRect, originY: CGFloat, reading: CellID?)?
+    /// Where `kept` stands for (set with it in a layout pass): the generation, the list's bounds, its
+    /// top inset (the reader's top edge, ``readerTop``), its origin in the window, and the row being
+    /// read. A pass at rest that finds them all the same has nothing to put back and no new place to
+    /// take.
+    private var keptAt: (generation: Int, bounds: CGRect, insetTop: CGFloat, originY: CGFloat, reading: CellID?)?
     /// Full readings of the row being read (``takePassReading()``) and places captured from the layout
-    /// (``placeNow()``): tests count the reading a pass does (I8-9).
+    /// (``takePlace()``): tests count the reading a pass does (I8-9).
     private(set) var passReadings = 0
     private(set) var placeCaptures = 0
     /// In UIKit's own work after a layout pass, inside the layer's layout: the layout's corrections
@@ -1256,10 +1248,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             kept = nil
             return
         }
-        // Nothing moved since the place was taken (the rows kept their frames, the list its bounds and
-        // its place in the window): there is nothing to put back and the place is the same (I8-9).
+        // Nothing moved since the place was taken (the rows kept their frames, the list its bounds, its
+        // top inset and its place in the window): there is nothing to put back and the place is the same
+        // (I8-9).
         if kept != nil, let at = keptAt, isFreshPass, at.generation == layoutGeneration, at.reading == passReading,
-           at.bounds == collectionView.bounds, at.originY == originY { return }
+           at.bounds == collectionView.bounds, at.insetTop == collectionView.adjustedContentInset.top,
+           at.originY == originY { return }
         if let kept { restore(kept) }
         takePlace()
     }
@@ -1281,41 +1275,20 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // own reading) would keep a row the restore no longer reads.
         takePassReading()
         let generation = layoutGeneration
-        kept = followsNewest ? nil : placeNow()
+        kept = nil
+        if !followsNewest {
+            placeCaptures += 1
+            kept = captureAnchor()
+        }
         keptAt = nil
         if kept != nil, isFreshPass, let generation, layoutGeneration == generation {
-            keptAt = (generation: generation, bounds: collectionView.bounds, originY: originY, reading: passReading)
+            keptAt = (generation: generation, bounds: collectionView.bounds, insetTop: collectionView.adjustedContentInset.top,
+                      originY: originY, reading: passReading)
         }
         if case .row(let id)? = kept?.id {
             probe?.readingID = AnyHashable(id)
             report(id)
         }
-    }
-
-    /// The reader's place as the list is now (``captureAnchor(fromBottom:)``). In a layout pass whose
-    /// rows kept their frames since the place last captured in one, with the same row being read, it is
-    /// that place moved by how far the list moved in the window since (a scroll moves every row alike):
-    /// the same rows, the row being read among them, read again only when a row crosses the top edge or
-    /// a row's frame changes (I8-9). Rows that came into view at the bottom since are not among them;
-    /// the restore keeps the row being read first, and that row is always there.
-    private func placeNow() -> Anchor? {
-        let fresh = isFreshPass
-        let origin = originY
-        if fresh, let taken = placeTaken, taken.generation == layoutGeneration, !passReadingFromBottom,
-           taken.reading == passReading {
-            var anchor = taken.anchor
-            let moved = origin - taken.originY
-            for at in anchor.rows.indices { anchor.rows[at].windowY += moved }
-            return anchor
-        }
-        placeCaptures += 1
-        let generation = layoutGeneration
-        let anchor = captureAnchor()
-        placeTaken = nil
-        if fresh, let generation, layoutGeneration == generation, let anchor, let reading = anchor.reading, !anchor.fromBottom {
-            placeTaken = PlaceTaken(anchor: anchor, generation: generation, originY: origin, reading: anchor.rows[reading].id)
-        }
-        return anchor
     }
 
     private func report(_ id: Item.ID) {
