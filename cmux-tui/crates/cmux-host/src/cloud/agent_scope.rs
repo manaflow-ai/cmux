@@ -144,10 +144,14 @@ harness's /rename); the person sees the new title.",
 server listening on PORT here, for one day; anyone with the link opens it.",
         cli: &["machine preview"],
         mcp: &["machine_preview"],
-        socket: &["machine_preview"],
+        // `preview`: the list, URL and share asks of `cloud/preview.rs` (#33226), the same
+        // previews reached with the same credential.
+        socket: &["machine_preview", "preview"],
         platform: &[
             "POST /v1/cloud/machines/{machine}/previews/refresh",
+            "/v1/cloud/machines/{machine}/previews/{port}",
             "POST /v1/cloud/machines/{machine}/previews/{port}/links",
+            "PUT /v1/cloud/machines/{machine}/previews/{port}/grants",
         ],
         state: State::Works,
     },
