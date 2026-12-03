@@ -4,9 +4,27 @@ import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxSpinner
 import Observation
+import os
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
+private let searchLog = Logger(subsystem: "dev.cmux.mobile", category: "agent-chats-search")
+
+#if DEBUG
+/// Test-only (compiled out of Release): fleet rigs that cannot tap a simulator open Search Agent
+/// Chats with `CMUX_MOBILE_AGENT_CHATS_QUERY` (typed words; `|` between keystroke bursts 120 ms
+/// apart, faster than the typing pause, so only the last is asked) and `CMUX_MOBILE_AGENT_CHATS_SCOPE`
+/// (`archived`).
+enum AgentChatsDebugLaunch {
+    static let current: (steps: [String], scope: AgentChatScope)? = {
+        let env = ProcessInfo.processInfo.environment
+        guard let query = env["CMUX_MOBILE_AGENT_CHATS_QUERY"] else { return nil }
+        let scope: AgentChatScope = env["CMUX_MOBILE_AGENT_CHATS_SCOPE"] == "archived" ? .archived : .chats
+        return (query.split(separator: "|", omittingEmptySubsequences: false).map(String.init), scope)
+    }()
+    @MainActor static var opened = false
+}
+#endif
 
 /// The Chats list's state: the Mac's chats a page at a time, which ones show (Chats or
 /// Archived, and the search), and what is being done to one.
@@ -473,8 +491,13 @@ public final class AgentChatsModel {
         }
         // Changes told while the page is read are laid over it once it lands (as the list's own).
         let revision = backend.agentChatsRevision(on: macID)
+        let asked = ContinuousClock.now
         do {
             let page = try await backend.agentChats(on: macID, matching: search, cursor: nil)
+            let took = asked.duration(to: .now).components
+            let ms = Double(took.seconds) * 1000 + Double(took.attoseconds) / 1e15
+            // The words never go to the log: only their size, the scope and the answer's.
+            searchLog.info("agent chats search: \(page.chats.count, privacy: .public) matches\(page.nextCursor == nil ? "" : "+", privacy: .public) in \(Int(ms), privacy: .public) ms (\(search.query.count, privacy: .public) chars, archived \(search.archived, privacy: .public), one round trip)")
             // Only the answer to the search shown now lands (the latest query wins).
             guard generation == searchGeneration, shownSearch == search else { return }
             found = AgentChatsFound(search: search, chats: page.chats, nextCursor: page.nextCursor)
@@ -613,7 +636,18 @@ struct AgentChatsScreen: View {
                     .accessibilityIdentifier("agentChats.filter")
                 }
             }
-            .task { await model.load() }
+            .task {
+                #if DEBUG
+                if let launch = AgentChatsDebugLaunch.current {
+                    model.scope = launch.scope
+                    for (index, step) in launch.steps.enumerated() {
+                        if index > 0 { try? await Task.sleep(for: .milliseconds(120)) }
+                        model.query = step
+                    }
+                }
+                #endif
+                await model.load()
+            }
             // The Mac searches every chat it has: each change of the words or the scope asks it once
             // (a change cancels the search before it, which the model drops if it lands anyway).
             .task(id: model.searchAsk) { await model.searchOnMac() }

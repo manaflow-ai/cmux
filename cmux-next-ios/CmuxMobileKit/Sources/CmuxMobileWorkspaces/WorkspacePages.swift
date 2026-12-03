@@ -26,6 +26,15 @@ struct WorkspacePages: ViewModifier {
                     .onDisappear { source.paletteDismissed() }
             }
             .background { PaletteKeys(source: source) }
+            #if DEBUG
+            // Test-only (compiled out of Release): `CMUX_MOBILE_AGENT_CHATS_QUERY` opens Search Agent Chats
+            // once the Mac can list them, for fleet rigs that cannot tap a simulator (AgentChatsScreen).
+            .task(id: source.canListAgentChats) {
+                guard source.canListAgentChats, AgentChatsDebugLaunch.current != nil, !AgentChatsDebugLaunch.opened else { return }
+                AgentChatsDebugLaunch.opened = true
+                source.showsAgentChats = true
+            }
+            #endif
             .confirmationDialog("Fork Conversation", isPresented: Binding(
                 get: { source.forkingTab != nil },
                 set: { shown in if !shown { source.forkingTab = nil } }
