@@ -17,6 +17,17 @@
       "guest_os": "14.8.7"
     },
     {
+      "major": "14.0",
+      "name": "Sonoma 14.0, the floor",
+      "ref": "ghcr.io/cirruslabs/macos-sonoma-vanilla",
+      "digest": "sha256:ce5f9cdb5fabffddf19ccfa66f16b3c8e8641d271e4edf9475488b86f061b852",
+      "upload_time": "2023-09-20T12:52:00Z",
+      "compressed_bytes": 15415516692,
+      "disk_bytes": 50000000000,
+      "guest_os": "14.0",
+      "why": "The supported floor (LSMinimumSystemVersion 14.0). 14.0's AppKit differs from 14.8's: its text cursor accessory sends -addChildWindow:ordered: a nil child, which ended cmux NEXT at launch on 14.0 only (2026-12-02). A vanilla image: no Homebrew or Xcode, login admin/admin as the base images."
+    },
+    {
       "major": "15",
       "name": "Sequoia",
       "ref": "ghcr.io/cirruslabs/macos-sequoia-base",

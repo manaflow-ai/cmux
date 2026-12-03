@@ -1022,7 +1022,7 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
     out="${1:-$root/shot.png}"; [[ "$out" == /* ]] || out="$HOME/$out"
     ensure_device; mkdir -p "$(dirname "$out")"; rm -f "$out"
     if ! err="$(simctl io "$udid" screenshot "$out" 2>&1)" || ! test -s "$out"; then
-      msg="ios-live: simctl screenshot of $device_name ($udid) wrote no $out: $(tail -n 3 <<<"$err" | tr '\n' ' ')"
+      msg="ios-live: simctl screenshot of $device_name ($udid) wrote no $out: $(tail -n 3 < <(printf '%s\n' "$err") | tr '\n' ' ')"
       echo "$msg"; echo "$msg" >&2; exit 1
     fi
     echo "$out" ;;

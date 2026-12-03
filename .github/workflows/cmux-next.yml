@@ -1874,6 +1874,9 @@ jobs:
         run: |
           python3 -I scripts/cmux-next/tests/test_check_appkit_init_traps.py
           python3 -I scripts/cmux-next/check-appkit-init-traps.py --root "$GITHUB_WORKSPACE"
+          # macOS 14.0 sends -addChildWindow:ordered: a nil child; a nonnull Swift override ended the app at launch.
+          python3 -I scripts/cmux-next/tests/test_check_appkit_nil_arguments.py
+          python3 -I scripts/cmux-next/check-appkit-nil-arguments.py --root "$GITHUB_WORKSPACE"
 
       # Why: 2026-11-24-checks-34.md, note-141
       - name: Tests inject their notification center

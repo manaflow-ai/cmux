@@ -35,7 +35,7 @@ etime_seconds() {
   else
     rest="$value"
   fi
-  IFS=: read -r -a parts <<<"$rest"
+  IFS=: read -r -a parts < <(printf '%s\n' "$rest")
   case "${#parts[@]}" in
     3) h="${parts[0]}"; m="${parts[1]}"; s="${parts[2]}" ;;
     2) m="${parts[0]}"; s="${parts[1]}" ;;
@@ -190,7 +190,7 @@ main() {
   while read -r pid ppid etime pcpu cputime user args; do
     [[ -n "$pid" ]] || continue
     name="$(invoked_name "$pid" "$args")"
-    read -r group kind <<<"$(classify "$name" "$args")"
+    read -r group kind < <(printf '%s\n' "$(classify "$name" "$args")")
     case "$group" in
       counted)
         count=$((count + 1))
@@ -220,7 +220,7 @@ main() {
     printf '%s\n' "$table" | while read -r pid ppid etime pcpu cputime user args; do
       [[ "$args" == *cmux* || "$args" == *acpmux* ]] || continue
       name="$(invoked_name "$pid" "$args")"
-      read -r group kind <<<"$(classify "$name" "$args")"
+      read -r group kind < <(printf '%s\n' "$(classify "$name" "$args")")
       [[ "$group" == counted || "$group" == via_cmux ]] || continue
       local orphan=0 file started=$((now - $(etime_seconds "$etime"))) replaced=0 mtime
       [[ "$ppid" == 1 ]] && (( $(etime_seconds "$etime") > MIN_AGE_SECONDS )) && orphan=1
@@ -249,7 +249,7 @@ main() {
       [[ "$file" == "$path" ]] || continue
       processes=$((processes + 1)); orphans=$((orphans + o)); replaced=$((replaced + r))
       [[ -n "$first_read" ]] || first_read="$read_from"
-    done <<<"$builds"
+    done < <(printf '%s\n' "$builds")
     printf 'ORPHAN-SCAN-BUILDS path="%s" processes=%s orphans=%s fix29349=%s replaced_after_start=%s\n' \
       "$path" "$processes" "$orphans" "$(has_fix "$first_read")" "$replaced"
   done < <(printf '%s\n' "$builds" | cut -f1 | sort -u)

@@ -179,7 +179,7 @@ ipv4='^([0-9]{1,3}\.){3}[0-9]{1,3}$'
 for value in "$lan" "$viewer_of"; do
   [[ -z "$value" || "$value" =~ $ipv4 ]] || { echo "screen-stream-eval.sh: lan= and viewer-of= are IPv4 addresses" >&2; exit 2; }
   # Each octet at most 255, so a typo fails here, not as a peer server that never binds.
-  IFS=. read -r -a octets <<<"$value"
+  IFS=. read -r -a octets < <(printf '%s\n' "$value")
   for octet in ${octets[@]+"${octets[@]}"}; do
     (( 10#$octet <= 255 )) || { echo "screen-stream-eval.sh: $value is not an IPv4 address" >&2; exit 2; }
   done
@@ -292,7 +292,7 @@ if [[ -n "$rig" ]]; then
     >"$launch/open.log" 2>&1 || true
   grants=$(cat "$launch/grants.json" 2>/dev/null)
   echo "SCREEN-STREAM-EVAL-RIG app=$app grants=${grants:-none}"
-  grep -q '"accessibility":true' <<<"$grants" && grep -q '"screen_recording":true' <<<"$grants" || {
+  grep -q '"accessibility":true' < <(printf '%s\n' "$grants") && grep -q '"screen_recording":true' < <(printf '%s\n' "$grants") || {
     echo "screen-stream-eval.sh: rig=: $app lacks Screen Recording or Accessibility on this Mac; grant both to it once at the console ($grants)" >&2
     exit 3
   }
@@ -462,7 +462,7 @@ EOF
 serve_viewer() {
   printf '%s\n' "$peer_token" >"$work/peer-token"
   chmod 600 "$work/peer-token"
-  IFS=',' read -r -a names <<<"$targets"
+  IFS=',' read -r -a names < <(printf '%s\n' "$targets")
   for name in "${names[@]}"; do
     echo "SCREEN-STREAM-EVAL-STAGE viewer $name build"
     mkdir -p "$out/$name"
@@ -475,7 +475,7 @@ serve_viewer() {
   exit "$status"
 }
 viewer_grants=0
-IFS=',' read -r -a names <<<"$targets"
+IFS=',' read -r -a names < <(printf '%s\n' "$targets")
 for name in "${names[@]}"; do
   bash "$here/targets/$name.sh" caps 2>/dev/null | grep -qx viewer-grants && viewer_grants=1
 done
@@ -495,7 +495,7 @@ else
   swiftc -O -o "$EVAL_BIN/cmux-rd-marker" "$root/cmux-tui/crates/cmux-rd-host/scripts/mac-marker/main.swift" ||
     { finish "could not build the marker"; exit 4; }
 fi
-granted() { grep -q '"accessibility":true' <<<"$1" && grep -q '"screen_recording":true' <<<"$1"; }
+granted() { grep -q '"accessibility":true' < <(printf '%s\n' "$1") && grep -q '"screen_recording":true' < <(printf '%s\n' "$1"); }
 # launcher_grants_mode: how this run reads CmuxScreenEvalLauncher.app's grants. --status reads them without asking
 # (CGPreflightScreenCaptureAccess, and AXIsProcessTrusted with no prompt option); --request asks macOS for both,
 # which also lists the app under Privacy & Security. A run nobody watches (a fleet step or CI job, by
@@ -765,7 +765,7 @@ with_offsets() {
 
 ran=0
 done_any=0
-IFS=',' read -r -a names <<<"$targets"
+IFS=',' read -r -a names < <(printf '%s\n' "$targets")
 for name in "${names[@]}"; do
   # results.json as it stands before each later target, so a run the step's timeout or a signal cuts
   # short in a slow target (iphone-sim builds an app) still hands back the targets before it; the
@@ -810,7 +810,7 @@ PY
   # What the target owes every run (its `caps` owes-* lines; eval.py OWED), written before the build
   # so a target whose build, host or scene fails still owes them and the run ends red, naming them.
   caps=$(bash "$script" caps 2>/dev/null || true)
-  sed -n 's/^owes-//p' <<<"$caps" >"$dir/owes"
+  sed -n 's/^owes-//p' < <(printf '%s\n' "$caps") >"$dir/owes"
 
   echo "SCREEN-STREAM-EVAL-STAGE $name build"
   if ! bash "$script" build >"$dir/build.log" 2>&1; then
@@ -826,10 +826,10 @@ PY
   # answers `caps` with nothing or an error and runs both stages. latency-only (iphone-sim: its
   # viewer has no passive window yet) is the other way round: latency, and no window or OCR repeats.
   window_only=0 latency_only=0
-  if grep -qx window-only <<<"$caps"; then
+  if grep -qx window-only < <(printf '%s\n' "$caps"); then
     window_only=1
     : >"$dir/window-only"
-  elif grep -qx latency-only <<<"$caps"; then
+  elif grep -qx latency-only < <(printf '%s\n' "$caps"); then
     latency_only=1
     : >"$dir/latency-only"
   fi
@@ -948,7 +948,7 @@ PY
       ); then
       # Same pixels on both sides, so no calibration: crop both to the text and compare them whole.
       # screen-eval-ocr cuts the decoded pixels itself (not sips: ocr.swift, --cut-host).
-      read -r cy cx ch cw <<<"$crop"
+      read -r cy cx ch cw < <(printf '%s\n' "$crop")
       "$EVAL_BIN/screen-eval-ocr" "$dir/host-$rep.png" "$dir/viewer-frame-$rep" "$dir/truth.txt" \
         --cut-host "$cx,$cy,$cw,$ch" --cut-viewer "$cx,$cy,$cw,$ch" >"$dir/ocr-$rep.json" || err "ocr $rep failed"
       # The crop receipt: same pixels on both sides, sizes checked above.
@@ -964,7 +964,7 @@ PY
       if crops=$(python3 -I "$here/ocr_calibration.py" "$dir/source-scene-$rep.json" "$raw.readiness.json" \
         "$dir/host-$rep.png" "$dir/viewer-frame-$rep" "$host_marker" "$viewer_marker" "$dir/ocr-calibration-$rep.json" \
         2>"$EVAL_STATE/ocr-calibration-$rep.err"); then
-        read -r host_crop viewer_crop <<<"$crops"
+        read -r host_crop viewer_crop < <(printf '%s\n' "$crops")
         "$EVAL_BIN/screen-eval-ocr" "$dir/host-$rep.png" "$dir/viewer-frame-$rep" "$dir/truth.txt" \
           --host-crop "$host_crop" --viewer-crop "$viewer_crop" --calibration "$dir/ocr-calibration-$rep.json" \
           --source-geometry "$dir/source-scene-$rep.json" --readiness "$raw.readiness.json" >"$dir/ocr-$rep.json" ||
@@ -985,7 +985,7 @@ PY
         2>"$EVAL_STATE/ocr-calibration-$rep.err"); then
         # The viewer crop is the PPM calibrate wrote; the host screenshot is cut by screen-eval-ocr on
         # its decoded pixels (not sips: ocr.swift, --cut-host), and the receipt checks the size it read.
-        read -r host_crop viewer_crop <<<"$crops"
+        read -r host_crop viewer_crop < <(printf '%s\n' "$crops")
         "$EVAL_BIN/screen-eval-ocr" "$dir/host-$rep.png" "$EVAL_STATE/ocr-viewer-$rep.ppm" "$dir/truth.txt" \
           --cut-host "$host_crop" >"$dir/ocr-$rep.json" || err "ocr $rep failed"
       fi
