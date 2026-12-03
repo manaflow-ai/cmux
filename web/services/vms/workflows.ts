@@ -4250,8 +4250,10 @@ function recoverFromResumeError(
 /**
  * Whether a wake keeps this machine awake. Reads the owner and billing teams'
  * explicit settings, like the idle cron, so an owner team that opted out stays
- * out. A failed read falls back to the billing deal and the built-in list: the
- * wake must not fail on it, and the cron reconciles on its next run.
+ * out. A failed read wakes the machine as an ordinary one and writes no
+ * never-sleep state, so it cannot turn an explicit opt-out into a stored Off;
+ * for a never-sleep team the idle cron, which exempts the machine by team,
+ * applies the provider policy on its next run.
  */
 function vmNeverSleepAtWake(
   repo: VmRepositoryShape,
@@ -4265,7 +4267,7 @@ function vmNeverSleepAtWake(
     Effect.map((overrides) => isVmNeverSleep({ ...scope, overrides })),
     Effect.catchAll((error) => Effect.sync(() => {
       console.error("[VM] never-sleep settings read failed at wake", { vmId: vm.id, error });
-      return isVmNeverSleep(scope);
+      return false;
     })),
   );
 }

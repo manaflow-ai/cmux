@@ -283,6 +283,7 @@ describe("wake path recovery instead of failing with 502 / 409", () => {
     readonly statuses: VMStatus[];
     readonly resumeBehavior: (attempt: number) => Effect.Effect<VMHandle, VmProviderOperationError>;
     readonly overrides?: ReadonlyMap<string, boolean>;
+    readonly overridesFail?: boolean;
     /** From this probe on (0-based), getStatus never answers. */
     readonly hangFromProbe?: number;
   }) {
@@ -299,9 +300,11 @@ describe("wake path recovery instead of failing with 502 / 409", () => {
       findUserVm: () => Effect.succeed(row),
       reservePausedResume: () => Effect.succeed({ ...row, status: "running" as const }),
       rollbackPausedResume: () => Effect.void,
-      teamNeverSleepOverrides: (args?: { teamIds?: readonly string[] }) => Effect.sync(() => {
+      teamNeverSleepOverrides: (args?: { teamIds?: readonly string[] }) => Effect.suspend(() => {
         overrideReads.push(args?.teamIds);
-        return input.overrides ?? new Map<string, boolean>();
+        return input.overridesFail
+          ? Effect.fail(new Error("db down"))
+          : Effect.succeed(input.overrides ?? new Map<string, boolean>());
       }),
       markProviderObservedStatus: (args: { status: string }) =>
         Effect.sync(() => {
@@ -454,6 +457,23 @@ describe("wake path recovery instead of failing with 502 / 409", () => {
     );
     expect(result).toEqual({ id: "vm-1", status: "running" });
     expect(h.overrideReads).toEqual([[DEFAULT_NEVER_SLEEP_TEAM_ID]]);
+    expect((h.resumeOptionsSeen[0] as Record<string, unknown>)?.neverSleep).toBeUndefined();
+    expect(h.idlePauseWrites).toEqual([]);
+  });
+
+  test("a failed settings read at wake writes no never-sleep state, even for a built-in team", async () => {
+    const h = wakeHarness({
+      row: makeRow({ ownerTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID, billingTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID, status: "paused" }),
+      statuses: ["paused"],
+      overridesFail: true,
+      resumeBehavior: () =>
+        Effect.succeed({ provider: "freestyle", providerVmId: "vm-1", status: "running", image: "devbox", createdAt: Date.now() }),
+    });
+
+    const result = await Effect.runPromise(
+      resumeVm({ userId: "user-1", billingTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID, teamIds: [DEFAULT_NEVER_SLEEP_TEAM_ID], providerVmId: "vm-1", maxActiveVms: 40 }).pipe(Effect.provide(h.layer)),
+    );
+    expect(result).toEqual({ id: "vm-1", status: "running" });
     expect((h.resumeOptionsSeen[0] as Record<string, unknown>)?.neverSleep).toBeUndefined();
     expect(h.idlePauseWrites).toEqual([]);
   });
