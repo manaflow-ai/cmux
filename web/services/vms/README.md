@@ -590,8 +590,12 @@ is read only by the bake, verify, reachability-check and BusyBox-probe scripts, 
 commit's `https://files.cmux.com/cmux-tui/<commit>/manifest.json` instead of the rolling
 `latest`; a deployment ignores it.
 
-Cloud-created Freestyle machines explicitly set `idleTimeoutSeconds: -1`, making them
-persistent boxes rather than provider-idle workers. A user-open operation probes the live
+Production Cloud machines explicitly set `idleTimeoutSeconds: -1`, making them
+persistent boxes rather than provider-idle workers; the `vm-idle-pause` cron below pauses them.
+A dev backend or preview deployment (`VERCEL_ENV` other than `production`) instead sets
+`FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS` (1 h): its cron stops with the stack, so the
+provider timer is the only thing left to pause its machines, and a wake keeps that timeout.
+Every machine carries `cmuxDeployment` metadata naming the deployment that created it. A user-open operation probes the live
 provider state even when the control-plane row still says `running`, resumes a paused/stopped
 machine, and only then mints its attach or port endpoint. Machines created before this policy
 are migrated when they are resumed: any finite legacy idle timeout is cleared best-effort.
