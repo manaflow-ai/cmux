@@ -19,15 +19,13 @@ import Foundation
 /// this Mac, no terminal beside it. The machine's tab, whose chat closed, closes only then.
 ///
 /// It keeps the move's recovery model: it runs on the machine the chat moved to; a conflict stops
-/// before anything moves and names the files; a run that may not have finished (a thrown CLI, an
-/// unresolved move) retries on that machine (a second pull finds nothing new, a rerun of the move
-/// resolves an unresolved one first); after the move committed Retry only opens the local tab, and
-/// the ledger keeps that until the tab opened, so the row and a relaunch still only open it.
+/// before anything moves and names the files; a run that may not have finished retries on that machine
+/// (a second pull finds nothing new); after the move committed Retry only opens the local tab, and the
+/// ledger keeps that until the tab opened, so the row and a relaunch still only open it.
 /// When this Mac's guard refuses the chat for a policy or mode that doesn't ask, the stop's toast
 /// offers "Ask first, then bring back" (cx-rppd.10): only that button runs the move again with
 /// `--ask-first` (``askFirstInvocation(tab:)``), so the machine's daemon narrows the chat there to an
-/// asking policy and mode before it moves; a plain rerun never changes the chat. The guard here is
-/// never loosened. Progress and failures are toasts, never a sheet.
+/// asking policy and mode before it moves; a plain rerun never changes the chat. Failures are toasts.
 ///
 /// Move to Another Machine (``toMachine``) is the same run with another Cloud machine as the target
 /// in place of this Mac (a move to another Cloud machine, in the code since 2026-11-10): the named one, else another

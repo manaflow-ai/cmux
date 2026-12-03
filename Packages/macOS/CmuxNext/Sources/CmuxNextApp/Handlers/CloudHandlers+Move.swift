@@ -48,11 +48,11 @@ extension CloudHandlers {
         }
         bind(CloudMove.action, registry, reason: reason) { invocation in
             if CloudMoveAsks.isAgent(invocation) { return try services.cloud.moveAsks.ask(invocation, services: services) }
-            try CloudMove(services: services).start(invocation, context: context)
+            try CloudMove(services: services).start(try onChatTab(invocation, services), context: context)
         }
         bind(CloudBringBack.action, registry, reason: reason) { invocation in
             guard !CloudMoveAsks.isAgent(invocation) else { throw ActionFailure(message: CloudMoveAskStrings.bringBackIsPersons) }
-            try CloudBringBack(services: services).start(invocation, context: context)
+            try CloudBringBack(services: services).start(try onChatTab(invocation, services), context: context)
         }
         bind(CloudTransferLocal.action, registry, reason: reason) { invocation in
             guard !CloudMoveAsks.isAgent(invocation) else { throw ActionFailure(message: CloudMoveAskStrings.bringBackIsPersons) }
@@ -60,7 +60,7 @@ extension CloudHandlers {
         }
         bind(CloudBringBack.toMachine, registry, reason: reason) { invocation in
             guard !CloudMoveAsks.isAgent(invocation) else { throw ActionFailure(message: CloudMoveAskStrings.bringBackIsPersons) }
-            try CloudBringBack(services: services).start(invocation, context: context, toMachine: true)
+            try CloudBringBack(services: services).start(try onChatTab(invocation, services), context: context, toMachine: true)
         }
         bindSSHMove(into: registry, context: context)
         // The chat's place controls (cloud/auto/evacuate): Swift calls and draws, Rust decides (``CloudPlaceDriver``).
@@ -93,9 +93,32 @@ extension CloudHandlers {
             }
         }
         // A chat that cannot move now (no first message yet) shows its rows disabled with why, and every run refuses with it.
-        let refusal: @MainActor (ActionInvocation) -> String? = { CloudMove(services: services).refusal($0, context: context) }
+        let refusal: @MainActor (ActionInvocation) -> String? = { (try? onChatTab($0, services)).map { CloudMove(services: services).refusal($0, context: context) } ?? CloudMoveStrings.notAChat }
         context.setTargetReason(CloudMove.action, refusal)
+        bindMoveRoutes(into: registry, context: context)
         ActionTargetTitles.setPaletteReason(CloudMove.action, in: registry) { [weak registry] in registry?.withoutRefusals { refusal(ActionInvocation()) } }
+    }
+
+    /// File, Opt-Cmd-L and the sidebar chat row (`priorityRow`) offer a move where the chat's menu does (``CloudMove/hiddenMenuItems(_:)``); Bring Back greys with its run's first check (not on Sync Back: Auto runs it then).
+    static func bindMoveRoutes(into registry: ActionRegistry, context: AppActionContext) {
+        let services = context.services, tab: @MainActor (ActionInvocation) -> TabModel? = { (try? onChatTab($0, services)).flatMap { context.daemonTab($0)?.tab } }
+        for id in [CloudMove.action, CloudBringBack.action, CloudBringBack.toMachine] {
+            ActionTargetVisibility.hide(id, in: registry) { [weak registry] run in run.target?.kind == .agentChat && registry?.withoutRefusals { tab(run).map { CloudMove.hiddenMenuItems($0).contains(id) } ?? true } != false }
+            if id != CloudMove.action { context.setTargetReason(id) { run in
+                if CloudMoveAsks.isAgent(run) { return nil }
+                if id == CloudBringBack.action, let tab = tab(run), case .show = services.cloud.bringBackRetries[tab.id] { return nil }
+                return tab(run).map { CloudBringBack.hiddenMenuItems($0.agentSession, movedChats: services.cloud.movedChats).contains(CloudBringBack.toMachine) } != false ? CloudBringBackStrings.notFromMove : nil
+            } }
+        }
+    }
+
+    /// A sidebar chat row's run (`agent-chat:<session>`) on the tab showing that chat, on this Mac or its machine.
+    static func onChatTab(_ run: ActionInvocation, _ services: AppServices) throws -> ActionInvocation {
+        guard let target = run.target, target.kind == .agentChat else { return run }
+        let tabs = services.agentTabs
+        guard let row = tabs.listTabsScoped().first(where: { (tabs.sessions[tabs.tabKey($0.key, machine: $0.machine)] ?? $0.record.session) == target.id }) else { throw ActionFailure(message: RefusalStrings.noTab(target.id)) }
+        var run = run; run.target = ActionTargetRef(kind: .tab, id: row.key)
+        return run.onMachine(row.machine)
     }
 
     /// Move to SSH Machine (`agent.moveToMachine`): a started chat to a machine added over SSH, between
