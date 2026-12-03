@@ -8,6 +8,8 @@ final class WorkspacesLivePerfProbeUITests: XCTestCase {
     @MainActor func testWs500Live8() { run(count: 500, liveHz: 8, name: "ws-500-live8") }
     /// ws-2000 with no live changes: only the window's moves.
     @MainActor func testWs2000() { run(count: 2000, liveHz: 0, name: "ws-2000") }
+    /// ws-10000 with no live changes: the window's moves through a long list.
+    @MainActor func testWs10000() { run(count: 10000, liveHz: 0, name: "ws-10000") }
 
     @MainActor private func run(count: Int, liveHz: Int, name: String) {
         XCUIDevice.shared.orientation = .portrait
