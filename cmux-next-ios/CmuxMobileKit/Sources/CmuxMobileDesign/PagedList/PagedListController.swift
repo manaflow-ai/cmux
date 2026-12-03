@@ -756,11 +756,17 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// Depth of the list's own deliberate moves (explained) and corrections (not explained).
     private var ownMoves = 0
     private var corrections = 0
-    /// The offset moves since the last sample and how the measure read each (the probe's detail).
-    private var trail: [String] = []
+    /// The offset moves since the last sample and how the measure read each (the probe's detail): its
+    /// first entries and its last, so the end of a long update survives (``PagedListProbeTrail``).
+    private var trail = PagedListProbeTrail()
     /// The previous sample's interval as the detail shows it (its source, trail and the correction
     /// UIKit still owed when it was taken): a shift can start in one interval and land in the next.
     private var previousInterval = ""
+    /// The trail of the interval open now, as the probe's detail prints it (tests).
+    var probeTrail: String { trail.joined }
+    /// Passes an update ran after its restore moved the offset, to lay out the rows it brought into
+    /// view and put the reader back after them (tests).
+    private(set) var landingSettles = 0
     /// Depth of the controller's own reads of the layout outside a pass (an anchor, the measure):
     /// UIKit may apply layout work it deferred inside one.
     private var querying = 0
@@ -1320,9 +1326,31 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         arriving = false
         // Rows that came or went: put the reader back now, also mid-fling (an `.up` list's older page
         // lands above a reader who is still scrolling into it).
-        let used = anchor.flatMap { restore($0) }
+        let placedFrom = collectionView.contentOffset.y
+        var used = anchor.flatMap { restore($0) }
+        // A restore that moved the offset shows rows the pass above did not lay out (an older page
+        // moves the viewport thousands of points): their cells come, and size themselves, in the next
+        // pass. A row there that sizes off its estimate and that the layout does not correct for (a
+        // row cut by the top edge, which a row engine's layout leaves alone) moved the row being read
+        // after the last restore, and nothing put it back: the place this update keeps below was taken
+        // from the cells of the old viewport (all above the reader's top edge, so none), and the next
+        // pass had no place to restore (I10-4: the transcript's row moved 1.67 pt in 2 of 30 runs).
+        // Those rows are laid out here, inside the update, and the reader put back after them, until
+        // a pass moves nothing (at most a few: each lays out only what the last restore brought in).
+        if let anchor, used != nil {
+            var moved = abs(collectionView.contentOffset.y - placedFrom) > 0.01
+            var passes = 0
+            while moved, passes < 3 {
+                passes += 1
+                landingSettles += 1
+                collectionView.layoutIfNeeded()
+                let laidOut = collectionView.contentOffset.y
+                used = restore(anchor) ?? used
+                moved = abs(collectionView.contentOffset.y - laidOut) > 0.01
+            }
+        }
         collectionView.flushOnLayout()
-        let landingTrail = probe?.landingDetail == nil ? "" : trail.joined(separator: ",")
+        let landingTrail = probe?.landingDetail == nil ? "" : trail.joined
         placing = false
         // The update placed the reader with its own anchor: the place kept from before it is older
         // (taken a pass earlier, its reading row from the pass before that) and may keep another row,
@@ -1582,7 +1610,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 // The row the update kept, where it went, the update's own restores and offset moves,
                 // and the passes since (the interval before the last sample, then the one open now).
                 detail(shift, "row=\(row.id) index=\(row.index) moved=\((now ?? row.windowY) - row.windowY) "
-                    + "update=\(landingTrail) prev=\(self.previousInterval) since=\(self.trail.joined(separator: ",")) "
+                    + "update=\(landingTrail) prev=\(self.previousInterval) since=\(self.trail.joined) "
                     + "reading=\(self.passReading.map { "\($0)" } ?? "nil") rows=\(rows)")
             }
             probe.pageLanded?(shift, rows)
@@ -1831,6 +1859,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             // which the next pass holds the reader against): a correction made inside a pass is never
             // paid, and left pending it took the person's next steps the same way for UIKit's, which
             // the pass then undid (review of 39dd5d0c on #45778: the list stuck under the finger).
+            // The probe's trail ends its interval here too: left open, an update's detail printed every move
+            // since the probe was set (I10-4: its `update=` was the first 24 moves of the test, not the
+            // update's own).
+            if probe?.shiftDetail != nil {
+                previousInterval = "\(source):\(trail.joined)/pending=\(ledger.pending)"
+                trail.removeAll()
+            }
             ledger.reset()
             return
         }
@@ -1846,10 +1881,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         defer {
             shiftSample = current.map { ShiftSample(id: $0.id, next: $0.next, gap: $0.gap, bottom: $0.bottom, windowY: $0.windowY, width: width, offsetY: offsetY) }
             if probe?.shiftDetail != nil {
-                previousInterval = "\(source):\(trail.joined(separator: ","))/pending=\(ledger.pending)"
+                previousInterval = "\(source):\(trail.joined)/pending=\(ledger.pending)"
             }
             ledger.reset()
-            trail.removeAll(keepingCapacity: true)
+            trail.removeAll()
         }
         guard let last = shiftSample, abs(last.width - width) < 0.5,
               let indexPath = dataSource.indexPath(for: last.id), let now = windowY(of: last.id, bottom: last.bottom) else { return }
@@ -1870,14 +1905,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 + "pending=\(ledger.pending) follows=\(followsNewest) tracking=\(collectionView.isTracking) "
                 + "decelerating=\(collectionView.isDecelerating) spring=\(spring.isRunning) arriving=\(arriving) "
                 + "insetTop=\(insets.top) insetBottom=\(insets.bottom) gap=\(bottomGap) rows=\(order.count) "
-                + "trail=\(trail.joined(separator: ",")) prev=\(previousInterval)")
+                + "trail=\(trail.joined) prev=\(previousInterval)")
         }
     }
 
     /// One offset move or layout correction for the probe's detail: its kind, the move, and `^` when
     /// it came inside another scroll callback.
     private func note(_ kind: String, _ delta: CGFloat) {
-        guard probe?.shiftDetail != nil, trail.count < 24 else { return }
+        guard probe?.shiftDetail != nil else { return }
         let nested = kind.hasPrefix("A") ? scrollDepth > 0 : scrollDepth > 1
         trail.append("\(kind)\(nested ? "^" : "")\(String(format: "%+.1f", delta))")
     }
