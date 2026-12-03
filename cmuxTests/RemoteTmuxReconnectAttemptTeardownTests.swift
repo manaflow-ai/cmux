@@ -500,6 +500,65 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
         )
     }
 
+    /// A connection a `remote.tmux.attach` launched can be picked up by a mirror while the attach
+    /// still waits on it. Cancelling the attach then must not take the mirror's connection down.
+    @Test(.timeLimit(.minutes(1)))
+    func aCancelledAttachLeavesItsConnectionToAMirrorUsingIt() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("remote-tmux-attach-mirror-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ssh = root.appendingPathComponent("ssh")
+        try """
+        #!/bin/sh
+        case "$*" in
+          *display-message*) printf '3.4\\n' ;;
+        esac
+        exit 0
+        """.write(to: ssh, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ssh.path)
+        // The attach launches this through the host's broker: it prompts and waits for a tap.
+        let client = try Fixture.securityKeyClient(in: root, connectingLaunches: [])
+
+        let appDelegate = try #require(AppDelegate.shared)
+        let windowId = appDelegate.createMainWindow(shouldActivate: false)
+        defer { appDelegate.discardMainWindowWithoutClosedHistory(windowId: windowId) }
+        let manager = try #require(appDelegate.tabManagerFor(windowId: windowId))
+        let controller = RemoteTmuxController()
+        let host = RemoteTmuxHost(
+            destination: "attach-mirror-\(UUID().uuidString).test", transport: .et, transportPort: 2039,
+            transportBroker: RemoteTmuxTransportBroker(executable: client.path))
+        controller.transportRegistry.transports[host.connectionHash] =
+            RemoteTmuxSSHTransport(host: host, sshExecutablePath: ssh.path)
+        defer { controller.detach(host: host, sessionName: "work") }
+
+        let attach = Task {
+            try await controller.attachControlStreamWhenReady(
+                host: host, sessionName: "work", clock: SidebarTestManualClock())
+        }
+        defer { attach.cancel() }
+        // The attach caches what it launches and starts waiting on it in the same main-actor turn,
+        // so once the connection is cached and prompting, the attach is waiting on it.
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            controller.connection(host: host, sessionName: "work")?.isHoldingForTransportLogin == true
+        }, "the attach never launched its connection")
+        let launched = try #require(controller.connection(host: host, sessionName: "work"))
+        defer { launched.stop() }
+        _ = try #require(controller.createMirrorWorkspace(
+            host: host, sessionName: "work", sessionId: nil, connection: launched,
+            into: manager, select: false))
+
+        attach.cancel()
+        // The attach's result arrives after its cleanup, so these read the state it left.
+        let result = await attach.result
+        if case .success = result { Issue.record("a cancelled attach must not succeed") }
+        #expect(launched.connectionState != .ended, "the cancelled attach stopped a connection a mirror was using")
+        #expect(
+            controller.connection(host: host, sessionName: "work") === launched,
+            "the cancelled attach evicted a connection a mirror was using"
+        )
+    }
+
     /// The multiplexed attach has no fixed barrier. It ends a login that has been quiet for
     /// `QuietLimits.loggingIn`, measured from the transport's last output, and the prompt is output.
     /// So a hold can only be cut short there if that limit is the shorter of the two.
