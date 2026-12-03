@@ -56,13 +56,17 @@ import Testing
     /// Each holder's pins replace its last; together at most 256, a small holder's first.
     @Test func pinsAreBoundedAndReplacedByHolder() {
         var pins = AcpmuxSessionPins()
-        #expect(pins.set((0..<300).map { "w\($0)" }, for: "rows"))
+        let rows = pins.set((0..<300).map { "w\($0)" }, for: "rows")
+        #expect(rows)
         #expect(pins.ids.count == AcpmuxSessionPins.limit)
-        #expect(pins.set(["open"], for: "opened"))
+        let opened = pins.set(["open"], for: "opened")
+        #expect(opened)
         #expect(pins.ids.contains("open"), "the opened chat lost to a list's rows")
         #expect(pins.ids.count == AcpmuxSessionPins.limit)
-        #expect(!pins.set(["open"], for: "opened"), "the same pins changed something")
-        #expect(pins.set([], for: "rows"))
+        let again = pins.set(["open"], for: "opened")
+        #expect(!again, "the same pins changed something")
+        let cleared = pins.set([], for: "rows")
+        #expect(cleared)
         #expect(pins.ids == ["open"])
     }
 
