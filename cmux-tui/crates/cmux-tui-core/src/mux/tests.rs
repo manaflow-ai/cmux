@@ -76,6 +76,7 @@ mod lone_dock;
 mod matrix;
 mod new_terminal_folder_delta;
 mod notifications;
+mod output_read_window;
 mod pane_close;
 mod project_observe_at_rest;
 mod project_watch_burst;
@@ -127,7 +128,19 @@ use crate::workspace_registry::{
 };
 
 fn test_mux() -> Arc<Mux> {
-    Mux::new_for_test("test", SurfaceOptions::default())
+    Mux::new_for_test(
+        agent_roster_fold::rebuild_faults::SHARED_TEST_SESSION,
+        SurfaceOptions::default(),
+    )
+}
+
+/// A test daemon with a session of its own: one a test injects roster faults into
+/// (`rebuild_faults`, keyed by session name), so they reach no other test's daemon.
+fn unique_test_mux(label: &str) -> Arc<Mux> {
+    Mux::new_for_test(
+        format!("{label}-{}", crate::workspace_registry::new_uuid_v4()),
+        SurfaceOptions::default(),
+    )
 }
 
 fn open_persistent_test_mux(session: &str, state_root: &Path) -> Arc<Mux> {

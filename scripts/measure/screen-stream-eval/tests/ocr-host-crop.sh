@@ -48,12 +48,12 @@ echo "sips on 1920x1080 at the run's rect [0,318,1920,762]: $(size "$work/frame-
 
 sips --cropOffset "$band" 0 --cropToHeightWidth "$h" "$w" "$work/padded.png" --out "$work/padded-sips.png" >/dev/null
 before=$("$work/ocr" "$work/padded-sips.png" "$work/padded-sips.png" "$fixture.txt")
-echo "before (sips crop, then OCR): image $(size "$work/padded-sips.png"), host_cer_vs_truth $(field host_cer_vs_truth <<<"$before"), host_chars $(field host_chars <<<"$before") of $(field truth_chars <<<"$before")"
+echo "before (sips crop, then OCR): image $(size "$work/padded-sips.png"), host_cer_vs_truth $(field host_cer_vs_truth < <(printf '%s\n' "$before")), host_chars $(field host_chars < <(printf '%s\n' "$before")) of $(field truth_chars < <(printf '%s\n' "$before"))"
 
 after=$("$work/ocr" "$work/padded.png" "$work/padded.png" "$fixture.txt" --cut-host "0,$band,$w,$h" --cut-viewer "0,$band,$w,$h")
-read_size=$(field host_ocr_image <<<"$after")
-got=$(field host_cer_vs_truth <<<"$after")
-echo "after (screen-eval-ocr --cut-host): read $read_size, host_cer_vs_truth $got, host_chars $(field host_chars <<<"$after") of $(field truth_chars <<<"$after")"
+read_size=$(field host_ocr_image < <(printf '%s\n' "$after"))
+got=$(field host_cer_vs_truth < <(printf '%s\n' "$after"))
+echo "after (screen-eval-ocr --cut-host): read $read_size, host_cer_vs_truth $got, host_chars $(field host_chars < <(printf '%s\n' "$after")) of $(field truth_chars < <(printf '%s\n' "$after"))"
 
 [[ "$read_size" == "{\"height\": $h, \"width\": $w}" ]] || { echo "FAIL: OCR read $read_size, not the ${w}x$h crop" >&2; exit 1; }
 if python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) <= float(sys.argv[2]) else 1)' "$got" "$limit"; then

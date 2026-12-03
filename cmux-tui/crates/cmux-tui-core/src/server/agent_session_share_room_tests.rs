@@ -2496,14 +2496,16 @@ fn a_talk_guests_fork_uploads_its_masked_bundle_and_a_view_guests_is_refused() {
     keys.sort_unstable();
     assert_eq!(keys, ["env", "format", "records", "source"], "no folder: no repo");
     assert_eq!(body["format"], "cmux.share-fork.v1");
+    // The fake's attach page opens with its own prompt (seq 1, `agent_session_attach_tests`), which
+    // the guest is relayed too: two prompts through seq 11.
     assert_eq!(
         (body["source"]["turn"].clone(), body["source"]["through_seq"].clone()),
-        (json!(1), json!(11)),
+        (json!(2), json!(11)),
         "{body}"
     );
     let seqs: Vec<u64> =
         body["records"].as_array().unwrap().iter().map(|r| r["seq"].as_u64().unwrap()).collect();
-    assert_eq!(seqs, [10, 11]);
+    assert_eq!(seqs, [1, 10, 11], "through 11: not the later record 12");
     assert!(!body.to_string().contains(&secret), "{body}");
     room.none(
         "a refusal of the uploaded fork",
