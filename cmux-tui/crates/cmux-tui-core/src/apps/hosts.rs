@@ -894,7 +894,7 @@ impl Supervisor {
     /// Publishes `body` to `stream`'s readable subscribers; true when at least one heard it
     /// (`terminal.input` disarms its signal after a window no app heard).
     pub fn publish_heard(&self, stream: &str, body: Value) -> bool {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         Self::publish_stream_locked(&inner, stream, body) > 0
     }
 }
