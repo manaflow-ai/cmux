@@ -192,6 +192,43 @@ import UIKit
         #expect(host.controller.followsNewest)
     }
 
+    /// The list's frame moving under a finger (the bar's drawer collapsing as the person drags) moves
+    /// its rows by exactly that much: the measure explains the frame's move and reads no shift.
+    @Test func aFrameMoveUnderAFingerIsNoShift() {
+        let host = Host(header: false)
+        defer { host.window.isHidden = true }
+        host.list.frame = CGRect(x: 0, y: 176, width: 402, height: 874 - 176)
+        host.settle()
+        host.list.tracksInTests = true
+        host.settle()
+        host.measure()
+        host.list.frame = CGRect(x: 0, y: 116, width: 402, height: 874 - 116)
+        host.settle()
+        #expect(host.samples > 0, "no interval was measured across the frame's move")
+        #expect(abs(host.worst) <= 0.5, "a frame move under a finger read as a \(host.worst) pt shift: \(host.worstDetail)")
+        host.list.tracksInTests = false
+    }
+
+    /// The frame's move is explained by its value and nothing more: an offset jump the finger did not
+    /// make (20 pt, in the same interval as a 60 pt frame move under the finger) still reads as 20 pt.
+    @Test func aFrameMoveExplainsOnlyItsOwnDistance() {
+        let host = Host(header: false)
+        defer { host.window.isHidden = true }
+        host.list.frame = CGRect(x: 0, y: 176, width: 402, height: 874 - 176)
+        host.settle()
+        host.list.tracksInTests = true
+        host.settle()
+        host.measure()
+        host.list.frame = CGRect(x: 0, y: 116, width: 402, height: 874 - 116)
+        // Not the finger's: the jump comes between its moves, as UIKit's own would.
+        host.list.tracksInTests = false
+        host.list.contentOffset.y += 20
+        host.list.tracksInTests = true
+        host.settle()
+        #expect(abs(abs(host.worst) - 20) <= 0.5, "a 20 pt jump beside a 60 pt frame move read as \(host.worst) pt: \(host.worstDetail)")
+        host.list.tracksInTests = false
+    }
+
     /// A reader away from the newest end is not carried by the top edge: the rows they read stay
     /// where they are on screen when a banner opens above them.
     @Test func aReaderAwayDoesNotRideTheTopEdge() throws {

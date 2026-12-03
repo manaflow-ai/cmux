@@ -146,16 +146,22 @@ there (lib request I9-3: Home measured a 120 pt shift at its top, `trail=n+60.0 
   arriving there: the layout pass puts the rows below it back where they were drawn (the header's
   old bottom), then the list slides to its new top on its spring (a jump with Reduce Motion).
   Without this the header, which starts at the reader's top edge and not above it, pushed every row
-  under it in one frame. A header that shrinks there takes its rows up with it: nothing sits above
-  the content's start to keep them, and holding them would put the offset past it, which a
-  navigation bar reads as a pull and opens its search drawer. That is the header's own change in
-  view at the newest end, not a shift of what is read. Under a finger or a fling the header is a row
+  under it in one frame. **A header that shrinks at the newest end takes its rows up with it, by its own
+  height change.** It is on screen, so the rows following it are its own change in view, not a shift
+  of what is read. It cannot be held: holding the rows would put the offset above the content's
+  start (an overscroll), which a navigation bar reads as a pull and answers by opening its search
+  drawer, moving the list again (fleet step 0710ef55 measured 53 to 57 pt from that). Under a finger or a fling the header is a row
   like any other.
 
-The measure judges a `.down` list at its newest end against its top edge: the edge's move is the rows'
-(`eF` in the trail for the frame, under a finger too; `eI` for the inset, at rest or mid-slide, where
-UIKit or the list moves the offset with it). A shrinking header at the newest end is explained the same
-way. `h` is a header sized at the newest end.
+The measure judges a `.down` list at its newest end against its top edge. It explains exactly the
+distance the edge moved in that interval, matched by value, and nothing on top of it: `eF` in the trail
+is the frame's move (also under a finger, where the rows go with the view), `eI` the inset's (only at
+rest or mid-slide, where UIKit or the list moves the offset with it; under a finger UIKit's paired offset
+move already counts as the scroll's). Any other move in the same interval still reads as a shift: a
+frame move under a finger with a 20 pt offset jump the finger did not make reads 20 pt
+(`aFrameMoveExplainsOnlyItsOwnDistance`), and a frame move alone reads 0
+(`aFrameMoveUnderAFingerIsNoShift`). A shrinking header at the newest end is explained by its own height
+change, likewise by value. `h` is a header sized at the newest end.
 
 ## Memory
 
