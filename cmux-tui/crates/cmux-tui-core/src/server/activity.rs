@@ -352,10 +352,13 @@ pub(super) fn typed_terminal(
     operation: ResourceOperation,
     selectors: &crate::ResourceSelectors,
 ) -> Option<String> {
-    matches!(operation, ResourceOperation::TerminalInputWrite | ResourceOperation::TerminalInputKeys)
-        .then(|| selectors.terminal.clone())
-        .flatten()
-        .filter(|terminal| terminal.starts_with("term_"))
+    matches!(
+        operation,
+        ResourceOperation::TerminalInputWrite | ResourceOperation::TerminalInputKeys
+    )
+    .then(|| selectors.terminal.clone())
+    .flatten()
+    .filter(|terminal| terminal.starts_with("term_"))
 }
 
 /// A person's v2 typing that succeeded counts toward its terminal's next `terminal.input` event

@@ -533,7 +533,14 @@ fn an_activity_subscriber_hears_the_persons_keys_on_both_arms() {
 fn terminal_input_hears_the_persons_keys_with_counts_and_never_automation() {
     for lane in [false, true] {
         let connection = TypingConnection::open_with(lane);
-        let terminal = connection.mux.surface(connection.surface).unwrap().terminal_public_id().unwrap().as_str().to_owned();
+        let terminal = connection
+            .mux
+            .surface(connection.surface)
+            .unwrap()
+            .terminal_public_id()
+            .unwrap()
+            .as_str()
+            .to_owned();
         let (heard, events) = mpsc::channel::<Value>();
         let listening = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let listen = Arc::clone(&listening);
@@ -548,7 +555,9 @@ fn terminal_input_hears_the_persons_keys_with_counts_and_never_automation() {
         });
         connection.submit("first", b'1');
         connection.settle(&["first"]);
-        let first = events.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| panic!("lane {lane}: no event"));
+        let first = events
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap_or_else(|_| panic!("lane {lane}: no event"));
         assert_eq!(first, json!({"terminal": terminal, "count": 1}), "lane {lane}");
         for (i, byte) in [b'a', b'b', b'c'].into_iter().enumerate() {
             let id = format!("k{i}");
@@ -557,7 +566,9 @@ fn terminal_input_hears_the_persons_keys_with_counts_and_never_automation() {
         }
         let mut counted = 0;
         while counted < 3 {
-            let event = events.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| panic!("lane {lane}: {counted} of 3 keys heard"));
+            let event = events
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap_or_else(|_| panic!("lane {lane}: {counted} of 3 keys heard"));
             assert_eq!(event["terminal"], terminal, "lane {lane}");
             counted += event["count"].as_u64().unwrap();
         }
@@ -565,11 +576,22 @@ fn terminal_input_hears_the_persons_keys_with_counts_and_never_automation() {
 
         // Automation: a connection that never attached sends to the same terminal.
         let (agent_writer, agent_outbound) = captured_writer();
-        let agent = connection.mux.control_clients().register(ClientTransport::Unix, agent_writer.clone());
-        let agent_scheduler =
-            Arc::new(ConnectionSurfaceScheduler::new(connection.mux.surface_operation_admission.clone()));
-        let line = json!({"id": "agent", "cmd": "send", "surface": connection.surface, "text": "x"}).to_string();
-        assert!(handle_connection_frame(&connection.mux, agent, ClientTransport::Unix, &line, &agent_writer, &agent_scheduler));
+        let agent =
+            connection.mux.control_clients().register(ClientTransport::Unix, agent_writer.clone());
+        let agent_scheduler = Arc::new(ConnectionSurfaceScheduler::new(
+            connection.mux.surface_operation_admission.clone(),
+        ));
+        let line =
+            json!({"id": "agent", "cmd": "send", "surface": connection.surface, "text": "x"})
+                .to_string();
+        assert!(handle_connection_frame(
+            &connection.mux,
+            agent,
+            ClientTransport::Unix,
+            &line,
+            &agent_writer,
+            &agent_scheduler
+        ));
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
             match agent_outbound.try_pop() {
@@ -590,7 +612,10 @@ fn terminal_input_hears_the_persons_keys_with_counts_and_never_automation() {
         while connection.mux.input_signal.is_armed() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(!connection.mux.input_signal.is_armed(), "lane {lane}: a window no app heard left the signal armed");
+        assert!(
+            !connection.mux.input_signal.is_armed(),
+            "lane {lane}: a window no app heard left the signal armed"
+        );
         agent_scheduler.finish_and_wait();
         disconnect_client(&connection.mux, agent, false);
         connection.close();

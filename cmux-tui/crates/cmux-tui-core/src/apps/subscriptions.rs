@@ -53,10 +53,7 @@ fn declared_event(stream: &str) -> Option<(&'static str, &'static Value, Option<
                                 name.clone(),
                                 event["reads"].as_str()?.to_string(),
                                 event.get("readsParams").cloned().unwrap_or(Value::Null),
-                                event
-                                    .get("body")
-                                    .and(event["scope"].as_str())
-                                    .map(str::to_string),
+                                event.get("body").and(event["scope"].as_str()).map(str::to_string),
                             ))
                         })
                         .collect()
@@ -84,6 +81,15 @@ impl InventoryDemand {
 }
 
 impl Supervisor {
+    /// An app subscribed to [`TERMINAL_INPUT_STREAM`] (`Out::InputDemand`): the router counts the
+    /// person's typing from now on and hands each throttled body here; true when an app heard it.
+    pub(super) fn arm_input_demand(&self) {
+        let me = self.me.clone();
+        self.router.input_demand(Box::new(move |body| {
+            me.upgrade().is_some_and(|me| me.publish_heard(TERMINAL_INPUT_STREAM, body))
+        }));
+    }
+
     /// A saved subscription cannot outlive current install, manifest, grant or host facts.
     pub(super) fn stream_readable(inner: &Inner, key: &HostKey, host: &Host, stream: &str) -> bool {
         if host.process.is_none()

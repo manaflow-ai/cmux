@@ -23,7 +23,10 @@ fn every_stream_the_daemon_publishes_is_in_the_sdks_event_table() {
     }
     assert_eq!(streams(&MuxEvent::WindowRecordsChanged), ["window_record.changed"]);
     // The typing stream carries a body under its own scope, beside its reads op's.
-    assert_eq!(super::super::subscriptions::own_scope("terminal.input"), Some("terminal_typing:read"));
+    assert_eq!(
+        super::super::subscriptions::own_scope("terminal.input"),
+        Some("terminal_typing:read")
+    );
     assert_eq!(super::super::subscriptions::own_scope("terminal.changed"), None);
 }
 
