@@ -101,7 +101,13 @@ async fn paused_and_resumed() -> (Arc<Hub>, Arc<Session>, cmux_unix_socket::Test
     let dir = cmux_unix_socket::short_test_dir("cred-device");
     std::fs::set_permissions(dir.path(), std::os::unix::fs::PermissionsExt::from_mode(0o700))
         .unwrap();
-    let first = hub_at(dir.path());
+    let (resumed, restored) = carried_then_resumed(dir.path()).await;
+    (resumed, restored, dir)
+}
+
+/// A chat started on the owner's credential at `root`, then paused and resumed with nothing carried.
+async fn carried_then_resumed(root: &Path) -> (Arc<Hub>, Arc<Session>) {
+    let first = hub_at(root);
     let req = NewRequest {
         cwd: Some(std::env::temp_dir()),
         credential: Some(credential()),
@@ -113,8 +119,7 @@ async fn paused_and_resumed() -> (Arc<Hub>, Arc<Session>, cmux_unix_socket::Test
     first.store.flush_session(&session.id).unwrap();
     first.shutdown_all().await;
     drop(first);
-    let (resumed, restored) = resume(dir.path(), &session.id);
-    (resumed, restored, dir)
+    resume(root, &session.id)
 }
 
 fn resume(root: &Path, id: &str) -> (Arc<Hub>, Arc<Session>) {
@@ -262,13 +267,11 @@ async fn a_team_machine_is_refused_and_offered_no_sign_in() {
 /// work machine forked from this one keeps none of the sign-in.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_device_sign_in_serves_a_second_chat_and_a_moved_chat_and_a_fork_keeps_none() {
-    let dir = cmux_unix_socket::short_test_dir("cred-broker");
-    std::fs::set_permissions(dir.path(), std::os::unix::fs::PermissionsExt::from_mode(0o700))
-        .unwrap();
+    // The first chat, nothing carried and no sign-in here: it names the device code step.
+    let (hub, first, dir) = paused_and_resumed().await;
     let root = dir.path();
     let store = root.join("home/.codex");
     let (machine, cli) = cli(root);
-    let hub = hub_at(root);
     // The harness a moved Codex chat names: the unmodified `codex app-server` on this machine.
     {
         let mut config = hub.config.write().await;
@@ -279,12 +282,6 @@ async fn one_device_sign_in_serves_a_second_chat_and_a_moved_chat_and_a_fork_kee
         .unwrap();
         config.harnesses.insert("codex-moved".into(), moved);
     }
-
-    // The first chat, nothing carried and no sign-in here: it names the device code step.
-    let first = hub
-        .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() })
-        .await
-        .unwrap();
     let e = tokio::time::timeout(
         Duration::from_secs(30),
         hub.prompt(&first, text("hi"), "test", false),
@@ -317,11 +314,10 @@ async fn one_device_sign_in_serves_a_second_chat_and_a_moved_chat_and_a_fork_kee
     assert!(login::finish(&started.login_id, None, None).await.expect("finished").signed_in);
     hub.prompt(&first, text("go on"), "test", false).await.expect("the first chat runs");
 
-    // A second new chat: no second step, nothing carried, the same machine's sign-in.
-    let second = hub
-        .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() })
-        .await
-        .unwrap();
+    // A second chat, also with nothing carried: no second step, no token handed to it.
+    hub.shutdown_all().await;
+    drop(hub);
+    let (hub, second) = carried_then_resumed(root).await;
     tokio::time::timeout(
         Duration::from_secs(30),
         hub.prompt(&second, text("second"), "test", false),
@@ -330,6 +326,15 @@ async fn one_device_sign_in_serves_a_second_chat_and_a_moved_chat_and_a_fork_kee
     .unwrap()
     .expect("a second chat on a signed-in machine was asked to sign in again");
     assert_eq!(launched(&second).get(OPENAI_KEY), None, "no token was handed to the second chat");
+    {
+        let mut config = hub.config.write().await;
+        let moved: crate::config::HarnessProfile = serde_json::from_value(json!({
+            "argv": [cli.program, "app-server"], "family": "codex", "kind": "acp",
+            "env": {"HOME": root.join("home"), "CODEX_HOME": &store, "OPENAI_API_KEY": ""},
+        }))
+        .unwrap();
+        config.harnesses.insert("codex-moved".into(), moved);
+    }
 
     // A chat moved in from the Mac, its binding withdrawn: it starts on the same sign-in.
     let mut moved = moved_meta("moved-after");
