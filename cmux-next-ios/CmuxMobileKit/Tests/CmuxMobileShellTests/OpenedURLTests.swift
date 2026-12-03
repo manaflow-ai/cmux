@@ -48,6 +48,16 @@ import Testing
 
     #endif
 
+    /// DEBUG builds (every test run): `cmux-dev://switch` sets a developer switch, ahead of the
+    /// cmux-link grammar that owns the rest of the `cmux-dev` scheme.
+    @Test func aSwitchLinkSetsADeveloperSwitch() {
+        #expect(opened("cmux-dev://switch?name=tabs.history&value=today") == .devSwitch(.set(name: "tabs.history", value: "today")))
+        #expect(opened("cmux-dev://switch?name=tabs.history&reset=1") == .devSwitch(.reset(name: "tabs.history")))
+        #expect(opened("cmux-dev://switch?reset=1") == .devSwitch(.resetAll))
+        #expect(opened("cmux://switch?name=tabs.history&value=today") == nil)
+        #expect(opened("cmux-dev://switch?name=tabs.history") == nil)
+    }
+
     @Test func theMacsPairingCodeForThisPhoneOpensOnlyFromItsScheme() {
         let key = String(repeating: "A", count: 43)
         #expect(opened("cmux-next://pair?mac=m1&team=t1&name=Mac&t=0123456789abcdef&k=\(key)&e=9999999999") == nil)

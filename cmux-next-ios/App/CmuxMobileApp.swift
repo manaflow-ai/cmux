@@ -78,6 +78,9 @@ struct CmuxMobileApp: App {
         // A UI test's `-cmuxMobile.setupComplete NO` starts setup; setup's
         // own last page must still be able to finish it.
         DeveloperOptions.seedLaunchArguments()
+        // Developer switches (`devswitch.*`): an old key moves to its switch, and a launch argument's
+        // value is stored so a later Settings pick or `cmux-dev://switch` link is not hidden behind it.
+        DevSwitches.prepareAtLaunch()
         #endif
         // The build's dev tag (Info.plist CmuxMobileDevTag, Debug configuration only): its cloud
         // requests carry `X-Cmux-Build-Space: dev:<slug>` so dev builds never share cloud data. A

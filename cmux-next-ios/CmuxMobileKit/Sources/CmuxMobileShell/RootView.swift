@@ -345,11 +345,13 @@ public struct RootView: View {
         .onChange(of: auth.teamList) { _, _ in syncTeams() }
         // A Mac's invite for a new machine (`https://cmux.com/pair?i=…`) opens Pair Another Machine.
         // Any other cmux link (`cmux://tab/…`, Safari, Messages, Notes) opens what it names.
+        // DEBUG and Demo builds: `cmux-dev://switch?…` sets a developer switch in place (no navigation).
         .onOpenURL { url in
+            let opened = OpenedURL(url: url)
             #if DEBUG
-            OpenMarks.shared?.begin("deep_link")
+            if case .devSwitch = opened {} else { OpenMarks.shared?.begin("deep_link") }
             #endif
-            if let opened = OpenedURL(url: url) { open(opened) }
+            if let opened { open(opened) }
         }
         // A universal link (`https://cmux.com/link/…`, `/deeplink/agent`, `/pair?i=`, a cloud group's page).
         .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
@@ -385,6 +387,14 @@ public struct RootView: View {
             machineInvite = invite
         case .link(let link):
             NotificationRouter.shared.open(link: link)
+        case .devSwitch(let command):
+            // Only the stored value changes; views reading `devswitch.<name>` redraw in place.
+            #if DEBUG
+            let outcome = DevSwitches.apply(command)
+            log.notice("dev switch: \(String(describing: outcome), privacy: .public)")
+            #else
+            _ = command
+            #endif
         }
     }
 
