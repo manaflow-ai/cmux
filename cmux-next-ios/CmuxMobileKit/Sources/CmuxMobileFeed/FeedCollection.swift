@@ -220,6 +220,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private var pendingShowsNewest = true
     /// A commit is applying its snapshot (``commit``).
     private var committing = false
+    /// An edge request was skipped (the list behind the store, or moved by itself): the next commit,
+    /// or the rest check, asks again.
+    private var edgeSkipped = false
     /// When the last commit began: until a moment after, UIKit may put the update's offset back.
     private var committedAt: CFTimeInterval = 0
     /// What the edge requests decided, newest last (DEBUG; tests print it when a page or return is missing).
@@ -819,7 +822,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             committing = wasCommitting
             // Once this update is over and the list rests, the edges are checked from where the reader
             // is (a request skipped meanwhile, or rows this commit brought on screen, ask then).
-            if store.olderOnDisk > 0 || store.newerOnDisk > 0 { watchForRest() }
+            if edgeSkipped, store.olderOnDisk > 0 || store.newerOnDisk > 0 { watchForRest() }
         }
         lastWalk = nil
         walkLaidOut = nil
@@ -2365,6 +2368,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             #if DEBUG
             logEdge("skip behind c=\(committing) h=\(heldUntilRest) a=\(applyScheduled) b=\(batchInFlight)")
             #endif
+            edgeSkipped = true
             return
         }
         // A non-animated update puts its starting offset back a turn later (``restoreAfterUpdate``):
@@ -2375,14 +2379,16 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         let now = CACurrentMediaTime()
         let userMoves = view.isTracking || view.isDecelerating
         guard userMoves || (now - committedAt >= Self.restQuiet && now - lastMotion >= Self.restQuiet) else {
+            edgeSkipped = true
             watchForRest()
             return
         }
+        edgeSkipped = false
         let visible = (view.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.map(\.row)
         guard let first = visible.min(), let last = visible.max() else { return }
         let reach = Self.loadOlderLead + Self.edgeMargin
         #if DEBUG
-        logEdge("edge rows=\(rows) \(first)...\(last) top=\(top) y=\(Int(view.contentOffset.y + view.adjustedContentInset.top)) old=\(store.olderOnDisk) new=\(store.newerOnDisk)")
+        logEdge("edge rows=\(rows) \(first)...\(last) top=\(top) y=\(Int(view.contentOffset.y + view.adjustedContentInset.top)) row0=\(Int(view.rectForRow(at: IndexPath(row: 0, section: 1)).minY)) old=\(store.olderOnDisk) new=\(store.newerOnDisk)")
         #endif
         // No newer page to ask for: the window's rows end within reach below (a short or folded
         // window), or a filter shows them (its page may add no row to show and so never asks for the next).
@@ -2417,9 +2423,19 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// does. The rows the reader is on are the window's top, so no place is lost. True if it asked.
     @discardableResult
     private func returnToNewestAtTop(_ view: UITableView) -> Bool {
-        guard store.newerOnDisk > 0, view.contentOffset.y + view.adjustedContentInset.top <= 0.5,
-              !heldUntilRest, !applyScheduled, !batchInFlight, latest.first?.id == store.visibleItems.first?.id,
-              latest.last?.id == store.visibleItems.last?.id else { return false }
+        // At the window's top: its first event row shows whole (the chips above it may be scrolled
+        // away: a row kept in place while the window is deep can put the first row at the top edge,
+        // 28 pt below the offset's top on the fleet).
+        let visibleTop = view.contentOffset.y + view.adjustedContentInset.top
+        let firstRowTop = view.numberOfSections > 1 && view.numberOfRows(inSection: 1) > 0
+            ? view.rectForRow(at: IndexPath(row: 0, section: 1)).minY : 0
+        guard store.newerOnDisk > 0, visibleTop <= firstRowTop + 0.5 else { return false }
+        guard !committing, !heldUntilRest, !applyScheduled, !batchInFlight, latest.first?.id == store.visibleItems.first?.id,
+              latest.last?.id == store.visibleItems.last?.id else {
+            // Behind the store: the next commit asks again.
+            edgeSkipped = true
+            return true
+        }
         // A scroll's end callback comes in the frame of its last move: the rest check asks again once
         // the list is still (it calls `checkEdgePages`).
         guard !isMoving(view) else {
@@ -2427,8 +2443,15 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             return true
         }
         #if DEBUG
-        logEdge("return to newest new=\(store.newerOnDisk)")
+        logEdge("return to newest new=\(store.newerOnDisk) y=\(Int(visibleTop))")
         #endif
+        // The newest land at the Feed's top, the chips above them shown (nothing on screen moves but
+        // the chips coming back).
+        if visibleTop > 0.5 {
+            restoringOffset = true
+            view.contentOffset.y = -view.adjustedContentInset.top
+            restoringOffset = false
+        }
         jumpReturn = true
         store.restoreWindow()
         syncAtTop()
