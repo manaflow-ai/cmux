@@ -335,6 +335,11 @@ import Testing
         return WorkspaceCreator(store: AppStore.mock(tabMemory: .inMemory()), backend: backend, defaults: defaults, taskDrafts: drafts)
     }
 
+    /// The drafts list's rows: every saved draft but the one the composer holds.
+    static func otherDrafts(_ creator: WorkspaceCreator) async -> [UUID] {
+        await creator.taskDrafts.page(after: nil, limit: 1_000, excluding: creator.taskDraft.id).drafts.map(\.id)
+    }
+
     static func png(_ byte: UInt8) -> TaskImage {
         TaskImage(data: Data([0x89, 0x50, 0x4E, 0x47] + Array(repeating: byte, count: 12)))
     }
@@ -380,11 +385,13 @@ import Testing
         creator.newTaskDraft()
         creator.taskDraft.prompt = "B"
         let b = creator.taskDraft.id
-        #expect(creator.otherTaskDrafts.map(\.id) == [a])
+        #expect(await Self.otherDrafts(creator) == [a])
+        #expect(creator.otherTaskDraftCount == 1)
         #expect(await creator.resumeTaskDraft(a))
         #expect(creator.taskDraft.prompt == "A")
         #expect(Set(creator.taskDrafts.drafts.map(\.id)) == [a, b])
-        #expect(creator.otherTaskDrafts.map(\.id) == [b])
+        #expect(await Self.otherDrafts(creator) == [b])
+        #expect(creator.otherTaskDraftCount == 1)
     }
 
     @Test func startTakesTheDraftOffTheList() async throws {
