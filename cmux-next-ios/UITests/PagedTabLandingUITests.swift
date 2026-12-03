@@ -48,9 +48,11 @@ final class PagedTabLandingUITests: XCTestCase {
             XCTAssertEqual(landing?["id"] as? String, id, "the probe saw the landing on \(id)")
             XCTAssertEqual(landing?["liveBeforeSwipe"] as? Bool, true,
                            "\(id) (\(kind)) slid in as its own live page, not a picture swapped at the landing")
-            // A page that is not live (a web page loading) may still change; the others must
-            // have stopped changing by the end of the slide (about 0.6 s).
-            if kind != "browser" {
+            // Agent and page tabs must have stopped changing by the end of the slide (about
+            // 0.6 s). The mock terminals play a scripted session (ls, git log, a build), so their
+            // pixels keep changing with their output, before and after the fix alike: they are
+            // measured, and their landing is checked by the probe above.
+            if kind != "terminal" {
                 XCTAssertLessThanOrEqual(settle.lastChangeMs, 750, "\(id) (\(kind)) kept changing after the slide ended")
             }
         }
@@ -60,7 +62,7 @@ final class PagedTabLandingUITests: XCTestCase {
         let settle = measureSettle(app, region: region, from: released)
         // Usable: one of its rows takes a tap (the page's own element is a scroll view).
         let firstRow = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.newTabPage.'")).firstMatch
-        let found = firstRow.exists && firstRow.isHittable
+        let found = firstRow.exists && app.frame.contains(CGPoint(x: firstRow.frame.midX, y: firstRow.frame.midY))
         let foundMs = Int(Date().timeIntervalSince(released) * 1000)
         record("CMUX_STRIP_SETTLE appearance=\(a) tab=newTab kind=newTab lastChangeMs=\(settle.lastChangeMs) samples=\(settle.samples)")
         record("CMUX_STRIP_NEWTAB appearance=\(a) pageHittable=\(found) atMs=\(foundMs) landing=\(lastLanding(app).map { "\($0)" } ?? "none")")
@@ -93,10 +95,11 @@ final class PagedTabLandingUITests: XCTestCase {
         // A kind picked on it opens in its place.
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.newTabPage.'"))
         record("CMUX_STRIP_NEWTAB_ROWS \(rows.allElementsBoundByIndex.map(\.identifier))")
-        if let first = rows.allElementsBoundByIndex.first(where: { $0.isHittable }) {
+        if found, let first = rows.allElementsBoundByIndex.first {
             let before = chipIDs(app)
             let tapped = Date()
-            first.tap()
+            // By its place on screen: XCUITest calls the glass rows not hittable.
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: first.frame.midX, dy: first.frame.midY)).tap()
             var opened: String?
             while opened == nil, Date().timeIntervalSince(tapped) < 10 {
                 opened = chipIDs(app).first { !before.contains($0) }
