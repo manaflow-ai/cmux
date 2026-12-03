@@ -193,7 +193,7 @@ test("a move Cloud refused for the chat's agent says Not moved and why, with no 
     ...LOCAL,
     move: {
       ...MOVE,
-      from: "cosmic-gray",
+      from: "Studio",
       to: "Cloud Machine 5",
       state: "failed",
       step: "carry",
@@ -205,7 +205,7 @@ test("a move Cloud refused for the chat's agent says Not moved and why, with no 
       failure: { cause: "agentNotOnTarget", code: "transfer.harness", agent: "claude-sr2" },
     },
   };
-  await draw({ machine: { kind: "local", name: "cosmic-gray" }, place: failed, offloads: ["move"] });
+  await draw({ machine: { kind: "local", name: "Studio" }, place: failed, offloads: ["move"] });
   expect(text(".acpmux-machine-chip-state")).toBe("Not moved");
   expect(dot()).toBe("error");
   await open();

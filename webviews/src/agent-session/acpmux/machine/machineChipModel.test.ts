@@ -214,26 +214,26 @@ test("Rust's parsed move: a refused agent profile reads Not moved, red, with no 
   expect(rows.retry).toBe(false);
   const move = place?.move;
   if (!move) throw new Error("no move");
-  expect(failedLines(move, { thisMac: "cosmic-gray", cloud: "Cloud" })).toEqual({
+  expect(failedLines(move, { thisMac: "Studio", cloud: "Cloud" })).toEqual({
     headline: { key: "machineChip.notMoved.agent", params: { machine: "Cloud Machine 5" } },
     detail: {
       key: "machineChip.notMoved.agentDetail",
       params: { agent: "claude-sr2", machine: "Cloud Machine 5", from: "Studio" },
     },
   });
-  const text = failedText(move, (key, values) => `${key}${JSON.stringify(values ?? {})}`, "cosmic-gray");
+  const text = failedText(move, (key, values) => `${key}${JSON.stringify(values ?? {})}`, "Studio");
   expect(text).not.toContain("transfer.harness");
   expect(text).not.toContain("acpmux refused");
 });
 
 test("another refusal says the far side's own words; an older app's bare reason is shown as before", () => {
   const refused = { ...MOVE, state: "failed" as const, from: "", reason: "x", failure: { cause: "refused" as const, said: "the chat is mid-turn" } };
-  expect(failedLines(refused, { thisMac: "cosmic-gray", cloud: "Cloud" }).detail).toEqual({
+  expect(failedLines(refused, { thisMac: "Studio", cloud: "Cloud" }).detail).toEqual({
     key: "machineChip.notMoved.said",
-    params: { said: "the chat is mid-turn", from: "cosmic-gray" },
+    params: { said: "the chat is mid-turn", from: "Studio" },
   });
   const old = { ...MOVE, state: "failed" as const, reason: "The connection dropped" };
-  expect(failedLines(old, { thisMac: "cosmic-gray", cloud: "Cloud" })).toEqual({
+  expect(failedLines(old, { thisMac: "Studio", cloud: "Cloud" })).toEqual({
     headline: { key: "machineChip.lastFailed", params: { reason: "The connection dropped" } },
   });
 });

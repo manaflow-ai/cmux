@@ -259,13 +259,13 @@ export default componentEntry<StageProps>({
     "not-moved-agent": {
       note: "The Cloud machine refused the chat's agent profile: Not moved and a red dot; the menu says why in plain words, wrapped, and where the chat still is. No Retry: it would be refused the same way; Move to Cloud stays for after the profile is fixed.",
       props: {
-        machine: { kind: "local", name: "cosmic-gray" },
-        localName: "cosmic-gray",
+        machine: { kind: "local", name: "Studio" },
+        localName: "Studio",
         place: {
           ...LOCAL,
           move: {
             ...MOVE,
-            from: "cosmic-gray",
+            from: "Studio",
             to: "Cloud Machine 5",
             state: "failed",
             chipState: "notMoved",
