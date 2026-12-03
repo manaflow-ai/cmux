@@ -105,8 +105,8 @@ mod tests;
 /// `_acpmux/agent_login/*`.
 pub const FEATURE: &str = "agent_login";
 /// How long `start` reads the CLI's output for its link.
-// timeout: the CLI prints its link at once; past this `start` answers "did not show a sign-in link"
-// and the person starts the sign-in again.
+/// Past it `start` answers "did not show a sign-in link" and the person starts again.
+// timeout: the CLI prints its link at once; past it the person is told and starts again.
 pub const URL_WAIT: Duration = Duration::from_secs(20);
 /// How long `start` waits, after Claude printed its link, for the page Claude
 /// asked its `BROWSER` to open (it asks right after printing).

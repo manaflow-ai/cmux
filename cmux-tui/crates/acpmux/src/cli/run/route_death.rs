@@ -11,8 +11,7 @@ use tokio::time::{Instant, timeout_at};
 
 const HUB_READ_BUDGET: Duration = Duration::from_secs(3);
 /// How long the other-routes probe (`reach HOST true`) gets before the link's reading stands.
-// timeout: a second opinion on a host the link reads down; past it the link's reading stands
-// (`OtherRoutes::Unrun`), as it did before the probe.
+// timeout: a second opinion only; past it the link's reading stands (`OtherRoutes::Unrun`).
 const OTHER_ROUTES_BUDGET: Duration = Duration::from_secs(20);
 
 /// What the other routes said of a host this hub's link reads down.

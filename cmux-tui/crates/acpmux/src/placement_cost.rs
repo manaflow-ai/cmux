@@ -84,8 +84,8 @@ fn run_program(request: &Value) -> Option<Value> {
         .spawn()
         .ok()?;
     let wrote = child.stdin.take().map(|mut stdin| stdin.write_all(request.to_string().as_bytes()));
-    // timeout: costs are advisory: a child still running past it ends with its handle
-    // (cmux_process::Child's drop) and placement goes on without costs.
+    // A child still running past it ends with its handle (cmux_process::Child's drop).
+    // timeout: costs are advisory; past it placement goes on without them.
     let status = child.wait_timeout(Duration::from_secs(2)).ok()??;
     if !status.success() || !matches!(wrote, Some(Ok(()))) {
         return None;
