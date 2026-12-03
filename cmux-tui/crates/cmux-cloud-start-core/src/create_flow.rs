@@ -167,11 +167,17 @@ pub fn fallback_op(op: &str, code: &str, message: &str) -> Option<&'static str> 
 pub fn fallback_key(key: &str) -> String {
     const SUFFIX: &str = ":create";
     const MAX: usize = 128;
-    let mut end = key.len().min(MAX - SUFFIX.len());
-    while !key.is_char_boundary(end) {
-        end -= 1;
+    // Whole characters while they fit, so the cut never lands inside one: no slicing, no index.
+    let room = MAX.saturating_sub(SUFFIX.len());
+    let mut kept = String::with_capacity(MAX);
+    for c in key.chars() {
+        if kept.len().saturating_add(c.len_utf8()) > room {
+            break;
+        }
+        kept.push(c);
     }
-    format!("{}{SUFFIX}", &key[..end])
+    kept.push_str(SUFFIX);
+    kept
 }
 
 /// The create's params: `cloud.environment.boot` in an environment, else `cloud.machine.place`
