@@ -193,6 +193,32 @@ import UIKit
         #expect(abs(after - before) <= 0.5, "the row being read moved \(after - before) pt as the arrival landed")
     }
 
+    /// A scroll from code (the list rig's, a screen's) carries the list down from its top: it stops
+    /// following its newest row as a finger's scroll does, so a row arriving above the reader while it
+    /// moves waits for rest like a reorder (before, the list still followed its newest row and every
+    /// arrival took the follow path: I7-6 probe 9f2d4695).
+    @Test func aScrollFromCodeStopsFollowingAndHoldsAnArrivalAbove() throws {
+        let host = Host()
+        host.controller.holdsReorders = true
+        host.show()
+        host.settle()
+        host.place(150, below: 40)
+        let held = host.controller.heldArrivalsAbove
+        // A step from code right before the update, as the rig's display link takes one each frame.
+        host.list.contentOffset.y += 2
+        let before = try #require(host.top(152))
+        host.b.insert(Row(id: 1000), at: 0)
+        host.show()
+        host.list.layoutIfNeeded()
+        #expect(host.controller.heldArrivalsAbove == held + 1, "the arrival above the reader did not wait under a scroll from code")
+        #expect(!host.rows(inSection: "b").contains(1000))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+        host.settle()
+        #expect(host.rows(inSection: "b").first == 1000, "the arrival did not land at rest")
+        let after = try #require(host.top(152))
+        #expect(abs(after - before) <= 0.5, "the row being read moved \(after - before) pt as the arrival landed")
+    }
+
     /// The same list, mid-fling: a row that arrives below the reader applies at once.
     @Test func anArrivalBelowTheReaderAppliesAtOnceWhenReordersAreHeld() throws {
         let host = Host()
