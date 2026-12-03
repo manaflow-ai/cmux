@@ -97,6 +97,7 @@ fn the_named_verbs_are_all_there() {
         "rename-workspace",
         "preview",
         "message-agent",
+        "browser",
     ] {
         assert!(VERBS.iter().any(|v| v.id == id), "{id}");
     }
@@ -143,5 +144,27 @@ fn plumbing_never_shadows_a_verb() {
                 "{spelling} is both plumbing and a verb"
             );
         }
+    }
+}
+
+#[test]
+fn the_browser_host_repl_tools_run_on_a_cloud_machine() {
+    // Every `browser.repl.*` operation the browser host's catalog names is an MCP tool the
+    // Cloud scope lets through: the image's agent tools probe drives the browser with them.
+    let catalog: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/browser-host-operations.json"
+    )))
+    .expect("the checked-in catalog");
+    let ops = catalog["operations"].as_object().expect("operations");
+    let names: Vec<String> = ops
+        .keys()
+        .map(String::as_str)
+        .filter(|name| name.starts_with("browser.repl."))
+        .map(|name| name.replace('.', "_"))
+        .collect();
+    assert!(names.iter().any(|n| n == "browser_repl_eval"), "{names:?}");
+    for name in names {
+        assert!(super::mcp_allows(&name), "{name} runs on a Cloud machine");
     }
 }
