@@ -232,6 +232,31 @@ import Testing
         #expect(store.items.count == FeedStore.memoryLimit)
     }
 
+    /// Reads and withdrawals that come while the return to the newest holds rows between pages
+    /// (they are neither on disk nor in the Feed then) still hold when those rows show.
+    @Test func readsAndRemovalsDuringTheReturnHold() async {
+        let store = Self.store(events: 3000)
+        defer { store.useSpill(nil) }
+        while store.olderOnDisk > 0 { await store.loadOlderPage() }
+        #expect(store.newerOnDisk == 2000)
+        let task = Task { await store.returnToNewest() }
+        var spins = 0
+        while store.returningIDs.count < 200, spins < 10_000 {
+            await Task.yield()
+            spins += 1
+        }
+        let held = store.returningIDs.compactMap(Self.number).filter { $0 >= 2500 }.sorted()
+        #expect(held.count >= 2, "the return held no rows of the newest 500 to act on")
+        let read = held.first.map { "e\($0)" } ?? "none", removed = held.last.map { "e\($0)" } ?? "none"
+        store.markRead([read])
+        store.remove(removed)
+        await task.value
+        #expect(store.items.first?.id == "e2999" || removed == "e2999")
+        #expect(store.item(id: read)?.isRead == true, "\(read), read while the return held it, came back unread")
+        #expect(store.item(id: removed) == nil, "\(removed), withdrawn while the return held it, came back")
+        #expect(Set(store.items.map(\.id)).count == store.items.count)
+    }
+
     /// An open ask never leaves memory as the window slides past it either way, and is never held twice.
     @Test func anOpenAskStaysInMemoryAsTheWindowSlides() async {
         let store = Self.store(events: 3000, ask: 2500)

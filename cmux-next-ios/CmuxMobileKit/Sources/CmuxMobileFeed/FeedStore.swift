@@ -323,8 +323,10 @@ public final class FeedStore {
     /// Where the events newer than the window go while the person reads deep in history
     /// (`loadOlderPage` past `memoryCap`): a second stack beside `spill`, its top the events just
     /// above the window, so `loadNewer` reads them back nearest first. Past its cap a spill deletes
-    /// its first pushed pages, which here are the Feed's newest events: its cap (`useSpill`) is the
-    /// older spill's plus `memoryCap`, more than can ever be pushed to it. Keep it so.
+    /// its first pushed pages, which here are the Feed's newest events: its cap (`useSpill`) is twice
+    /// the older spill's plus `memoryCap`, room for every row the older spill and the window can
+    /// hand it (live events wait in `arrivals`, never here). Should it still trip, the stack reads
+    /// back empty and `popNewer` goes on to the arrivals.
     @ObservationIgnored private var newerSpill: RowSpill<FeedItem>?
     /// Rows in `newerSpill` (an estimate once its cap dropped pages).
     @ObservationIgnored private var newerSpillCount = 0
@@ -334,7 +336,14 @@ public final class FeedStore {
     /// event on disk, so they come back after `newerSpill` is empty. Full pages wait on disk
     /// (`arrivalPages`, oldest first); fewer than a page wait here.
     @ObservationIgnored private var arrivals: [FeedItem] = []
-    @ObservationIgnored private var arrivalPages: [(spill: RowSpill<FeedItem>, count: Int)] = []
+    @ObservationIgnored private var arrivalPages: [(spill: RowSpill<FeedItem>, ids: [String])] = []
+    /// The oldest event on `newerSpill` (the last pushed): a row dropped from the window's top must be
+    /// older, or the stack's order breaks. A row released above it (an answered ask) waits with the
+    /// arrivals instead, which come back after the stack.
+    @ObservationIgnored private var newerFloor: Date?
+    /// Bumped whenever what waits above the window is thrown away (`discardNewer`): a page read
+    /// before that never lands after it.
+    @ObservationIgnored private var newerGeneration = 0
     /// Ids of `arrivals` and `arrivalPages`.
     @ObservationIgnored private var arrivalIDs: Set<String> = []
     /// Events newer than the window and not in memory: the newer spill's and the arrivals. A Feed with
@@ -346,7 +355,7 @@ public final class FeedStore {
     /// The person reached the top while a page load ran: the return runs when it ends.
     @ObservationIgnored private var wantsNewest = false
     /// Ids `returnToNewest` holds outside `items` while it runs: a re-report never re-arrives them.
-    @ObservationIgnored private var returningIDs: Set<String> = []
+    @ObservationIgnored private(set) var returningIDs: Set<String> = []
     /// The most rows `returnToNewest` held at once (`items` and the pages it gathered), for tests.
     @ObservationIgnored private(set) var returnPeakRows = 0
 
@@ -407,20 +416,31 @@ public final class FeedStore {
         kept.reserveCapacity(limit)
         var dropped: [FeedItem] = []
         var evictedDone: [String] = []
+        var released: [FeedItem] = []
         for item in rows {
             guard excess > 0, !keepsOutsideWindow(item) else {
                 kept.append(item)
                 continue
             }
             excess -= 1
-            if item.isDone { evictedDone.append(item.id) } else { dropped.append(item) }
+            if item.isDone {
+                evictedDone.append(item.id)
+            } else if let floor = newerFloor, item.createdAt > floor {
+                // Newer than rows already on the stack (a kept row the window slid past, now released).
+                released.append(item)
+            } else {
+                dropped.append(item)
+            }
         }
+        // Oldest first, as arrivals are; not new to the person.
+        for item in released.reversed() { arrive(item, isNew: false) }
         if !dropped.isEmpty {
             let ids = dropped.map(\.id)
             newerSpilledIDs.formUnion(ids)
             if !readBackIDs.isEmpty { readBackIDs.subtract(ids) }
             // Oldest first: the row just above the window is the first `pop` brings back.
             newerSpill.push(dropped.reversed())
+            newerFloor = dropped.last?.createdAt
             newerSpillCount += dropped.count
             newerOnDisk += dropped.count
         }
@@ -459,18 +479,18 @@ public final class FeedStore {
     }
 
     /// An event newer than every event on disk above the window: it waits, and the pill counts it.
-    private func arrive(_ item: FeedItem) {
+    private func arrive(_ item: FeedItem, isNew: Bool = true) {
         arrivalIDs.insert(item.id)
         arrivals.append(item)
         newerOnDisk += 1
-        if !unseenNewIDs.contains(item.id) { unseenNewIDs.append(item.id) }
+        if isNew, !unseenNewIDs.contains(item.id) { unseenNewIDs.append(item.id) }
         guard let newerSpill, arrivals.count >= newerSpill.pageSize else { return }
         // A full page goes to disk, in its own one-page stack beside the newer spill.
         let page = RowSpill<FeedItem>(directory: newerSpill.directory.deletingLastPathComponent()
             .appending(path: newerSpill.directory.lastPathComponent + ".arrivals-\(UUID().uuidString)", directoryHint: .isDirectory),
             pageSize: arrivals.count, maxRows: arrivals.count)
         page.push(arrivals)
-        arrivalPages.append((page, arrivals.count))
+        arrivalPages.append((page, arrivals.map(\.id)))
         arrivals = []
     }
 
@@ -484,6 +504,8 @@ public final class FeedStore {
         newerSpilledIDs = []
         newerSpillCount = 0
         newerOnDisk = 0
+        newerFloor = nil
+        newerGeneration += 1
     }
 
     /// Writes `next` only when it differs. The Mac re-reports the same
@@ -531,7 +553,7 @@ public final class FeedStore {
         newerSpill = spill.map { spill in
             RowSpill(directory: spill.directory.deletingLastPathComponent()
                         .appending(path: spill.directory.lastPathComponent + ".newer", directoryHint: .isDirectory),
-                     pageSize: spill.pageSize, maxRows: spill.maxRows + Self.memoryCap)
+                     pageSize: spill.pageSize, maxRows: 2 * spill.maxRows + Self.memoryCap)
         }
         newerSpill?.reset()
         olderOnDisk = 0
@@ -618,17 +640,20 @@ public final class FeedStore {
     /// The next newer page: the newer spill's top first, then the arrivals in the order they came.
     private func popNewer() async -> (rows: [FeedItem], arrived: Bool)? {
         guard let newerSpill else { return nil }
+        let generation = newerGeneration
         if newerSpillCount > 0 {
             let page = await newerSpill.pop()
-            guard self.newerSpill?.directory == newerSpill.directory else { return nil }
+            guard self.newerSpill?.directory == newerSpill.directory, newerGeneration == generation else { return nil }
             guard !page.isEmpty else {
                 // The spill's cap dropped pages, or the system purged Caches: nothing more there.
                 newerOnDisk = max(0, newerOnDisk - newerSpillCount)
                 newerSpillCount = 0
                 newerSpilledIDs = []
+                newerFloor = nil
                 return ([], false)
             }
             newerSpillCount = max(0, newerSpillCount - page.count)
+            if newerSpillCount == 0 { newerFloor = nil }
             newerOnDisk = max(0, newerOnDisk - page.count)
             newerSpilledIDs.subtract(page.map(\.id))
             return (page, false)
@@ -637,9 +662,12 @@ public final class FeedStore {
             arrivalPages.removeFirst()
             let page = await first.spill.pop()
             first.spill.discard()
-            guard self.newerSpill?.directory == newerSpill.directory else { return nil }
-            newerOnDisk = max(0, newerOnDisk - first.count)
-            arrivalIDs.subtract(page.map(\.id))
+            guard self.newerSpill?.directory == newerSpill.directory, newerGeneration == generation else { return nil }
+            newerOnDisk = max(0, newerOnDisk - first.ids.count)
+            // Every id the page held leaves, even when Caches was purged and it read back empty.
+            arrivalIDs.subtract(first.ids)
+            let lost = Set(first.ids).subtracting(page.map(\.id))
+            if !lost.isEmpty { unseenNewIDs.removeAll { lost.contains($0) } }
             return (page, true)
         }
         // The last of them: nothing else waits above the window (`newerOnDisk` may have been an estimate).
@@ -705,6 +733,7 @@ public final class FeedStore {
             returningIDs = []
         }
         let directory = spill.directory
+        let generation = newerGeneration
         let pageSize = newerSpill?.pageSize ?? spill.pageSize
         // The window (but what it keeps in memory anyway) is newer than all of the older spill.
         let leaving = items.filter { !keepsOutsideWindow($0) }
@@ -723,7 +752,7 @@ public final class FeedStore {
         var top: [FeedItem] = []
         var arrivedIDs: Set<String> = []
         while newerOnDisk > 0 {
-            guard let popped = await popNewer(), self.spill?.directory == directory else { return }
+            guard let popped = await popNewer(), self.spill?.directory == directory, newerGeneration == generation else { return }
             let (page, arrived) = popped
             if arrived { arrivedIDs.formUnion(page.map(\.id)) }
             let topIDs = Set(top.map(\.id))
@@ -742,6 +771,10 @@ public final class FeedStore {
         }
         // A window row the person marked done while this ran stays done when it comes back.
         recordEvictedDone(windowIDs.filter { item(id: $0)?.isDone == true })
+        // What the person or the Mac did to the gathered rows while they were held here (a read, Mark
+        // All as Read, a withdrawal) applies now.
+        top = readBack(top, known: { _ in false })
+        wantsNewest = false
         readBackIDs.formUnion(top.map(\.id).filter { !arrivedIDs.contains($0) })
         if !arrivedIDs.isEmpty { unseenNewIDs.removeAll { arrivedIDs.contains($0) } }
         // The window's rows are on disk now; what it keeps in memory stays, with any change made meanwhile.
@@ -1031,7 +1064,8 @@ public final class FeedStore {
         var next = items
         var changed = false
         for id in ids {
-            if itemIndex[id] == nil, spilledIDs.contains(id) || newerSpilledIDs.contains(id) || arrivalIDs.contains(id),
+            if itemIndex[id] == nil,
+               spilledIDs.contains(id) || newerSpilledIDs.contains(id) || arrivalIDs.contains(id) || returningIDs.contains(id),
                !readSet.contains(id) {
                 // On disk: it comes back read (`loadOlderPage`), and stays read on a relaunch.
                 readIDs.append(id)
@@ -1164,7 +1198,7 @@ public final class FeedStore {
             arrivals.remove(at: index)
             arrivalIDs.remove(id)
             newerOnDisk = max(0, newerOnDisk - 1)
-        } else if spilledIDs.contains(id) || newerSpilledIDs.contains(id) || arrivalIDs.contains(id) {
+        } else if spilledIDs.contains(id) || newerSpilledIDs.contains(id) || arrivalIDs.contains(id) || returningIDs.contains(id) {
             removedWhileSpilled.insert(id)
         }
         if items.contains(where: { $0.id == id }) { items.removeAll { $0.id == id } }
