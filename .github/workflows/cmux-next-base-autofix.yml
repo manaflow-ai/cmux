@@ -158,6 +158,7 @@ on:
       - scripts/ios-ffi-bindings.sh
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
       - .github/actions/setup-cmux-tui-rust/action.yml
+      - scripts/ci/apt-retry.sh
       - scripts/ci/cmux_next_media_runner.py
       - scripts/ci/init-submodule.sh
       - scripts/ci/machine-channel-warm-target.sh
@@ -1065,8 +1066,8 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
+            # Updates and installs again when the mirror is mid-sync (tests/test_ci_workflow_apt_mirror_sync.py).
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
 
       - name: Init the ghostty-next submodule for clippy
@@ -1209,8 +1210,8 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
+            # Updates and installs again when the mirror is mid-sync (tests/test_ci_workflow_apt_mirror_sync.py).
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
 
       - name: Init the ghostty-next submodule for the cargo repairs
