@@ -58,6 +58,22 @@ import UIKit
         #expect(store.justSentRowKey() == nil)
     }
 
+    /// A send the Mac never takes (offline, or refused: `promptNotSent`) opens no turn: nothing is
+    /// drawn as sent, nothing is noted as just sent, and the draft comes back.
+    @Test func aSendThatIsNotSentNeverLooksSent() throws {
+        let source = Recorder()
+        let store = AgentChatStore(source: source)
+        store.nextFrame = nil
+        store.apply(.batch(SmoothChatTests.turn(0)))
+        let turns = store.turns.count
+        store.send(prompt: "while offline")
+        store.apply(.promptNotSent(text: "while offline", attachments: [], promptID: try Self.promptID(source),
+                                   reason: "Mac offline. Not sent."))
+        #expect(store.turns.count == turns)
+        #expect(store.justSentRowKey() == nil)
+        #expect(store.returnedDraft?.text == "while offline")
+    }
+
     // MARK: The transcript
 
     @MainActor
@@ -163,6 +179,26 @@ import UIKit
             #expect(y >= highest - 0.5, "never back down: \(y) after \(highest) in \(offsets)")
             highest = max(highest, y)
         }
+    }
+
+    /// A send that is not sent (offline, or refused) draws nothing and never glides: the transcript
+    /// stays where it was.
+    @Test func aSendThatIsNotSentDrawsNothing() async throws {
+        let transcript = try await transcript()
+        defer { transcript.window.isHidden = true }
+        let before = transcript.scroll.contentOffset.y
+        var glided = false
+        let offsets = try await record(transcript) {
+            transcript.store.send(prompt: "Not this one")
+            transcript.store.apply(.promptNotSent(text: "Not this one", attachments: [],
+                                                  promptID: try Self.promptID(transcript.source), reason: "Mac offline. Not sent."))
+            for _ in 0 ..< 10 {
+                await transcript.settle(0.016)
+                glided = glided || transcript.controller.isSettlingSend
+            }
+        }
+        #expect(!glided, "nothing glided: \(transcript.trace)")
+        #expect(offsets.allSatisfy { abs($0 - before) < 1 }, "the transcript never moved: \(offsets)")
     }
 
     /// Reduce Motion: the rows go in at once, no glide.
