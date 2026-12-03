@@ -68,8 +68,10 @@ pub const UNREACHABLE_WHY: &str =
 /// is starved, not down, and whose fix is to shed work, not to start it again. `None` when the
 /// reading is missing or not past its cores, so the notice keeps [`UNREACHABLE_WHY`].
 pub fn overloaded_why(health: &Value, health_at_ms: Option<u64>) -> Option<String> {
-    let cpus = health["cpus"].as_f64().filter(|c| *c > 0.0)?;
-    let load = health["load"][0].as_f64().or_else(|| health["load"].as_f64())?;
+    let cpus = health.get("cpus").and_then(Value::as_f64).filter(|c| *c > 0.0)?;
+    // The 1-minute load: the first of the load averages, or a lone number.
+    let load = health.get("load")?;
+    let load = load.get(0).and_then(Value::as_f64).or_else(|| load.as_f64())?;
     if load < cpus {
         return None;
     }

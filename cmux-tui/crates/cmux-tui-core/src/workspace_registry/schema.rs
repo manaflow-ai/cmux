@@ -532,6 +532,7 @@ pub(super) fn create_terminal_schema(transaction: &Transaction<'_>) -> anyhow::R
     terminal_keep_store::create_terminal_keep_schema(transaction)?;
     terminal_unplaced_store::create_terminal_unplaced_schema(transaction)?;
     terminal_resume_store::create_terminal_resume_schema(transaction)?;
+    program_resume_store::create_program_resume_schema(transaction)?;
     relaunch_store::create_schema(transaction)?;
     Ok(())
 }

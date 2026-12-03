@@ -5,6 +5,57 @@ import CmuxMobileMarkdown
 import CmuxSpinner
 import SwiftUI
 
+/// SPEC 6.7 plan card with live step glyphs.
+struct PlanCard: View {
+    let entries: [ACPPlanEntry]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "list.bullet.clipboard")
+                Text("Plan").font(.headline)
+                Spacer()
+                Text("\(entries.count { $0.status == .completed }) of \(entries.count)")
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        glyph(entry.status)
+                        Text(InlineMarkdownCache.shared.attributed(entry.content))
+                            .font(.subheadline)
+                            .foregroundStyle(entry.status == .completed ? .secondary : .primary)
+                            .strikethrough(entry.status == .completed, color: .secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(Color.cmuxMobileCard, in: .rect(cornerRadius: 20, style: .continuous))
+        .animation(.cmuxMobileSmooth.unlessReduceMotion, value: entries)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func glyph(_ status: ACPPlanEntry.Status) -> some View {
+        switch status {
+        case .pending:
+            Image(systemName: "circle").foregroundStyle(.tertiary)
+        case .inProgress:
+            Image(systemName: "circle.dotted")
+                .foregroundStyle(.primary)
+                .symbolEffect(.rotate, options: .repeat(.continuous))
+        case .completed:
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(Color.cmuxMobileSuccess)
+                .transition(.symbolEffect(.appear))
+        }
+    }
+}
+
 /// SPEC 6.5 permission card in the transcript; resolved requests collapse to a summary row.
 struct PermissionCard: View {
     let record: PermissionRecord
@@ -160,7 +211,6 @@ public struct QuestionCard: View {
     @State private var forward = true
     @FocusState private var otherFocused: Bool
     @State private var submitted = 0
-    @Environment(\.chatStill) private var still
     #if DEBUG
     private let director = DemoDirector.shared
     #endif
@@ -305,17 +355,7 @@ public struct QuestionCard: View {
     private func otherRow(_ item: AgentQuestion.Item) -> some View {
         let editing = state.editingOther || !(state.otherDrafts[item.id] ?? "").isEmpty
         return Group {
-            if editing, still {
-                // A text field is a UIKit control, a placeholder in a still: the draft as text.
-                let draft = state.otherDrafts[item.id] ?? ""
-                Text(draft.isEmpty ? "Other…" : draft)
-                    .foregroundStyle(draft.isEmpty ? .secondary : .primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .frame(minHeight: 48)
-                    .background(Color.cmuxMobileFillSelected, in: .rect(cornerRadius: 14, style: .continuous))
-            } else if editing {
+            if editing {
                 TextField("Other…", text: Binding(
                     get: { state.otherDrafts[item.id] ?? "" },
                     set: { send(.otherText($0)) }
@@ -444,7 +484,6 @@ struct FailureCard: View {
     /// (the Mac's error card, `errorRecovery.ts`). Both are acpmux's turn retry.
     var leadsWithContinue = false
     let retry: () -> Void
-    @Environment(\.chatStill) private var still
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -461,13 +500,12 @@ struct FailureCard: View {
                 .tint(.secondary)
             }
             HStack(spacing: 8) {
-                // retry-prompt-ok: re-runs the failed turn (spends tokens; the cause may need fixing first)
                 Button(leadsWithContinue ? "Continue" : "Retry", action: retry)
                     .buttonStyle(CmuxMobileCapsuleButtonStyle(.primary, size: .large))
                     .disabled(!canRetry)
                     .accessibilityIdentifier("agentChat.failure.lead")
                 if let retryWith {
-                    retryWith.control(still: still)
+                    retryWith.menu
                         .labelStyle(.iconOnly)
                         .buttonStyle(CmuxMobileCapsuleButtonStyle(.secondary, size: .large))
                         .accessibilityLabel(RetryModelChoice.title)

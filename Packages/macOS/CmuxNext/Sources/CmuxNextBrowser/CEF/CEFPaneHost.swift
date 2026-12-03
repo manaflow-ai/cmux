@@ -154,18 +154,18 @@ final class CEFPaneHost {
         lifecycleTrace.record(tab.id, "host-present hidden=\(hostView.isHidden) created=\(tab.browserID != nil)")
         // The fork orders the page window of a hidden host, or of one in no window, out by the end of that turn.
         let windowOut = hostView.isHidden || hostView.window == nil || hostView.window !== container.window
+        hostView.inTree.willPresent(browser: tab.browserID) // Before the move: another tab's page never shows here.
         if hostView.superview !== container {
-            // A direct addSubview moves the view without taking it out of
-            // the window: the page's child window is not re-added (about
-            // 3 ms of window ordering on each tab switch).
+            // A direct addSubview moves the view without taking it out of the window: the page's child window is not
+            // re-added (about 3 ms of window ordering on each tab switch).
             hostView.frame = container.bounds
-            // The tab's content view lays it out (page frame beside a docked DevTools).
-            hostView.autoresizingMask = []
+            hostView.autoresizingMask = [] // The tab's content view lays it out (page frame beside a docked DevTools).
             container.addSubview(hostView, positioned: .below, relativeTo: nil)
         }
-        // The content lifecycle decides visibility; entering a window does
-        // not override a hide it applied (a pane parked off screen).
+        // The content lifecycle decides visibility; entering a window does not override a hide it applied (a pane
+        // parked off screen). Only then may the in-tree container show this tab's own page again.
         hostView.isHidden = Self.hidesHost(tab)
+        hostView.inTree.didPresent(browser: tab.browserID)
         visibleTab = tab
         // A page given its address before any pane showed it loads from this frame; its browser comes after it.
         tab.startLoadAwaitingBrowser()
@@ -430,6 +430,13 @@ final class CEFPaneHost {
         tab.reachedFirstRealPage(settled: true)
         tab.replayEarlyEvents()
         tab.inheritDelegates(from: opener)
+        // Chromium made a foreground tab this window's active tab, and a page window draws its active tab: the
+        // opener's pane, its tab still selected, showed the new page (blank while it loads) until the new tab's own
+        // tab came, and the opener was a hidden page meanwhile, so closing the new tab came back to a blank page area
+        // (Lawrence, 2026-12-01, Gmail: "i think we unload websites way too fast"). As for a popup: the pane shows its
+        // own tab again on the next turn (this may run inside Chromium's tab insertion, which forbids tab strip
+        // changes), and the new tab takes the window when its tab shows (`present`).
+        Task { @MainActor [weak self] in self?.reactivateVisibleTab() }
         opener?.emit(.adoptTab(tab, disposition))
     }
 
