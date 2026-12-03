@@ -81,22 +81,31 @@ import Testing
         let page = Self.tab("x.example")
         let state = BrowserChromeTabState()
         state.showNotice("waits")
-        let first = BrowserPaneChrome()
-        let window = Self.shown(first.bind(page, state: state))
+        // The pane's content host holds the chrome, as `PaneController` does; the pane holds the only `BrowserPaneChrome`.
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        let window = Self.shown(host)
         defer {
             window.close()
             page.close()
         }
-        #expect(first.chrome?.noticeText == "waits")
-        first.drop()  // the workspace hibernates: its panes go
+        weak var dropped: BrowserChromeView?
+        autoreleasepool {
+            let first = BrowserPaneChrome()
+            let chrome = first.bind(page, state: state)
+            host.addSubview(chrome)
+            #expect(chrome.noticeText == "waits")
+            dropped = chrome
+            first.drop()  // the workspace hibernates: `PaneController.teardown` drops the pane's chrome
+        }
+        #expect(dropped == nil && state.chrome == nil, "the torn-down pane's chrome is gone, as in the app")
         let rebuilt = BrowserPaneChrome()
         let chrome = rebuilt.bind(page, state: state)
-        window.contentView = chrome
+        host.addSubview(chrome)
         #expect(chrome.noticeText == "waits", "the rebuilt pane says why its page waits")
         try #require(chrome.currentNotice).onClose?()  // the person closes it
         rebuilt.drop()
         let again = BrowserPaneChrome().bind(page, state: state)
-        window.contentView = again
+        host.addSubview(again)
         #expect(again.noticeText == nil, "a notice the person closed stays closed")
         #expect(state.noticeText == nil)
     }

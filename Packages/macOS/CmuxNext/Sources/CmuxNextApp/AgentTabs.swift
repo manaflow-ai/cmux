@@ -410,7 +410,7 @@ final class AgentTabStore {
         // other machines' daemons get this build, in the background (DaemonUpdates).
         Task {
             try? await resolvedHost.prewarmForRestoredChats()
-            guard resolvedHost is AcpmuxHost, let updates else { return }
+            guard resolvedHost is AcpmuxHost, let updates, !secondCopy else { return }  // a second copy's daemon is its first copy's
             let installer = RemoteInstaller(paths: .standard(bundleID: Bundle.main.bundleIdentifier))
             updates.startOnce(build: build, environment: environment) { try await installer.download(artifact: $0, nextTo: $1) }
         }

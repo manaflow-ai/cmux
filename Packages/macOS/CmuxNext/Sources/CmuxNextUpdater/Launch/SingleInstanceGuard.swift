@@ -27,10 +27,13 @@ import os
 /// bundle ids, so different locks. Sparkle's relaunch, Restart to Update and a rollback start the new copy only after
 /// the old process exited (each waits on the old pid), so the lock is free by then.
 ///
-/// `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1` (test harnesses) starts anyway. It still takes the claim when it is free; when
-/// another copy holds it, this launch is a second copy (``Decision/launchBeside``; `main` tells the app): that copy holds
-/// the Chromium profile and owns the acpmux daemon, so this one starts no Chromium (its Chromium tabs say why) and
-/// attaches to that daemon without a person key of its own.
+/// A copy that hands nothing on first waits up to ``ownerQuitWait`` for the copy that holds the claim to exit (a script's
+/// quit, then `open`): the claim frees when it does, and this launch starts in its place instead of being lost.
+///
+/// `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1` (test harnesses) starts anyway and never owns the claim, so a harness's private
+/// copy never takes the person's launches. When another copy holds it, this launch is a second copy
+/// (``Decision/launchBeside``; `main` tells the app): that copy holds the Chromium profile and owns the acpmux daemon, so
+/// this one starts no Chromium (its Chromium tabs say why) and attaches to that daemon without a person key of its own.
 public nonisolated struct SingleInstanceGuard: Equatable, Sendable {
     public enum Decision: Equatable, Sendable {
         /// Start normally (this process owns the claim, or is not guarded).
@@ -151,8 +154,9 @@ public nonisolated extension SingleInstanceGuard {
     }
 
     /// Takes the claim at `url`, keeping the descriptor open (close-on-exec, so no child keeps it) for the life of
-    /// the process. Only a lock another process holds is `.taken`; any file error launches as before.
-    static func claim(at url: URL) -> Claim {
+    /// the process, or with `keeps` false lets it go at once (it only asks whether another copy holds it). Only a lock
+    /// another process holds is `.taken`; any file error launches as before.
+    static func claim(at url: URL, keeps: Bool = true) -> Claim {
         // blocking-allow: runs once in `main` before NSApp exists and before any other thread starts; whether this copy may start at all decides everything after it, so nothing can run first (one mkdir of an existing folder)
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let fd = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
@@ -162,7 +166,26 @@ public nonisolated extension SingleInstanceGuard {
             close(fd)
             return lockError == EWOULDBLOCK ? .taken : .unavailable
         }
-        return .held  // fd stays open: the claim lasts until this process ends
+        if !keeps { close(fd) }
+        return .held  // else fd stays open: the claim lasts until this process ends
+    }
+
+    /// How long a copy that hands nothing on waits for the claim's owner to exit before it exits itself.
+    static let ownerQuitWait = 10
+
+    /// Whether the copy recorded as the owner of the claim at `lockURL` exits within `seconds` (one kqueue wait on its
+    /// pid); true at once when no record names a live copy, so the caller claims once more.
+    static func ownerExits(lockURL: URL, within seconds: Int) -> Bool {
+        guard let owner = runningCopy(at: ownerURL(lockURL: lockURL)) else { return true }
+        let queue = kqueue()
+        guard queue >= 0 else { return false }
+        defer { close(queue) }
+        var change = kevent(ident: UInt(owner.pid), filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | EV_ONESHOT),
+                            fflags: UInt32(NOTE_EXIT), data: 0, udata: nil)
+        var event = kevent()
+        var limit = timespec(tv_sec: seconds, tv_nsec: 0)
+        // In `main` before NSApp exists, while this copy shows nothing; bounded by `seconds`.
+        return kevent(queue, &change, 1, &event, 1, &limit) == 1  // its exit, or an error event (it ended already)
     }
 
     /// Writes `owner` to `url` by an atomic replace (a temporary file renamed over it), so a reader sees the
@@ -217,13 +240,17 @@ public nonisolated extension SingleInstanceGuard {
         return Self.lockURL(folder: stateFolder ?? bundleIdentifier)
     }
 
-    /// The decision for this launch; takes the claim when this launch is guarded. The owner then records itself
+    /// The decision for this launch; takes the claim when this launch is guarded (never with the opt-out). The owner then records itself
     /// off the main thread for a later second copy's hand-off (``writeOwner(_:at:)``). A second copy the opt-out
     /// starts says so in the log.
     func resolve() -> Decision {
         guard let lockURL else { return .launch }
-        let claim = Self.claim(at: lockURL)
-        if claim == .held {
+        let optOut = environment[Self.allowKey] == "1"
+        var claim = Self.claim(at: lockURL, keeps: !optOut)
+        if decide(claim) == .handOff(activates: false), Self.ownerExits(lockURL: lockURL, within: Self.ownerQuitWait) {
+            claim = Self.claim(at: lockURL)  // the owner quit meanwhile: this launch takes its place
+        }
+        if claim == .held, !optOut {
             let ownerURL = Self.ownerURL(lockURL: lockURL)
             // task-owner: one write of a few bytes at launch; it ends on its own and nothing waits on it
             Task.detached(priority: .utility) {
