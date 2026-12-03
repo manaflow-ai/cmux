@@ -640,6 +640,13 @@ private struct DeveloperSection: View {
             }
             .pickerStyle(.menu)
             .accessibilityIdentifier("settings.developer.tabHistoryStyle")
+            // Every token and component of the design system plan, in both directions (design.direction).
+            NavigationLink {
+                DesignCatalogScreen(presented: false)
+            } label: {
+                SettingsLabel(verbatim: "Design Catalog", symbol: "paintpalette")
+            }
+            .accessibilityIdentifier("settings.developer.designCatalog")
             HStack {
                 SettingsLabel("Service", symbol: "server.rack")
                 Spacer()

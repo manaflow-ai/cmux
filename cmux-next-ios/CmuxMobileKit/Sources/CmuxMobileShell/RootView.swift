@@ -334,6 +334,10 @@ public struct RootView: View {
         .onOpenURL { url in
             if let opened = OpenedURL(url: url) { open(opened) }
         }
+        #if DEBUG
+        // DEV builds: `cmux-dev://design-catalog?section=&group=` opens the Design Catalog over any screen.
+        .designCatalogLink()
+        #endif
         // A universal link (`https://cmux.com/link/…`, `/deeplink/agent`, `/pair?i=`, a cloud group's page).
         .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
             guard let url = activity.webpageURL, let opened = OpenedURL(url: url) else { return }
