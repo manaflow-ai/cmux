@@ -45,8 +45,8 @@ struct StripLandingTests {
         menu.mounted("t-last")
         menu.swipeBegan()
         menu.released(at: 1.0)
-        menu.newTabMenuShown(keeping: "t-last", at: 1.45)
-        #expect(menu.landings == [.init(id: StripLandingLog.newTabKey, liveBeforeSwipe: true, newTab: true, usableMs: 450)])
+        menu.newTabMenuShown(keeping: "t-last", at: 1.5)
+        #expect(menu.landings == [.init(id: StripLandingLog.newTabKey, liveBeforeSwipe: true, newTab: true, usableMs: 500)])
 
         // A tab that was only built for the landing does not count.
         var built = StripLandingLog()
