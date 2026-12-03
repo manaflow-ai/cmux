@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""A stand-in for the `claude` and `codex` CLIs in a terminal tab, for the restore journey.
+"""A stand-in for the `claude`, `codex` and `agy` CLIs in a terminal tab, for the restore journey.
 
   rj_fake_cli_agent.py claude [--resume ID | -r ID] [flags...]
   rj_fake_cli_agent.py codex [resume ID] [flags...]
+  rj_fake_cli_agent.py agy [--conversation ID | -r ID | --resume ID] [flags...]
 
 It behaves as far as restore needs as the real CLIs do:
 - its account is the folder CLAUDE_CONFIG_DIR (claude) or CODEX_HOME (codex) names; it is
@@ -20,12 +21,19 @@ It behaves as far as restore needs as the real CLIs do:
 - it prints one banner line `RJ-AGENT <provider> session=<id> ...`, replays a resumed
   session's transcript, then answers each input line with `echo: <line>` and appends both to
   the session.
+agy (Antigravity) as the real CLI does it: its sign-in and settings live in
+$HOME/.gemini/antigravity-cli (`rj-login` there), it reports to the hooks as `antigravity` with a
+`conversation_id`, it runs on its `--model` or else on the global default in settings.json
+(`model`), and it writes each turn's model label into its conversation file
+(`conversations/<id>.db`, table `gen_metadata`, protobuf field 1.21), the file a resume after a
+reboot reads the conversation's own model from.
 Each start and answer is also one JSON line in RJ_AGENT_LOG (the journey reads that, not the
 screen, whose lines wrap): {"event": "start"|"answer", "provider", "session", "resumed",
 "flags", "signed_in", "hook", "pid", "text"}.
 """
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import uuid
@@ -63,11 +71,63 @@ def report_session_start(provider, payload):
     return why
 
 
+AGY_PICKS = ("--resume", "-r", "--conversation")
+
+
+def agy_dir():
+    return os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli")
+
+
+def agy_model(flags):
+    """The model agy runs on: its --model, else the global default in settings.json."""
+    for i, flag in enumerate(flags):
+        if flag == "--model" and i + 1 < len(flags):
+            return flags[i + 1]
+        if flag.startswith("--model="):
+            return flag.split("=", 1)[1]
+    try:
+        with open(os.path.join(agy_dir(), "settings.json")) as f:
+            return json.load(f).get("model")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _varint(value):
+    out = bytearray()
+    while value >= 0x80:
+        out.append((value & 0x7F) | 0x80)
+        value >>= 7
+    out.append(value)
+    return bytes(out)
+
+
+def _field(number, value):
+    return _varint((number << 3) | 2) + _varint(len(value)) + value
+
+
+def agy_turn(session, model):
+    """One `gen_metadata` row of the conversation file, with the turn's model label (field 1.21)."""
+    if not model:
+        return
+    folder = os.path.join(agy_dir(), "conversations")
+    os.makedirs(folder, exist_ok=True)
+    db = sqlite3.connect(os.path.join(folder, f"{session}.db"))
+    try:
+        db.execute("CREATE TABLE IF NOT EXISTS gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER NOT NULL DEFAULT 0)")
+        row = _field(1, _field(19, b"rj-model") + _field(21, model.encode()))
+        db.execute("INSERT INTO gen_metadata (data) VALUES (?)", (row,))
+        db.commit()
+    finally:
+        db.close()
+
+
 def split_session(provider, args):
     """(session id to resume or None, the other arguments)."""
     session, flags, i = None, [], 0
     while i < len(args):
         if provider == "claude" and args[i] in ("--resume", "-r") and i + 1 < len(args):
+            session, i = args[i + 1], i + 2
+        elif provider == "agy" and args[i] in AGY_PICKS and i + 1 < len(args):
             session, i = args[i + 1], i + 2
         elif provider == "codex" and args[i] == "resume" and i + 1 < len(args):
             session, i = args[i + 1], i + 2
@@ -90,7 +150,11 @@ def main():
     if isinstance(given, list) and all(isinstance(arg, str) for arg in given):
         flags = split_session(provider, given)[1]
     resumed = session is not None
-    account = os.environ.get("CLAUDE_CONFIG_DIR" if provider == "claude" else "CODEX_HOME")
+    model = agy_model(flags) if provider == "agy" else None
+    if provider == "agy":
+        account = agy_dir()
+    else:
+        account = os.environ.get("CLAUDE_CONFIG_DIR" if provider == "claude" else "CODEX_HOME")
     if not account or not os.path.exists(os.path.join(account, "rj-login")):
         log(event="start", provider=provider, session=session, resumed=resumed, flags=" ".join(flags),
             signed_in=False, account=account, pid=os.getpid())
@@ -111,9 +175,12 @@ def main():
         open(path, "a").close()
     payload = {"session_id": session, "hook_event_name": "SessionStart", "cwd": os.getcwd(),
                "source": "resume" if resumed else "startup", "transcript_path": path}
-    hook = report_session_start(provider, payload)
+    if provider == "agy":
+        payload["conversation_id"] = session
+        agy_turn(session, model)
+    hook = report_session_start("antigravity" if provider == "agy" else provider, payload)
     log(event="start", provider=provider, session=session, resumed=resumed, flags=" ".join(flags),
-        signed_in=True, hook=hook, pid=os.getpid())
+        signed_in=True, hook=hook, pid=os.getpid(), model=model)
     if resumed:
         with open(path) as f:
             sys.stdout.write(f.read())
@@ -125,8 +192,10 @@ def main():
             continue
         with open(path, "a") as f:
             f.write(f"> {text}\necho: {text}\n")
+        if provider == "agy":
+            agy_turn(session, model)
         print(f"echo: {text}", flush=True)
-        log(event="answer", provider=provider, session=session, text=text, pid=os.getpid())
+        log(event="answer", provider=provider, session=session, text=text, pid=os.getpid(), model=model)
     return 0
 
 
