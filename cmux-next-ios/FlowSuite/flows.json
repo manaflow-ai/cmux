@@ -416,7 +416,7 @@
     {
       "id": "shell-attaches-live-on-cold-launch",
       "title": "A cold launch straight into a workspace hands the live coordinator to the kept shell, so Agent Chats opens and terminals attach instead of \"Still connecting\"",
-      "source": ["pr:PRNUM"],
+      "source": ["pr:73726"],
       "kit": [
         "CmuxMobileShellTests/ShellAttachesLiveOnColdLaunchTests",
         "CmuxMobileShellTests/KeptModelTests"
