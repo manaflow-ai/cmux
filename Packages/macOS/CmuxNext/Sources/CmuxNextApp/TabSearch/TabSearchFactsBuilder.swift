@@ -15,7 +15,16 @@ enum TabSearchFactsBuilder {
     static func facts(_ services: AppServices, cache: ControlWorkspaceInfoCache? = nil) -> ControlTabSearchFacts {
         ControlTabSearchFacts(lastActive: lastActive(services), closing: closing(services),
                               closed: cache?.closedTabs { closed(services) } ?? closed(services),
-                              titles: titles(services.machines.allWorkspaces.map(\.0), TabTitleResolver(services: services), cache: cache))
+                              titles: titles(workspaces(services), TabTitleResolver(services: services), cache: cache))
+    }
+
+    /// Every machine's workspaces, local first, as `MachineRegistry.allWorkspaces` lists them, without its
+    /// (workspace, daemon) pairs: every publish built that array (two retains per workspace) only to drop the
+    /// daemons, the largest cost of a publish with nothing to rebuild (field hang d29608eff0).
+    static func workspaces(_ services: AppServices) -> [WorkspaceModel] {
+        var result: [WorkspaceModel] = []
+        for daemon in services.machines.daemons { result.append(contentsOf: daemon.store.workspaces) }
+        return result
     }
 
     /// The strip's names (`TabTitleResolver`) of the agent chats in `workspaces`, by tab id: their
