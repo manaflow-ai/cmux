@@ -638,8 +638,10 @@ impl Supervisor {
                 origin,
                 installed: Some(true),
                 grant_optional,
-                // The sheet confirmed the pinned commit's card: these are its scopes.
-                scopes_digest: Some(staged.package.facts().scopes_digest()),
+                // An install the card confirmed (the pinned commit's card, shown in the
+                // last 15 minutes) grants its scopes; an update that installs the app again
+                // showed no card, so it gets the tier defaults.
+                scopes_digest: consented.then(|| staged.package.facts().scopes_digest()),
                 ..SetOp::default()
             };
             self.set(client, op).map(|_| ())
