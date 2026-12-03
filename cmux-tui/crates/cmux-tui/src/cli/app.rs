@@ -353,6 +353,11 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         ("keybinding", _) => keybinding::parse(rest)?,
         ("app", Some("call")) => call::parse(rest)?,
         ("app", Some("try")) => AppCommand::Try(try_cmd::parse(rest.get(1..).unwrap_or_default())?),
+        // `app versions NAME` is a published app's versions (`cmux_apps`); with no NAME
+        // (`app versions [--limit N]`) it is the nightly builds. Both spellings are in `app --help`.
+        ("app", Some("versions")) if rest.get(1).is_some_and(|word| !word.starts_with('-')) => {
+            AppCommand::Published(published::parse(rest).map_err(UsageError::new)?)
+        }
         ("app", Some(verb @ ("versions" | "use"))) => {
             AppCommand::Nightly(nightly::parse_app(verb, rest.get(1..).unwrap_or_default())?)
         }
