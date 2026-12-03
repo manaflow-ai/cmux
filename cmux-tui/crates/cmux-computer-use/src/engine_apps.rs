@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::app_copy::{AppCopies, Bounds, CopyHost, Step};
+use crate::desktop::App;
 
 /// The engine's app copies: the host the parts name, else the desktop's.
 pub(super) fn open_copies(

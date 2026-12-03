@@ -27,7 +27,7 @@
 //! a desktop without one refuses `own_copy`.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::desktop::{App, DResult, DesktopError};
@@ -123,8 +123,8 @@ pub struct Stats {
     pub forced_resumes: u64,
 }
 
-/// Every session's app copies on this machine.
-pub struct AppCopies {
+/// What the registry, its step guards and its watchdog share.
+struct Shared {
     host: Arc<dyn CopyHost>,
     bounds: Bounds,
     state: Mutex<State>,
@@ -139,7 +139,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// One call of a session: its copies run until the guard drops, then the
 /// pause is armed again.
 pub struct Step {
-    copies: Option<Arc<AppCopies>>,
+    copies: Option<Arc<Shared>>,
     session: String,
 }
 
@@ -151,19 +151,77 @@ impl Drop for Step {
     }
 }
 
+/// Every session's app copies on this machine. Dropping it ends every copy
+/// and stops the watchdog (which holds only the shared state).
+pub struct AppCopies(Arc<Shared>);
+
 impl AppCopies {
     pub fn new(host: Arc<dyn CopyHost>, bounds: Bounds) -> Arc<Self> {
-        Arc::new(Self {
+        Arc::new(Self(Arc::new(Shared {
             host,
             bounds,
             state: Mutex::new(State::default()),
             wake: Condvar::new(),
             stats: Mutex::new(Stats::default()),
-        })
+        })))
     }
 
     /// Starts (or hands back) the session's copy of `app_id`.
-    pub fn lease(self: &Arc<Self>, session: &str, app_id: &str) -> DResult<App> {
+    pub fn lease(&self, session: &str, app_id: &str) -> DResult<App> {
+        self.0.lease(session, app_id)
+    }
+
+    /// A call of `session` starts: its copies run until the [`Step`] drops.
+    pub fn step(&self, session: &str) -> Step {
+        self.0.step(session)
+    }
+
+    /// The agent's turn ended (`session/idle`; with `prefix`, every session
+    /// whose key starts with `session`): its copies pause now, not after the
+    /// grace.
+    pub fn turn_ended(&self, session: &str, prefix: bool) {
+        self.0.turn_ended(session, prefix);
+    }
+
+    /// The session ended: its copies quit and their files go.
+    pub fn end(&self, session: &str) {
+        self.0.end(session);
+    }
+
+    /// The app id a copy id stands for, when `app_id` is one of the copies.
+    pub fn original_of(&self, app_id: &str) -> Option<String> {
+        self.0.original_of(app_id)
+    }
+
+    /// The session whose copy runs as `pid`, if any.
+    pub fn owner_of_pid(&self, pid: u32) -> Option<String> {
+        self.0.owner_of_pid(pid)
+    }
+
+    /// Whether any session other than `session` holds a copy.
+    pub fn others_hold_copies(&self, session: &str) -> bool {
+        self.0.others_hold_copies(session)
+    }
+
+    pub fn stats(&self) -> Stats {
+        self.0.stats()
+    }
+
+    /// Ends every copy (the worker is going away).
+    pub fn close(&self) {
+        self.0.close();
+    }
+}
+
+impl Drop for AppCopies {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+impl Shared {
+    /// Starts (or hands back) the session's copy of `app_id`.
+    fn lease(self: &Arc<Self>, session: &str, app_id: &str) -> DResult<App> {
         let quit = {
             let mut state = lock(&self.state);
             if state.closed {
@@ -218,7 +276,7 @@ impl AppCopies {
     }
 
     /// A call of `session` starts: its copies run until the [`Step`] drops.
-    pub fn step(self: &Arc<Self>, session: &str) -> Step {
+    fn step(self: &Arc<Self>, session: &str) -> Step {
         let mut state = lock(&self.state);
         let Some(lease) = state.leases.get_mut(session) else {
             return Step { copies: None, session: String::new() };
@@ -249,7 +307,7 @@ impl AppCopies {
     /// The agent's turn ended (`session/idle`; with `prefix`, every session
     /// whose key starts with `session`): its copies pause now, not after the
     /// grace.
-    pub fn turn_ended(&self, session: &str, prefix: bool) {
+    fn turn_ended(&self, session: &str, prefix: bool) {
         let mut state = lock(&self.state);
         let now = Instant::now();
         for (key, lease) in state.leases.iter_mut() {
@@ -261,7 +319,7 @@ impl AppCopies {
     }
 
     /// The session ended: its copies quit and their files go.
-    pub fn end(&self, session: &str) {
+    fn end(&self, session: &str) {
         let lease = lock(&self.state).leases.remove(session);
         if let Some(lease) = lease {
             for copy in &lease.copies {
@@ -271,7 +329,7 @@ impl AppCopies {
     }
 
     /// The app id a copy id stands for, when `app_id` is one of the copies.
-    pub fn original_of(&self, app_id: &str) -> Option<String> {
+    fn original_of(&self, app_id: &str) -> Option<String> {
         let state = lock(&self.state);
         state
             .leases
@@ -281,7 +339,7 @@ impl AppCopies {
     }
 
     /// The session whose copy runs as `pid`, if any.
-    pub fn owner_of_pid(&self, pid: u32) -> Option<String> {
+    fn owner_of_pid(&self, pid: u32) -> Option<String> {
         let state = lock(&self.state);
         state
             .leases
@@ -291,11 +349,11 @@ impl AppCopies {
     }
 
     /// Whether any session other than `session` holds a copy.
-    pub fn others_hold_copies(&self, session: &str) -> bool {
+    fn others_hold_copies(&self, session: &str) -> bool {
         lock(&self.state).leases.iter().any(|(s, l)| s != session && !l.copies.is_empty())
     }
 
-    pub fn stats(&self) -> Stats {
+    fn stats(&self) -> Stats {
         let state = lock(&self.state);
         let mut stats = *lock(&self.stats);
         stats.copies = state.leases.values().map(|l| l.copies.len()).sum();
@@ -305,7 +363,7 @@ impl AppCopies {
     }
 
     /// Ends every copy (the worker is going away).
-    pub fn close(&self) {
+    fn close(&self) {
         let leases: Vec<Lease> = {
             let mut state = lock(&self.state);
             state.closed = true;
@@ -335,11 +393,11 @@ impl AppCopies {
         if state.watching {
             return;
         }
-        let weak = Arc::downgrade(self);
+        let shared = Arc::clone(self);
         let tick = self.bounds.tick;
         let started = std::thread::Builder::new()
             .name("cu-app-copies".into())
-            .spawn(move || watch(weak, tick));
+            .spawn(move || watch(shared, tick));
         state.watching = started.is_ok();
     }
 
@@ -403,27 +461,21 @@ impl AppCopies {
     }
 }
 
-fn watch(copies: Weak<AppCopies>, tick: Duration) {
+/// The watchdog: runs until the registry closes (its owner dropped it).
+fn watch(shared: Arc<Shared>, tick: Duration) {
     let mut wait = tick;
     loop {
-        let Some(this) = copies.upgrade() else { return };
         {
-            let state = lock(&this.state);
+            let state = lock(&shared.state);
             if state.closed {
                 return;
             }
-            let _ = this.wake.wait_timeout(state, wait);
+            let _ = shared.wake.wait_timeout(state, wait);
         }
-        match this.pass() {
+        match shared.pass() {
             Some(next) => wait = next.max(Duration::from_millis(10)),
             None => return,
         }
-    }
-}
-
-impl Drop for AppCopies {
-    fn drop(&mut self) {
-        self.close();
     }
 }
 

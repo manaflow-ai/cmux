@@ -78,8 +78,7 @@ fn until(mut f: impl FnMut() -> bool) -> bool {
 
 #[test]
 fn each_session_gets_its_own_copy_and_reuses_it() {
-    let host = Arc::new(FakeHost::default());
-    let copies = AppCopies::new(host.clone(), quick());
+    let copies = AppCopies::new(Arc::new(FakeHost::default()), quick());
     let a = copies.lease("a", "com.example.notes").unwrap();
     let b = copies.lease("b", "com.example.notes").unwrap();
     assert_ne!(a.pid, b.pid);
@@ -177,8 +176,7 @@ fn a_copy_that_quit_is_removed_and_a_new_one_starts() {
 
 #[test]
 fn copies_per_session_are_bounded() {
-    let host = Arc::new(FakeHost::default());
-    let copies = AppCopies::new(host, quick());
+    let copies = AppCopies::new(Arc::new(FakeHost::default()), quick());
     for i in 0..MAX_COPIES_PER_SESSION {
         copies.lease("s", &format!("app{i}")).unwrap();
     }
@@ -188,8 +186,7 @@ fn copies_per_session_are_bounded() {
 
 #[test]
 fn a_session_without_copies_costs_nothing() {
-    let host = Arc::new(FakeHost::default());
-    let copies = AppCopies::new(host, quick());
+    let copies = AppCopies::new(Arc::new(FakeHost::default()), quick());
     let step = copies.step("nobody");
     drop(step);
     assert_eq!(copies.stats(), Stats::default());
