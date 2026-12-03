@@ -37881,6 +37881,138 @@
         }
       }
     },
+    "agentPane.error.cause.startLimit": {
+      "comment": "Why the agent service did not start: it kept stopping, so this launch waits before starting it again. Follows 'cmux couldn't start its agent service: '.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "توقف كثيرًا، لذا ينتظر cmux بضع دقائق قبل تشغيله مرة أخرى. لتشغيله الآن، أغلق cmux ثم أعد فتحه"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "prečesto se zaustavljao, pa cmux čeka nekoliko minuta prije nego što ga ponovo pokrene. Da ga pokrenete sada, zatvorite i ponovo otvorite cmux"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "den stoppede for ofte, så cmux venter et par minutter, før den starter den igen. Luk og åbn cmux igen for at starte den nu"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "es wurde zu oft beendet, daher wartet cmux einige Minuten, bevor es erneut gestartet wird. Um es jetzt zu starten, beende cmux und öffne es erneut"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "it stopped too often, so cmux waits a few minutes before starting it again. To start it now, quit and reopen cmux"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "se detuvo demasiadas veces, así que cmux espera unos minutos antes de volver a iniciarlo. Para iniciarlo ahora, sal de cmux y vuelve a abrirlo"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "il s'est arrêté trop souvent, donc cmux attend quelques minutes avant de le relancer. Pour le lancer maintenant, quittez cmux puis rouvrez-le"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "si è fermato troppo spesso, quindi cmux attende qualche minuto prima di riavviarlo. Per avviarlo ora, esci da cmux e riaprilo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止が繰り返されたため、cmux は数分待ってから再起動します。今すぐ起動するには、cmux を終了してもう一度開いてください"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "វាបានឈប់ញឹកញាប់ពេក ដូច្នេះ cmux រង់ចាំពីរបីនាទីមុនពេលចាប់ផ្ដើមវាម្ដងទៀត។ ដើម្បីចាប់ផ្ដើមវាឥឡូវនេះ សូមបិទ cmux ហើយបើកវាឡើងវិញ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "너무 자주 중지되어 cmux가 몇 분 기다린 후 다시 시작합니다. 지금 시작하려면 cmux를 종료한 후 다시 여세요"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "den stoppet for ofte, så cmux venter noen minutter før den starter den igjen. Avslutt og åpne cmux på nytt for å starte den nå"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zatrzymywała się zbyt często, więc cmux odczeka kilka minut, zanim uruchomi ją ponownie. Aby uruchomić ją teraz, zamknij cmux i otwórz go ponownie"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ele parou vezes demais, então o cmux espera alguns minutos antes de iniciá-lo novamente. Para iniciá-lo agora, encerre e abra o cmux de novo"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "она слишком часто останавливалась, поэтому cmux подождёт несколько минут, прежде чем запустить её снова. Чтобы запустить её сейчас, закройте и снова откройте cmux"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หยุดทำงานบ่อยเกินไป cmux จึงรอสักครู่ก่อนเริ่มอีกครั้ง หากต้องการเริ่มตอนนี้ ให้ออกจาก cmux แล้วเปิดใหม่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "çok sık durdu, bu yüzden cmux yeniden başlatmadan önce birkaç dakika bekliyor. Hemen başlatmak için cmux'tan çıkıp yeniden açın"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "вона надто часто зупинялася, тому cmux зачекає кілька хвилин, перш ніж запустити її знову. Щоб запустити її зараз, закрийте й знову відкрийте cmux"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dịch vụ đã dừng quá thường xuyên, nên cmux sẽ chờ vài phút trước khi khởi động lại. Để khởi động ngay, hãy thoát rồi mở lại cmux"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "它停止得太频繁，cmux 会等待几分钟再重新启动它。要立即启动，请退出并重新打开 cmux"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "它停止得太頻繁，cmux 會等待幾分鐘再重新啟動它。若要立即啟動，請結束並重新開啟 cmux"
+          }
+        }
+      }
+    },
     "agentPane.error.daemonFailedBecause": {
       "extractionState": "manual",
       "localizations": {

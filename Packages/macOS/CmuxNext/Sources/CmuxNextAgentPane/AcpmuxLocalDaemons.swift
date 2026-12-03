@@ -129,9 +129,12 @@ public nonisolated final class AcpmuxLocalDaemons: Sendable {
         let home = environment.home
         let byPerson = takePersonStart(home: home, at: now)
         guard byPerson || claimTime(in: starts, home: home, limit: Self.startLimit, at: now) else {
-            let why = "this app started it \(Self.startLimit) times in 10 minutes; it starts again later, or on Restart acpmux"
-            Self.logger.error("acpmux of \(home.path, privacy: .public) not started: \(why, privacy: .public)")
-            throw AcpmuxDaemonLauncher.Failure.refused(why)
+            Self.logger.error("acpmux of \(home.path, privacy: .public) not started: this launch started it \(Self.startLimit) times in 10 minutes")
+            // The person's way out: a new launch of the app starts with no starts counted.
+            throw AcpmuxDaemonLauncher.Failure.refused(String(
+                localized: "agentPane.error.cause.startLimit",
+                defaultValue: "it stopped too often, so cmux waits a few minutes before starting it again. To start it now, quit and reopen cmux",
+                bundle: .localizedModule))
         }
         do {
             let launched = try await AcpmuxDaemonLauncher.launchReporting(environment, adoption: adoption)
