@@ -38,6 +38,11 @@ extension BrowserChromeView {
         let card = agentLeaseCard ?? makeAgentLeaseCard()
         card.show(.init(agent: lease.agent, color: color, mode: mode))
         let refusals = board.refusedInputs[tabID] ?? 0
+        if card.answeredTab != tabID {
+            // Another tab in this chrome: its earlier refusals are not new.
+            card.answeredTab = tabID
+            card.answeredRefusals = refusals
+        }
         if refusals != card.answeredRefusals {
             if refusals > card.answeredRefusals, lease.agentDrives { card.answerRefusedInput() }
             card.answeredRefusals = refusals

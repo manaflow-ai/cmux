@@ -107,7 +107,12 @@ public final class BrowserAgentLeaseBoard {
         guard drivenCount > 0 || !keptButtons.isEmpty || !keptKeys.isEmpty || hoveredTab != nil else { return false }
         switch event.type {
         case .keyDown:
-            guard let tab = drivenTabWithKeyboard(keyWindow), !Self.passesKey(event) else { return false }
+            // A key's release stays off the page only when its latest press did: a press that went
+            // elsewhere (its kept press's release went to another app) keeps its own release.
+            guard let tab = drivenTabWithKeyboard(keyWindow), !Self.passesKey(event) else {
+                keptKeys.remove(event.keyCode)
+                return false
+            }
             keptKeys.insert(event.keyCode)
             hover(tab)
             refused(tab)
@@ -115,7 +120,10 @@ public final class BrowserAgentLeaseBoard {
         case .keyUp:
             return keptKeys.remove(event.keyCode) != nil
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
-            guard let tab = drivenTab(under: event) else { return false }
+            guard let tab = drivenTab(under: event) else {
+                keptButtons.remove(event.buttonNumber)
+                return false
+            }
             keptButtons.insert(event.buttonNumber)
             hover(tab)
             refused(tab)
@@ -124,12 +132,19 @@ public final class BrowserAgentLeaseBoard {
             return keptButtons.contains(event.buttonNumber)
         case .leftMouseUp, .rightMouseUp, .otherMouseUp:
             return keptButtons.remove(event.buttonNumber) != nil
-        case .mouseMoved, .mouseEntered, .mouseExited, .cursorUpdate:
+        case .mouseMoved:
             let tab = drivenTab(under: event)
             hover(tab ?? tabOfCard(under: event))
             // The page sets no cursor of its own while it takes no input (no I-beam over its text).
-            if tab != nil, event.type == .mouseMoved { NSCursor.arrow.set() }
+            if tab != nil { NSCursor.arrow.set() }
             return tab != nil
+        case .mouseEntered, .mouseExited, .cursorUpdate:
+            // These belong to their tracking area's view (a tab chip, a divider, the sidebar), which may
+            // be beside the page with the pointer already over it: only the page's own stay off it.
+            let tab = drivenTab(under: event)
+            hover(tab ?? tabOfCard(under: event))
+            guard let tab, let owner = event.trackingArea?.owner as? NSView else { return false }
+            return isInPage(owner, of: tab)
         case .scrollWheel, .magnify, .rotate, .swipe, .smartMagnify, .beginGesture, .endGesture, .pressure:
             return drivenTab(under: event) != nil
         default:
@@ -141,8 +156,18 @@ public final class BrowserAgentLeaseBoard {
     /// Command keys are the app's (new tab, switch, palette) and go on. Plain keys (Escape too) stay off.
     static func passesKey(_ event: NSEvent) -> Bool {
         guard event.modifierFlags.contains(.command) else { return false }
+        // Command-Delete and Command-Forward-Delete delete to the line's start or end in a field.
+        if let special = event.specialKey, special == .delete || special == .deleteForward || special == .backspace { return false }
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
         return !["v", "x", "z", "y", "a"].contains(key)
+    }
+
+    /// Whether `view` is in `tab`'s page: under its view, or in a Chromium page's child window.
+    private func isInPage(_ view: NSView, of tab: String) -> Bool {
+        guard let chrome = drivenChromes().first(where: { $0.tab.id.rawValue == tab }) else { return false }
+        let page = chrome.tab.contentView
+        if view === page || view.isDescendant(of: page) { return true }
+        return view.window.map { Self.isPageWindow($0, of: page) } ?? false
     }
 
     private func hover(_ tab: String?) {
@@ -182,7 +207,9 @@ public final class BrowserAgentLeaseBoard {
                 guard let root = window.contentView?.superview ?? window.contentView else { continue }
                 let hit = root.hitTest(root.convert(event.locationInWindow, from: nil))
                 if let hit, hit === page || hit.isDescendant(of: page) { return chrome.tab.id.rawValue }
-            } else if Self.isPageWindow(window, of: page) {
+            } else if Self.isPageWindow(window, of: page),
+                      window.contentView.map({ $0.bounds.contains($0.convert(event.locationInWindow, from: nil)) }) ?? true {
+                // In a Chromium page's child window, inside it: a pointer leaving it is not on the page.
                 return chrome.tab.id.rawValue
             }
         }

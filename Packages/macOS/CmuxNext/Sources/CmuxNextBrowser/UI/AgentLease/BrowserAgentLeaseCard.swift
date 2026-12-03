@@ -31,6 +31,8 @@ final class BrowserAgentLeaseCard: NSView {
     private(set) var content: Content?
     /// The board's refused-input count this card has answered (``answerRefusedInput()``).
     var answeredRefusals = 0
+    /// The tab whose refusals `answeredRefusals` counts: the chrome's one card serves each tab it shows.
+    var answeredTab: String?
     private let glass: OverlaySurfaceView
     private let row = NSStackView()
     private let dot = NSView()

@@ -72,7 +72,7 @@ pub(super) fn wait_for_hand_back(
     };
     let link_closed = || closed.lock().unwrap_or_else(PoisonError::into_inner).is_some();
     let mut table = leases.table.lock().unwrap_or_else(PoisonError::into_inner);
-    if !held(&table) || link_closed() {
+    if !held(&table) || link_closed() || std::time::Instant::now() >= deadline {
         return false;
     }
     if let Ok(frames) =

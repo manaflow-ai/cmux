@@ -157,7 +157,11 @@ final class CmuxApplication: NSApplication, CEFAppProtocol, ActivationRefusing {
         if event.type == .keyUp || event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown, keyUpOrClickInterceptor?(event) == true { return }
         if fullScreenTitlebarPresses.take(event, in: event.window) { return }
         // A page an agent drives takes none of the person's input; only its Take Over does (Lawrence 2026-12-03).
-        if !currentEventIsSynthetic, let pageInputGuard, pageInputGuard(event, keyWindow) { return }
+        if !currentEventIsSynthetic, let pageInputGuard, pageInputGuard(event, keyWindow) {
+            // A click kept off the page is still a click: it ends link hints and a waiting chord.
+            if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown { mouseDownObserver?(event) }
+            return
+        }
         if event.type == .leftMouseDown || event.type == .leftMouseUp {
             BenchSpans.measure(event.type == .leftMouseDown ? "app.sendEvent.down" : "app.sendEvent.up") { super.sendEvent(event) }
         } else { super.sendEvent(event) }

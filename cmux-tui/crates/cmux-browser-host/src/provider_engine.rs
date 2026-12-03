@@ -69,13 +69,10 @@ const OBSERVE_METHODS: &[&str] = &[
 ];
 
 /// How long an act waits for the person to hand a tab back: the call's own
-/// `timeoutMs`, else the protocol's default, at most [`MAX_HAND_BACK_WAIT`].
+/// timeout as the protocol reads it (`timeoutMs`, 0 for none, else the
+/// default), at most [`MAX_HAND_BACK_WAIT`].
 fn hand_back_wait(params: &Value) -> std::time::Duration {
-    params
-        .get("timeoutMs")
-        .and_then(Value::as_u64)
-        .map_or(crate::protocol::DEFAULT_TIMEOUT, std::time::Duration::from_millis)
-        .min(MAX_HAND_BACK_WAIT)
+    crate::protocol::timeout_of(params).min(MAX_HAND_BACK_WAIT)
 }
 
 /// The longest one call waits for a hand back; the agent calls again to
