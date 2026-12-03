@@ -635,13 +635,6 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// The viewport's top edge (under the bars, a search drawer, a refresh slot) in window coordinates
     /// after the last layout pass.
     private var lastTopEdge: CGFloat?
-    /// The list's header has given the layout its size once (``rowSized(_:_:)``): a later change is a
-    /// change of the header, not its first measure replacing the estimate.
-    private var headerSized = false
-    /// The header changed height at the newest end (``slidesOverHeader()``): its bottom in the window
-    /// as drawn before (where the rows below it start), which the layout pass puts back
-    /// (``holdHeaderRows()``).
-    private var headerHold: CGFloat?
     private var bottomGap: CGFloat = 0
     private var readAheadQueued = false
     /// Where the reader is, from the end of the last layout pass: what the next pass puts back.
@@ -1008,65 +1001,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// ``PagedListLayout``) to keep what the reader sees in place.
     private func rowSized(_ attributes: UICollectionViewLayoutAttributes, _ height: CGFloat) {
         let delta = height - attributes.size.height
-        // The header's first size replaces the layout's estimate (the list's first frames): only a
-        // header that had its size and changes it slides.
-        var header = false
-        if isHeader(attributes) {
-            header = headerSized && abs(delta) > 0.25 && slidesOverHeader()
-            headerSized = true
-            // Where the rows below it start, as drawn now: the pass puts them back there. Not the
-            // layout's offset adjustment: at the top a shrink's would take the offset past the
-            // content's start, and UIKit clamps it (the rows went up by the change). Read from the
-            // attributes in hand: no layout query from inside a cell's fit.
-            // A shrink can't be held at the top (the offset would pass the content's start, which the
-            // bar reads as a pull and opens its search drawer): the rows go up with the header, the
-            // header's own change in view at the newest end, which the measure explains.
-            if header, delta > 0, headerHold == nil {
-                headerHold = collectionView.convert(CGPoint(x: 0, y: attributes.frame.maxY), to: nil).y
-            } else if header {
-                ledger.explain(-delta)
-            }
-        }
         guard abs(delta) > 0.25 else { return }
-        // The header's change is paid by the list itself (``holdHeaderRows()``), not by UIKit.
         let above = attributes.frame.minY < readerTop - 0.5
-        ledger.sized(item: ledgerKey(attributes), by: delta, aboveReader: above && !header)
-        note(header ? "h" : above ? "m" : "m_", delta)
-        // A header that grew: its rows stay put for this frame, then slide to the new top as they do
-        // for rows that arrive there.
-        if header, delta > 0 { spring.run(from: collectionView.contentOffset.y, jump: !animatesNewest || UIAccessibility.isReduceMotionEnabled) }
-    }
-
-    /// The list's header changes height while a `.down` list rests at its newest end (Home's tiles
-    /// showing or hiding a preview bubble): it is treated as rows arriving there. The rows the reader
-    /// sees stay put for the frame (the layout's correction keeps the rows below it, as for a row
-    /// above the reader), then the list slides to its new top on its spring, so the header grows or
-    /// shrinks into view and nothing moves without a slide (lib request I9-3). Under a finger, a
-    /// fling, or a scroll the screen or the status bar runs, it is a row like any other.
-    private func slidesOverHeader() -> Bool {
-        direction == .down && loaded && followsNewest && !collectionView.isTracking && !collectionView.isDecelerating
-            && seek == nil && !scrollingToTop
-    }
-
-    /// The rows below a header that grew at the newest end go back to where they were drawn (a
-    /// correction, in the pass that laid the new height out); the slide then takes the list to its new
-    /// top.
-    private func holdHeaderRows() {
-        guard let hold = headerHold else { return }
-        headerHold = nil
-        querying += 1
-        let now = dataSource.indexPath(for: .listHeader).flatMap { collectionView.layoutAttributesForItem(at: $0) }
-            .map { collectionView.convert(CGPoint(x: 0, y: $0.frame.maxY), to: nil).y }
-        querying -= 1
-        guard let now else { return }
-        let delta = now - hold
-        if abs(delta) > 0.25 { correctOffset(by: delta) }
-    }
-
-    /// The list's header: always the first item of the first section when the list has one.
-    private func isHeader(_ attributes: UICollectionViewLayoutAttributes) -> Bool {
-        listHeader != nil && attributes.indexPath.section == 0 && attributes.indexPath.item == 0
-            && attributes.representedElementCategory == .cell && dataSource.itemIdentifier(for: attributes.indexPath) == .listHeader
+        ledger.sized(item: ledgerKey(attributes), by: delta, aboveReader: above)
+        note(above ? "m" : "m_", delta)
     }
 
     /// The newest row's id (the top of a `.down` list, the bottom of an `.up` one).
@@ -1157,7 +1095,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // The list's sections in order: its header, the newest end's edge, the rows' sections, the
         // older edge, its footer (an `.up` list has its older edge on top).
         var keys: [(key: PagedListSectionKey, ids: [CellID])] = []
-        if listHeader != nil { keys.append((.listHeader, [.listHeader])) } else { headerSized = false }
+        if listHeader != nil { keys.append((.listHeader, [.listHeader])) }
         let olderAtTop = direction == .up
         let edges: (top: (PagedListSectionKey, CellID)?, bottom: (PagedListSectionKey, CellID)?) = olderAtTop
             ? (newShowsEdge ? (.edge, .edge) : nil, newShowsNewerEdge ? (.newerEdge, .newerEdge) : nil)
@@ -1444,11 +1382,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let delta = now - (pick.windowY + shift)
         note(order.first.map { anchor.rows[$0].id == pick.id } == true ? "r" : "r'", delta)
         guard abs(delta) > 0.25 else { return pick }
-        if deliberate {
-            moveOffset(to: collectionView.contentOffset.y + delta)
-            return pick
-        }
-        correctOffset(by: delta)
+        if deliberate { moveOffset(to: collectionView.contentOffset.y + delta) } else { correctOffset(by: delta) }
         return pick
     }
 
@@ -1725,9 +1659,6 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 collectionView.contentInset.top += change
             }
         }
-        // A header that changed height at the newest end: its rows stay where they were drawn this
-        // frame (also inside an update's pass, which keeps no anchor while the list follows).
-        holdHeaderRows()
         guard places else { return }
         guard loaded, !collectionView.isTracking else {
             keepReader()

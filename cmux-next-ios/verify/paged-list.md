@@ -19,7 +19,7 @@ is `-cmux-mobile-paged-lab DIRECTION:SCENARIO` (`CmuxMobileShell/PagedListLabRoo
 | Bounded memory | Cells are reused (O(rows on screen) views). Row heights are kept per text size (three sizes) in an LRU table bounded by `heightCap(rows:)` (four times the rows held, at least 1000); a row that leaves keeps its height (and the value it was measured for) up to `absentHeightCap(rows:)` (as many as the rows held, at least 250), so a cleared filter measures nothing again ("Heights per text size"). With `memory: .window(N)` the model keeps about N row values in memory and the rest on disk ("Memory") | `testWindowedHugeListKeepsMemoryBounded`, `PagedListModelGuardTests` |
 | No layout shift in any frame, under load | The per-frame shift measure ("Stress bench") fails a frame where the row being read moved for a reason other than the scroll | `PagedListStressUITests` (direction × speed × load), the `ios-pagedlist` bench |
 | New rows at the newest end slide in | A critically damped spring on the display link ("New rows at the newest end") | `testUpStaysOnNewestThroughKeyboardAndSend`, `testDownNewRowSlidesInAtTheTop` (slide frames > 5) |
-| The top of a `.down` list holds still at its newest end | At its newest end it rides its top edge (a search drawer, a banner, the refresh slot, by the frame or the inset), and its header changing height there slides like rows arriving ("The top edge") | `PagedListTopEdgeTests` |
+| The top of a `.down` list holds still at its newest end | At its newest end it rides its top edge (a search drawer, a banner, the refresh slot, by the frame or the inset), and the measure explains exactly the edge's move ("The top edge") | `PagedListTopEdgeTests` |
 | The rows ride a composer and the keyboard | `pagedBottomAccessory` pins any view to `keyboardLayoutGuide`; the list's bottom edge is its top ("Bottom edge", "Bottom accessory") | `testUpComposerRidesTheKeyboardMidList` |
 | Pages are read once | "Paging guards" | `PagedListModelGuardTests` |
 | Sections hold the reader too | A section, a section header or footer, or the list's header that comes, goes or resizes above the reader is kept like a row: the anchor, the restore and the shift measure place rows by their position in the list's flat order across sections ("Sections") | `PagedListSectionsTests`, the stress cases `STRESS-{down,up}-medium-sections` |
@@ -35,7 +35,7 @@ and footer the list layout's supplementaries: they scroll with the rows (PagedLi
 |---|---|
 | `.pagedAppearance(.insetGrouped, minRowHeight:)` | The system's grouped rows, as a SwiftUI `Form` or a Settings page: list cells (rounded groups, system separators, the grouped cell background and its tap highlight), the system's row margins and a 44 pt minimum height, grouped header and footer text. The screen draws `bgGrouped` behind the list. `.plain` (the default) keeps the app's own rows: edge to edge, separators drawn by the row |
 | `.pagedSectionHeader { head in }` / `.pagedSectionFooter { head in }` | The screen's own views for headers and footers (default: the system's text for the list's look). A header is drawn again when its text or `info` changes; its height is kept like a row's |
-| `.pagedHeader { }` / `.pagedFooter { }` | A view above every section (Home's pinned tiles, an intro) or below them. Drawn again on each update; a height change above the reader moves nothing they read, and at a `.down` list's newest end the list slides to its new top ("The top edge"). A header off screen keeps its old height until it comes into view again (it sizes then, above the reader, with the reader kept) |
+| `.pagedHeader { }` / `.pagedFooter { }` | A view above every section (Home's pinned tiles, an intro) or below them. Drawn again on each update; a height change above the reader moves nothing they read. A header off screen keeps its old height until it comes into view again (it sizes then, above the reader, with the reader kept) |
 | `.pagedSectionSpacing(pt)` | The gap above each section but the first (Workspaces: 4 pt) |
 | `.pagedOnSelect(selectable:) { item in }` | A tap selects a row (system highlight, then the action). `selectable` leaves out rows holding their own control (a Toggle, a Menu, a Picker). Rows get no environment from the screen, so a `NavigationLink` inside one doesn't push: push from the action with `navigationDestination(item:)` or a path |
 | `.pagedSwipeActions(allowsFullSwipe:) { item in [...] }` | Trailing swipe in any section; `[]` for a row with none. `PagedListAction(isEnabled: false)` shows grey and does nothing; a disabled first action is never the full swipe's. Never a leading swipe (the team sidebar's) |
@@ -128,7 +128,7 @@ spinner or Try Again. `PagedListNewestPill` is a ready-made one; no screen uses 
 
 ## The top edge
 
-The top of a `.down` list is its newest end, and two rules keep it still while the reader rests
+The top of a `.down` list is its newest end, and one rule keeps it still while the reader rests
 there (lib request I9-3: Home measured a 120 pt shift at its top, `trail=n+60.0 insetTop=0.0`).
 
 - **Riding the top edge.** The list keeps the screen's top safe area (its bars, and a banner the
@@ -141,17 +141,10 @@ there (lib request I9-3: Home measured a 120 pt shift at its top, `trail=n+60.0 
   drawer's height (`n+60`) and the drawer then collapses, moving the list's frame up as far; nothing
   put the rows back under the edge, so they went up twice the drawer's height. A reader away from
   the newest end is kept where they are instead (the anchor).
-- **The header at the newest end.** The list's header (`pagedHeader`, Home's tiles growing or
-  shrinking by a preview bubble) growing while the list rests at its newest end is treated as rows
-  arriving there: the layout pass puts the rows below it back where they were drawn (the header's
-  old bottom), then the list slides to its new top on its spring (a jump with Reduce Motion).
-  Without this the header, which starts at the reader's top edge and not above it, pushed every row
-  under it in one frame. **A header that shrinks at the newest end takes its rows up with it, by its own
-  height change.** It is on screen, so the rows following it are its own change in view, not a shift
-  of what is read. It cannot be held: holding the rows would put the offset above the content's
-  start (an overscroll), which a navigation bar reads as a pull and answers by opening its search
-  drawer, moving the list again (fleet step 0710ef55 measured 53 to 57 pt from that). Under a finger or a fling the header is a row
-  like any other.
+
+A header that changes height at the newest end is not covered here: the list's newest slide meeting a
+navigation bar's search drawer is an open question (see "newest slide at the top"), held with the
+down-follow fix (`lib/pagedlist-down-follow-at-top`).
 
 The measure judges a `.down` list at its newest end against its top edge. It explains exactly the
 distance the edge moved in that interval, matched by value, and nothing on top of it: `eF` in the trail
@@ -160,8 +153,7 @@ rest or mid-slide, where UIKit or the list moves the offset with it; under a fin
 move already counts as the scroll's). Any other move in the same interval still reads as a shift: a
 frame move under a finger with a 20 pt offset jump the finger did not make reads 20 pt
 (`aFrameMoveExplainsOnlyItsOwnDistance`), and a frame move alone reads 0
-(`aFrameMoveUnderAFingerIsNoShift`). A shrinking header at the newest end is explained by its own height
-change, likewise by value. `h` is a header sized at the newest end.
+(`aFrameMoveUnderAFingerIsNoShift`).
 
 ## Memory
 
