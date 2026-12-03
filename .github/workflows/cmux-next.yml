@@ -4673,16 +4673,29 @@ jobs:
           CMUX_FAST_CACHE_WORKSPACE: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/fast-tier-cache-key.sh "$CMUX_FAST_CACHE_WORKSPACE" >> "$GITHUB_OUTPUT"
 
-      - name: Restore the CmuxNext build the base seeded
+      # Why: owned_spm_scratch.py SEED_KEPT_MARKER (a kept build of this prefix skips the seed download)
+      - &build-on-the-kept-spm-seed
+        name: Build on the seed root's kept seed
+        id: seed-kept
+        if: ${{ steps.spm-root.outputs.seed == '1' && steps.seed-key.outputs.swift-prefix != '' && steps.reuse.outputs.hit != 'true' }}
+        continue-on-error: true
+        env:
+          CMUX_FAST_TIER_SEED_KEEP_MINUTES: ${{ vars.CI_FAST_TIER_SEED_KEEP_MINUTES }}
+          PREFIX: ${{ steps.seed-key.outputs.swift-prefix }}
+          ROOT: ${{ steps.spm-root.outputs.root }}
+        run: python3 scripts/ci/owned_spm_scratch.py seed-kept "$ROOT" "$PREFIX"
+
+      - &restore-the-base-spm-seed
+        name: Restore the CmuxNext build the base seeded
         id: seed-restore
-        if: ${{ (steps.seed-key.outputs.swift-prefix != '') && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ steps.seed-key.outputs.swift-prefix != '' && steps.seed-kept.outputs.kept != '1' && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
         uses: ./.github/actions/cache-restore
         env:
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
           # Why: note-552
           CMUX_LAN_CACHE_TIMEOUT: "480"
-        with: &restore-the-cmuxnext-build-the-base-seed-with
+        with:
           backend: r2
           path: ${{ format('{0}/Packages/macOS/CmuxNext/.build', steps.spm-root.outputs.root || github.workspace) }}
           key: ${{ steps.seed-key.outputs.swift-key }}
@@ -4694,6 +4707,7 @@ jobs:
         env:
           ROOT: ${{ steps.spm-root.outputs.root || github.workspace }}
           SEED_ROOT: ${{ steps.spm-root.outputs.seed }}
+          MATCHED: ${{ steps.seed-restore.outputs.cache-matched-key }}
         run: bash -e scripts/ci/cmux-next-steps/daemon-test-replay-the-seed-s-input-times.sh
 
       - name: Set up pinned cmux-tui Rust (sidebar layout reducer)
@@ -5359,27 +5373,9 @@ jobs:
           CMUX_FAST_CACHE_WORKSPACE: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/fast-tier-cache-key.sh "$CMUX_FAST_CACHE_WORKSPACE" >> "$GITHUB_OUTPUT"
 
-      # Why: owned_spm_scratch.py SEED_KEPT_MARKER (a kept build of this prefix skips the seed download)
-      - name: Build on the seed root's kept seed
-        id: seed-kept
-        if: ${{ steps.spm-root.outputs.seed == '1' && steps.seed-key.outputs.swift-prefix != '' && steps.reuse.outputs.hit != 'true' }}
-        continue-on-error: true
-        env:
-          CMUX_FAST_TIER_SEED_KEEP_MINUTES: ${{ vars.CI_FAST_TIER_SEED_KEEP_MINUTES }}
-          PREFIX: ${{ steps.seed-key.outputs.swift-prefix }}
-          ROOT: ${{ steps.spm-root.outputs.root }}
-        run: python3 scripts/ci/owned_spm_scratch.py seed-kept "$ROOT" "$PREFIX"
+      - *build-on-the-kept-spm-seed
 
-      - name: Restore the CmuxNext build the base seeded
-        id: seed-restore
-        if: ${{ steps.seed-key.outputs.swift-prefix != '' && steps.seed-kept.outputs.kept != '1' && steps.reuse.outputs.hit != 'true' }}
-        continue-on-error: true
-        uses: ./.github/actions/cache-restore
-        env:
-          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
-          # Why: note-552
-          CMUX_LAN_CACHE_TIMEOUT: "480"
-        with: *restore-the-cmuxnext-build-the-base-seed-with
+      - *restore-the-base-spm-seed
 
       - name: Replay the seed's input times
         if: ${{ steps.seed-restore.outputs.cache-matched-key != '' && steps.reuse.outputs.hit != 'true' }}
