@@ -86,6 +86,7 @@ import UIKit
         read += rest.filter { !known.contains($0.id) }
         #expect(store.subagentShowsNewest("s"), "the newest rows show again")
         #expect(most <= AgentChatStore.subagentRowsCap, "scrolling down held \(most) rows")
+        print("MEMCAP subagent items=10000 heldUp=\(up) heldDown=\(most) cap=\(AgentChatStore.subagentRowsCap)")
         #expect(SubagentWindowTests.shape(read) == expected, "scrolling down read \(read.count) items, not every item once in order")
     }
 
