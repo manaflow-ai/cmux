@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 import CmuxNextDesign
 import CmuxNextWakeups
 import Foundation
@@ -84,6 +84,14 @@ extension AgentPaneView {
             _ = self.toolbarMenuPresenter.present(button, context: context, anchor: anchor)
         }
         return true
+    }
+
+    /// Opens a New Tab bar menu (Extensions, Browser Profile, More) under `anchor`, a button of the native bar
+    /// over the page (``AgentPaneTopBar``). False when the page has no menu context (not a New Tab page).
+    @discardableResult
+    public func presentNewTabToolbarMenu(_ button: AgentPaneNewTabToolbarButton, anchor: NSView) -> Bool {
+        guard anchor.window != nil, let context = model.onNewTabToolbarMenu?() else { return false }
+        return toolbarMenuPresenter.present(button, context: context, anchor: anchor)
     }
 
     private static func menuBarSubmenu(_ id: NSUserInterfaceItemIdentifier, in menu: NSMenu?) -> NSMenu? {
