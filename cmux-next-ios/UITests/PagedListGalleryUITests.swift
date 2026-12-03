@@ -3,7 +3,8 @@ import XCTest
 /// Every state of the shared infinite-scroll list, in light and dark, as named screenshots for the
 /// review report (verify/paged-list.md): the first page loading, failed and empty; rows down and up;
 /// the edge loading, failed and at the end; pull to refresh; a swipe action open; the keyboard with the
-/// composer; the newest-rows pill; accessibility text size; and Agent Chats' states. The lab's
+/// composer; the newest-rows pill; accessibility text size; sections (grouped beside a SwiftUI Form,
+/// plain and grouped lab sections); and Agent Chats' states. The lab's
 /// measurement line and test buttons are hidden (`-cmux-mobile-paged-lab-clean`). Each shot is
 /// `gallery-<state>-<look>`; a state that did not show is recorded as missing, not failed, so one
 /// slow state does not hide the others.
@@ -129,6 +130,26 @@ final class PagedListGalleryUITests: XCTestCase {
             lab.app.terminate()
         }
 
+        // Sections: a grouped list beside the same Settings page as a SwiftUI Form (the system's
+        // look), a grouped row's swipe open, and the lab's rows in sections under a header.
+        for (state, which) in [("grouped-paged", "paged"), ("grouped-form", "form")] {
+            lab = open("grouped:\(which)")
+            shot(lab, state, when: any(lab.app, "grouped.row.scan"))
+            if which == "paged", any(lab.app, "grouped.row.mac-1").exists {
+                any(lab.app, "grouped.row.mac-1").swipeLeft()
+                shot(lab, "grouped-swipe-open", when: lab.app.buttons["Remove"], timeout: 3)
+            }
+            lab.app.terminate()
+        }
+        for direction in ["down", "up"] {
+            lab = open("\(direction):normal", ["-cmux-mobile-paged-lab-sections"])
+            shot(lab, "sections-\(direction)", when: any(lab.app, "lab.tiles"))
+            lab.app.terminate()
+        }
+        lab = open("grouped:paged", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
+        shot(lab, "grouped-ax-xl", when: any(lab.app, "grouped.row.scan"))
+        lab.app.terminate()
+
         // Agent Chats on the list: rows, the edge loading and failed, empty.
         lab = open("agentchats:pages")
         shot(lab, "agentchats-rows", when: any(lab.app, "agentChats.row.chat-0"))
@@ -153,6 +174,26 @@ final class PagedListGalleryUITests: XCTestCase {
         lab.app.terminate()
         lab = open("agentchats:empty")
         shot(lab, "agentchats-empty", when: any(lab.app, "agentChats.list.empty"))
+        lab.app.terminate()
+        // CHATS-LIVE: a chat working and one needing you, told while open; chats started on the Mac
+        // counted on the "N new" pill above a reader who scrolled down.
+        lab = open("agentchats:live")
+        let chat0 = any(lab.app, "agentChats.row.chat-0")
+        if chat0.waitForExistence(timeout: 10) {
+            lab.app.buttons["agentChats.gallery.work"].tap()
+            lab.app.buttons["agentChats.gallery.work"].tap()
+            shot(lab, "agentchats-live-needs-you", when: chat0, timeout: 3)
+            let chats = lab.app.collectionViews["agentChats.list"]
+            for _ in 0..<2 {
+                let start = chats.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.8))
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -420)), withVelocity: .slow,
+                            thenHoldForDuration: 0.3)
+            }
+            for _ in 0..<2 { lab.app.buttons["agentChats.gallery.new"].tap() }
+            shot(lab, "agentchats-live-pill", when: lab.app.buttons["agentChats.newPill"])
+        } else {
+            missing.append("agentchats-live")
+        }
         lab.app.terminate()
 
         lab.record("gallery-\(look)", #"{"look":"\#(look)","missing":[\#(missing.map { "\"\($0)\"" }.joined(separator: ","))]}"#)

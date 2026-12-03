@@ -6,7 +6,7 @@
 # No build or dmg: the newest NIGHTLY. The "remote" is an sshd of this run's own on 127.0.0.1 (no root, a host
 # key of its own, one key of this run's), whose sessions get a HOME under this run's folder, so the install the walk runs never
 # touches the runner's ~/.local. The app reaches it through a `Host cmux-walk-remote` block this run adds to the
-# top of ~/.ssh/config and removes at exit. The steps are machines-lifecycle-walk.py's.
+# top of the account's own ~/.ssh/config (not a step's relocated $HOME) and removes at exit. The steps are machines-lifecycle-walk.py's.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
@@ -33,17 +33,21 @@ mkdir -p "$work/side"; CMUX_SIDE_ROOT="$work/side"; export CMUX_SIDE_ROOT
 side="$root/scripts/cmux-next/side-instance.sh"
 name="mlwalk"
 mnt="" video_pid="" alias_name="cmux-walk-remote"
-ssh_config="$HOME/.ssh/config"
+# ssh (and the app's ssh) read the account's own home from the user database, never $HOME, which a fleet step
+# relocates; an alias in $HOME/.ssh/config there is one no ssh reads.
+ssh_home="$(python3 -Ic 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')" || exit 3
+ssh_config="$ssh_home/.ssh/config"
 begin="# >>> machines-lifecycle-walk $$" end="# <<< machines-lifecycle-walk $$"
+drop_block() { # $1 begin marker, $2 end marker
+  awk -v b="$1" -v e="$2" '$0==b{skip=1;next} $0==e{skip=0;next} !skip' "$ssh_config" >"$ssh_config.mlw" && mv "$ssh_config.mlw" "$ssh_config"
+}
 # shellcheck disable=SC2317  # run by the EXIT trap
 cleanup() {
   [[ -n "$video_pid" ]] && { kill -INT "$video_pid" 2>/dev/null; wait "$video_pid" 2>/dev/null; }
   "$side" stop "$name" >/dev/null 2>&1 || true
   "$side" remove "$name" >/dev/null 2>&1 || true
   "$work/remote-ctl" drop >/dev/null 2>&1 || true
-  if [[ -f "$ssh_config" ]] && grep -qF "$begin" "$ssh_config"; then
-    awk -v b="$begin" -v e="$end" '$0==b{skip=1;next} $0==e{skip=0;next} !skip' "$ssh_config" >"$ssh_config.mlw" && mv "$ssh_config.mlw" "$ssh_config"
-  fi
+  [[ -f "$ssh_config" ]] && grep -qF "$begin" "$ssh_config" && drop_block "$begin" "$end"
   [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . 2>/dev/null || true
   rm -rf "$work"
@@ -110,7 +114,11 @@ esac
 CTL
 chmod +x "$work/remote-ctl"
 "$work/remote-ctl" restore || { echo "MLW sshd did not start"; cat "$out/sshd.log"; exit 3; }
-mkdir -p "$HOME/.ssh"; touch "$ssh_config"
+mkdir -p "$ssh_home/.ssh" && chmod 700 "$ssh_home/.ssh"; touch "$ssh_config"
+# A run killed before its EXIT trap left its block; drop each one whose process is gone.
+for pid in $(sed -n 's/^# >>> machines-lifecycle-walk \([0-9][0-9]*\)$/\1/p' "$ssh_config"); do
+  kill -0 "$pid" 2>/dev/null || drop_block "# >>> machines-lifecycle-walk $pid" "# <<< machines-lifecycle-walk $pid"
+done
 { printf '%s\nHost %s\n  HostName 127.0.0.1\n  Port %s\n  User %s\n  IdentityFile %s\n  IdentitiesOnly yes\n  UserKnownHostsFile %s\n%s\n' \
     "$begin" "$alias_name" "$port" "$(id -un)" "$work/id" "$work/known_hosts" "$end"; cat "$ssh_config"; } >"$ssh_config.mlw" \
   && mv "$ssh_config.mlw" "$ssh_config"

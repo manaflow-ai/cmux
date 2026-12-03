@@ -89,18 +89,12 @@ enum ChiefUpload {
         }
     }
 
-    /// One upload task's delegate: counts the bytes sent, when they last moved, and reports
-    /// them. The answer arriving counts as movement too (a server still hashing is not a stall
-    /// until it goes quiet).
+    /// One upload task's delegate: counts the bytes sent and when they last moved. The answer
+    /// arriving counts as movement too (a server still hashing is not a stall until it goes quiet).
     final class Watch: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate, @unchecked Sendable {
         private let lock = NSLock()
         private var last = ContinuousClock.now
         private var bytes: Int64 = 0
-        private let progress: @Sendable (Int64) -> Void
-
-        init(progress: @escaping @Sendable (Int64) -> Void = { _ in }) {
-            self.progress = progress
-        }
 
         var idle: Duration { lock.withLock { ContinuousClock.now - last } }
         var sent: Int64 { lock.withLock { bytes } }
@@ -111,7 +105,6 @@ enum ChiefUpload {
                 last = .now
                 bytes = totalBytesSent
             }
-            progress(totalBytesSent)
         }
 
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {

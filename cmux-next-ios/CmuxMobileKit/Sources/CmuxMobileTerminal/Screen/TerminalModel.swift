@@ -63,30 +63,6 @@ public final class TerminalModel {
         quietStatus.isShown ? connectionState.quietLine : nil
     }
 
-    /// The title pill's subtitle past the quiet bound of an outage, with how old the saved copy
-    /// on the page is: "Mac offline · updated 3 min ago" (nil: attached, or still in the bound).
-    public func offlineSubtitle(_ base: String?, now: Date = Date()) -> String? {
-        guard let base else { return nil }
-        guard drewLiveOutput || coldFrame != nil, let at = savedCopyAt else { return base }
-        return "\(base) · \(savedCopyAgePhrase(since: at, now: now))"
-    }
-
-    /// How old the saved copy on the page is, in a few words: "updated just now", "updated 3 min ago".
-    public func savedCopyAgePhrase(since date: Date, now: Date) -> String {
-        let seconds = max(0, Int(now.timeIntervalSince(date)))
-        switch seconds {
-        case ..<60: return String(localized: "updated just now")
-        case ..<3600: return String(localized: "updated \(seconds / 60) min ago")
-        case ..<86_400: return String(localized: "updated \(seconds / 3600) h ago")
-        default: return String(localized: "updated \(seconds / 86_400) d ago")
-        }
-    }
-
-    /// The link's own status line for this page's Mac (the shell sets it): a network that
-    /// blocks the link says so there, as the reason on the page's stalled panel
-    /// (``TerminalLoadStalledPanel``).
-    @ObservationIgnored public var linkStatus: (@MainActor () -> String?)?
-
     var sticky = TerminalStickyModifiers()
 
     // Composer
@@ -267,17 +243,6 @@ public final class TerminalModel {
         if snapshot == nil { snapshot = image }
     }
 
-    /// When the saved copy the page shows was last the Mac's screen: the last live output in
-    /// this launch, else when the kept frame was written (``restoreSavedAt(_:)``).
-    /// For the offline line ("updated 3 min ago"); nil when nothing of the Mac's is shown.
-    @ObservationIgnored public private(set) var savedCopyAt: Date?
-
-    /// The kept frame was written at `date` (its file's modification time).
-    public func restoreSavedAt(_ date: Date?) {
-        guard let date else { return }
-        if savedCopyAt.map({ $0 < date }) ?? true { savedCopyAt = date }
-    }
-
     /// The cached frame this host was given (`restoreLastFrame`), kept after
     /// live output replaces `coldFrame`: what the tab keeps when its host
     /// goes before its page drew anything worth keeping.
@@ -361,7 +326,6 @@ public final class TerminalModel {
         if connectionState.isAttached {
             drewLiveOutput = true
             if coldFrame != nil { coldFrame = nil }
-            savedCopyAt = Date()
         }
         lastDrawnOutput = CACurrentMediaTime()
         saveFrameSoon()
@@ -475,9 +439,6 @@ public final class TerminalModel {
             heldComposerSend = nil
         case .hostGrid, .hostGridOwner, .paintMark, .inputHeld:
             break
-        case .openLink(let url):
-            // The same Safari view a tapped public link opens in (``TerminalLinkRoute``).
-            openLink(url, action: .openOnPhone)
         }
     }
 
@@ -754,16 +715,6 @@ public final class TerminalModel {
             self.snapshot = image
             Self.dumpCard(image)
         }
-    }
-
-    /// The card's picture as last drawn, once the off-main render in flight (if any) lands: kept
-    /// as the tab's last-known picture when the person leaves the tab or the app goes to the
-    /// background (`TabCardSnapshots`). The page's snapshot once it drew the Mac's output, else
-    /// the frame the tab was restored with: never a page from before the first attach (as
-    /// `frameToKeep`). Nothing is rendered here.
-    public func cardPictureToKeep() async -> UIImage? {
-        await cardRender?.value
-        return drewLiveOutput ? snapshot : restoredFrame
     }
 
     /// The last off-main card render (tests await it).
@@ -1223,6 +1174,15 @@ public final class TerminalModel {
     // MARK: Key bar
 
     #if DEBUG
+    /// Demo drivers (`ws-terminal-saved-copy`): the session's link changes as a
+    /// live session reports it. A state that is not attached holds until the
+    /// next `demoConnection`, so the mock shell's output (which a live link
+    /// reads as attached) does not end it.
+    public func demoConnection(_ state: TerminalConnectionState) {
+        demoHeldConnection = state.isAttached ? nil : state
+        ingest(.connection(state))
+    }
+
     /// Demo drivers (`ws-terminal-composer`): a draft, with two photos and a
     /// file attached when asked, for gallery captures of the composer.
     public func demoFillComposer(_ text: String, attachments withAttachments: Bool, file: Bool = true) {
@@ -1290,22 +1250,6 @@ public final class TerminalModel {
     public func demoScreenText() -> String? {
         guard drewLiveOutput else { return nil }
         return controller?.surface.screenText()
-    }
-
-    /// Demo drivers (`ws-terminal-reattach`): the session's link changes as a
-    /// live session reports it. A state that is not attached holds until the
-    /// next `demoConnection`, so the mock shell's output (which a live link
-    /// reads as attached) does not end it.
-    public func demoConnection(_ state: TerminalConnectionState) {
-        demoHeldConnection = state.isAttached ? nil : state
-        ingest(.connection(state))
-    }
-
-    /// Demo drivers (`ws-terminal-outage`): the session dropped `bytes` of held input
-    /// (``TerminalSessionEvent/inputNotSent(bytes:)``), as a live session does when the
-    /// Mac stays away past its hold, or when keys in flight when the link fell cannot go again.
-    public func demoInputDropped(bytes: Int) {
-        ingest(.inputNotSent(bytes: bytes))
     }
 
     /// Demo drivers (`ws-terminal-armed`): arms a modifier as its key-row tap does.

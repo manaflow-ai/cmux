@@ -646,6 +646,16 @@ def _is_run_request_file(path: str) -> bool:
     return len(parts) == 3 and parts[0] == ".github" and parts[2] == "request"
 
 
+_STEP_FILE_RE = re.compile(r"ci/steps\.d/[A-Za-z0-9_-]+\.toml")
+
+
+def _is_step_file(path: str) -> bool:
+    """A `ci/steps.d/NAME.toml` step file, which scripts/ci/ci_steps.py merges into ci/steps.toml as step NAME.
+    The walk placed the table but not its files: #70776's acpmux-skew-matrix.toml names
+    scripts/ci/cmux-tui-test-target.sh, and every script that reaches it went to macOS and Release."""
+    return _STEP_FILE_RE.fullmatch(path) is not None
+
+
 def referrer_role(path: str) -> Optional[str]:
     """What ci_helper_areas() makes of a tracked file that names a helper, or
     None when it cannot place the file and so answers every area.
@@ -657,10 +667,12 @@ def referrer_role(path: str) -> Optional[str]:
     """
     if path.startswith(".github/workflows/"):
         return "workflow"
-    if path == "ci/steps.toml":
+    if path == "ci/steps.toml" or _is_step_file(path):
         # The CI v2 step table: pr-pipeline.yml runs its steps, routed by their
         # own `inputs`, outside ci.yml's call tree, so a dead end like that
         # workflow. Its path lists named helpers and made them every area.
+        # A `ci/steps.d/NAME.toml` file is one step of that table
+        # (scripts/ci/ci_steps.py ENTRIES), run the same way.
         return "workflow"
     if path.endswith(_DOCUMENTATION_SUFFIXES) or _is_docs_table(path):
         return "documentation"
@@ -987,6 +999,15 @@ _ROUTING_TABLES = frozenset({
     "scripts/ci/fast_tier_cargo_route.py",
     "scripts/ci/workflow_guard_groups.py",
 })
+# Python that names scripts only as the inputs and steps it judges, and runs none of them: it starts only
+# gh, git, lane-gh and cmux-ci. Its imports and the modules it loads by file (a `NAME.py` string) still
+# run them; any other string is prose. base_red_excuse.py's GUARD_WORKFLOWS says app-store-shelf-pr
+# "installs every App Store shelf listing at the head (app-store-shelf-check.sh)", and the walk from
+# every script that check runs (scripts/ci/cmux-tui-test-target.sh, the testbox mtimes helper) went on
+# through base_red_excuse's 82 namers and failed open.
+_RUNS_NO_SCRIPT_IT_NAMES = frozenset({
+    "scripts/ci/base_red_excuse.py",
+})
 # Files that list test paths without running them: the routing tables,
 # cmux-next.yml's path router, the guard wiring test's manual-lane list, and
 # base_red_excuse.py's guard-test input table with its test's fixtures (#30467).
@@ -1043,10 +1064,12 @@ def _names(text: str, token: str) -> bool:
     return bool(re.search(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])", _without_comments(text)))
 
 
-def _python_names(text: str, token: str, *, imports_only: bool = False) -> Optional[bool]:
+def _python_names(text: str, token: str, *, imports_only: bool = False, modules_only: bool = False) -> Optional[bool]:
     """Whether Python source imports `token` or names it in a string that is not
     a docstring (a path it runs), or None when it does not parse. A routing
-    table's strings are paths it classifies, so there only imports count."""
+    table's strings are paths it classifies, so there only imports count.
+    `modules_only`: only an import or a string naming `token.py` (a module it
+    loads by file) counts (_RUNS_NO_SCRIPT_IT_NAMES)."""
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
@@ -1057,7 +1080,10 @@ def _python_names(text: str, token: str, *, imports_only: bool = False) -> Optio
             body = getattr(node, "body", [])
             if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
                 docstrings.add(id(body[0].value))
-    whole_name = re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])")
+    whole_name = re.compile(
+        rf"(?<![A-Za-z0-9_-]){re.escape(token)}\.py(?![A-Za-z0-9_-])" if modules_only
+        else rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])"
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Import) and any(alias.name.split(".")[-1] == token for alias in node.names):
             return True
@@ -1250,13 +1276,17 @@ def ci_helper_areas(
             role = referrer_role(referrer)
             if role in ("workflow", "documentation", "data"):
                 continue
+            if is_test_registry_path(referrer) and _registry_names(root, referrer, token) is False:
+                # Named only in an entry's `reason`: the lane runner runs paths, not prose.
+                continue
             if role in ("script", "action") or referrer.startswith(".github/actions/"):
                 try:
                     text = (root / referrer).read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     return every_area(f"could not read {referrer}")
                 named = (
-                    _python_names(text, token, imports_only=referrer in _ROUTING_TABLES)
+                    _python_names(text, token, imports_only=referrer in _ROUTING_TABLES,
+                                  modules_only=referrer in _RUNS_NO_SCRIPT_IT_NAMES)
                     if referrer.endswith(".py") else None
                 )
                 if named is False or (named is None and not _names(text, token)):
@@ -1461,6 +1491,30 @@ def _registry_lane_is_inert(root: Path, test: str) -> bool:
         return False
     lanes = [entry.get("lane") for entry in entries if entry.get("path") == test]
     return bool(lanes) and all(lane in _TEST_REGISTRY_INERT_LANES for lane in lanes)
+
+
+def _registry_names(root: Path, registry: str, token: str) -> Optional[bool]:
+    """Whether a test registry file (tests/test-execution.toml or a tests/test-execution.d fragment)
+    names `token` outside its `reason` prose, or None when it does not read as the registry.
+
+    The lane runner runs each entry's `path`; `reason` only explains the entry. #70776's walk from
+    scripts/blacksmith-testbox-source-mtimes.py reached base_red_excuse, which tests/test-execution.d/ci.toml
+    names only in a manual entry's reason, and the fragment, read as a test, made the script every area.
+    """
+    try:
+        import tomllib
+
+        document = tomllib.loads((root / registry).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ImportError, ValueError):
+        return None
+    entries = document.get("test")
+    if not set(document) <= {"version", "test"} or not isinstance(entries, list):
+        return None
+    if not all(isinstance(entry, dict) for entry in entries):
+        return None
+    if _names(document.get("version", "") if isinstance(document.get("version"), str) else "", token):
+        return True
+    return any(_names(json.dumps(value), token) for entry in entries for key, value in entry.items() if key != "reason")
 
 
 def is_unrouted_test(path: str, references: Optional[tuple[frozenset[str], frozenset[str]]]) -> bool:

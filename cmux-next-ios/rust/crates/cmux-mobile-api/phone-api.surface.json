@@ -15889,6 +15889,10 @@
         "ty": "uint64",
         "nullable": true
       },
+      "/cursor": {
+        "ty": "string",
+        "nullable": true
+      },
       "/inOrder": {
         "ty": "boolean",
         "nullable": true
@@ -15922,6 +15926,10 @@
       },
       "/subagent": {
         "ty": "string",
+        "nullable": true
+      },
+      "/turns": {
+        "ty": "uint64",
         "nullable": true
       }
     },
@@ -25934,6 +25942,10 @@
         "ty": "uint64",
         "required": true
       },
+      "/data/cursor": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/events": {
         "ty": "array",
         "required": true
@@ -25978,6 +25990,10 @@
         "required": true
       },
       "/data/seenSeq": {
+        "ty": "uint64",
+        "nullable": true
+      },
+      "/data/turns": {
         "ty": "uint64",
         "nullable": true
       }

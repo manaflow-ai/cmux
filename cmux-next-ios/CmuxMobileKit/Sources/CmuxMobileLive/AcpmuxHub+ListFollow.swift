@@ -130,12 +130,12 @@ extension AcpmuxHub {
     /// held, each row that went leaves, every other row stands. Adds what it changed to `into`.
     func lay(_ follow: AcpmuxListFollow, into followed: inout AcpmuxFollowed) {
         for session in follow.rows where !purgedSinceWatch.contains(session.id) {
-            sessions[session.id] = session
+            setSession(session.id, session)
             followed.changed[session.id] = session
             followed.gone.remove(session.id)
         }
         for row in follow.gone where sessions[row.id]?.peer == row.peer {
-            sessions[row.id] = nil
+            setSession(row.id, nil)
             followed.changed[row.id] = nil
             followed.gone.insert(row.id)
         }

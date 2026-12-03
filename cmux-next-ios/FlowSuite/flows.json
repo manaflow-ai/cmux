@@ -51,7 +51,7 @@
     },
     {
       "id": "terminal-first-attach",
-      "title": "Opening a terminal shows its content, not a skeleton, within 10 s of the link coming up",
+      "title": "Opening a terminal shows its content within 10 s of the link coming up; the skeleton shows only while it attaches",
       "source": ["regression:1"],
       "kit": ["CmuxMobileLiveTests/AttachWaitsForTheLinkTests"],
       "ui": ["TerminalAttachFirstFrameUITests"],
@@ -68,10 +68,10 @@
     },
     {
       "id": "terminal-key-row-layout",
-      "title": "The terminal key row shows only with the keyboard, sits over it and above the composer, never over terminal text",
+      "title": "The terminal key row shows keyboard up or down, sits above the composer and over the keyboard, never over terminal text",
       "source": ["regression:2"],
-      "kit": [],
-      "ui": ["TerminalKeyRowOnDemandUITests", "TerminalComposerDockUITests"],
+      "kit": ["CmuxMobileTerminalTests/TerminalDockVisibilityTests"],
+      "ui": ["TerminalComposerDockUITests", "TerminalDockInsetUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
         "Packages/iOS/CmuxTabsKit/**"
@@ -124,10 +124,10 @@
     },
     {
       "id": "composer-grow-and-controls",
-      "title": "Both composers grow upward, scroll past six lines, and keep the approved control layout",
+      "title": "Both composers grow upward, scroll past their line cap, and keep the approved control layout",
       "source": ["regression:21"],
       "kit": ["CmuxMobileAgentChatTests/ComposerFieldHeightTests"],
-      "ui": ["ComposerGrowUpUITests", "ComposerControlsGalleryUITests"],
+      "ui": ["ComposerGrowUpUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
@@ -276,7 +276,7 @@
     },
     {
       "id": "chat-slow-history-loading",
-      "title": "A chat whose history is slow on a live link shows its spinner, then Loading chat after the quiet threshold",
+      "title": "A chat started from the phone says it is starting until its first send ends, and a send while starting comes back with why (2026-11-28: Aziz undid #51591, so a slow history shows no Loading chat line)",
       "source": ["regression:16"],
       "kit": ["CmuxMobileAgentChatTests/StartingAgentSourceTests"],
       "ui": [],
@@ -289,8 +289,7 @@
       "kit": [],
       "ui": [],
       "swift": [
-        {"package": "cmux-next-ios/CmuxMobileKit", "filter": "NoRawTimeoutCopyTests"},
-        {"package": "cmux-next-ios/CmuxMobileKit", "filter": "WorkedFoldTests"}
+        {"package": "cmux-next-ios/CmuxMobileKit", "filter": "NoRawTimeoutCopyTests"}
       ],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/**",
@@ -310,7 +309,7 @@
         "CmuxMobileTerminalTests/TerminalComposerFieldTests",
         "CmuxMobileTerminalTests/TerminalKeyRowTests"
       ],
-      "ui": ["TerminalKeyboardNoResizeUITests", "TerminalComposerBarUITests"],
+      "ui": ["TerminalKeyboardNoResizeUITests", "TerminalComposerBarUITests", "TerminalTUIDragScrollsTheAppUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesignCore/TerminalScrollDefault.swift",
@@ -318,12 +317,12 @@
       ]
     },
     {
-      "id": "tab-overview-pane-filter",
-      "title": "The tab overview's pane filter: browsers show by default and the toolbar title stays centred (fix owned by Leo)",
+      "id": "tab-overview-every-tab",
+      "title": "The tab overview shows every tab (agents, terminals, browsers) with no pane filter, and its title stays centred",
       "source": ["regression:19"],
-      "kit": ["CmuxMobileWorkspacesTests/PaneFilterTests"],
-      "ui": ["PaneFilterUITests"],
-      "paths": ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/**"]
+      "kit": ["CmuxMobileWorkspacesTests/TabOverviewEveryTabTests"],
+      "ui": ["TabOverviewEveryTabUITests"],
+      "paths": ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/**", "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabOverview.swift"]
     },
     {
       "id": "terminal-loading-cover-above-composer",
@@ -332,19 +331,6 @@
       "kit": ["CmuxMobileTerminalTests/TerminalShowsCacheTests"],
       "ui": ["TerminalComposerBarUITests"],
       "paths": ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/**"]
-    },
-    {
-      "id": "new-chat-starts-from-phone",
-      "title": "A new chat tab shows no 'hasn't started' notice; its first send from the phone starts the chat, and a failed start hands the draft back",
-      "source": ["leo:ask-651cea797f"],
-      "kit": ["CmuxMobileLiveTests/UnboundAgentStartTests"],
-      "ui": [],
-      "paths": [
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation+UnboundStart.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/**"
-      ]
     },
     {
       "id": "read-first-kept-chat-first-frame",
@@ -376,6 +362,20 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/DaemonClient.swift",
         "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/workspace_groups.rs"
+      ]
+    },
+    {
+      "id": "feed-reply-above-keyboard",
+      "title": "Reply on a Feed row shows its reply field above the keyboard, moving the list only as far as it must",
+      "source": ["regression:23"],
+      "kit": ["CmuxMobileLiveTests/FeedReplyRevealTests", "CmuxMobileLiveTests/FeedReaderPlaceTests"],
+      "ui": ["FeedReplyKeyboardUITests", "FeedShowMoreAnchorUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedReplyReveal.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowLayout.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedScreen.swift"
       ]
     },
     {
@@ -429,6 +429,55 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/Resources/web/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift"
+      ]
+    },
+    {
+      "id": "new-workspace-toolbar-enables",
+      "title": "The Workspaces New Workspace toolbar button enables once daemon setup answers, after channel loss and rebind, and when a live link brings an offline Mac online",
+      "source": ["pr:71601"],
+      "kit": ["CmuxMobileLiveTests/NewWorkspaceToolbarButtonTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MultiMacWorkspaceBackend.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceCreation.swift"
+      ]
+    },
+    {
+      "id": "feed-reader-stays",
+      "title": "The Feed's rows the person reads stay where they are while rows arrive or change above them, at rest, under a finger, in a fling and as it settles; only the true top shows new rows where they land",
+      "source": ["regression:25"],
+      "kit": ["CmuxMobileLiveTests/FeedReaderStaysTests", "CmuxMobileLiveTests/FeedShiftProbeStallTests", "CmuxMobileLiveTests/FeedShiftFingerTests", "CmuxMobileLiveTests/FeedShiftDecelerationStepTests", "CmuxMobileLiveTests/FeedHeldApplyTests", "CmuxMobileLiveTests/FeedVisibleRowsTests"],
+      "ui": ["FeedArrivalShiftUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedDecelerationJudge.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedListPlan.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedShiftProbe.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedStress.swift",
+        "cmux-next-ios/UITests/FeedArrivalShiftUITests.swift"
+      ]
+    },
+    {
+      "id": "workspaces-reader-under-load",
+      "title": "Under a busy Mac (rows arriving above, Needs You entries, title churn), the Workspaces row being read never moves in a frame the person does not move the list, at every direction and scroll speed",
+      "source": ["aziz:infinite-lists-gap-audit-A#SH-6"],
+      "kit": ["CmuxMobileShellTests/ListReaderWatchTests", "CmuxMobileWorkspacesTests/WorkspacesApplyPerFrameTests", "CmuxMobileWorkspacesTests/WorkspacesArrivalsUnderFingerTests"],
+      "ui": ["WorkspacesStressUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceInbox.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ListReaderWatch.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ListStressRig.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveFloodRig.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ListStressSettings.swift",
+        "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileShellTests/ListReaderWatchTests.swift",
+        "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/WorkspacesArrivalsUnderFingerTests.swift",
+        "cmux-next-ios/UITests/WorkspacesStressUITests.swift"
       ]
     }
   ]

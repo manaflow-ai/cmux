@@ -133,6 +133,12 @@ struct AcpmuxRecords {
             return [.turnStarted(turnId: turnID, at: at)]
         case "turn_result":
             guard let turnID = msg["turnId"]?.stringValue else { return [] }
+            // A turn acpmux ended because its agent stopped answering (`detail` `stalled`,
+            // hub/stalled_turn.rs) reads as a stop, as on the Mac: acpmux restarts the agent and
+            // goes on by itself, so no error and no "Paused after an error" (Leo, 2026-11-30).
+            if msg["status"]?.stringValue == "failed", msg["detail"]?.stringValue == "stalled" {
+                return [.turnResult(turnId: turnID, status: .cancelled, errorText: nil, at: at)]
+            }
             let status: AgentTurn.Status = switch msg["status"]?.stringValue {
             case "cancelled": .cancelled
             case "failed": .failed
@@ -250,6 +256,8 @@ public struct AcpmuxSession: Hashable, Sendable {
     public var agentSessionID: String?
     /// `watching`: a View Only chat of a conversation another app (a terminal) runs.
     public var watching = false
+    /// Archived on the Mac (its `archived` tag), read as the Chats list's page reads it.
+    public var archived = false
 
     /// The name a person gave the chat, or nil when it is an id the system made: the Chief's own
     /// sessions (optchat-chief names them `optchat-<home>-<n>`, `optchat-sub-<home>-a<n>`,
@@ -309,13 +317,18 @@ public struct AcpmuxSession: Hashable, Sendable {
         lastPrompt = value["lastPrompt"]?.stringValue
         pendingPermissions = Int(value["pendingPermissions"]?.numberValue ?? 0)
         lastSeq = Int(value["lastSeq"]?.numberValue ?? 0)
-        lastTurnStatus = value["lastTurn"]?["status"]?.stringValue
+        // A turn acpmux ended because its agent stopped answering reads as a stop, with no error
+        // (hub/stalled_turn.rs; `turn_result` in ``AcpmuxRecords/map(_:)`` does the same).
+        let stalled = value["lastTurn"]?["status"]?.stringValue == "failed"
+            && value["lastTurn"]?["detail"]?.stringValue == "stalled"
+        lastTurnStatus = stalled ? "cancelled" : value["lastTurn"]?["status"]?.stringValue
         lastTurnID = value["lastTurn"]?["turnId"]?.stringValue
         lastTurnEndedAt = value["lastTurn"]?["endedAt"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) }
-        lastTurnError = value["lastTurn"]?["errorText"]?.stringValue
+        lastTurnError = stalled ? nil : value["lastTurn"]?["errorText"]?.stringValue
         agentSessionID = value["agentSessionId"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         watching = value["watching"]?.stringValue.map { !$0.isEmpty } ?? false
         updatedAt = value["updatedAt"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) }
+        archived = value["tags"]?["archived"] != nil || value["archived"] == .bool(true)
     }
 
     public var summaryStatus: AgentSessionSummary.Status {

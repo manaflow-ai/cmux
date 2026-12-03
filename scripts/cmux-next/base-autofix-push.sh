@@ -54,6 +54,7 @@
 # Credentials come from the caller's environment (GIT_CONFIG_* extraheader).
 # CMUX_BASE_AUTOFIX_AREAS names the area script (default: autofix-areas.sh beside this one).
 # CMUX_BASE_AUTOFIX_HELD names a file for the list of held files.
+# bash32-parse: skip (base-autofix-land.sh runs it on Linux; mapfile)
 set -euo pipefail
 remote="${1:?usage: $0 REMOTE BRANCH BASE_SHA}"
 branch="${2:?usage: $0 REMOTE BRANCH BASE_SHA}"

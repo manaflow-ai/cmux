@@ -9,35 +9,26 @@ final class AllUIStatesSurfacesCaptureUITests: UIStateCaptureCase {
     @MainActor
     func testTerminal() {
         let g = "7 Terminal"
-        func showKeyboard(_ app: XCUIApplication) -> String? {
-            C.showKeyboard(app, field: app.textViews["terminal.composer.field"], "terminal composer")
-        }
         capture([
             Scene(group: g, id: "idle-keyboard-down", args: Self.idle),
             Scene(group: g, id: "keyboard-up-armed-draft", args: ["-cmux-mobile-demo", "ws-terminal-armed"]),
-            Scene(group: g, id: "composer-open", args: Self.idle) { app in
-                // The key row shows only over the soft keyboard: give the terminal focus first.
-                if let miss = C.wait(app.textViews["terminal.composer.field"], "terminal composer") { return miss }
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
-                return C.tap(app.buttons["terminal.key.composer"], "composer key")
+            Scene(group: g, id: "composer-open", args: Self.idle) { app in C.tap(app.buttons["terminal.key.composer"], "composer key") },
+            Scene(group: g, id: "keyboard-up-empty", args: Self.idle) { app in
+                C.showKeyboard(app, field: app.textViews["terminal.composer.field"], "terminal composer")
             },
-            Scene(group: g, id: "keyboard-up-empty", args: Self.idle, reach: showKeyboard),
             Scene(group: g, id: "control-locked", args: Self.idle) { app in
-                if let miss = showKeyboard(app) { return miss }
                 let control = app.buttons["terminal.key.control"]
                 guard control.waitForExistence(timeout: 10) else { return "no control key" }
                 control.tap(); control.tap()
                 return nil
             },
             Scene(group: g, id: "key-row-scrolled", args: Self.idle) { app in
-                if let miss = showKeyboard(app) { return miss }
                 let row = app.buttons["terminal.key.escape"]
                 guard row.waitForExistence(timeout: 10) else { return "no key row" }
                 row.swipeLeft()
                 return nil
             },
             Scene(group: g, id: "joystick", args: Self.idle) { app in
-                if let miss = showKeyboard(app) { return miss }
                 let arrow = C.any(app, "terminal.key.up")
                 guard arrow.waitForExistence(timeout: 10) else { return "no arrow key" }
                 arrow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -50,8 +41,8 @@ final class AllUIStatesSurfacesCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "attach-menu", args: ["-cmux-mobile-demo", "ws-terminal-armed"]) { app in
                 C.tap(C.any(app, "terminal.composer.attach"), "attach")
             },
-            Scene(group: g, id: "voice-button-agent-running", args: ["-cmux-mobile-demo", "voice-terminal", "-composer.voiceButton", "sendButton"]),
-            Scene(group: g, id: "voice-mode-terminal", args: ["-cmux-mobile-demo", "voice-terminal", "-composer.voiceButton", "sendButton"],
+            Scene(group: g, id: "voice-button-agent-running", args: ["-cmux-mobile-demo", "voice-terminal"]),
+            Scene(group: g, id: "voice-mode-terminal", args: ["-cmux-mobile-demo", "voice-terminal"],
                   env: ["CMUX_MOBILE_VOICE_MODE_DEMO": "1", "CMUX_MOBILE_VOICE_MODE_DEMO_PROMPT": "list the files"]) { app in
                 C.steps([{ C.tap(app.buttons["terminal.composer.voice"], "voice button") }, { C.wait(app.staticTexts["voiceMode.caption"].firstMatch, "voice caption", timeout: 10) }])
             },
@@ -128,17 +119,6 @@ final class AllUIStatesSurfacesCaptureUITests: UIStateCaptureCase {
             Scene(group: s, id: "viewer-keyboard", args: ["-CmuxMobileScreenSharingDemo", "-cmux-mobile-no-restore"], signedIn: false) { app in
                 C.tap(app.buttons["Keyboard"].firstMatch, "Keyboard button")
             },
-            // The Mac is locked or its display asleep (a black picture): the notice, in each placement.
-            Scene(group: s, id: "viewer-mac-locked-banner", args: ["-CmuxMobileScreenSharingDemo", "-cmux-mobile-no-restore",
-                                                                   "-CmuxMobileScreenSharingDemoSource", "locked"], signedIn: false),
-            Scene(group: s, id: "viewer-mac-asleep-banner", args: ["-CmuxMobileScreenSharingDemo", "-cmux-mobile-no-restore",
-                                                                   "-CmuxMobileScreenSharingDemoSource", "asleep"], signedIn: false),
-            Scene(group: s, id: "viewer-mac-locked-card", args: ["-CmuxMobileScreenSharingDemo", "-cmux-mobile-no-restore",
-                                                                 "-CmuxMobileScreenSharingDemoSource", "locked",
-                                                                 "-CmuxMobileScreenSharingDemoNotice", "card"], signedIn: false),
-            Scene(group: s, id: "viewer-mac-locked-toolbar", args: ["-CmuxMobileScreenSharingDemo", "-cmux-mobile-no-restore",
-                                                                    "-CmuxMobileScreenSharingDemoSource", "locked",
-                                                                    "-CmuxMobileScreenSharingDemoNotice", "toolbar"], signedIn: false),
             Scene(group: s, id: "viewer-landscape", args: ["-CmuxMobileScreenSharingDemo", "-cmux-mobile-no-restore"], signedIn: false) { app in
                 XCUIDevice.shared.orientation = .landscapeLeft
                 let window = app.windows.firstMatch

@@ -1,10 +1,12 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
+import OSLog
 import SwiftUI
 import UIKit
 
 private let theme = CmuxMobileTheme.standard
+private let restoreLog = Logger(subsystem: "dev.cmux.mobile", category: "workspaces-list")
 
 /// One item of the Workspaces list, as plain values: a row's whole input, so
 /// the list reconfigures exactly the items whose value changed.
@@ -13,8 +15,6 @@ enum WorkspacesListItem: Equatable {
     case title(String)
     /// Every Mac is asleep (All Macs, no search).
     case asleep
-    /// The filtered Mac can't be used: what is wrong and Retry, above its last-known rows (cmux#52200).
-    case recovery(String)
     /// A Mac workspace group's header.
     case group(WorkspaceGroupHeaderModel)
     /// Group by Folder: a folder's header over its loose rows.
@@ -185,7 +185,9 @@ final class WorkspacesCollectionView: UICollectionView {
 /// Each item's height as SwiftUI measured it, for its value, the list's
 /// width and the text size: a cell that comes on screen with a value it was
 /// measured at before takes that height without a SwiftUI sizing pass (it
-/// cost most of the main thread while scrolling). Bounded by the list's items.
+/// cost most of the main thread while scrolling). One cache per text size, so a
+/// size the person switches back to keeps its heights (WS-18). Bounded by the
+/// list's items at each size the person used (`prune`).
 @MainActor
 final class WorkspacesHeightCache {
     struct Key {
@@ -199,46 +201,64 @@ final class WorkspacesHeightCache {
         var height: CGFloat
     }
 
-    private var entries: [String: Entry] = [:]
-    /// Row heights by shape: below the accessibility sizes a row is two
-    /// single-line texts, so its height depends on its icon, not its words.
-    private var shapes: [String: (width: CGFloat, height: CGFloat)] = [:]
-    var textSize: UIContentSizeCategory = .large {
-        didSet {
-            guard textSize != oldValue else { return }
-            entries.removeAll()
-            shapes.removeAll()
-        }
+    /// The heights measured at one text size.
+    private struct Sized {
+        var entries: [String: Entry] = [:]
+        /// Row heights by shape: below the accessibility sizes a row is two
+        /// single-line texts, so its height depends on its icon, not its words.
+        var shapes: [String: (width: CGFloat, height: CGFloat)] = [:]
     }
+
+    private var sizes: [UIContentSizeCategory: Sized] = [:]
+    /// The list's text size, for a caller that names none (a cell names its own: its traits
+    /// change with the person's text size before the list applies its next model).
+    var textSize: UIContentSizeCategory = .large
     private(set) var hits = 0
 
-    func height(_ key: Key, width: CGFloat) -> CGFloat? {
+    func height(_ key: Key, width: CGFloat, size: UIContentSizeCategory? = nil) -> CGFloat? {
         // A Mac line's "Last seen 4m ago" moves on in its own view (`OnMinute`) with no new
         // value, so its height is measured each time, never cached (a few lines, one per Mac).
         if case .fold = key.item { return nil }
-        if let shape = shape(key.item), let known = shapes[shape], known.width == width {
+        let size = size ?? textSize
+        guard let sized = sizes[size] else { return nil }
+        if let shape = shape(key.item, size: size), let known = sized.shapes[shape], known.width == width {
             hits += 1
             return known.height
         }
-        guard let entry = entries[key.id], entry.width == width, entry.item == key.item else { return nil }
+        guard let entry = sized.entries[key.id], entry.width == width, entry.item == key.item else { return nil }
         hits += 1
         return entry.height
     }
 
-    func store(_ key: Key, width: CGFloat, height: CGFloat) {
+    func store(_ key: Key, width: CGFloat, height: CGFloat, size: UIContentSizeCategory? = nil) {
         if case .fold = key.item { return }
-        if let shape = shape(key.item) {
-            shapes[shape] = (width, height)
+        let size = size ?? textSize
+        if let shape = shape(key.item, size: size) {
+            sizes[size, default: Sized()].shapes[shape] = (width, height)
         } else {
-            entries[key.id] = Entry(item: key.item, width: width, height: height)
+            sizes[size, default: Sized()].entries[key.id] = Entry(item: key.item, width: width, height: height)
         }
+    }
+
+    /// Drops the heights of items the list no longer has, at every text size: a closed
+    /// workspace's height never stays for the session.
+    func prune(keeping ids: Set<String>) {
+        for (size, sized) in sizes {
+            sizes[size]?.entries = sized.entries.filter { ids.contains($0.key) }
+        }
+    }
+
+    /// The items with a height of their own at `size` (tests).
+    func entryIDs(at size: UIContentSizeCategory) -> Set<String> {
+        guard let entries = sizes[size]?.entries else { return [] }
+        return Set(entries.keys)
     }
 
     /// A row's shape: what its height depends on below the accessibility sizes
     /// (one line each for the name and the status, or the name alone). Nil at accessibility sizes,
     /// where the name and the status wrap to two lines: measured per row.
-    private func shape(_ item: WorkspacesListItem) -> String? {
-        guard case let .row(model) = item, !textSize.isAccessibilityCategory else { return nil }
+    private func shape(_ item: WorkspacesListItem, size: UIContentSizeCategory) -> String? {
+        guard case let .row(model) = item, !size.isAccessibilityCategory else { return nil }
         let icon = model.workspace.icon ?? ""
         let iconKind = icon.isEmpty ? "none" : (WorkspaceSwatch.isSymbol(icon) ? "symbol" : "emoji")
         // One line (compact, or a blank status line that the row leaves out) or two.
@@ -291,7 +311,9 @@ final class WorkspacesListCell: UICollectionViewCell {
         #if DEBUG
         ListApplyProbe.shared.count("ws.cell.fit")
         #endif
-        if let key, let heights, let height = heights.height(key, width: width) {
+        // The cell's own text size: its traits follow the person's text size at once.
+        let size = traitCollection.preferredContentSizeCategory
+        if let key, let heights, let height = heights.height(key, width: width, size: size) {
             let fitted = attributes.copy() as? UICollectionViewLayoutAttributes ?? attributes
             fitted.size = CGSize(width: width, height: height)
             return fitted
@@ -300,7 +322,7 @@ final class WorkspacesListCell: UICollectionViewCell {
         #if DEBUG
         ListApplyProbe.shared.count("ws.cell.measure")
         #endif
-        if let key, let heights { heights.store(key, width: width, height: fitted.size.height) }
+        if let key, let heights { heights.store(key, width: width, height: fitted.size.height, size: size) }
         return fitted
     }
 }
@@ -433,6 +455,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     /// Each item's measured height for its value, width and text size.
     private let heights = WorkspacesHeightCache()
+    /// The measured heights (tests).
+    var heightCache: WorkspacesHeightCache { heights }
 
     /// What each cell was last filled with: a prepared cell that missed a
     /// change is filled again when it comes on screen.
@@ -449,7 +473,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         case .group: EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 20)
         case .folder: EdgeInsets(top: 10, leading: 0, bottom: 2, trailing: 20)
         case .fold: EdgeInsets(top: 10, leading: 0, bottom: 4, trailing: 20)
-        case .asleep, .recovery: EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20)
+        case .asleep: EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20)
         case .loading: EdgeInsets()
         }
     }
@@ -539,6 +563,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
         items = next.items
         lastReconfigured = plan.reconfigure
+        // Rows came or went: the heights of rows the list no longer has go, at every text size.
+        if plan.membershipChanged { heights.prune(keeping: Set(next.items.keys)) }
         let now = CACurrentMediaTime()
         // A live reorder while the person scrolls (finger down or coasting) waits for the scroll
         // to rest: the rows update in place, and the order catches up in one apply at rest
@@ -876,24 +902,52 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     }
 
     /// Keeps the anchor's first row that is still listed and not in `moved` where it was on screen.
+    /// Moving the offset can bring rows on screen that the list then sizes (an estimate becomes a
+    /// measured height), which moves the rows below them: the list lays out again and puts the row
+    /// back, `restorePasses` times at most (a row moving into a new Needs You section above the
+    /// reader under a finger moved it 9.33 pt with one pass).
     private func restore(_ anchor: ReadingAnchor, excluding moved: Set<String>) {
         guard let collectionView, let dataSource else { return }
-        collectionView.layoutIfNeeded()
-        for (id, delta) in anchor.ids where !moved.contains(id) {
+        guard let kept = anchor.ids.first(where: { !moved.contains($0.id) && dataSource.indexPath(for: $0.id) != nil })
+        else { return }
+        let (id, delta) = (kept.id, kept.delta)
+        // Where the offset must be for the row to sit `delta` below it, within the list's scroll range.
+        func target() -> CGFloat? {
             guard let indexPath = dataSource.indexPath(for: id),
-                  let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { continue }
+                  let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { return nil }
             let minY = -collectionView.adjustedContentInset.top
             let maxY = max(minY, collectionView.contentSize.height - collectionView.bounds.height
                 + collectionView.adjustedContentInset.bottom)
-            let y = min(max(frame.minY - delta, minY), maxY)
+            return min(max(frame.minY - delta, minY), maxY)
+        }
+        var moves = 0
+        for _ in 0..<Self.restorePasses {
+            collectionView.layoutIfNeeded()
+            guard let y = target() else { return }
             // Not `setContentOffset(_:animated:)`: a plain offset keeps a finger's drag and a coast going.
-            if abs(y - collectionView.contentOffset.y) > 0.25 {
-                collectionView.contentOffset.y = y
-                anchoredApplyCount += 1
+            guard abs(y - collectionView.contentOffset.y) > 0.25 else {
+                if moves > 0 { anchoredApplyCount += 1 }
+                return
             }
-            return
+            collectionView.contentOffset.y = y
+            moves += 1
+        }
+        anchoredApplyCount += 1
+        // Still moving after the last pass: the row is where the last layout put it, and the
+        // next apply or layout settles it. Counted (tests) and logged, never looped on.
+        collectionView.layoutIfNeeded()
+        if let y = target(), abs(y - collectionView.contentOffset.y) > 0.25 {
+            unsettledRestoreCount += 1
+            let passes = Self.restorePasses
+            let off = Double(y - collectionView.contentOffset.y)
+            restoreLog.error("the row being read did not settle in \(passes, privacy: .public) passes: \(off, privacy: .public) pt off")
         }
     }
+
+    /// Layout passes a restore takes at most (each sizes the rows the last one brought on screen).
+    static let restorePasses = 3
+    /// Restores whose row was still off its place after `restorePasses` passes (tests).
+    private(set) var unsettledRestoreCount = 0
 
     func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
         pullToRefresh?.scrolled()

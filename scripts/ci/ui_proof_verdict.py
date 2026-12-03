@@ -826,11 +826,16 @@ def post_status(state: str, description: str, repo: str, sha: str, tokens: list[
     # gh_http.request_through_rate_limit; this file is checked out alone and cannot import it): when every token in a
     # round was rate limited, wait the limit out (a minute a round, ten minutes in all) instead of leaving the
     # status pending, which a land then waits on for hours (cmux#60053's cmux/ios-fast).
+    # A token GitHub answers 401 (revoked or expired) is dead for the whole run: it is dropped, named by its slot in
+    # TOKENS (never its value) in a ::warning:: so the dead secret gets rotated, and never counted as rate limited.
+    # Tonight 2 of 3 tokens 401'd and the round never counted as "all limited", so the post gave up early.
+    names = [n for n in os.environ.get("TOKEN_NAMES", "").split()]
+    live = list(enumerate(tokens))
     limited_rounds = 0
     attempt = 0
-    while attempt < 3 + limited_rounds and limited_rounds < 10:
+    while live and attempt < 3 + limited_rounds and limited_rounds < 10:
         limited = 0
-        for token in tokens:
+        for slot, token in list(live):
             try:
                 api(f"repos/{repo}/statuses/{sha}", token, "POST", body)
                 return True
@@ -841,12 +846,20 @@ def post_status(state: str, description: str, repo: str, sha: str, tokens: list[
                 except Exception:  # noqa: BLE001
                     pass
                 print(f"{STATUS_CONTEXT}: post refused (HTTP {e.code}){why}", file=sys.stderr)
+                if e.code == 401:
+                    live.remove((slot, token))
+                    name = names[slot] if slot < len(names) else f"TOKENS[{slot}]"
+                    print(f"::warning title=Dead GitHub token::{name} answered 401 (revoked or expired); "
+                          f"dropped for this run, rotate it", file=sys.stderr)
+                    continue
                 if e.code in (403, 429) and (e.headers.get("retry-after") or e.headers.get("x-ratelimit-remaining") == "0"
                                              or e.code == 429):
                     limited += 1
             except Exception as e:  # noqa: BLE001 - the next token, then the next round
                 print(f"{STATUS_CONTEXT}: post refused ({type(e).__name__}: {e})", file=sys.stderr)
-        if limited == len(tokens):
+        if not live:
+            break
+        if limited == len(live):
             limited_rounds += 1
             time.sleep(60)
         else:

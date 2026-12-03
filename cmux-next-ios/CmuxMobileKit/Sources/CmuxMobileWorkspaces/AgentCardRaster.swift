@@ -119,8 +119,6 @@ final class AgentCardRasterizer: NSObject {
     /// Per feed, the key whose picture held the mark: the card shows its live preview for that key
     /// (where the UIKit view draws) and the picture is not drawn again until the key changes.
     private var refused: [ObjectIdentifier: AgentCardRasterKey] = [:]
-    /// Where each drawn picture is also kept across launches (`TabCardSnapshots`).
-    var snapshots = TabCardSnapshots.shared
 
     /// Built cards on screen now, per feed (`setShown`; a grid card and its long-press preview
     /// are two): a memory warning keeps their pictures.
@@ -222,59 +220,26 @@ final class AgentCardRasterizer: NSObject {
         }
         dequeue(feed)
         held = nil
-        if let image = draw(feed, key, hold) {
-            // The tab's last-known picture, for the next launch and for a card whose chat
-            // has not loaded yet. A chat still loading is not one: its empty page would
-            // replace the picture of its turns.
-            if let snapshotKey = feed.snapshotKey, !feed.awaitingHistory { snapshots.put(image, for: snapshotKey) }
-        }
+        draw(feed, key, hold)
     }
 
     /// Draws `feed`'s picture for `key` (its thumbnails resident in `hold`) and makes it the
-    /// card's picture; nil when the drawing held the system's cannot-draw mark.
-    private func draw(_ feed: AgentCardFeed, _ key: AgentCardRasterKey, _ hold: AgentChatPreview.PictureHold) -> UIImage? {
+    /// card's picture, unless the drawing held the system's cannot-draw mark.
+    private func draw(_ feed: AgentCardFeed, _ key: AgentCardRasterKey, _ hold: AgentChatPreview.PictureHold) {
         let id = ObjectIdentifier(feed)
-        guard let image = AgentChatPreview.drawing(hold, { Self.render(feed, key) }) else { return nil }
+        guard let image = AgentChatPreview.drawing(hold, { Self.render(feed, key) }) else { return }
         // Leo, 2026-11-22: "isn't this literally apple telling you theres nothing there?" A row
         // that reached a UIKit-backed view drew the mark: never show it; the live preview stays.
         if CannotDrawMark.isIn(image) {
             refused[id] = key
             refusals += 1
             Self.log.fault("agent card picture held the system's cannot-draw mark; showing the live preview")
-            return nil
+            return
         }
         refused[id] = nil
         feed.raster = (key, image)
         renders += 1
         remember(feed)
-        return image
-    }
-
-    /// The person left the tab (for the grid or another tab) or the app went to the background:
-    /// the card's picture of the chat as it is now becomes the tab's last-known picture
-    /// (`TabCardSnapshots`), so its card is never empty while its history loads after a relaunch.
-    /// Only the grid drew agent pictures before, so a tab left for another tab kept none.
-    /// A picture already drawn for `key` is kept as it is. Otherwise, with `drawNow`, it is drawn
-    /// here once (a page of transcript, tens of milliseconds on the main thread: the caller picks
-    /// a moment no animation runs), else asked for when the grid next rests (`want`). A chat
-    /// still loading keeps its earlier picture. True when a picture was kept.
-    @discardableResult
-    func keepLastKnown(_ feed: AgentCardFeed, _ key: AgentCardRasterKey, drawNow: Bool) -> Bool {
-        guard let snapshotKey = feed.snapshotKey, !feed.awaitingHistory else { return false }
-        if let raster = feed.raster, raster.key == key {
-            snapshots.put(raster.image, for: snapshotKey)
-            return true
-        }
-        guard key.isDrawable, refused[ObjectIdentifier(feed)] != key else { return false }
-        let hold = AgentChatPreview.PictureHold()
-        guard drawNow, AgentChatPreview.picturesResident(key.turns, holding: hold) else {
-            want(feed, key)
-            return false
-        }
-        dequeue(feed)
-        guard let image = draw(feed, key, hold) else { return false }
-        snapshots.put(image, for: snapshotKey)
-        return true
     }
 
     private func dequeue(_ feed: AgentCardFeed) {
@@ -338,11 +303,6 @@ struct AgentTabCard: View {
     let page: CGSize
     let topInset: CGFloat
     let bottomInset: CGFloat
-    /// The tab's last-known picture (`TabCardSnapshots`), from an earlier launch too.
-    var snapshot: TabSnapshotEntry?
-    /// The chat's last turns as the Mac laid them out in text (its `tabs` service,
-    /// `MacCardEntry.screen`): what a card shows for a chat this phone has no turns of.
-    var macScreen: String?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
     @Environment(\.dynamicTypeSize) private var textSize
@@ -350,40 +310,6 @@ struct AgentTabCard: View {
     private struct PictureRequest: Equatable {
         var key: AgentCardRasterKey
         var drawn: Bool
-    }
-
-    /// What a card draws.
-    enum Face: Equatable {
-        /// The picture drawn from the feed's turns (`AgentCardRasterizer`).
-        case picture
-        /// The tab's last-known picture (`TabCardSnapshots`).
-        case lastKnown
-        /// The live preview: a page of transcript laid out in the card.
-        case live
-        /// The chat's last turns as text from the Mac (`macScreen`).
-        case macScreen
-    }
-
-    /// A card is a still whenever one exists. Its own picture when that may
-    /// show; the last-known one while the chat's history is still loading (an
-    /// empty page otherwise, on every launch) and while a picture that can be
-    /// drawn waits for the grid to rest (a page of transcript laid out in a
-    /// scroll frame otherwise, which is what moved in the grid: Leo,
-    /// 2026-11-22, "why are they moving???"). The live preview is left for a
-    /// card with no picture at all, and for one whose image is still loading,
-    /// which only a live row loads. A chat this phone has no turns of (never
-    /// opened here, or its session hibernated) shows the Mac's text of its last
-    /// turns, not an empty page (Leo, 2026-11-25, "there are too many empty
-    /// previews in the safari grid").
-    nonisolated static func face(awaitingHistory: Bool, mayShowPicture: Bool, drawable: Bool, hasLastKnown: Bool,
-                                 hasTurns: Bool = true, hasMacScreen: Bool = false) -> Face {
-        if awaitingHistory, hasLastKnown { return .lastKnown }
-        // A picture of the chat beats the Mac's text of it.
-        if !hasTurns, hasLastKnown { return .lastKnown }
-        if !hasTurns, hasMacScreen { return .macScreen }
-        if mayShowPicture { return .picture }
-        if drawable, hasLastKnown { return .lastKnown }
-        return .live
     }
 
     /// TabsKit's card aspect (`OverviewLayout.cardAspect`): the page height a card shows per page width.
@@ -394,43 +320,22 @@ struct AgentTabCard: View {
                                              visibleHeight: min(page.height, page.width * Self.cardAspect),
                                              topInset: topInset, bottomInset: bottomInset, scale: displayScale * cardScale,
                                              textSize: textSize)
-        let lastKnown = snapshot?.image
-        let face = Self.face(awaitingHistory: feed.awaitingHistory,
-                             mayShowPicture: feed.raster.map { key.mayShow($0.key) } ?? false,
-                             drawable: key.isDrawable, hasLastKnown: snapshot?.hasKnownPicture == true || lastKnown != nil,
-                             hasTurns: !feed.turns.isEmpty, hasMacScreen: !(macScreen ?? "").isEmpty)
         Group {
             // The picture, also while a newer one waits for the grid to rest:
             // building a card never lays out a page of transcript then.
-            switch face {
-            case .picture:
-                if let raster = feed.raster {
-                    Image(uiImage: raster.image)
-                        .resizable()
-                        .frame(width: page.width, height: key.visibleHeight)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                        .background(Color.cmuxMobileBackground)
-                }
-            case .lastKnown:
-                TabSnapshotPicture(image: lastKnown, pixelWidth: snapshot?.pixelWidth ?? 0,
-                                   pixelHeight: snapshot?.pixelHeight ?? 0)
+            if let raster = feed.raster, key.mayShow(raster.key) {
+                Image(uiImage: raster.image)
+                    .resizable()
+                    .frame(width: page.width, height: key.visibleHeight)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .background(Color.cmuxMobileBackground)
-            case .live:
+            } else {
                 AgentChatPreview(store: feed.store, turns: feed.turns, topInset: topInset, bottomInset: bottomInset,
                                  cardSlice: key.visibleHeight)
-            case .macScreen:
-                Text(verbatim: macScreen ?? "")
-                    .font(.system(size: 13, design: .monospaced))
-                    .foregroundStyle(Color.primary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(.top, topInset + 48).padding(.horizontal, 16)
-                    .clipped()
-                    .background(Color.cmuxMobileBackground)
             }
         }
         .onAppear { rasterizer.setShown(feed, true) }
         .onDisappear { rasterizer.setShown(feed, false) }
-        .modifier(TabCardFaceRecord(tabID: feed.snapshotKey?.tabID, face: "\(face)"))
         // Asked again when its picture is dropped (the cache's oldest goes, or a memory warning).
         .onChange(of: PictureRequest(key: key, drawn: feed.raster?.key == key), initial: true) { _, request in
             guard !request.drawn else { return }

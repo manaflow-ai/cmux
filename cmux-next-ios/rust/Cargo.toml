@@ -53,8 +53,6 @@ cmux-deadline = { path = "../../cmux-tui/crates/cmux-deadline", features = ["tok
 cmux-cloud-phone-acp = { path = "../../cmux-tui/crates/cmux-cloud-phone-acp" }
 # The terminal composer's Send: one keyed request, kept across a reconnect.
 cmux-composer-send = { path = "../../cmux-tui/crates/cmux-composer-send" }
-# Where the person was (workspace, chat or terminal, scroll anchor, selection), opened again on launch.
-cmux-mobile-last-place = { path = "../../cmux-tui/crates/cmux-mobile-last-place" }
 cmux-transport = { path = "../../cmux-tui/crates/cmux-transport" }
 # JSONC to JSON for cmux-next.json (cmux-mobile-host reads transport.tailnetCarrier).
 cmux-json = { path = "../../cmux-tui/crates/cmux-json" }
@@ -97,9 +95,6 @@ cmux-egress = { path = "../../cmux-tui/crates/cmux-egress" }
 # Mac and VMs, and the embedded tsnet node behind its `tsnet` feature.
 cmux-tailnet-join = { path = "../../cmux-tui/crates/cmux-tailnet-join" }
 cmux-tailnet = { path = "../../cmux-tui/crates/cmux-tailnet" }
-# The cmux vault (cmuxterm-hq docs/design/e2e-vault.md): end to end encrypted secrets, this phone one
-# enrolled device; it seals values to the machines it starts (crates/cmux-mobile-link-ffi/src/vault.rs).
-cmux-vault-e2e = { path = "../../cmux-tui/crates/cmux-vault-e2e" }
 anyhow = "1"
 base64 = "0.22"
 bytes = "1"

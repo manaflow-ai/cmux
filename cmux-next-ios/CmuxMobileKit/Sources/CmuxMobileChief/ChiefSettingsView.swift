@@ -33,7 +33,6 @@ public struct ChiefSettingsView: View {
     /// A change or stop the Mac did not take (a failed read is the session's ``ChiefSession/engineProblem``).
     @State private var engineError: String?
     @State private var saving = false
-    @Environment(\.scenePhase) private var scenePhase
     @State private var stopping = false
     @State private var stopNote: String?
     @State private var muted: Bool
@@ -120,12 +119,8 @@ public struct ChiefSettingsView: View {
         }
         // Reads Chief's engine now, and again with backoff while the
         // Mac or its model server is down, until the page closes; again
-        // once Chief connects with the page open, and at once back in the foreground
-        // (the wait between reads stops while the app is away).
-        .task(id: "\(hasControl)|\(scenePhase == .active)") {
-            guard scenePhase == .active else { return }
-            await session.watchEngine()
-        }
+        // once Chief connects with the page open.
+        .task(id: hasControl) { await session.watchEngine() }
         // The Computer card reads the Mac's Cloud directory now and each time a Mac (re)connects.
         .task(id: computer.reload(preferring: session.macID)) { await computer.load(preferring: session.macID) }
         .onChange(of: session.engineReport) { _, newer in if !saving { report = newer } }
@@ -221,6 +216,8 @@ public struct ChiefSettingsView: View {
             return session.isWorking ? String(localized: "Working in cmux Cloud") : String(localized: "Runs in cmux Cloud")
         }
         guard hasControl else {
+            // The Mac's link up (the shared ``MacPresence``): it is Chief, not the Mac, that is missing.
+            if session.macPresence.isUp { return session.unavailableReason ?? String(localized: "Chief isn't answering on your Mac") }
             return session.unavailableReason ?? String(localized: "Not connected to your Mac")
         }
         let mac = session.macName ?? String(localized: "your Mac")
@@ -268,17 +265,26 @@ public struct ChiefSettingsView: View {
                     .accessibilityIdentifier("chief.settings.effort")
                 }
             } else if session.engineProblem == nil {
-                // The spinner trails: the text keeps the rows' x (no icons here).
+                // The spinner trails, as on Try Again: the text keeps the rows' x (no icons here).
                 HStack { Text("Asking Chief on the Mac…").foregroundStyle(.secondary); Spacer(); CmuxSpinner() }
             }
-            // A failed read never replaces the model: it is said under it. No Try Again: the page
-            // reads again on its own with backoff while it is open (``ChiefSession/watchEngine()``),
-            // and a refusal answers the same on every read (Leo, 2026-11-22).
-                        if hasControl, let problem = session.engineProblem {
+            // A failed read never replaces the model: it is said under it,
+            // with Try Again (the page also retries on its own).
+            if hasControl, let problem = session.engineProblem {
                 Text(problem.loadText)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("chief.settings.problem")
+                Button {
+                    Task { await retry() }
+                } label: {
+                    HStack {
+                        Text("Try Again")
+                        if retrying { Spacer(); CmuxSpinner() }
+                    }
+                }
+                .disabled(retrying)
+                .accessibilityIdentifier("chief.settings.retry")
             }
             // The model list is Chief's own; its model server shows in the
             // turns: the newest one failed to reach it.
@@ -370,6 +376,14 @@ public struct ChiefSettingsView: View {
 
     // MARK: Actions
 
+    @State private var retrying = false
+
+    private func retry() async {
+        retrying = true
+        defer { retrying = false }
+        await session.refreshEngine()
+    }
+
     /// A picker bound to one engine field: picking writes it on the Mac and
     /// shows the brain's answer; a refusal puts the old value back.
     private func binding(_ field: WritableKeyPath<ChiefEngineReport.Engine, String?>, _ current: String) -> Binding<String> {
@@ -416,24 +430,17 @@ public struct ChiefSettingsView: View {
     private var diagnosticsSection: some View {
         Section {
             DisclosureGroup(String(localized: "mobile.chief.diagnostics", defaultValue: "Diagnostics", bundle: .module)) {
-                diagnostic(String(localized: "Engine read"), session.engineError.map { String(describing: $0) } ?? "OK")
-                diagnostic(String(localized: "Report"), session.engineReportIsCurrent ? "Current" : (report == nil ? "None" : "Kept from earlier"))
+                LabeledContent("Engine read", value: session.engineError.map { String(describing: $0) } ?? "OK")
+                LabeledContent("Report", value: session.engineReportIsCurrent ? "Current" : (report == nil ? "None" : "Kept from earlier"))
                 if let failure = session.lastTurnFailure {
-                    diagnostic(String(localized: "Last failed turn"), failure.detail)
+                    LabeledContent("Last failed turn", value: failure.detail)
                 }
             }
         }
         .font(.caption)
+        .textSelection(.enabled)
         .accessibilityIdentifier("chief.settings.diagnostics")
         .listRowBackground(ChiefInfoGeometry.card)
-    }
-
-    private func diagnostic(_ name: String, _ value: String) -> some View {
-        LabeledContent {
-            InPlaceSelectionLabel(value, textStyle: .caption1, color: .secondaryLabel, alignment: .natural)
-        } label: {
-            InPlaceSelectionLabel(name, textStyle: .caption1)
-        }
     }
     #endif
 
@@ -483,7 +490,6 @@ public struct ChiefSettingsView: View {
         default: break
         }
         return switch action {
-        // retry-prompt-ok: a failed settings change or stop the person made
         case .change: String(localized: "mobile.chief.saveFailed", defaultValue: "Couldn't save the change. Try again.", bundle: .module)
         case .stop: String(localized: "mobile.chief.stopFailed", defaultValue: "Couldn't stop Chief. Try again.", bundle: .module)
         }
@@ -769,6 +775,7 @@ struct ChiefFieldEditor: View {
                 TextField(title, text: $value)
                     .focused($focused)
                     .submitLabel(.done)
+                    .autocorrectionDisabled()
                     .onSubmit { if canSave { Task { await commit() } } }
                     .accessibilityIdentifier("chief.settings.field")
             } footer: {

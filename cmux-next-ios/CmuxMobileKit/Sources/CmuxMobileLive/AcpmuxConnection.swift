@@ -24,9 +24,6 @@ public actor AcpmuxConnection {
         /// real refusal by them and `reason`; Swift only carries them.
         public var origin: String? = nil
         public var dataCode: String? = nil
-        /// `error.data.details`: a refusal's own facts (a Cloud start's `seed.needs_github`:
-        /// `repo`, `githubLogin`, `githubUser`).
-        public var details: JSONValue? = nil
     }
 
     public struct Notification: Sendable {
@@ -307,6 +304,9 @@ public actor AcpmuxConnection {
     /// A write is still going out: a read behind it on this channel is slow, not stalled (the Mac
     /// cannot answer what has not reached it), and the write is bounded by its own deadline.
     var isSending: Bool { !sending.isEmpty }
+    /// Frames heard from the Mac on this channel (not the link's other channels): a read whose
+    /// channel keeps delivering is slow behind other replies, not stalled (``AcpmuxHub/steady``).
+    private(set) var framesHeard: UInt64 = 0
     private var answered: [Int: Result<JSONValue, any Error>] = [:]
 
     /// A JSON-RPC notification (no id, no reply), e.g. `session/cancel`.
@@ -367,6 +367,7 @@ public actor AcpmuxConnection {
     func route(_ data: Data) {
         // Bytes heard from the Mac: the link is moving.
         progress.progressed()
+        framesHeard &+= 1
         guard cutOff == nil else { return }
         var joiner = frames
         // Before the check every message, plain or compressed, grows to at most what is left of
@@ -412,8 +413,7 @@ public actor AcpmuxConnection {
                     reason: error["data"]?["reason"]?.stringValue,
                     retryAfterMs: error["data"]?["retryAfterMs"]?.numberValue.map { Int(min(max($0, 0), 60_000)) },
                     origin: error["data"]?["origin"]?.stringValue,
-                    dataCode: error["data"]?["code"]?.stringValue,
-                    details: error["data"]?["details"]
+                    dataCode: error["data"]?["code"]?.stringValue
                 ))
             } else {
                 outcome = .success(value["result"] ?? .null)
@@ -702,8 +702,7 @@ public actor AcpmuxConnection {
 }
 
 /// What a person reads for a refused acpmux call: the reason's copy, the Mac's own
-/// sentence, or a plain fallback. Never the JSON-RPC code or the type. No "again in a
-/// moment": a paced list is asked again on its own (`AcpmuxHub+SessionPages`, AutoRetry).
+/// sentence, or a plain fallback. Never the JSON-RPC code or the type.
 extension AcpmuxConnection.RPCError: LocalizedError {
     public var errorDescription: String? {
         switch reason {
@@ -712,15 +711,15 @@ extension AcpmuxConnection.RPCError: LocalizedError {
         case "trust.pending", "trust.untrusted": return "Trust this folder on your Mac first."
         case "remote.lasting_grant_refused": return "From an iPhone you can allow once or deny. Allow for this chat on the Mac."
         case "remote.full_access_required": return "Full access is off for this iPhone. Turn it on in Settings > Devices on the Mac."
-        case "list.paced": return "Your Mac is busy right now."
+        case "list.paced": return "Your Mac is busy. Try again in a moment."
         default: break
         }
         if message.hasPrefix("no pending permission") { return "Already answered on your Mac." }
         // An agent's raw JSON error (a model the account lacks) reads as a sentence.
         if message.contains("{"), message.contains("}") { return TurnFailureCopy.plain(message) }
         if UserFacingError.isProse(message) { return message.trimmingCharacters(in: .whitespacesAndNewlines) }
-        if retryAfterMs != nil { return "Your Mac is busy right now." }
-        return "Your Mac couldn't do that."
+        if retryAfterMs != nil { return "Your Mac is busy. Try again in a moment." }
+        return "Your Mac couldn't do that. Try again."
     }
 }
 

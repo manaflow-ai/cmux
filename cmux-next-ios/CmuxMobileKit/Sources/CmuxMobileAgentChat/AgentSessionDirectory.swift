@@ -152,9 +152,6 @@ public struct AgentChatDestinationView: View {
     @State private var remembered = Remembered()
     /// The tab stayed missing on a connected Mac past the grace: it closed.
     @State private var confirmedClosed = false
-    /// The loading state's words wait out ``QuietStatusGate/threshold``: a cold open usually
-    /// lands first, with only the spinner shown (iOS release bar read-back, 2026-11-22, shot 14).
-    @State private var loadingWords = QuietStatusGate()
 
     private var current: (workspace: Workspace, tab: WorkspaceTab)? {
         guard let workspace = appStore.workspaces.first(where: { $0.id == destination.workspaceID }),
@@ -195,25 +192,11 @@ public struct AgentChatDestinationView: View {
         } else if isLoading {
             // The workspaces are still on their way (a cold open from a notification) and this
             // phone never saved this tab: the chat loads, it is not "closed".
-            VStack(spacing: 12) {
-                // placeholder-ok: the phone never saved this workspace or tab, so no turns can stand in
-                CmuxSpinner()
-                // Keeps its room while hidden, so the spinner never moves when it shows.
-                // placeholder-ok: never-saved tab only; a saved one draws its kept turns above
-                Text("Loading chat…")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .opacity(loadingWords.isShown ? 1 : 0)
-                    .animation(.cmuxMobileSmooth.unlessReduceMotion, value: loadingWords.isShown)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .accessibilityElement(children: .ignore)
-            // placeholder-ok: the never-saved tab's spinner above, read aloud
-            .accessibilityLabel(Text("Loading chat…"))
-            .accessibilityIdentifier("agentChat.destination.loading")
-            .placeholderBound("chat.destination.loading", .milliseconds(2000))
-            .onAppear { loadingWords.update(down: true) }
-            .onDisappear { loadingWords.update(down: false) }
+            // placeholder-ok: the phone never saved this workspace or tab, so no turns can stand in
+            CmuxSpinner(label: Text("Loading chat…"))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("agentChat.destination.loading")
+                .placeholderBound("chat.destination.loading", .milliseconds(2000))
         } else {
             ContentUnavailableView("Tab closed", systemImage: "sparkle", description: Text("This agent tab is no longer open."))
         }
@@ -242,20 +225,7 @@ public struct AgentChatDestinationView: View {
 extension View {
     /// Registers `AgentChatDestination` on the enclosing NavigationStack.
     public func agentChatDestinations() -> some View {
-        navigationDestination(for: AgentChatDestination.self) {
-            AgentChatDestinationView(destination: $0).modifier(TurnsWithPhone())
-        }
-    }
-}
-
-/// A pushed chat turns with the phone while on screen (`AgentChatPageOrientation`).
-private struct TurnsWithPhone: ViewModifier {
-    @State private var id = UUID()
-
-    func body(content: Content) -> some View {
-        content
-            .onAppear { AgentChatPageOrientation.shared.page(id, shows: true) }
-            .onDisappear { AgentChatPageOrientation.shared.page(id, shows: false) }
+        navigationDestination(for: AgentChatDestination.self) { AgentChatDestinationView(destination: $0) }
     }
 }
 #endif

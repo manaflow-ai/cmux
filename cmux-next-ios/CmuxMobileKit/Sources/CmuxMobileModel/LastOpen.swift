@@ -50,13 +50,6 @@ public enum LastOpenRestore {
         return isSettled(macPhase(macID)) ? .showList : .wait
     }
 
-    /// Returns the last workspace to mark in the list when it is still known.
-    /// A stale id is ignored so a closed workspace never becomes a scroll target.
-    public static func listTarget(savedWorkspaceID: String?, workspaces: [Workspace]) -> String? {
-        guard let savedWorkspaceID, workspaces.contains(where: { $0.id == savedWorkspaceID }) else { return nil }
-        return savedWorkspaceID
-    }
-
     /// The Mac's own list (or its absence) is known: a missing workspace is gone.
     static func isSettled(_ phase: MacDataMachine.Phase) -> Bool {
         switch phase {

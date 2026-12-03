@@ -111,11 +111,10 @@ pub fn mac_reachability_resolve(input: MacReachabilityInput) -> MacReachabilityK
         {
             return K::Tailscale { problem };
         }
-        // A Mac the service lists offline is offline, whatever the dial said (cmux#52200).
         Some(MacLinkFailureKind::HostUnreachable)
             if !matches!(connection, Some(MacLinkState::Connected | MacLinkState::Connecting)) =>
         {
-            return if is_online { K::NoAnswer { listed_online: true } } else { K::Offline };
+            return K::NoAnswer { listed_online: is_online };
         }
         _ => {}
     }
@@ -210,26 +209,6 @@ impl MacRecoveryAttemptState {
     fn running(&self) -> bool {
         self.result.is_none()
     }
-}
-
-/// One Retry over several Macs (All Macs): running while any runs, at the furthest step any
-/// reached; connected once one connected; else failed at the furthest step. Nil with none.
-#[uniffi::export]
-pub fn mac_recovery_combined(attempts: Vec<MacRecoveryAttemptState>) -> Option<MacRecoveryAttemptState> {
-    if attempts.is_empty() {
-        return None;
-    }
-    if attempts.iter().any(|a| a.result == Some(MacRecoveryResult::Connected)) {
-        return Some(MacRecoveryAttemptState {
-            step: MacRecoveryStep::Session,
-            result: Some(MacRecoveryResult::Connected),
-        });
-    }
-    if let Some(step) = attempts.iter().filter(|a| a.running()).map(|a| a.step).max() {
-        return Some(MacRecoveryAttemptState { step, result: None });
-    }
-    let step = attempts.iter().map(|a| a.step).max().unwrap_or(MacRecoveryStep::Service);
-    Some(MacRecoveryAttemptState { step, result: Some(MacRecoveryResult::Failed { step }) })
 }
 
 /// The attempt after the link showed `observation`, once the service step passed.

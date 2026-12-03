@@ -24,10 +24,10 @@ import Testing
             let first = PagingDaemonChannel(workspaces: count, advertisesPages: true)
             let cold = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
             cold.firstWindowDefaults = defaults
-            await cold.bind(first, macID: "mac-\(count)")
+            await cold.bind(first, macID: "mac-\(count)", owner: MockMacLink())
             #expect(first.limitsSent.first == .some(nil), "a Mac not yet seen got a limit")
             #expect(cold.tree?.workspaces.count == count)
-            await cold.bind(nil, macID: "mac-\(count)")
+            await cold.unbind()
             first.finish()
 
             // The next connect: the setup list is the first window, drawn first.
@@ -36,7 +36,7 @@ import Testing
             sync.firstWindowDefaults = defaults
             var drawn: [Int] = []
             sync.onTree = { drawn.append($0.workspaces.count) }
-            await sync.bind(channel, macID: "mac-\(count)")
+            await sync.bind(channel, macID: "mac-\(count)", owner: MockMacLink())
             #expect(channel.limitsSent.first == .some(ListFirstWindow.limit))
             #expect(drawn.first == min(count, ListFirstWindow.limit), "first content: \(drawn)")
             setupBytes[count] = channel.replyBytes.first ?? 0
@@ -44,7 +44,7 @@ import Testing
             let whole = try await sync.listNow()
             #expect(whole.workspaces.count == count)
             #expect(channel.limitsSent.dropFirst().allSatisfy { $0 == nil }, "\(channel.limitsSent)")
-            await sync.bind(nil, macID: "mac-\(count)")
+            await sync.unbind()
             channel.finish()
         }
         // The first window's bytes do not grow with the workspaces past the window.
@@ -61,18 +61,18 @@ import Testing
         let old = PagingDaemonChannel(workspaces: 50, advertisesPages: false)
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         sync.firstWindowDefaults = defaults
-        await sync.bind(old, macID: "mac")
+        await sync.bind(old, macID: "mac", owner: MockMacLink())
         // Sent once (recorded last time), and forgotten from its identify.
         #expect(!ListFirstWindow.honors("mac", defaults: defaults))
         _ = try await sync.listNow()
         #expect(sync.tree?.workspaces.count == 50)
-        await sync.bind(nil, macID: "mac")
+        await sync.unbind()
         old.finish()
 
         let again = PagingDaemonChannel(workspaces: 50, advertisesPages: false)
-        await sync.bind(again, macID: "mac")
+        await sync.bind(again, macID: "mac", owner: MockMacLink())
         #expect(again.limitsSent.allSatisfy { $0 == nil }, "\(again.limitsSent)")
-        await sync.bind(nil, macID: "mac")
+        await sync.unbind()
         again.finish()
     }
 

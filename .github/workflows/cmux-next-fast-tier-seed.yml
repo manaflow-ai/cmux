@@ -86,10 +86,15 @@ jobs:
       # restores warm only at the path it was built at. Its job mirrors the checkout there
       # ("Mirror the checkout to the pool's workspace"). vars.CI_FAST_TIER_SECOND_SEED_ROOT "0"
       # drops it, as it drops the root on the minis.
+      # 50 minutes, not 30: a cold seed (nothing to restore, which is when a pool is due) built
+      # CmuxNext and its tests for 26.5 minutes and was cancelled 130 steps from the end (job
+      # 142337338824); with checkout, the save and the prune a seed needs about 40. Every seed
+      # cancelled at 30 minutes saved nothing, so the pool stayed due and the next window built
+      # it cold again (20 rounds from 2026-11-30 15Z to 2026-12-01 06Z saved no seed).
       SEED_POOLS: >-
-        [{"pool": "blacksmith", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux/cmux", "timeout": 30},
-        {"pool": "blacksmith-root2", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux-2/cmux", "timeout": 30},
-        {"pool": "blacksmith-root3", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux-3/cmux", "timeout": 30}]
+        [{"pool": "blacksmith", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux/cmux", "timeout": 50},
+        {"pool": "blacksmith-root2", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux-2/cmux", "timeout": 50},
+        {"pool": "blacksmith-root3", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux-3/cmux", "timeout": 50}]
       SECOND_SEED_ROOT: ${{ vars.CI_FAST_TIER_SECOND_SEED_ROOT }}
       THIRD_SEED_ROOT: ${{ vars.CI_FAST_TIER_THIRD_SEED_ROOT }}
       RETRY_MINUTES: ${{ vars.NEXT_FAST_TIER_SEED_RETRY_MINUTES }}
@@ -366,6 +371,13 @@ jobs:
           # An inherited socket would still name another home's daemon; empty is unset.
           echo "ACPMUX_SOCKET=" >> "$GITHUB_ENV"
 
+      # A reused self-hosted workspace can hold an earlier job's read-only Go module cache, and
+      # actions/checkout then fails to clean it (EACCES unlink .build/go-path/pkg/mod/golang.org/
+      # toolchain@.../LICENSE, job 142213794751). Make it writable before the checkout touches it.
+      - name: Make a kept workspace's Go caches removable
+        shell: bash
+        run: chmod -R u+w "$GITHUB_WORKSPACE/.build/go-path" 2>/dev/null || true
+
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -437,9 +449,11 @@ jobs:
         timeout-minutes: 3
         run: |
           home="$RUNNER_TEMP/acpmux-home"
-          [[ -d "$home" ]] || exit 0
-          acpmux="$(PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin" command -v acpmux || true)"
-          [[ -z "$acpmux" ]] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
+          # The delete runs on every path: the job-home guard credits only a delete bash surely runs.
+          if [[ -d "$home" ]]; then
+            acpmux="$(PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin" command -v acpmux || true)"
+            [[ -z "$acpmux" ]] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
+          fi
           rm -rf "$home"
 
       - name: Check that every build passed

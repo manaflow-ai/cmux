@@ -18,12 +18,6 @@ import Testing
         #expect(LastOpenRestore.decide(saved: list, workspaces: workspaces, macPhase: live) == .showList)
     }
 
-    @Test func listMarksTheRememberedWorkspaceWhenItStillExists() {
-        #expect(LastOpenRestore.listTarget(savedWorkspaceID: "ws-cmux", workspaces: workspaces) == "ws-cmux")
-        #expect(LastOpenRestore.listTarget(savedWorkspaceID: "ws-gone", workspaces: workspaces) == nil)
-        #expect(LastOpenRestore.listTarget(savedWorkspaceID: nil, workspaces: workspaces) == nil)
-    }
-
     @Test func reopensTheWorkspaceOnTheSavedTab() {
         let saved = LastOpenLocation(rootTab: "workspaces", workspaceID: "ws-cmux", macID: "mac-studio", tabID: "t-zsh")
         #expect(LastOpenRestore.decide(saved: saved, workspaces: workspaces, macPhase: live)

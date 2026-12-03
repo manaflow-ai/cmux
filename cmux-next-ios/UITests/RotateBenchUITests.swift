@@ -77,8 +77,8 @@ final class RotateBenchUITests: XCTestCase {
             }))
     }
 
-    /// The real terminal page and DaemonTerminalSession against a scripted Mac
-    /// (TerminalLandscapeUITests): each turn asks the Mac for the new grid.
+    /// The real terminal page and DaemonTerminalSession against a scripted Mac. The terminal
+    /// stays portrait on a phone (ScreenSharingOrientation.resting): measured anyway.
     @MainActor
     func testTerminalRotateWithMacResize() throws {
         try bench(Surface(

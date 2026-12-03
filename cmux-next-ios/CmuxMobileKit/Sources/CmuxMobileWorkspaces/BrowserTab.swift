@@ -4,6 +4,7 @@ import Observation
 import CmuxMobileDesign
 import SwiftUI
 import UIKit
+import Synchronization
 import WebKit
 import Network
 import CmuxMobileBrowserStream
@@ -36,8 +37,6 @@ public final class BrowserTabModel: BrowserTabState {
     public private(set) var isLoading = false
     public private(set) var progress: Double = 1
     public private(set) var snapshot: UIImage?
-    /// A snapshot was taken (`WorkspaceTabsSource` keeps it as the tab's last-known picture).
-    @ObservationIgnored var onSnapshot: (@MainActor (UIImage) -> Void)?
     /// Why the phone's page shows no page (a tab opened on the iPhone from the Mac):
     /// an address only the Mac can open, or a host this iPhone could not reach.
     public private(set) var problem: Problem?
@@ -128,11 +127,16 @@ public final class BrowserTabModel: BrowserTabState {
         if let url { load(url) }
     }
 
+    nonisolated static let aliveWebViews = Atomic<Int>(0)
+    nonisolated static let madeWebViews = Atomic<Int>(0)
+    nonisolated static var liveWebViewCount: Int { aliveWebViews.load(ordering: .relaxed) }
+    nonisolated static var webViewsCreated: Int { madeWebViews.load(ordering: .relaxed) }
+
     private static func makeWebView(store: WKWebsiteDataStore) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store
         configuration.allowsInlineMediaPlayback = true
-        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 402, height: 874), configuration: configuration)
+        let view = TrackedBrowserWebView(frame: CGRect(x: 0, y: 0, width: 402, height: 874), configuration: configuration)
         view.allowsBackForwardNavigationGestures = true
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.isOpaque = false
@@ -300,6 +304,25 @@ public final class BrowserTabModel: BrowserTabState {
         forwardingLoad?.cancel()
         privateProxyRoutes.removeAll()
         proxyWebView?.configuration.websiteDataStore.proxyConfigurations = []
+    }
+
+    /// Releases delegates, KVO observations, in-flight tasks, and auxiliary web views before dropping this model.
+    func tearDown() {
+        pause()
+        forwardingLoad = nil
+        macFileRead?.cancel()
+        macFileRead = nil
+        observations.removeAll()
+        historySync?.cancel()
+        historySync = nil
+        for view in [ordinaryWebView, proxyWebView].compactMap({ $0 }) {
+            view.navigationDelegate = nil
+            view.stopLoading()
+            view.removeFromSuperview()
+        }
+        proxyWebView = nil
+        pageHistory.removeAll()
+        nativeHistoryItems.removeAll()
     }
 
     func hasPrivateRoute(_ target: URL) -> Bool {
@@ -516,9 +539,7 @@ public final class BrowserTabModel: BrowserTabState {
         guard webView.window != nil else { return }
         webView.takeSnapshot(with: nil) { [weak self] image, _ in
             MainActor.assumeIsolated {
-                guard let image, let self else { return }
-                self.snapshot = image
-                self.onSnapshot?(image)
+                if let image { self?.snapshot = image }
             }
         }
     }
@@ -777,14 +798,10 @@ struct BrowserPage: UIViewRepresentable {
     }
 }
 
-/// A browser tab's grid card: its last snapshot, else its last-known picture, else the page's background.
+/// A browser tab's grid card: its last snapshot, else a blank page.
 struct BrowserCard: View {
     let model: BrowserTabModel?
     var insets: EdgeInsets
-    /// The tab's last-known picture (`TabCardSnapshots`): shown until this launch has a snapshot.
-    var lastKnown: UIImage?
-    var lastKnownPixelWidth: Int = 0
-    var lastKnownPixelHeight: Int = 0
     /// The card's tab, for the UI tests' face probe (`TabCardFaceRecord`).
     var tabID: String?
     /// The page's host, for the site monogram (`SiteMonogram`, off by default).
@@ -799,17 +816,35 @@ struct BrowserCard: View {
                     Image(uiImage: image).resizable().interpolation(.medium)
                         .frame(width: geo.size.width, height: geo.size.width * image.size.height / max(1, image.size.width))
                 }
-            } else if lastKnown != nil || (lastKnownPixelWidth > 0 && lastKnownPixelHeight > 0) {
-                TabSnapshotPicture(image: lastKnown, pixelWidth: lastKnownPixelWidth, pixelHeight: lastKnownPixelHeight)
             } else if monograms, SiteMonogram.letter(host) != nil {
                 SiteMonogramFace(host: host)
+            } else {
+                Image(systemName: "globe")
+                    .font(.system(size: 72, weight: .light))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .placeholderBound("tabgrid.browser.globe", .milliseconds(1000))
             }
-            // No picture yet: the page's background, never a stand-in glyph (Leo, 2026-11-24, on
-            // a grid of globes: "wer need to chase all these placeholders doen and prevent them").
         }
         .modifier(TabCardFaceRecord(tabID: tabID,
-                                    face: model?.snapshot != nil ? "snapshot" : lastKnown != nil || (lastKnownPixelWidth > 0 && lastKnownPixelHeight > 0) ? "lastKnown"
-                                        : monograms && SiteMonogram.letter(host) != nil ? "monogram" : "nothing"))
+                                    face: model?.snapshot != nil ? "snapshot"
+                                        : monograms && SiteMonogram.letter(host) != nil ? "monogram" : "placeholder"))
+    }
+}
+
+private final class TrackedBrowserWebView: WKWebView {
+    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+        super.init(frame: frame, configuration: configuration)
+        BrowserTabModel.aliveWebViews.add(1, ordering: .relaxed)
+        BrowserTabModel.madeWebViews.add(1, ordering: .relaxed)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    deinit {
+        BrowserTabModel.aliveWebViews.subtract(1, ordering: .relaxed)
     }
 }
 #endif

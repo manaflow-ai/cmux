@@ -58,6 +58,7 @@ Usage: pane-perf-terminal.py --tag <tag> --app PATH [--layouts 1x2,4x2,6x5] [--b
        [--record] [--json PATH] [--out DIR] [--gate] [--missed-budget N]
 """
 import argparse, glob, json, math, os, pathlib, signal, subprocess, sys, tempfile, time
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -205,7 +206,7 @@ CEF_DELTAS = [("pump_runs", "pump", "work_runs"), ("pump_ms", "pump", "work_ms")
               ("trk_clip_ms", "tracker", "clip_ms"),
               ("trk_posts", "tracker", "geometry_posts"), ("trk_skips", "tracker", "geometry_skips"),
               ("trk_fence_joined", "tracker", "fence_joined"), ("trk_fence_ms", "tracker", "fence_join_ms"),
-              # A page that drew ahead for a commit with no fence (CEFCommitPageWait): how its wait ended.
+              # A page that drew ahead for a commit (CEFCommitPageWait; no commit waits for it): how it laid out.
               ("trk_commit_answered", "tracker", "commit_answered"), ("trk_commit_bound", "tracker", "commit_at_bound"),
               ("trk_commit_left", "tracker", "commit_left"), ("trk_answer_late", "tracker", "commit_answer_late"),
               ("trk_answer_failed", "tracker", "commit_answer_failed"), ("trk_answer_ms", "tracker", "commit_answer_ms")]
@@ -763,7 +764,7 @@ def measure(label, name):
                  f"posts {result['trk_posts']} ({result['posts_per_frame']}/frame) skips {result['trk_skips']}  "
                  f"catchers {result['catcher_updates']} reorders {result['reorders']}  page rAF {result['page_frames']}  "
                  f"gap {result['gap_frames']} frames (delay {result['gap_delay_frames']}, lag {result['gap_layout_lag']})  "
-                 f"commit wait answered {result['trk_commit_answered']} at bound {result['trk_commit_bound']} left {result['trk_commit_left']}"
+                 f"commit layout answered {result['trk_commit_answered']} at bound {result['trk_commit_bound']} left {result['trk_commit_left']}"
                  f" (answers late {result['trk_answer_late']} failed {result['trk_answer_failed']} {result['trk_answer_ms']} ms)")
     print(f"  {label:<22} moved {moving:>3}  frame p50 {result['frames_p50_ms']} p95 {result['frames_p95_ms']} "
           f"p99 {result['frames_p99_ms']} max {result['frames_max_ms']} ms  missed {result['missed']} "

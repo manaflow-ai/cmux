@@ -1,20 +1,6 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "mobile.chief.live.copyDetail": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Copy Detail"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Detail kopieren"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Copier le détail"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "نسخ التفاصيل"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Copiar detalle"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "複製詳細內容"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "复制详细内容"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "세부 내용 복사"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "詳細をコピー"}}
-      }
-    },
     "mobile.chief.preview.table": {
       "extractionState": "manual",
       "localizations": {
@@ -573,34 +559,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "诊断"}},
         "ko": {"stringUnit": {"state": "translated", "value": "진단"}},
         "ja": {"stringUnit": {"state": "translated", "value": "診断"}}
-      }
-    },
-    "mobile.chief.github.reconnect": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Reconnect needed"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Erneut verbinden"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Reconnexion requise"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "مطلوب إعادة الاتصال"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Reconexión necesaria"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "需要重新連接"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "需要重新连接"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "다시 연결 필요"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "再接続が必要"}}
-      }
-    },
-    "mobile.chief.github.error": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "GitHub error"}},
-        "de": {"stringUnit": {"state": "translated", "value": "GitHub-Fehler"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Erreur GitHub"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "خطأ في GitHub"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Error de GitHub"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "GitHub 錯誤"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "GitHub 错误"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "GitHub 오류"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "GitHub エラー"}}
       }
     },
     "mobile.auto.title": {

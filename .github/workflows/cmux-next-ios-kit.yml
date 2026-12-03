@@ -693,7 +693,7 @@ jobs:
           [[ $rc == 0 ]] || exit "$rc"
           date +%s > "$RUNNER_TEMP/sim-linux/started"
           CMUX_CI_CONTROLLER="$CONTROLLER" nohup bash -c '
-            mapfile -t skips < "$1/skips"
+            skips=(); while IFS= read -r s; do skips+=("$s"); done < "$1/skips"
             python3 "$0/ci-client.py" run --class simulator --os linux --script scripts/ci/ios-sim-linux-test.sh \
               --ref "$HEAD_SHA" --repo manaflow-ai/cmux --env "CMUX_IOS_PRODUCTS=$PRODUCTS" \
               --arg suite=kit "${skips[@]}" --arg timeout=1800 \

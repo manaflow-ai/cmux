@@ -2,7 +2,6 @@ import CmuxMobileModel
 import Foundation
 import Observation
 #if os(iOS)
-import CmuxDeviceHub
 import CmuxMobileDesign
 import SwiftUI
 
@@ -66,7 +65,7 @@ final class SettingsDeviceList {
         } catch is CancellationError {
         } catch {
             guard !Task.isCancelled, revision == request else { return }
-            loadError = String(localized: "mobile.devices.loadFailed", defaultValue: "Couldn't load devices.", bundle: .module)
+            loadError = String(localized: "mobile.devices.loadFailed", defaultValue: "Couldn't load devices. Pull to retry.", bundle: .module)
         }
     }
 
@@ -103,9 +102,6 @@ struct DevicesPage: View {
     @State private var removing: Set<String> = []
     /// "Scan QR on your Mac" (a Pair Another Machine invite) is open.
     @State private var scanning = false
-    /// A failed device list is read again on its own (no pull-to-refresh prompt); its row shows only
-    /// past the quiet bound.
-    @State private var autoRetry = AutoRetry()
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var dotSize: CGFloat = 8
     @ScaledMetric(relativeTo: .body) private var dotLift: CGFloat = 6
@@ -184,14 +180,8 @@ struct DevicesPage: View {
                     Text(String(localized: "mobile.devices.approvalFooter", defaultValue: "Removal resets Mac approval; signing out keeps it.", bundle: .module))
                 }
             }
-            if let loadError = list.loadError, autoRetry.isQuietLineShown {
-                Section {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(loadError).font(theme.type.meta).foregroundStyle(theme.colors.danger)
-                        AutoRetryQuietLine(autoRetry)
-                    }
-                    .cmuxMobileTextColumn()
-                }
+            if let loadError = list.loadError {
+                Section { Text(loadError).font(theme.type.meta).foregroundStyle(theme.colors.danger).cmuxMobileTextColumn() }
             }
         }
         .settingsPage("Devices")
@@ -199,7 +189,6 @@ struct DevicesPage: View {
         .toolbar { if directory != nil { EditButton() } }
         .refreshable { await list.load(directory) }
         .task(id: directory.map(ObjectIdentifier.init)) { await list.load(directory) }
-        .autoRetry(autoRetry, failing: list.loadError != nil) { await list.load(directory) }
         // A centered alert, with no arrow: a popover from the page pointed at
         // whichever row it chose, so with same-name Macs it could point at the
         // other Mac. A dialog attached to the swiped row does not present in a
@@ -313,15 +302,11 @@ struct DevicesPage: View {
         CmuxMobileGutterRow(alignment: .firstTextBaseline) {
             Group {
                 if device.kind == .mac {
-                    ZStack(alignment: .bottomTrailing) {
-                        SettingsIcon(Self.deviceSymbol(device))
-                        // Keep the live connection state without replacing the device glyph.
-                        StatusDot(Self.dot(status(device)?.dot ?? (device.online == true ? .connected : .offline)),
-                                  size: min(dotSize, 12))
-                            .offset(x: 2, y: 2)
-                    }
+                    // 8 pt at Large, growing with the text up to 16 pt.
+                    StatusDot(Self.dot(status(device)?.dot ?? (device.online == true ? .connected : .offline)),
+                              size: min(dotSize, 16))
                 } else {
-                    SettingsIcon(Self.deviceSymbol(device))
+                    SettingsIcon("iphone")
                 }
             }
             // Centered on the name's line, not the two-line block (the offset
@@ -369,11 +354,6 @@ struct DevicesPage: View {
         // Same-name Macs: when each was added (the tag is next to the name).
         let added = rows.sameNames.added(for: device.id, addedAt: device.addedAt).map { [$0] } ?? []
         return ([presence] + added).joined(separator: " · ")
-    }
-
-    private static func deviceSymbol(_ device: SettingsDevice) -> String {
-        let fallback = device.kind == .mac ? "desktopcomputer" : "iphone"
-        return DeviceGlyphKind(name: device.deviceKind)?.symbol ?? fallback
     }
 
     /// Presence plus this phone's own connection, for a Mac this phone knows:

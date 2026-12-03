@@ -46,7 +46,7 @@ import Testing
             inspect()
         }
         #endif
-        await sync.bind(daemon, macID: "benchmark")
+        await sync.bind(daemon, macID: "benchmark", owner: MockMacLink())
         try await setup.wait()
         let initialFetches = await daemon.fullFetches
         let initialPublications = snapshots
@@ -78,11 +78,11 @@ import Testing
             #endif
         } catch {
             await sync.daemon?.close()
-            await sync.bind(nil, macID: "benchmark")
+            await sync.unbind()
             throw error
         }
         await sync.daemon?.close()
-        await sync.bind(nil, macID: "benchmark")
+        await sync.unbind()
     }
 
     /// RFD 0225 gap 7 (docs/benches/coverage-map.md row 10): the largest real user's 1,100
@@ -123,7 +123,7 @@ import Testing
             widestPublication = max(widestPublication, ids.count)
             inspect()
         }
-        await sync.bind(daemon, macID: "benchmark")
+        await sync.bind(daemon, macID: "benchmark", owner: MockMacLink())
         do {
             try await setup.wait()
             #expect(store.workspaces.count == workspaces)
@@ -151,11 +151,11 @@ import Testing
             #expect(widestPublication <= active, "a row publication carried \(widestPublication) rows; \(active) change")
         } catch {
             await sync.daemon?.close()
-            await sync.bind(nil, macID: "benchmark")
+            await sync.unbind()
             throw error
         }
         await sync.daemon?.close()
-        await sync.bind(nil, macID: "benchmark")
+        await sync.unbind()
     }
 
     private static func threadCPU() throws -> Double {

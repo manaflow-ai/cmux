@@ -850,7 +850,7 @@ final class RoamGate: MacLinkDialer, @unchecked Sendable {
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         var titles: [String] = []
         sync.onTree = { titles.append($0.workspaces.first?.title ?? "") }
-        await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "mac")
+        await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "mac", owner: MockMacLink())
         for _ in 0..<500 where titles.last != "second" { await Task.yield() }
         #expect(titles.first == "first")
         #expect(titles.last == "second")
@@ -882,7 +882,7 @@ final class RoamGate: MacLinkDialer, @unchecked Sendable {
         let seen = Date(timeIntervalSince1970: 1_700_000_000)
         let cached = [Workspace(id: "k2", macID: "mac", title: "two", directory: "~", tabs: [], lastActivityAt: seen, hasActivityTime: true)]
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
-        await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "mac", cached: cached)
+        await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "mac", cached: cached, owner: MockMacLink())
         let tree = try #require(sync.tree)
         let two = try #require(tree.workspaces.first { $0.id == "k2" })
         #expect(two.hasActivityTime)
@@ -933,7 +933,7 @@ private struct LinkOf: MacLinkDialer {
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         var trees: [DaemonTree] = []
         sync.onTree = { trees.append($0) }
-        await sync.bind(prepared, macID: "mac")
+        await sync.bind(prepared, macID: "mac", owner: MockMacLink())
         #expect(trees.count == 1)
         #expect(sync.tree?.workspaces.map(\.id) == ["k1"])
         #expect(sync.daemon != nil)
@@ -1022,7 +1022,7 @@ private struct LinkOf: MacLinkDialer {
         for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         sync.onTree = { store.replaceWorkspaces(macID: "m", with: $0.workspaces) }
-        await sync.bind(try await Self.daemon(refuse: refuse, seen: log).openChannel(service: "daemon", args: [:]), macID: "m")
+        await sync.bind(try await Self.daemon(refuse: refuse, seen: log).openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
         let defaults = try #require(UserDefaults(suiteName: "cmuxMobile.tests.live.\(UUID().uuidString)"))
         let creator = WorkspaceCreator(store: store, backend: LiveWorkspaceCreationBackend(sync: sync, link: controller), defaults: defaults)
         return (store, creator, sync)

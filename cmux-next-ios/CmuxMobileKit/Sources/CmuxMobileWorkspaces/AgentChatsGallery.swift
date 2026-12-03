@@ -6,7 +6,9 @@ import SwiftUI
 /// and UI tests of every state (verify/paged-list.md). Scenarios: `pages` (three pages of 20 chats,
 /// 0.6 s each, then the end), `edgefail` (the second page fails once; Try Again reads it), `slow`
 /// (6 s older pages: the edge's spinner), `empty`, `firstfail` (no chats: the screen's failure),
-/// `dupes` (the first page sends one chat twice), `emptythenone` (empty until a pull to refresh reads one chat).
+/// `dupes` (the first page sends one chat twice), `emptythenone` (empty until a pull to refresh reads one chat),
+/// `live` (CHATS-LIVE: the toolbar's Work button has `chat-0` start working, then need you, and its New
+/// button starts a chat on the Mac, each told to the open list as acpmux tells a phone).
 public struct AgentChatsGallery: View {
     @State private var model: AgentChatsModel
     /// Held here: the model keeps its backend weakly, as the app's workspace source owns the real one.
@@ -33,16 +35,32 @@ public struct AgentChatsGallery: View {
             }
             .navigationTitle("Agent Chats")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if backend.scenario == "live" {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button("Work") { backend.work() }
+                            .accessibilityIdentifier("agentChats.gallery.work")
+                        Button("New") { backend.startChat() }
+                            .accessibilityIdentifier("agentChats.gallery.new")
+                    }
+                }
+            }
         }
         .task { await model.load() }
     }
 }
 
 @MainActor
+@Observable
 final class GalleryChatsBackend: AgentChatsBackend {
     let scenario: String
-    private var failed = false
-    private var firstReads = 0
+    @ObservationIgnored private var failed = false
+    @ObservationIgnored private var firstReads = 0
+    /// `live`: the chats started on the gallery's Mac since it opened (newest first), each chat's
+    /// state as told, and which chat each revision was about.
+    private var revision = 0
+    @ObservationIgnored private var started: [AgentChatListing] = []
+    @ObservationIgnored private var told: [AgentChatLive] = []
 
     init(scenario: String) { self.scenario = scenario }
 
@@ -77,9 +95,43 @@ final class GalleryChatsBackend: AgentChatsBackend {
                              updatedAt: Date(timeIntervalSinceReferenceDate: 815_000_000 - Double(n) * 3_600), archived: false)
         }
         if scenario == "dupes", start == 0 { chats.insert(chats[3], at: 7) }
+        if scenario == "live" {
+            chats = chats.map { chat in told.last { $0.id == chat.id }.map(chat.applying) ?? chat }
+            if start == 0 { chats = started + chats }
+        }
         let end = start + count
         return AgentChatPage(chats: chats, nextCursor: end < 60 && count == 20 ? String(end) : nil)
     }
+
+    /// `live`: `chat-0` starts working, then needs you, then works again.
+    func work() {
+        let status = told.last { $0.id == "chat-0" }?.status == "running" ? "waiting" : "running"
+        tell(AgentChatLive(id: "chat-0", title: "Fix the paged list's anchor 0", status: status,
+                           updatedAt: Date(timeIntervalSinceReferenceDate: 815_000_000 + Double(revision)), lastPrompt: nil,
+                           archived: false, local: true))
+    }
+
+    /// `live`: a chat starts on the Mac, newest of all.
+    func startChat() {
+        let n = started.count + 1
+        let chat = AgentChatListing(id: "chat-new-\(n)", title: "Started on the Mac \(n)", harness: n % 2 == 0 ? "codex" : "claude",
+                                    cwd: "/Users/aziz/Development/cmux", status: "running",
+                                    updatedAt: Date(timeIntervalSinceReferenceDate: 815_100_000 + Double(n) * 60), archived: false)
+        started.insert(chat, at: 0)
+        tell(AgentChatLive(id: chat.id, title: chat.title, status: chat.status, updatedAt: chat.updatedAt, lastPrompt: nil,
+                           archived: false, local: true))
+    }
+
+    private func tell(_ live: AgentChatLive) {
+        told.append(live)
+        revision += 1
+    }
+
+    func agentChatsRevision(on macID: String) -> Int { revision }
+    func agentChatChanges(on macID: String, since revision: Int) -> AgentChatChanges {
+        AgentChatChanges(revision: self.revision, ids: Set(told.suffix(max(0, self.revision - revision)).map(\.id)))
+    }
+    func liveAgentChat(_ id: String, on macID: String) -> AgentChatLive? { told.last { $0.id == id } }
 
     func openAgentChat(_ chat: AgentChatListing, in workspace: Workspace) async throws -> WorkspaceTab { throw Refused() }
     func openAgentChatInNewWorkspace(_ chat: AgentChatListing, on macID: String) async throws -> Workspace { throw Refused() }

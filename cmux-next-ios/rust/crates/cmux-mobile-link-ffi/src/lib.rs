@@ -31,15 +31,12 @@ mod composer_outbox;
 mod feed_list_edit;
 mod follow_camera;
 mod lan;
-mod last_place;
 mod link_progress;
 mod link_side;
 pub mod local_link;
 mod mac_reachability;
 mod mac_screen;
 mod mailbox_client;
-mod pair_requests;
-mod pane_filter;
 mod read_store;
 mod relay_hold;
 mod row_layout;
@@ -48,7 +45,6 @@ mod screen;
 mod share_approval;
 mod simulation;
 mod surface_freshness;
-mod tabs;
 mod task_composer;
 mod terminal_chat;
 mod terminal_fit;
@@ -56,7 +52,6 @@ mod terminal_prediction;
 mod terminal_projection;
 mod terminal_sizing_view;
 mod terminal_stream;
-mod vault;
 mod vnc;
 mod window_layout;
 mod workspace_arrangement;
@@ -92,24 +87,18 @@ pub use composer_outbox::{
     ComposerOutbox, ComposerSendAnswer, ComposerSendDone, ComposerSendOutcome, ComposerSendRequest,
 };
 pub use follow_camera::{FollowCamera, FollowCameraMode, FollowRect};
-pub use last_place::{LastPlaceAnchor, LastPlaceRecord, LastPlaceScreen, LastPlaceStore};
 pub use link_progress::{HeldKeysExpiryReason, LinkProgressClock, held_keys_expiry};
 pub use link_side::{LinkOpenSide, link_open_side};
 pub use mac_reachability::{
     MacLinkFailureKind, MacLinkState, MacReachabilityInput, MacReachabilityKind, MacRecoveryActionKind,
     MacRecoveryAttemptState, MacRecoveryObservation, MacRecoveryResult, MacRecoveryStep,
     mac_reachability_action, mac_reachability_late_quiet, mac_reachability_resolve, mac_reachability_span,
-    mac_recovery_advanced, mac_recovery_combined, mac_recovery_timed_out,
+    mac_recovery_advanced, mac_recovery_timed_out,
 };
 pub use mac_screen::{MacScreenAnswer, MacScreenDisplay, MacScreenIceServer, MacScreenObserver, MacScreenRd};
-pub use pane_filter::{
-    PaneFilter, PaneFilterResult, PaneKind, PaneScope, pane_filter_apply, pane_filter_decode,
-    pane_filter_default, pane_filter_encode, pane_filter_shows,
-};
 pub use read_store::{PhoneReadKey, PhoneReadStore, PhoneReadStoreError};
 pub use row_spill::{RowSpillPages, row_spill_folder_name, row_spill_purge_runs};
 pub use share_approval::{ShareApprovalDraft, ShareAsk, share_approval_draft, share_approval_signed};
-pub use tabs::{TabsEvent, TabsMirror, TabsRow, TabsViewport};
 pub use task_composer::{
     TaskPickChange, TaskPickToggle, TaskTerminalLaunch, task_image_mime_type, task_pick_toggle,
     task_terminal_line,

@@ -60,14 +60,15 @@ jobs:
     # A title edit that makes it a fix, or stops it being one, re-judges cmux/ui-proof: its fix-title rule
     # (scripts/ci/ui_proof_verdict.py FIX_TITLE) reads the title, and before this a retitle never reached it
     # (cmux#66469, 2026-11-29). startsWith is case-insensitive in Actions expressions.
-    if: ${{ (github.event.action != 'edited' || github.event.changes.base || github.event.changes.title && (startsWith(github.event.pull_request.title, 'fix') || startsWith(github.event.changes.title.from, 'fix') || startsWith(github.event.pull_request.title, 'hotfix') || startsWith(github.event.changes.title.from, 'hotfix') || startsWith(github.event.pull_request.title, 'bugfix') || startsWith(github.event.changes.title.from, 'bugfix')) || (github.event.changes.body && (contains(github.event.pull_request.body, 'size:') || contains(github.event.changes.body.from, 'size:') || contains(github.event.pull_request.body, 'Classic API change:') || contains(github.event.changes.body.from, 'Classic API change:') || contains(github.event.pull_request.body, 'Swift-growth:') || contains(github.event.changes.body.from, 'Swift-growth:') || contains(github.event.pull_request.body, 'Visual:') || contains(github.event.changes.body.from, 'Visual:') || contains(github.event.pull_request.body, 'Visible-UI:') || contains(github.event.changes.body.from, 'Visible-UI:')))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ (github.event.action != 'edited' || github.event.changes.base || github.event.changes.title && (startsWith(github.event.pull_request.title, 'fix') || startsWith(github.event.changes.title.from, 'fix') || startsWith(github.event.pull_request.title, 'hotfix') || startsWith(github.event.changes.title.from, 'hotfix') || startsWith(github.event.pull_request.title, 'bugfix') || startsWith(github.event.changes.title.from, 'bugfix')) || (github.event.changes.body && (contains(github.event.pull_request.body, 'size:') || contains(github.event.changes.body.from, 'size:') || contains(github.event.pull_request.body, 'Classic API change:') || contains(github.event.changes.body.from, 'Classic API change:') || contains(github.event.pull_request.body, 'Swift-growth:') || contains(github.event.changes.body.from, 'Swift-growth:') || contains(github.event.pull_request.body, 'Visual:') || contains(github.event.changes.body.from, 'Visual:') || contains(github.event.pull_request.body, 'Visible-UI:') || contains(github.event.changes.body.from, 'Visible-UI:') || contains(github.event.pull_request.body, 'UI review') || contains(github.event.changes.body.from, 'UI review') || contains(github.event.pull_request.body, 'Verdict:') || contains(github.event.changes.body.from, 'Verdict:')))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
     permissions:
-      # head_tier.py reads the previous head's Actions runs (the green-head base merge rule).
-      actions: read
+      # head_tier.py reads the previous head's Actions runs (the green-head base merge rule); write: the advisory
+      # report's dispatch (below).
+      actions: write
       # head_tier.py reads the head's check runs (the same-head land carry rule).
       checks: read
       contents: read
@@ -123,6 +124,9 @@ jobs:
           sparse-checkout: |
             scripts/ci/pr_router.py
             scripts/ci/pr_router.json
+            scripts/ci/pr_plan_shadow.py
+            scripts/ci/pr_plan_outside.json
+            scripts/ci/_vendor/
             docs/benches/relevance-map.toml
             scripts/bench/benchlib/__init__.py
             scripts/bench/benchlib/relevance.py
@@ -262,6 +266,17 @@ jobs:
           # Read on the App's own hour first, off the repository's shared GITHUB_TOKEN hour (head_tier.READ_FIRST_VAR).
           CI_ROUTER_READ_FIRST: ${{ steps.route-read-token.outputs.token }}
         run: python3 -I scripts/ci/pr_router.py route
+      # One plan per push, in shadow (cmuxterm-hq RFD 0217 part 3, RFD 0013 slice 4): which pull request workflows
+      # outside this plan (pr_router.json) GitHub starts themselves on this head, written to the summary. It changes
+      # nothing and reads only the workflows' `on:` blocks (about 0.4 s). CI_PLAN_SHADOW=0 turns it off.
+      # (scripts/ci/pr_plan_shadow.py, tests/test_ci_pr_plan_shadow.py)
+      - name: "Shadow: the workflows outside the one plan"
+        if: ${{ format('{0}', vars.CI_PLAN_SHADOW) != '0' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          ACTION: ${{ github.event.action }}
+        run: python3 -I scripts/ci/pr_plan_shadow.py plan --action "${ACTION:-synchronize}" --summary "$GITHUB_STEP_SUMMARY"
       # "does the machine channel need this commit", answered here: two tree keys from this checkout's git trees
       # (cmux_tui_tree_key.py reads no blob but the inputs list). It was a runner of its own with a fetch-depth 200
       # checkout on every full-tier head, 1,460 runner-min in 6 h (943 runs, 2026-11-26 02Z..08Z). A failure
@@ -466,6 +481,41 @@ jobs:
           STATE: ${{ steps.route.outputs.ui_status }}
           DESCRIPTION: ${{ steps.route.outputs.ui_status_description }}
         run: python3 -I scripts/ci/ui_proof_verdict.py status "$STATE" "$DESCRIPTION"
+
+      # The advisory report (pr-checks.yml: review link, Swift logic, PR size, UI review, split plan and the
+      # description lints) leaves the pull request's head. It ran as its own `PR checks (advisory)` job on every push
+      # and queued for a runner on the head 13 to 29 min on 2026-12-01 (#70549, #70753, #70885), the last thing on
+      # those heads. Now this dispatches it on feat-cmux-next for the events that started it (every push-group event;
+      # an edit only when it moved a `Size:` line, the UI review section or its `Verdict:` line, on a non-draft pull
+      # request outside a quota hold): its check runs sit on the base tip, and the head gets only its skipped
+      # pull_request job, complete at once. Its results stay the status comment lines and annotations. Leo,
+      # 2026-11-30: "why do we even have those advisory things as part of ci anyways". A fork's read-only token
+      # cannot dispatch; its pull request gets no advisory report. CI_ADVISORY_DISPATCH=0 turns the dispatch off.
+      # (tests/test_ci_advisory_off_head.py)
+      # At land only (Leo, 2026-11-30: "why do we even have those advisory things as part of ci anyways"): the report gates nothing, and dispatching it on every push started a one-job VM
+      # each time, 1,862 runner-min and 16,586 queue-min a day (2026-11-30 12Z to 2026-12-01 12Z). It is dispatched
+      # once a pull request carries `ready-to-land`: on that labeled event (every check) and on any push or edit after.
+      # CI_ADVISORY_AT_LAND=0 dispatches on every event as before.
+      - name: Hand the advisory report to the base tip
+        if: ${{ github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_ADVISORY_DISPATCH) != '0' && (format('{0}', vars.CI_ADVISORY_AT_LAND) == '0' || contains(github.event.pull_request.labels.*.name, 'ready-to-land')) && (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land' && format('{0}', vars.CI_ADVISORY_AT_LAND) != '0' || contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) || github.event.action == 'edited' && github.event.changes.body && (contains(github.event.pull_request.body, 'Size:') || contains(github.event.changes.body.from, 'Size:') || contains(github.event.pull_request.body, 'UI review') || contains(github.event.changes.body.from, 'UI review') || contains(github.event.pull_request.body, 'Verdict:') || contains(github.event.changes.body.from, 'Verdict:')) && vars.CI_QUOTA_HOLD != '1' && !github.event.pull_request.draft) }}
+        timeout-minutes: 2
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          # The land's labeled event asks for every check, as a ready_for_review does (pr-checks.yml reads no `labeled`).
+          ACTION: ${{ github.event.action == 'labeled' && 'ready_for_review' || github.event.action }}
+          BEFORE: ${{ github.event.action == 'synchronize' && github.event.before || '' }}
+          SIZE_EDIT: ${{ github.event.changes.body && (contains(github.event.pull_request.body, 'Size:') || contains(github.event.changes.body.from, 'Size:')) && 'true' || 'false' }}
+          DRAFT: ${{ github.event.pull_request.draft && 'true' || 'false' }}
+          UI_EDIT: ${{ github.event.changes.body && (contains(github.event.pull_request.body, 'UI review') || contains(github.event.changes.body.from, 'UI review') || contains(github.event.pull_request.body, 'Verdict:') || contains(github.event.changes.body.from, 'Verdict:')) && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          python3 -I -c 'import json, os; print(json.dumps({"ref": "feat-cmux-next", "inputs": {"pr": os.environ["PR"], "sha": os.environ["SHA"], "action": os.environ["ACTION"], "before": os.environ["BEFORE"], "size_edit": os.environ["SIZE_EDIT"], "ui_edit": os.environ["UI_EDIT"], "draft": os.environ["DRAFT"]}}))' > "$RUNNER_TEMP/advisory-dispatch.json"
+          gh api -X POST "repos/$REPO/actions/workflows/pr-checks.yml/dispatches" --input "$RUNNER_TEMP/advisory-dispatch.json"
+          echo "advisory report dispatched on feat-cmux-next for #$PR $ACTION at $SHA"
 
   land-tier-status:
     # Runs only when the route job's post did not get through (spent budget, a refused description): when every
@@ -698,12 +748,26 @@ jobs:
       contents: read
       pull-requests: read
 
+  cloud-ops-served-by-platform:
+    name: Cloud ops served by cmux-platform
+    needs: route
+    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cloud-ops-served-by-platform.yml') }}
+    uses: ./.github/workflows/cloud-ops-served-by-platform.yml
+    # The cmux-platform app token's key (cmux-bot), by name; a fork's pull request gets none and is judged on the readers.
+    # Never `secrets: inherit`: that hands a pull request's run the R2 cache write credentials too
+    # (tests/test_ci_pull_request_caches_are_read_only.py, red on feat-cmux-next since #71316).
+    secrets:
+      CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
+    permissions:
+      contents: read
+
   swift-linux-packages:
     name: Swift packages on Linux
     # Cheap gate: starts after fast gates and not when they failed (fast-gates-fail-fast never cancels this run).
     # Why: docs/ci/cmux-next-workflow-notes.md#note-cheap-gate
     needs: [route, fast-gates]
-    if: ${{ !cancelled() && needs.route.result == 'success' && (needs.fast-gates.result != 'failure' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'swift-linux-packages.yml') }}
+    # A pull request does not run Swift package tests. A push of feat-cmux-next still starts swift-linux-packages.yml on its own.
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.route.result == 'success' && (needs.fast-gates.result != 'failure' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'swift-linux-packages.yml') }}
     uses: ./.github/workflows/swift-linux-packages.yml
     # A called workflow may ask no more than its caller job grants; with none granted here, every run
     # ended startup_failure with 0 jobs (swift-linux-packages.yml asks contents: read).
@@ -893,7 +957,10 @@ jobs:
           # when it posts a record, so a head proved after the pipeline still turns green.
           NEED_PROOF: ${{ format('{0}', vars.CI_IOS_VERIFY_PROOF) != '0' }}
         run: |
-          if [ "$PIPELINE" = skipped ] && [ "$FAST_GATES" = failure ]; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # A pull request does not build the iPhone app, so a skipped verdict is success, not a missing build.
+            state=success; RUN=false; desc="A pull request does not build the iPhone app"
+          elif [ "$PIPELINE" = skipped ] && [ "$FAST_GATES" = failure ]; then
             # Name the red gate: "pr pipeline did not start" read as an iOS failure on a head with no iOS change
             # (cmux#68795: the cmux-tui compile timed out at 25 min and ios-fast showed red for it).
             gate=$(gh api "repos/$REPO/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
@@ -956,9 +1023,40 @@ jobs:
             scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      # Two more installation hours beside github.token and the key home's pool tokens: on 2026-12-01 2 of the 3
+      # tokens this step had answered 401 (the pool secrets had gone stale) and the third was rate limited, so
+      # cmux/ui-proof stayed pending. Each App is its own 5,000-an-hour bucket; a mint that fails is passed over.
+      - name: Mint the status token (cmux-bot)
+        id: bot-token
+        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-statuses: write
+      - name: Mint the status token (routing App)
+        id: route-token
+        if: ${{ vars.GLAEDA_ROUTE_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-statuses: write
       - name: Post the verdict
         env:
-          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          T_BOT: ${{ steps.bot-token.outputs.token }}
+          T_ROUTE: ${{ steps.route-token.outputs.token }}
+          T_POOL1: ${{ secrets.CI_POOL_TOKEN_1 }}
+          T_POOL2: ${{ secrets.CI_POOL_TOKEN_2 }}
+          T_JOB: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha }}
           PR: ${{ github.event.pull_request.number }}
@@ -966,6 +1064,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CI_UI_PROOF: ${{ vars.CI_UI_PROOF }}
         run: |
+          # The Apps' own hours first, the shared job token last; TOKEN_NAMES names each slot so a 401 says which
+          # secret to rotate (never the token).
+          TOKENS=""; TOKEN_NAMES=""
+          for n in T_BOT:cmux-bot T_ROUTE:routing-app T_POOL1:CI_POOL_TOKEN_1 T_POOL2:CI_POOL_TOKEN_2 T_JOB:github.token; do
+            var="${n%%:*}"; v="${!var:-}"
+            if [ -n "$v" ]; then TOKENS="$TOKENS $v"; TOKEN_NAMES="$TOKEN_NAMES ${n#*:}"; fi
+          done
+          export TOKENS TOKEN_NAMES
           IFS=$'\t' read -r state desc < <(python3 -I scripts/ci/ui_proof_verdict.py gate)
           python3 -I scripts/ci/ui_proof_verdict.py status "${state:-error}" "${desc:-UI proof not read}"
 

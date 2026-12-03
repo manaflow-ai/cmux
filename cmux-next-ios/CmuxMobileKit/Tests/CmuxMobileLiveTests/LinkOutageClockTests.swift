@@ -19,11 +19,12 @@ import Testing
     }
 
     /// The person's first tap or key at `at` after the return: taken (queued in the session's
-    /// hold, sent on attach) unless the screen refuses it.
+    /// hold, sent on attach) unless the screen refuses it. The pill may say "Reattaching…" past the
+    /// quiet bound; it never says "Mac offline".
     func firstInputTaken(_ outage: inout LinkOutageClock, phase: LinkMachine.Phase, at: ContinuousClock.Instant) -> Bool {
         let down = outage.follow(phase, at: at)
         let state = terminal(offline: LinkOutageClock.terminalsOffline(phase, down: down, teamStarted: true))
-        return state.composerNotSentNotice == nil && state.pillSubtitle != terminal(offline: true).pillSubtitle && state.keepsWarmFrame
+        return state.composerNotSentNotice == nil && state.pillSubtitle != "Mac offline" && state.keepsWarmFrame
     }
 
     @Test func fiveMinutesAwayWithTheLinkLostIsNotOfflineOnReturn() {

@@ -118,7 +118,7 @@ public struct SiteMonogramGallery: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 row("Off (today)") { _ in
-                    BrowserCard(model: nil, insets: EdgeInsets(), lastKnown: nil, host: nil)
+                    BrowserCard(model: nil, insets: EdgeInsets(), host: nil)
                 }
                 // visible-only: a fixed gallery of three variants by six hosts (a DEBUG screenshot page).
                 ForEach(SiteMonogramFace.Style.allCases, id: \.self) { style in

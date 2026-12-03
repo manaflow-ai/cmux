@@ -21,8 +21,44 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  gate:
+    name: Was a compile late at the merge
+    # check holds the cmux-bot App key, so it runs on a one-job secret JIT VM, and 136 of them started in the 6 h to
+    # 2026-12-01 08:23Z after a median 5.6 min queue; a merge whose compiles were green ends in act's first read. This
+    # makes that read (merged_before_compile.py --gate, the job token's checks: read, no App key) on the warm pool, and
+    # check starts only when a compile was late (need=true) or the read failed (need empty). vars.CI_POST_MERGE_LINUX_GATE=0
+    # turns it off: check runs for every merge, as before. (tests/test_merged_before_compile.py Gate)
+    if: ${{ (vars.CI_POST_MERGE_LINUX_GATE || '1') != '0' && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 3
+    permissions:
+      checks: read
+      contents: read
+    outputs:
+      need: ${{ steps.gate.outputs.need }}
+    steps:
+      - name: Check out the merged script
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/merged_before_compile.py
+          sparse-checkout-cone-mode: false
+      - name: Ask whether any compile gate was late at the merge
+        id: gate
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/merged_before_compile.py --gate --event "$GITHUB_EVENT_PATH" --repo "$GITHUB_REPOSITORY"
+
   check:
-    if: github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository
+    needs: gate
+    # Skipped only when the gate said need=false; a skipped (switch off), failed or cancelled gate leaves need empty
+    # and check runs as before.
+    if: ${{ !cancelled() && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository && needs.gate.outputs.need != 'false' }}
     permissions:
       checks: read
       contents: write
