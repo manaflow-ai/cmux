@@ -88,7 +88,7 @@ import Testing
 }
 
 /// Whether an Observation `onChange` ran (it may run off the test's actor).
-private final class Told: @unchecked Sendable {
+private nonisolated final class Told: @unchecked Sendable {
     private let lock = NSLock()
     private var value = false
     func mark() { lock.withLock { value = true } }

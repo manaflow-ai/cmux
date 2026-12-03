@@ -83,7 +83,7 @@ public nonisolated struct VariantSwitch: Sendable, Identifiable {
     }
 }
 
-extension VariantSwitch {
+nonisolated extension VariantSwitch {
     /// What is wrong with `switches` as a registry, one sentence each; empty when nothing is. A name
     /// is dotted lower camel case parts (`motion.splitInset`) and unique; a switch has at least two
     /// variants, unique, non-empty values, and its default is one of them.
@@ -115,7 +115,7 @@ extension VariantSwitch {
     }
 }
 
-extension TunableSection {
+nonisolated extension TunableSection {
     /// Debug Settings > Variants: every ``VariantSwitch``, first in the sidebar.
     public static let variants = TunableSection(id: "variants", title: "Variants", symbol: "arrow.triangle.branch", order: -1)
 }

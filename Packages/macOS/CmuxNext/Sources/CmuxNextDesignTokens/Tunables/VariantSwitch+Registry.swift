@@ -4,7 +4,7 @@
 // adding switches touch different lines. Its call site reads `VariantSwitch.<name>.current`.
 // Remove the switch, and the losing implementation, once the person picks one.
 
-extension VariantSwitch {
+nonisolated extension VariantSwitch {
     /// Every switch: Debug Settings > Variants and `cmux debug variants` list these. Empty until a lane
     /// adds one; no placeholder switch ships.
     public static let all: [VariantSwitch] = []
