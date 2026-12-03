@@ -28,6 +28,18 @@
         "ms": 16,
         "why": "As warm_first: +14.9 ms on the 2026-11-28 fleet baseline. cmux's tools, attached to every chat by design (kept, 2026-11-28), ride every model request; raw runs have none. cmux#65869."
       }
+    },
+    "gemini": {
+      "request_kb_each": {
+        "ms": 7,
+        "why": "Per model request: the cmux tool list and guidance, as Codex's (same size, run 46988811184, 2026-12-02). cmux's tools, attached to every chat by design (kept, 2026-11-28), ride every model request; raw runs have none. cmux#65869."
+      }
+    },
+    "pi": {
+      "request_kb_each": {
+        "ms": 7,
+        "why": "Per model request: the cmux tool list and guidance, as Codex's (same size, run 46988811184, 2026-12-02). cmux's tools, attached to every chat by design (kept, 2026-11-28), ride every model request; raw runs have none. cmux#65869."
+      }
     }
   }
 }
