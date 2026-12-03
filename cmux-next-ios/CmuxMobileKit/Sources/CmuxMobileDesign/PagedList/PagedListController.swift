@@ -219,6 +219,16 @@ enum PagedListEnd: Sendable {
 final class PagedListLayout: UICollectionViewCompositionalLayout {
     /// Corrections made (tests and the lab).
     private(set) var corrections = 0
+    /// Inside an invalidation that moves the offset (its context's `contentOffsetAdjustment`): UIKit's set of
+    /// the offset now is the layout's correction, also outside a layout pass.
+    private(set) var adjusting = 0
+
+    override func invalidateLayout(with context: UICollectionViewLayoutInvalidationContext) {
+        let adjusts = context.contentOffsetAdjustment != .zero
+        if adjusts { adjusting += 1 }
+        defer { if adjusts { adjusting -= 1 } }
+        super.invalidateLayout(with: context)
+    }
     /// Each correction as it is made, with the row or section header it is for (the frame-shift
     /// measure tells it from a scroll).
     var corrected: ((CGFloat, UICollectionViewLayoutAttributes) -> Void)?
@@ -809,7 +819,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             guard let self else { return nested }
             // The list's deliberate move is its own set alone: a set UIKit makes inside it is a correction.
             if self.ownMoves > 0 { return self.collectionView.offsetSetDepth != self.ownMoveDepth }
-            return (nested || self.corrections > 0 || self.updating || self.keeping
+            return (nested || self.corrections > 0 || ((self.collectionView.collectionViewLayout as? PagedListLayout)?.adjusting ?? 0) > 0 || self.updating || self.keeping
                 || self.collectionView.laying > 0 || self.collectionView.layingLayer > 0)
         }
         collectionView.offsetCorrected = { [weak self] delta in self?.probe?.offsetCorrected?(delta) }
