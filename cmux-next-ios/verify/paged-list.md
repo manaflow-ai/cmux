@@ -191,11 +191,29 @@ positive `minY`). The completion runs once with
 scroll; a scroll asked while a finger is on the list, the newest-rows slide runs, or from the completion
 of a scroll a finger or the jump interrupted is refused this way, as is a jump that rows sizing on the
 way kept from reaching the row) or `.notHeld` (the list doesn't show
-that row, or was released mid-scroll). `scrollTo` never
-loads a row and never retries: on `.notHeld` the screen brings the row in first (a windowed model's
-reader) and calls `scrollTo` again once the list shows it.
+that row about a second after it was asked, or was released mid-scroll). A row the list doesn't hold yet
+is waited for, about a second (`seekWaitLimit`): a screen with a windowed model calls `model.focus(on:)`
+and then `scrollTo`, and the scroll starts once the list's next update holds the row. While it waits,
+and while the scroll runs, the list reports no reading row, so the model doesn't move its window back to
+the old reader. `scrollTo` never loads a row itself: after `.notHeld` the screen brings the row in and
+asks again.
 An animated scroll rides a spring whose target is read each frame, so rows that land or size themselves on the way retarget it; Reduce Motion makes it a jump. The move is the list's own:
 the shift measure counts it as explained, and the place it ends at is kept.
+`control.accessibilityFocus(id)` moves VoiceOver to a held row (a `.layoutChanged` post with its cell),
+as Reveal in List does from the scroll's completion on `.arrived`; false, and nothing posted, when the
+list doesn't hold the row or has no cell for it.
+
+### Content scroll view
+
+The list names itself its screen's content scroll view (`setContentScrollView(_:for:)`) for `.top`
+and `.bottom` as it enters a window: the navigation bar's search drawer and scroll edge and the tab
+bar's minimize on scroll follow it. It tells the library's own host controller (a list with an accessory)
+and the first controller above it, never further up: a page in a container (TabsKit's pages) names only
+its page, and the container's screen keeps its own. A controller that names another scroll view of its
+own, on screen in its view, on either edge keeps both edges (a chat's keyboard dock). A stale view (off
+screen, or outside that controller's view) or another list is replaced: the newest list wins (a search's
+own list). A list leaving the window hands the place to another list still on screen in that
+controller's view (an animated swap), or clears it.
 
 ### Moving the reader
 
@@ -205,8 +223,8 @@ list's rows out for a while (a search) keeps it and scrolls back to it after. `m
 brings row `id` into a windowed model's window, around its middle, and makes it the reader: the row
 comes back from disk first; until it does the list keeps the rows it shows (their edges spin), never
 an empty list. For about a second, and until the list reports the row, the reports of other rows don't
-move the window off it. The screen then scrolls to it with `PagedListControl.scrollTo`; a `.notHeld`
-(the row had not landed yet) is asked again on a later turn. It returns false for a row the model hasn't read (its page is still to come) and true,
+move the window off it. A `scrollTo` asked right after it waits for the row (see above), and the list
+reports no reading row meanwhile. It returns false for a row the model hasn't read (its page is still to come) and true,
 moving nothing, for an unbounded model.
 
 ### A finger began dragging

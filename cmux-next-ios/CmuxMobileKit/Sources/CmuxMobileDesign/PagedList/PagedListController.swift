@@ -355,8 +355,77 @@ final class PagedListCollectionView: UICollectionView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { onWindow?() }
+        guard window != nil else { return }
+        nameAsContentScrollView()
+        onWindow?()
     }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { handBackContentScrollView() }
+    }
+
+    /// The list is its screen's content scroll view for both edges, as Workspaces' and the Feed's own
+    /// collections were: the navigation bar's search drawer and scroll edge follow `.top`, the tab
+    /// bar's minimize on scroll follows `.bottom`. Told: the library's own host controller (a list with
+    /// an accessory) and the first controller above it, the screen (a navigation stack's, a tab's, a
+    /// presented one, or a page in a container: never further up, so a container's other pages and its
+    /// own screen keep theirs). A controller that names another scroll view that is in its view and on
+    /// screen keeps both edges (a chat's keyboard dock), and the walk stops there; another list, or a
+    /// view that left the screen, is replaced (the newest list wins, as a search's own list does).
+    func nameAsContentScrollView() {
+        for controller in contentScrollViewControllers() {
+            if Self.namesOwnScrollView(controller, besides: self) { return }
+            controller.setContentScrollView(self, for: .top)
+            controller.setContentScrollView(self, for: .bottom)
+        }
+    }
+
+    /// Leaving the window: where a controller names this list, another list still on screen in its
+    /// view takes the place (a search list swapped out on an animation), or nothing does.
+    private func handBackContentScrollView() {
+        for controller in contentScrollViewControllers() {
+            let named: [NSDirectionalRectEdge] = [.top, .bottom].filter { controller.contentScrollView(for: $0) === self }
+            guard !named.isEmpty else { continue }
+            let next = controller.viewIfLoaded.flatMap { Self.otherList(in: $0, besides: self) }
+            for edge in named { controller.setContentScrollView(next, for: edge) }
+        }
+    }
+
+    /// The library's host controller (if the list is in one) and the first controller above it.
+    private func contentScrollViewControllers() -> [UIViewController] {
+        var found: [UIViewController] = []
+        var view: UIView? = self
+        while let current = view {
+            if let controller = current.next as? UIViewController {
+                found.append(controller)
+                if !(controller is PagedListHostController) { break }
+            }
+            view = current.superview
+        }
+        return found
+    }
+
+    /// The controller names, for either edge, a scroll view other than `list` that is not a list and
+    /// is still on screen in its view: the screen's own choice.
+    private static func namesOwnScrollView(_ controller: UIViewController, besides list: UIScrollView) -> Bool {
+        [NSDirectionalRectEdge.top, .bottom].contains { edge in
+            guard let named = controller.contentScrollView(for: edge), named !== list,
+                  !(named is PagedListCollectionView), named.window != nil,
+                  let root = controller.viewIfLoaded, named.isDescendant(of: root) else { return false }
+            return true
+        }
+    }
+
+    /// Another list on screen under `view`.
+    private static func otherList(in view: UIView, besides list: UIView) -> PagedListCollectionView? {
+        if let other = view as? PagedListCollectionView, other !== list, other.window != nil { return other }
+        for sub in view.subviews {
+            if let hit = otherList(in: sub, besides: list) { return hit }
+        }
+        return nil
+    }
+
     /// While a set of the offset runs, what it asked for (each outermost set numbered): UIKit may
     /// move the offset further inside it (rows above it sized as they came into view, with the
     /// content moved by as much), which is its correction, not the finger's or the fling's move.
@@ -625,6 +694,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let ended = seek
         seek = nil
         ended?.completion?(.notHeld)
+        let waiting = waitingSeek
+        waitingSeek = nil
+        waiting?.completion?(.notHeld)
     }
     /// A scroll's end callbacks run (UIKit still reads as scrolling in them): the list is at rest.
     private var endingScroll = false
@@ -649,6 +721,21 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         var completion: ((PagedListScrollResult) -> Void)?
     }
     private let seekSpring = PagedListScrollSpring()
+    /// A scroll asked for a row the list doesn't hold yet (its model is bringing it in): it starts
+    /// once an update shows the row, or ends ``PagedListScrollResult/notHeld`` after
+    /// ``seekWaitLimit``. While it waits, as while a scroll runs, the list reports no reading row, so a
+    /// windowed model doesn't move its window back to the old reader.
+    private var waitingSeek: WaitingSeek?
+    private struct WaitingSeek {
+        var id: Item.ID
+        var position: PagedListScrollPosition
+        var animated: Bool
+        var completion: ((PagedListScrollResult) -> Void)?
+        var serial: Int
+    }
+    private var waitingSerial = 0
+    /// How long a scroll waits for its row to be held.
+    var seekWaitLimit: TimeInterval = 1
     /// The reader is at the newest end: the top of a `.down` list, the bottom of an `.up` one.
     /// An `.up` list that follows stays at the bottom through every layout pass.
     private(set) var followsNewest = true
@@ -1274,6 +1361,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         queueReadAhead()
         // A scroll the screen asked for whose row left the list ends here.
         if let seek, dataSource.indexPath(for: seek.id) == nil { endSeek(.notHeld) }
+        // One that waited for its row starts once the row is here.
+        startWaitingSeek()
     }
 
     /// Whether `.end` shows a row (an end label).
@@ -1452,7 +1541,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
 
     private func report(_ id: Item.ID) {
-        guard let onReading, id != lastReported else { return }
+        // A scroll the screen asked for (running, or waiting for its row) owns the reader until it ends.
+        guard let onReading, id != lastReported, seek == nil, waitingSeek == nil else { return }
         lastReported = id
         onReading(id)
     }
@@ -2218,6 +2308,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             old.scroll = nil
             old.bottom = nil
             old.frame = nil
+            old.focus = nil
         }
         attachedControl = control
         guard let control else { return }
@@ -2231,6 +2322,20 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         control.bottom = { [weak self] in self?.visibleBottom ?? .infinity }
         control.frame = { [weak self] id in self?.frame(of: id) }
+        control.focus = { [weak self] id in self?.accessibilityFocus(id) ?? false }
+    }
+
+    /// Posts VoiceOver's focus move (`.layoutChanged`); tests read what was posted.
+    var postLayoutChanged: (Any) -> Void = { UIAccessibility.post(notification: .layoutChanged, argument: $0) }
+
+    /// Moves VoiceOver to row `id`'s cell (``PagedListControl/accessibilityFocus(_:)``): false when
+    /// the list doesn't hold the row or has no cell for it.
+    func accessibilityFocus(_ id: Item.ID) -> Bool {
+        guard let indexPath = dataSource.indexPath(for: .row(id)) else { return false }
+        if collectionView.cellForItem(at: indexPath) == nil { collectionView.layoutIfNeeded() }
+        guard let cell = collectionView.cellForItem(at: indexPath) else { return false }
+        postLayoutChanged(cell)
+        return true
     }
 
     /// The control the screen attached (``attach(_:)``).
@@ -2254,6 +2359,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 completion: ((PagedListScrollResult) -> Void)?) {
         seekRequests += 1
         let request = seekRequests
+        // A new scroll replaces a waiting one without reporting the old reader in between.
+        endWaitingSeek(.interrupted, reports: false)
         endSeek(.interrupted)
         // The ended scroll's completion asked for another one (running, or already ended): that one
         // wins, this one ends here.
@@ -2267,8 +2374,21 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             completion?(.interrupted)
             return
         }
-        guard loaded, collectionView.window != nil, dataSource.indexPath(for: .row(id)) != nil else {
+        guard collectionView.window != nil else {
             completion?(.notHeld)
+            return
+        }
+        guard loaded, dataSource.indexPath(for: .row(id)) != nil else {
+            // Not held yet (a windowed model reading it back from disk): wait for it, bounded.
+            waitingSerial += 1
+            let serial = waitingSerial
+            waitingSeek = WaitingSeek(id: id, position: position, animated: animated, completion: completion, serial: serial)
+            DispatchQueue.main.asyncAfter(deadline: .now() + seekWaitLimit) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.waitingSeek?.serial == serial else { return }
+                    self.endWaitingSeek(.notHeld)
+                }
+            }
             return
         }
         collectionView.layoutIfNeeded()
@@ -2354,11 +2474,31 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private func interruptSeek() {
         interrupting = true
         defer { interrupting = false }
+        endWaitingSeek(.interrupted)
         endSeek(.interrupted)
+    }
+
+    /// Starts the scroll that waited for its row, once the list holds the row.
+    private func startWaitingSeek() {
+        guard let waiting = waitingSeek, loaded, collectionView.window != nil,
+              dataSource.indexPath(for: .row(waiting.id)) != nil else { return }
+        waitingSeek = nil
+        scroll(to: waiting.id, at: waiting.position, animated: waiting.animated, completion: waiting.completion)
+    }
+
+    /// Ends the scroll that waits for its row, once.
+    private func endWaitingSeek(_ result: PagedListScrollResult, reports: Bool = true) {
+        guard let ended = waitingSeek else { return }
+        waitingSeek = nil
+        // The reader is the list's again: report where it is (not when another scroll takes over).
+        if reports, seek == nil, let id = readingRowID() { report(id) }
+        ended.completion?(result)
     }
 
     /// A scroll the screen asked for runs (tests).
     var isSeeking: Bool { seek != nil }
+    /// A scroll waits for its row to be held (tests).
+    var isWaitingToSeek: Bool { waitingSeek != nil }
 
     // MARK: Context menu and editing
 
