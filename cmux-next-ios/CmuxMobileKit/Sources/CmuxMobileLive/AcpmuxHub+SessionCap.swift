@@ -168,10 +168,13 @@ extension AcpmuxHub {
     /// telling anyone: a chat let go is not a change of it (a list showing it keeps its row; a
     /// list that asks for its live state gets nil, as for any chat the hub never held), so no
     /// revision moves. The list is no longer held whole. Returns how many went.
+    /// `protecting`: ids this write just named as changed (a follow's rows): never let go in the
+    /// same pass, so a list told of them never reads them as gone. The hub may hold more than the
+    /// cap until the next write past it.
     @discardableResult
-    func capSessions() -> Int {
+    func capSessions(protecting: Set<String> = []) -> Int {
         guard sessions.count > AcpmuxSessionCap.limit else { return 0 }
-        let drop = AcpmuxSessionCap.evictions(sessions, keeping: kept, heard: heard)
+        let drop = AcpmuxSessionCap.evictions(sessions, keeping: kept.union(protecting), heard: heard)
         guard !drop.isEmpty else { return 0 }
         var next = sessions
         var pending = 0

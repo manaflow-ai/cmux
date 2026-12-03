@@ -145,7 +145,7 @@ extension AcpmuxHub {
             followed.gone.insert(row.id)
         }
         listCursor.followed(seq: follow.listSeq, epoch: follow.listEpoch)
-        capSessions()
+        capSessions(protecting: Set(follow.rows.map(\.id)))
     }
 
     /// ``followList(on:timeout:)`` on the current connection; nil while none is ready.

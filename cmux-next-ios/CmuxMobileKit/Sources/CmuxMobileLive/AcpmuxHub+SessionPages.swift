@@ -139,6 +139,15 @@ extension AcpmuxHub {
             }
             guard !Task.isCancelled, self.connection === connection else { return }
             listed.formUnion(layRead(pending, missing: []).map(\.id))
+            // The pending set is whole: a held row it leaves out waits on no ask (an earlier
+            // connection's row of an ask answered while the phone was away), unless a notice
+            // since says otherwise.
+            let waitingNow = Set(pending.map(\.id))
+            var settled = sessions
+            for (id, row) in sessions where row.pendingPermissions > 0 && !waitingNow.contains(id) && !toldSinceWatch.contains(id) {
+                settled[id]?.pendingPermissions = 0
+            }
+            if settled != sessions { sessions = settled }
             let unlisted = kept.subtracting(listed).subtracting(toldSinceWatch).filter { !missingIDs.contains($0) }
             if !unlisted.isEmpty {
                 resolvingIDs.formUnion(unlisted)
@@ -150,6 +159,9 @@ extension AcpmuxHub {
                 // chat, a workspace row's title), not none; a later pass reads it again.
                 let failed = unlisted.filter { sessions[$0] != nil && !listed.contains($0) && !missingIDs.contains($0) }
                 listed.formUnion(failed)
+                // Those rows are not current: the next connection reads the list again instead of
+                // following from this cursor.
+                if !failed.isEmpty { keptStale = true }
                 for id in unlisted where !listed.contains(id) && !missingIDs.contains(id) { unreadSince[id] = Date() }
             }
         } else if !droppedSinceWatch {
@@ -165,7 +177,8 @@ extension AcpmuxHub {
         }
         let whole = next == nil && !listed.contains { sessions[$0] == nil && !purgedSinceWatch.contains($0) }
         if listWhole != whole { listWhole = whole }
-        listCurrent = true
+        listCurrent = !keptStale
+        keptStale = false
         readingRest = false
         log.info("acpmux list \(read, privacy: .public), \(self.sessions.count, privacy: .public) sessions held of \(listed.count, privacy: .public) read in \(pages + 1, privacy: .public) pages")
         ConnectivityTelemetry.shared.record(.hub, "list_whole", outcome: .success, fields: [

@@ -172,6 +172,9 @@ public final class AcpmuxHub {
     /// Pinned ids whose last read by id failed, and when: a pass waits
     /// ``AcpmuxSessionCap/unreadRetry`` before asking again.
     @ObservationIgnored var unreadSince: [String: Date] = [:]
+    /// This connection's list read kept a pinned or open chat's earlier row because its read by
+    /// id failed: the rows are not all current, so the next connection does not follow from here.
+    @ObservationIgnored var keptStale = false
     /// The list position the hub's rows are current to, across its connections
     /// (`AcpmuxHub+ListFollow.swift`): a reconnect with the whole list held reads only the rows
     /// changed since it.
@@ -312,6 +315,7 @@ public final class AcpmuxHub {
         // Reads by id under way belong to the old connection: this one reads its pins again.
         if !resolvingIDs.isEmpty { resolvingIDs = [] }
         unreadSince = [:]
+        keptStale = false
         deltas = AcpmuxDeltas()
         if let old = connection { Task { await old.close() } }
         connection = nil
@@ -422,6 +426,8 @@ public final class AcpmuxHub {
         } catch {
             guard self.connection === connection else { return }
             self.connection = nil
+            readingRest = false
+            restOfList?.cancel()
             isReady = false
             fullAccess = false
             lastError = LinkController.reason(error)
