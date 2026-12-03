@@ -12,8 +12,10 @@ import Testing
 @Suite struct SmoothChatTests {
     final class Silent: AgentSessionSource {
         let summary = AgentSessionSummary(id: "s", name: "S", harness: "codex", agentName: "Codex", cwd: "~", workspaceTitle: "w", macName: "m")
+        var earlierHistoryRequests = 0
         func events() -> AsyncStream<AgentSessionEvent> { AsyncStream { _ in } }
         func send(_ intent: AgentClientIntent) {}
+        func loadEarlierHistory() { earlierHistoryRequests += 1 }
     }
 
     static let at = Date(timeIntervalSince1970: 1_700_000_000)
