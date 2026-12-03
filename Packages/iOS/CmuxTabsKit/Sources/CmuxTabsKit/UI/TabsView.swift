@@ -1,4 +1,5 @@
 #if os(iOS)
+import Combine
 import SwiftUI
 import UIKit
 
@@ -257,6 +258,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
     private var trackedScreen: some View {
         screen
         .overlay(alignment: .topLeading) { StripProbeLabel() }
+        .onReceive(NotificationCenter.default.publisher(for: TabsKitStripProbe.pickNotification)) { note in
+            guard StripProbe.shared != nil, let id = note.userInfo?["option"] as? String,
+                  let option = source.newTabOptions.first(where: { $0.id == id }) else { return }
+            pickFromNewTabMenu(option)
+        }
         .onChange(of: size.width, initial: true) { _, w in zoomDriver.span = Double(w - overviewLayout.cardWidth) }
         .onChange(of: overviewVisible) { _, visible in source.overviewVisibilityChanged(visible) }
         // Leaving the foreground cancels the touches without ending their
