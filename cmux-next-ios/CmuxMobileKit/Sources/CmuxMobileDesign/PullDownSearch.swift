@@ -37,6 +37,7 @@ struct PullDownSearch: UIViewRepresentable {
                   let search = Self.navigationItemWithSearch(from: controller)?.searchController?.searchBar,
                   let scroll = Self.firstCollectionView(in: controller.view) else { return }
             done = true
+            Self.nameContentScrollView(scroll, from: controller)
             let height = search.frame.height
             guard height > 0, scroll.contentOffset.y <= -scroll.adjustedContentInset.top + 1 else { return }
             scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top + height), animated: false)
@@ -54,6 +55,20 @@ struct PullDownSearch: UIViewRepresentable {
                 responder = next
             }
             return nil
+        }
+
+        /// Names the list the screen's content scroll view, from this controller up to the one whose
+        /// navigation item has the search, where none is named yet: the navigation bar's drawer then
+        /// collapses over the list as it scrolls, and the tuck below holds. A SwiftUI `List` is found
+        /// without it; a list in its own hosted controller (``PagedList``, Home's rows) is not, so the
+        /// drawer stayed open and the tuck undid itself.
+        static func nameContentScrollView(_ scroll: UIScrollView, from start: UIViewController) {
+            var controller: UIViewController? = start
+            while let current = controller {
+                if current.contentScrollView(for: .top) == nil { current.setContentScrollView(scroll, for: .top) }
+                if current.navigationItem.searchController != nil { return }
+                controller = current.parent
+            }
         }
 
         /// This controller's or an ancestor's navigation item that carries the search controller.
