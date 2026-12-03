@@ -39888,6 +39888,11 @@ Result<UpdateBrowserProfileRequest> Codec<UpdateBrowserProfileRequest>::decode(c
 Result<Json> Codec<UpdateFrontendBrowserTabRequest>::encode(const UpdateFrontendBrowserTabRequest& value) {
     (void)value;
     Json::Object object;
+    if (!value.engine.is_absent()) {
+        auto encoded = encode_value(value.engine);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("engine", std::move(encoded).value());
+    }
     if (!value.favicon_url.is_absent()) {
         auto encoded = encode_value(value.favicon_url);
         if (!encoded) return std::move(encoded).error();
@@ -39923,6 +39928,16 @@ Result<UpdateFrontendBrowserTabRequest> Codec<UpdateFrontendBrowserTabRequest>::
     auto source = value.as_object();
     if (!source) return std::move(source).error();
     UpdateFrontendBrowserTabRequest result{};
+    const Json* field_engine = value.find("engine");
+    if (field_engine) {
+        if (field_engine->is_null()) {
+            result.engine = Field<std::string>::null();
+        } else {
+            auto decoded = decode_value<std::string>(*field_engine);
+            if (!decoded) return std::move(decoded).error();
+            result.engine = Field<std::string>(std::move(decoded).value());
+        }
+    }
     const Json* field_favicon_url = value.find("favicon_url");
     if (field_favicon_url) {
         if (field_favicon_url->is_null()) {

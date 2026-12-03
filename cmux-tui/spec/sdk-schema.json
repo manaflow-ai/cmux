@@ -22177,6 +22177,16 @@
       "presence": "optional",
       "nullable": true,
       "default": null
+     },
+     "engine": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "description": "frontend-browser-tab-engine-v1: move the tab to this engine in place, \"webkit\" or \"cef\"; the tab keeps its id, place, URL and profile."
      }
     },
     "additional_properties": false
