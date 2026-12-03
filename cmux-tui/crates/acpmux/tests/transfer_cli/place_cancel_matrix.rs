@@ -11,7 +11,8 @@
 //! * points: `create` (the fresh machine starting; to Cloud only), `sync` (the folder's bulk copy
 //!   on the target, the chat still running here), `carry` (the chat frozen, its changes carried),
 //!   `landed` (the move ended: the agent starts there and the first reply is asked at once),
-//!   `srcdie` (the holder's daemon killed mid-copy and started again), `netdrop` (the link drops
+//!   `srcdie` (the holder's daemon killed mid-copy and started again: it takes the move up and
+//!   it lands), `netdrop` (the link drops
 //!   mid-copy);
 //! * after: `resume` (the same ask again at once, while the cancel unwinds), `retry` (the same
 //!   ask once the failure is read), `other` (Undo, the way back);
@@ -84,8 +85,10 @@ impl Cell {
     /// The move ends on the target whatever is asked at this point: only once it landed. Before
     /// the cut-over (the copy, the carry: the chat frozen, the bundle not all read) a Cancel
     /// gives the chat back here.
+    /// A holder's daemon killed mid-copy (the app or the machine quit) takes the move up again
+    /// as it starts, so it lands too.
     fn lands(&self) -> bool {
-        self.point == Point::Landed
+        matches!(self.point, Point::Landed | Point::SrcDie)
     }
 }
 
@@ -479,7 +482,7 @@ async fn cell(c: Cell, n: usize) -> Result<(), String> {
         }
         Point::NetDrop | Point::Landed => {}
     }
-    if c.point == Point::Landed {
+    if c.lands() {
         if wait_closed(&mut src, &id, Duration::from_secs(90)).await.is_none() {
             say("the chat never left the holder".into());
         }
@@ -529,7 +532,7 @@ async fn cell(c: Cell, n: usize) -> Result<(), String> {
             }
             if c.dir == Dir::Cloud {
                 let (new, paused) = (rig.count("vm new"), rig.count("cloud pause-machine"));
-                if new != paused && c.point != Point::SrcDie {
+                if new != paused {
                     say(format!("{new} machines made, {paused} paused"));
                 }
             }
@@ -625,7 +628,7 @@ async fn cell(c: Cell, n: usize) -> Result<(), String> {
             }
             if c.dir == Dir::Cloud {
                 let (new, paused) = (rig.count("vm new"), rig.count("cloud pause-machine"));
-                if new.saturating_sub(paused) != 1 && c.point != Point::SrcDie {
+                if new.saturating_sub(paused) != 1 {
                     say(format!("{new} machines made, {paused} paused: one should hold the chat"));
                 }
             }

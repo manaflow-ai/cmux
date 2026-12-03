@@ -339,7 +339,7 @@ public final class CloudPlaceFlows {
         parsedViews[session] = nil
     }
 
-    private func report(_ session: String, _ event: [String: Any]) -> Next {
+    func report(_ session: String, _ event: [String: Any]) -> Next {
         var request: [String: Any] = ["event": event]
         // main-actor-ok: one chat's move reducer state, a fixed-shape object of a few hundred bytes.
         if let flow = flows[session], let object = try? JSONSerialization.jsonObject(with: flow) { request["flow"] = object }
