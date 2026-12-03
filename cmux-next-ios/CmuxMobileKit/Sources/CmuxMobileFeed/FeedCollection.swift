@@ -184,6 +184,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private var everShown: Set<String> = []
     /// Snapshots applied (tests and the rig read it).
     private(set) var applyCount = 0
+    /// Event rows handed to a snapshot's `reconfigureItems` (tests: FeedWebScrollFrameTests counts the rows resized per frame).
+    private(set) var rowsReconfigured = 0
     /// A snapshot or a layout batch is still on its way (tests wait for it).
     var hasPendingWork: Bool { applyScheduled || batchInFlight }
 
@@ -530,7 +532,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // Reconfigured rows are shown rows by construction (the plan lists only ids it had shown); a
         // relayout's list may name rows the snapshot just removed.
         let reconfigure = plan.orderChanged ? plan.reconfigure.filter { shownSet.contains($0) && previousSet.contains($0) } : plan.reconfigure
-        if !reconfigure.isEmpty { snapshot.reconfigureItems(reconfigure) }
+        if !reconfigure.isEmpty {
+            snapshot.reconfigureItems(reconfigure)
+            rowsReconfigured += reconfigure.count
+        }
         applyCount += 1
         UIView.performWithoutAnimation {
             dataSource.apply(snapshot, animatingDifferences: false)
@@ -1027,6 +1032,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         }
         var snapshot = dataSource.snapshot()
         snapshot.reconfigureItems(present)
+        rowsReconfigured += present.count
         // One batch update reconfigures the rows and reads their new heights; animated, the table moves
         // the rows to them (Reduce Motion: at once).
         let animate = animated && shift == 0 && !UIAccessibility.isReduceMotionEnabled
