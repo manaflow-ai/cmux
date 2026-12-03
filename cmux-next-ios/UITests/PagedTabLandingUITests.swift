@@ -71,10 +71,10 @@ final class PagedTabLandingUITests: XCTestCase {
         let shown = menu.waitForExistence(timeout: 3)
         let shownMs = Int(Date().timeIntervalSince(released) * 1000)
         // Below the menu: the tab on screen, compared with the screen before the fling.
-        let region = shown ? CGRect(x: 0, y: max(lower.minY, menu.frame.maxY + 12), width: app.frame.width,
+        let menuRegion = shown ? CGRect(x: 0, y: max(lower.minY, menu.frame.maxY + 12), width: app.frame.width,
                                     height: max(40, app.frame.height * 0.82 - max(lower.minY, menu.frame.maxY + 12))) : lower
-        let base = gray(before, region: region)
-        let moved = frames.map { difference(gray($0, region: region), base) }.max() ?? 1
+        let base = gray(before, region: menuRegion)
+        let moved = frames.map { difference(gray($0, region: menuRegion), base) }.max() ?? 1
         record("CMUX_STRIP_NEWTAB_MENU appearance=\(a) shown=\(shown) atMs=\(shownMs) kept=\(lastTab ?? "none") still=\(still) maxMoved=\(String(format: "%.3f", moved)) landing=\(lastLanding(app).map { "\($0)" } ?? "none")")
         shot(app, "\(a)-06-new-tab-menu")
         XCTAssertTrue(shown, "rolling onto the New Tab chip opens its menu\n\(app.debugDescription)")
@@ -94,7 +94,7 @@ final class PagedTabLandingUITests: XCTestCase {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.93)).tap()
             let gone = waitGone(menu, timeout: 3)
             pause(0.8)
-            let after = difference(gray(XCUIScreen.main.screenshot().image, region: region), base)
+            let after = difference(gray(XCUIScreen.main.screenshot().image, region: menuRegion), base)
             record("CMUX_STRIP_NEWTAB_DISMISS appearance=\(a) gone=\(gone) active=\(activeID(app) ?? "none") moved=\(String(format: "%.3f", after))")
             shot(app, "\(a)-07-menu-dismissed")
             XCTAssertTrue(gone, "a tap outside closes the New Tab menu")

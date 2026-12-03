@@ -406,6 +406,11 @@ struct WorkspaceGridHeader: View {
             }
             .lineLimit(1)
             .frame(maxWidth: 220)
+            // The title sits in the grid's 48 pt top band, beside Back and More: at an
+            // accessibility text size it grew over the first row of cards and took the taps
+            // meant for their close buttons and stack badges (PaneStackEdgesUITests XXXL,
+            // fleet run f797f3c8). The band's other controls are fixed size too.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             HStack {
                 Button {
                     source.exit()
