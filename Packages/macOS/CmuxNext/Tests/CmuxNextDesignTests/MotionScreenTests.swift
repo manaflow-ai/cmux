@@ -5,7 +5,7 @@ import Testing
 
 /// Child panels used for overlays can be attached to a visible window before AppKit assigns them
 /// a screen. Motion must use the visible parent in that short interval so a fade does not snap.
-@MainActor @Suite(.serialized, .closesItsWindows) struct MotionScreenTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct MotionScreenTests {
     static func hasLiveDisplay() -> Bool {
         guard let screen = NSScreen.main else { return false }
         return !DisplaySleep.shared.isAsleep(screen)

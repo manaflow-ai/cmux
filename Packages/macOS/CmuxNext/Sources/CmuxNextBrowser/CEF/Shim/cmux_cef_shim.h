@@ -496,6 +496,17 @@ CMUX_SHIM_EXPORT char* cmux_shim_tab_navigation_entries(int browser_id);
 // (negative = back). 1 when it went; 0 on forks before API 14.
 CMUX_SHIM_EXPORT int cmux_shim_tab_go_to_entry(int browser_id, int offset);
 CMUX_SHIM_EXPORT int cmux_shim_tab_window_id(int browser_id);
+// A page view reads its visibility again, as Chromium does when a page view
+// moves into a window, hides or shows, or its window's occlusion changes
+// (-[WebContentsViewCocoa updateWebContentsVisibility]): hidden in no window or
+// under a hidden view, occluded in an occluded window, else visible. For a page
+// a DevTools freeze hid (Page.setWebLifecycleState frozen calls WasHidden; its
+// thaw does not show it again). In tree, browser_id's own page view; out of tree,
+// the page view its page window shows, its active tab's: call it only for the
+// window's active tab, since for a background tab that is another page's view.
+// The number of page views that read it (0: none, off the UI thread, or
+// Chromium's class or method is missing), -1 for an unknown browser.
+CMUX_SHIM_EXPORT int cmux_shim_tab_update_visibility(int browser_id);
 
 CMUX_SHIM_EXPORT void cmux_shim_load_url(int browser_id, const char* url);
 CMUX_SHIM_EXPORT void cmux_shim_go_back(int browser_id);
@@ -762,7 +773,8 @@ CMUX_SHIM_EXPORT int cmux_shim_capture_ask(int what, int request);
 // (video only). Returns 0, leaving the request waiting, when the prompt is not waiting, the source
 // is not one of those forms, no worker is attached or the engine refused the source.
 CMUX_SHIM_EXPORT int cmux_shim_display_capture_allow(int prompt_token, const char* source, const char* label);
-// Stops the screen captures of browser_id (the host's Stop Sharing).
+// Stops the screen captures of browser_id: for the host's Stop control, which is not built yet (no caller; the
+// capture indicator and Stop are plans/cmux-next/browser-permissions-shared-helper.md §9).
 CMUX_SHIM_EXPORT void cmux_shim_browser_stop_capture(int browser_id);
 // Answers AUTH_PROMPT (token): a non-NULL user continues with user and password;
 // NULL cancels (the server's 401 page loads). Returns 0 when it is not waiting.
