@@ -53,7 +53,7 @@ import UIKit
         }
     }
 
-    struct Rig {
+    @MainActor struct Rig {
         let window: UIWindow
         let controller: PagedListController<Row, RowView>
         let port: Port
@@ -93,6 +93,16 @@ import UIKit
         }
     }
 
+    /// Moves the offset from Swift through the list's own type, as the list's code does: the setter is
+    /// `dynamic`, so a `contentOffset` observer sees it as it sees UIKit's pan and deceleration.
+    private func scroll(_ list: PagedListCollectionView, to y: CGFloat) {
+        list.contentOffset.y = y
+    }
+
+    private func scroll(_ list: PagedListCollectionView, by dy: CGFloat) {
+        list.contentOffset.y += dy
+    }
+
     private func top(_ list: UICollectionView, _ item: Int) -> CGFloat? {
         guard let attributes = list.layoutAttributesForItem(at: IndexPath(item: item, section: 0)) else { return nil }
         return list.convert(attributes.frame.origin, to: nil).y
@@ -104,18 +114,18 @@ import UIKit
         let rig = makeRig(rows: (0 ..< 200).map { Row(id: $0) })
         defer { rig.window.isHidden = true }
         let list = rig.list
-        list.contentOffset.y = 3000
+        scroll(list, to: 3000)
         settle(list)
         rig.port.reset(at: list.contentOffset.y)
         var bounds = list.bounds
         bounds.origin.y += 37
-        list.bounds = bounds
+        (list as UIView).bounds = bounds
         #expect(rig.port.corrections.count == 1 && abs(rig.port.corrected - 37) < 0.01, "the hook told \(rig.port.corrections)")
         #expect(rig.port.notifications == 0, "a bounds-only set notified \(rig.port.notifications) times")
         // The next scroll step reads as itself, not as 37 pt more.
         list.deceleratesInTests = true
         defer { list.deceleratesInTests = false }
-        list.contentOffset.y += 6
+        scroll(list, by: 6)
         #expect(abs(rig.port.scroll - 6) < 0.01, "the step read \(rig.port.scroll) pt, not 6")
         #expect(abs(rig.port.corrected - 37) < 0.01, "the corrections came to \(rig.port.corrected) pt")
         _ = rig.watch
@@ -128,14 +138,14 @@ import UIKit
         defer { rig.window.isHidden = true }
         let list = rig.list
         // Rows near the top, measured when the list first laid out.
-        list.contentOffset.y = 200
+        scroll(list, to: 200)
         settle(list)
         rig.port.reset(at: list.contentOffset.y)
         list.deceleratesInTests = true
         defer { list.deceleratesInTests = false }
         let start = list.contentOffset.y
         for _ in 0 ..< 5 {
-            list.contentOffset.y += 8
+            scroll(list, by: 8)
             list.layoutIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.005))
         }
@@ -172,7 +182,7 @@ import UIKit
         // The fling lands deep in rows never drawn, then coasts up a few steps (rows above come into
         // view and measure).
         let jump = estimated.frame.minY + 20 - list.adjustedContentInset.top - start
-        list.contentOffset.y += jump
+        scroll(list, by: jump)
         settle(list)
         #expect(abs(rig.port.scroll - jump) < 0.5, "the notifications read \(rig.port.scroll) pt for the fling's \(jump) pt jump")
         #expect(abs((rig.port.scroll + rig.port.corrected) - (list.contentOffset.y - start)) < 0.01, "the jump's scroll \(rig.port.scroll) + corrected \(rig.port.corrected) is not its net move \(list.contentOffset.y - start)")
@@ -184,7 +194,7 @@ import UIKit
         let readBefore = try #require(top(list, readItem))
         var steps: CGFloat = 0
         for _ in 0 ..< 12 {
-            list.contentOffset.y -= 30
+            scroll(list, by: -30)
             steps -= 30
             list.layoutIfNeeded()
             CATransaction.flush()
@@ -212,17 +222,21 @@ import UIKit
         let rig = makeRig(rows: rows)
         defer { rig.window.isHidden = true }
         let list = rig.list
-        // The reader at row 30, every row up to it measured on the way.
+        // Every row up to 31 measured on the way down; then row 30 cut by the top edge, 50 pt of it above,
+        // so row 31 is the row read and row 30 (on screen, so it sizes again) is above it.
         for _ in 0 ..< 30 {
-            list.contentOffset.y += 100
+            scroll(list, by: 100)
             settle(list)
         }
+        let row30 = try #require(list.layoutAttributesForItem(at: IndexPath(item: 30, section: 0)))
+        scroll(list, to: row30.frame.minY + 50 - list.adjustedContentInset.top)
+        settle(list)
         let before = try #require(top(list, 32))
         rig.port.reset(at: list.contentOffset.y)
         let start = list.contentOffset.y
         list.deceleratesInTests = true
         defer { list.deceleratesInTests = false }
-        rows[10].height = 160
+        rows[30].height = 160
         rig.controller.update(items: rows, edge: .end)
         settle(list)
         let net = list.contentOffset.y - start
@@ -244,7 +258,7 @@ import UIKit
         defer { rig.window.isHidden = true }
         let list = rig.list
         for _ in 0 ..< 30 {
-            list.contentOffset.y += 100
+            scroll(list, by: 100)
             settle(list)
         }
         guard let readAt = list.indexPathForItem(at: CGPoint(x: 10, y: list.contentOffset.y + list.adjustedContentInset.top + 150)) else {
@@ -274,6 +288,62 @@ import UIKit
         #expect(net > 100, "the offset moved \(net) pt for four rows above")
         #expect(abs(rig.port.scroll) < 0.01, "the notifications read \(rig.port.scroll) pt of scroll in the arrivals")
         #expect(abs((rig.port.scroll + rig.port.corrected) - net) < 0.01, "scroll \(rig.port.scroll) + corrected \(rig.port.corrected) is not the net move \(net)")
+        _ = rig.watch
+    }
+    /// The root of I8-10: the list's own Swift writes of the offset reach every `contentOffset` observer.
+    /// A plain observer (no hook) sees each write once, and the moves it sees add up to the offset's net
+    /// move: a Swift `=` and `+=`, the list's correction (an update's put-back) and its deliberate move
+    /// (the jump to the newest row). The override's own work runs once per write.
+    @Test func everyMoveTheListMakesReachesAContentOffsetObserver() throws {
+        var rows = (0 ..< 200).map { Row(id: $0, height: 100) }
+        let rig = makeRig(rows: rows)
+        defer { rig.window.isHidden = true }
+        let list = rig.list
+        // A plain observer: no hook, every notification's move counted.
+        let watcher = Port()
+        watcher.reset(at: list.contentOffset.y)
+        let plain = list.observe(\.contentOffset, options: []) { [watcher] view, _ in
+            MainActor.assumeIsolated { watcher.notified(view.contentOffset.y) }
+        }
+        defer { plain.invalidate() }
+        let start = list.contentOffset.y
+
+        // Swift writes through the list's own type: one notification and one setter run each.
+        let setsBefore = list.offsetSets
+        list.contentOffset.y = start + 40
+        list.contentOffset.y += 12
+        #expect(watcher.notifications == 2, "two Swift writes notified \(watcher.notifications) times")
+        #expect(list.offsetSets - setsBefore == 2, "two Swift writes ran the setter \(list.offsetSets - setsBefore) times")
+        #expect(abs(watcher.scroll - 52) < 0.01, "the observer saw \(watcher.scroll) pt of the writes' 52")
+
+        // Deep in the list, then the row cut by the top edge grows: the list's correction puts the reader back.
+        for _ in 0 ..< 30 {
+            list.contentOffset.y += 100
+            settle(list)
+        }
+        let row30 = try #require(list.layoutAttributesForItem(at: IndexPath(item: 30, section: 0)))
+        list.contentOffset.y = row30.frame.minY + 50 - list.adjustedContentInset.top
+        settle(list)
+        let beforeUpdate = list.contentOffset.y
+        let observedBeforeUpdate = watcher.scroll
+        rows[30].height = 160
+        rig.controller.update(items: rows, edge: .end)
+        settle(list)
+        let updateMove = list.contentOffset.y - beforeUpdate
+        #expect(abs(updateMove) > 1, "the update moved the offset \(updateMove) pt for a row above that grew")
+        #expect(abs((watcher.scroll - observedBeforeUpdate) - updateMove) < 0.01, "the observer saw \(watcher.scroll - observedBeforeUpdate) pt of the update's \(updateMove) pt")
+
+        // The jump to the newest row: the list's deliberate move.
+        let beforeJump = list.contentOffset.y
+        let observedBeforeJump = watcher.scroll
+        rig.controller.newest.jump()
+        settle(list)
+        let jumpMove = list.contentOffset.y - beforeJump
+        #expect(jumpMove < -100, "the jump moved the offset \(jumpMove) pt")
+        #expect(abs((watcher.scroll - observedBeforeJump) - jumpMove) < 0.01, "the observer saw \(watcher.scroll - observedBeforeJump) pt of the jump's \(jumpMove) pt")
+
+        let net = list.contentOffset.y - start
+        #expect(abs(watcher.scroll - net) < 0.01, "the observer saw \(watcher.scroll) pt of the net \(net) pt")
         _ = rig.watch
     }
 }
