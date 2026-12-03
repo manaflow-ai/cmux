@@ -98,6 +98,7 @@ export class MockAppsProvider implements PageClient {
           tagline: detail.tagline,
           contributes: detail.contributes,
           deploy: detail.deploy ?? null,
+          scopes_digest: detail.scopes_digest,
         };
         return wire as R;
       }
