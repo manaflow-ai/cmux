@@ -22,6 +22,11 @@ public final class WorkspaceSync {
     }
     /// Updates explicit diagnostics when a later refresh fails or recovers.
     @ObservationIgnored var onErrorChanged: (@MainActor () -> Void)?
+    /// The bound `daemon` channel was lost under this sync, not unbound by it: it closed (the
+    /// Mac's daemon dropped a connection its link could not drain in time) or its setup got no
+    /// answer. The sync is unbound by then (`daemon` nil); only a new channel brings the list
+    /// back, so the coordinator binds one on the same link.
+    @ObservationIgnored var onChannelLost: (@MainActor () -> Void)?
 
     @ObservationIgnored public var onTree: (@MainActor (DaemonTree) -> Void)?
     /// Metadata-only changes; consumers can update just these workspace rows.
@@ -90,6 +95,11 @@ public final class WorkspaceSync {
 
     /// The live client (nil while unbound), for Chief and other daemon users.
     public var daemon: DaemonClient? { client }
+
+    /// A channel is bound and its setup answered, so what the Mac is asked now reaches a list it
+    /// serves. Edits wait for it (`LiveWorkspaceCreationBackend.canCreate`): a channel whose setup
+    /// the Mac never answers took folder taps, which then failed under "Couldn't expand …".
+    public var isBound: Bool { client != nil && !initializing }
 
     /// Binds a fresh `daemon` channel for `macID` (nil unbinds). `cached` is
     /// what the list shows for the Mac before this answer (the launch
@@ -189,6 +199,9 @@ public final class WorkspaceSync {
                 let event = DaemonEvent.parse(line.data)
                 await self?.receive(event, sequence: line.sequence, from: client)
             }
+            // The stream ends with its channel. An unbind of this sync's own cancels this task first.
+            guard !Task.isCancelled else { return }
+            await self?.channelClosed(client)
         }
         // Publish the new owner before closing the old one; close can suspend
         // while another bind arrives. Stale cleanup must never replace that owner.
@@ -215,6 +228,7 @@ public final class WorkspaceSync {
             lastError = LinkController.reason(error)
             identity = nil
             await closeFailedClient(client)
+            onChannelLost?()
             return
         }
         do {
@@ -294,6 +308,19 @@ public final class WorkspaceSync {
         pendingChanged = false
         initializing = false
         dirty = false
+    }
+
+    /// The bound channel closed under this sync while it was bound (2026-11-28: the Mac's daemon
+    /// dropped the phone's connection when a 505 KB list could not drain over a stalled link).
+    /// Before, the dead client stayed bound: the list stopped updating, `daemon` stayed set, so
+    /// the Mac still read as connected, and every folder tap failed at once on the closed channel
+    /// ("Couldn't expand …") until the link itself dropped. Now the sync unbinds (edits wait for
+    /// a channel instead of failing on this one) and asks for a new channel (`onChannelLost`).
+    private func channelClosed(_ closed: DaemonClient) async {
+        guard client === closed else { return }
+        log.error("daemon channel closed under the workspaces list")
+        await closeFailedClient(closed)
+        onChannelLost?()
     }
 
     /// Setup can fail after the client has started its reader. Clear the
