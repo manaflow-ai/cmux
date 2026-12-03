@@ -137,6 +137,17 @@
       ]
     },
     {
+      "id": "composer-textkit1-long-draft",
+      "title": "Every composer types on TextKit 1 with noncontiguous layout, so a key in a long one-paragraph draft lays out only the lines it changes, and the field still reports the draft's whole height",
+      "source": ["pr:55003"],
+      "kit": ["CmuxMobileAgentChatTests/ComposerTextKitTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ComposerReturnTextView.swift",
+        "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileAgentChatTests/ComposerTextKitTests.swift"
+      ]
+    },
+    {
       "id": "pairing-mac-identity",
       "title": "Pairing keeps the Mac's identity across relaunch; no false 'Mac's identity changed'",
       "source": ["regression:9"],
