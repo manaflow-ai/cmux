@@ -54,7 +54,7 @@ struct ControlStaleHopCoalescingTests {
         counter.publishes = 0
 
         let started = ContinuousClock.now
-        for id in 1...Self.count { store.apply(.titleChanged(surface: id, title: "renamed \(id)")) }
+        for id in 1...Self.count { store.apply(.titleChanged(surface: SurfaceID(rawValue: id), title: "renamed \(id)")) }
         await Self.drain()
         let elapsed = ContinuousClock.now - started
         print("stale-hop coalescing: \(Self.count) workspaces renamed in one batch: \(counter.publishes) publishes, \(elapsed)")
@@ -63,7 +63,7 @@ struct ControlStaleHopCoalescingTests {
         // The publish saw every rename, and a later change still schedules the next one.
         let topology = ControlTopology(store: store, selectedTab: { _ in nil }, cache: cache, scope: ControlAppFactScope(shown: []))
         #expect(topology == ControlTopology(store: store, selectedTab: { _ in nil }))
-        store.apply(.titleChanged(surface: 1, title: "again"))
+        store.apply(.titleChanged(surface: SurfaceID(rawValue: 1), title: "again"))
         await Self.drain()
         #expect(counter.publishes == 2, "a change after the publish ran \(counter.publishes - 1) more publishes (want 1)")
     }
