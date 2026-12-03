@@ -34,6 +34,26 @@ extension CloudStartCore {
         return team
     }
 
+    /// Whether a create goes to the Cloud API as the person, from any entry point (cmux-cloud-start-core `create_start`):
+    /// one that asks them nothing (their own gesture, or a start no policy asks about) and whose caller can take the direct
+    /// route (`directAllowed`). An FFI that does not answer keeps the relay, whose hold asks.
+    public func createGoesAsPerson(startedByPerson: Bool, policyAsksFirst: Bool, directAllowed: Bool) -> Bool {
+        struct Request: Encodable { var startedByPerson: Bool, policyAsksFirst: Bool, directAllowed: Bool }
+        struct Reply: Decodable { var asPerson: Bool }
+        return call("cloud_create_as_person", Request(startedByPerson: startedByPerson, policyAsksFirst: policyAsksFirst, directAllowed: directAllowed), as: Reply.self)?.asPerson ?? false
+    }
+
+    /// The route a send of `request`'s key takes (`create_start::route`): a key keeps its first route, and a fresh one goes
+    /// direct only as the person, for a plain create in a known `team`. An FFI that does not answer keeps the key's own
+    /// route, else the relay.
+    public func createRoute(_ request: CloudMachineRequest, asPerson: Bool, team: String) -> CloudCreateRoute {
+        struct Request: Encodable { var route: String?, wasSent: Bool, approval: Bool, asPerson: Bool, environment: Bool, team: String }
+        struct Reply: Decodable { var route: String }
+        let asked = Request(route: request.route?.rawValue, wasSent: request.wasSent, approval: request.approvedRequest != nil || request.answeringRequest != nil,
+                            asPerson: asPerson, environment: request.environment != nil, team: team)
+        return call("cloud_create_route", asked, as: Reply.self).flatMap { CloudCreateRoute(rawValue: $0.route) } ?? request.route ?? .relay
+    }
+
     /// The create answer's spare claim report (cmux-platform `withSpareAnswer`) as one log note for the
     /// `created machine` line: `spare_fallback=all_skipped spare_skips={"image":2} spare_skipped=3`, reason codes
     /// and counts only, `spare=none` for an answer with no claim attempt. `spare=unread` when the FFI does not answer.

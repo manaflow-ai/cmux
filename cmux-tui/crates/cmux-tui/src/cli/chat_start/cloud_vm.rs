@@ -1,5 +1,8 @@
 //! The Cloud VM a start's `--on vm` (`my_vm`) and `--on cloud` (`cloud_vm`) pick from the app's
-//! `cloud list-machines` answer (moved from chat_start.rs as is).
+//! `cloud list-machines` answer (moved from chat_start.rs as is), and the app's New Cloud Chat spelled as
+//! the `--on vm:new` start it is ([`new_cloud_chat_words`]).
+
+use std::borrow::Cow;
 
 use cmux::ChatTargetRefusal;
 use cmux_json::JsonGet as _;
@@ -76,4 +79,82 @@ pub(super) fn usable_vms(listed: &Value) -> Result<Vec<&Value>, Value> {
 pub(super) fn cloud_vm(listed: &Value) -> Result<Machine, Value> {
     usable_vms(listed)?;
     Ok(Machine::New)
+}
+
+/// The app's New Cloud Chat with a prompt, from the CLI: `cmux action palette-new-cloud-chat --prompt TEXT`
+/// is `cmux chat --on vm:new --prompt TEXT`, word for word, so the action and the command are one start
+/// (Leo, 2026-12-01: "creating a machine in gui is not that slow? i think? so what's happening?"). Every
+/// `cmux chat` flag after it applies. With no prompt the action stays the app's own (a new tab whose
+/// composer has Cloud picked), and any other words come back as they are.
+pub(super) fn new_cloud_chat_words(args: &[String]) -> Cow<'_, [String]> {
+    let Some(at) =
+        args.windows(2).position(|pair| pair[0] == "action" && pair[1] == "palette-new-cloud-chat")
+    else {
+        return Cow::Borrowed(args);
+    };
+    let rest = &args[at + 2..];
+    let prompted = rest
+        .iter()
+        .take_while(|word| *word != "--")
+        .any(|word| matches!(word.as_str(), "--prompt" | "-p") || word.starts_with("--prompt="));
+    if !prompted {
+        return Cow::Borrowed(args);
+    }
+    let mut words = args[..at].to_vec();
+    words.extend(["chat", "--on", "vm:new"].map(str::to_owned));
+    words.extend_from_slice(rest);
+    Cow::Owned(words)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Parsed, cloud_words, parse};
+    use super::*;
+
+    fn words(list: &[&str]) -> Vec<String> {
+        list.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    /// The app's New Cloud Chat with a prompt, run from the CLI, is `cmux chat --on vm:new` with the
+    /// same words: one start, so both make the machine the same way.
+    #[test]
+    fn new_cloud_chat_with_a_prompt_is_cmux_chat_on_a_new_vm() {
+        let action = words(&["action", "palette-new-cloud-chat", "--prompt", "hi", "--wait"]);
+        let chat = words(&["chat", "--on", "vm:new", "--prompt", "hi", "--wait"]);
+        assert_eq!(&*new_cloud_chat_words(&action), chat.as_slice());
+        // The same parsed start, and so the same `cloud start-chat` words.
+        let start = |all: &[String]| match parse(&all[1..], None).unwrap() {
+            Parsed::Run(start) => start,
+            Parsed::Help => panic!("help"),
+        };
+        let (from_action, from_chat) = (start(&new_cloud_chat_words(&action)), start(&chat));
+        assert_eq!(from_action, from_chat);
+        assert_eq!(
+            cloud_words(&from_action, &Machine::New).unwrap(),
+            cloud_words(&from_chat, &Machine::New).unwrap()
+        );
+        // The global words before it stay, and every spelling of the prompt counts.
+        let global = words(&["--socket", "/tmp/s", "action", "palette-new-cloud-chat", "-p", "hi"]);
+        assert_eq!(
+            &*new_cloud_chat_words(&global),
+            words(&["--socket", "/tmp/s", "chat", "--on", "vm:new", "-p", "hi"]).as_slice()
+        );
+        let joined = words(&["action", "palette-new-cloud-chat", "--prompt=hi"]);
+        assert_eq!(new_cloud_chat_words(&joined)[..3], words(&["chat", "--on", "vm:new"]));
+    }
+
+    /// With no prompt the app opens its New Cloud Chat tab; another action, or a prompt after `--`, is
+    /// not this start.
+    #[test]
+    fn new_cloud_chat_without_a_prompt_stays_the_apps_action() {
+        for same in [
+            &["action", "palette-new-cloud-chat"][..],
+            &["action", "palette-new-cloud-chat", "--", "--prompt"],
+            &["action", "palette-new-agent-chat", "--prompt", "hi"],
+            &["chat", "--on", "vm:new", "--prompt", "hi"],
+        ] {
+            let same = words(same);
+            assert_eq!(&*new_cloud_chat_words(&same), same.as_slice());
+        }
+    }
 }

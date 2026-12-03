@@ -53,7 +53,7 @@ use serde_json::{Value, json};
 use super::agents::turn::{self, Begin};
 use super::cloud_start_chat::{self, Machine};
 use super::{GlobalArgs, OutputMode, UsageError};
-use cloud_vm::{cloud_vm, my_vm};
+use cloud_vm::{cloud_vm, my_vm, new_cloud_chat_words};
 use cmux_cloud_start_core::machine_repo::Repo;
 
 mod brief;
@@ -287,7 +287,7 @@ pub(super) enum Route {
 /// `Some(exit code)` when `args` is a chat start: `cmux chat` with no words, `cmux chat new …`,
 /// or `cmux chat` followed by a flag or the prompt. Every other `chat` verb runs where it did.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
-    let (mut global, command) = super::parse_globals(args).ok()?;
+    let (mut global, command) = super::parse_globals(&new_cloud_chat_words(args)).ok()?;
     let (scope, rest) = command.split_first()?;
     if scope != "chat" {
         return None;

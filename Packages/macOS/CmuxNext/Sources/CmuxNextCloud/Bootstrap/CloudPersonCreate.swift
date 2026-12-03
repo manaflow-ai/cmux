@@ -43,13 +43,12 @@ public nonisolated enum CloudCreateRoute: String, Sendable, Equatable {
 extension CloudMachineRequest {
     /// The route a send with ``idempotencyKey`` takes. A key that went out once keeps its first route (``route``);
     /// one sent, approved or being answered before routes were kept went on the relay, the only route then. A fresh
-    /// key takes the direct route only for `personsOwnCreate`: a plain `cloud.machine.create` that the person's own
-    /// gesture in this app started (never an agent's, a script's, the CLI's or a socket's, nor an agent's card the
-    /// person has not clicked), in a known `team`. Everything else is the relay, held for the person's approval.
+    /// key takes the direct route only for `personsOwnCreate`: a plain `cloud.machine.create` that goes as the person
+    /// (``CloudStartCore/createGoesAsPerson(startedByPerson:policyAsksFirst:directAllowed:)``: one that asks them nothing,
+    /// from the app, the CLI, MCP or an agent alike), in a known `team`. Everything else is the relay, held for the
+    /// person's approval. The rule is Rust's (cmux-cloud-start-core `create_start::route`), one for every entry point.
     public func createRoute(personsOwnCreate: Bool, team: String) -> CloudCreateRoute {
-        if let route { return route }
-        if wasSent || approvedRequest != nil || answeringRequest != nil { return .relay }
-        return personsOwnCreate && environment == nil && !team.isEmpty ? .direct : .relay
+        CloudStartCore().createRoute(self, asPerson: personsOwnCreate, team: team)
     }
 }
 
