@@ -1,5 +1,5 @@
 public import CmuxNextDaemon
-import Foundation
+public import Foundation
 
 // Apart from AgentResumeOffers.swift: CmuxNextDaemon and CmuxNextSettings both name a `JSONValue`.
 extension AgentResumeOffers {
