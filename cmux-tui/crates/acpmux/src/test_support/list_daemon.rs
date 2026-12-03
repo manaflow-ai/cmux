@@ -363,7 +363,10 @@ async fn relay(
     let down = async move {
         let mut buf = vec![0_u8; 64 * 1024];
         while let Ok(n) = server_read.read(&mut buf).await {
-            if n == 0 || client_write.write_all(&buf[..n]).await.is_err() {
+            let Some(read) = buf.get(..n).filter(|read| !read.is_empty()) else {
+                break;
+            };
+            if client_write.write_all(read).await.is_err() {
                 break;
             }
             total.fetch_add(n as u64, Ordering::Relaxed);
