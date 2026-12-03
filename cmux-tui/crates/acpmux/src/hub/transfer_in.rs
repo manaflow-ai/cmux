@@ -557,6 +557,7 @@ impl Hub {
         // A chat that moved away from here may come back (`finish` replaces its closed copy).
         let here = self.session_get(id);
         if let Some(existing) = here.as_ref() {
+            Self::settle_move_out_before_receive(existing).await;
             if !existing.ownership_epoch_is_valid() {
                 return Err(transfer_error("epoch_unreadable", "ownership history is unreadable"));
             }

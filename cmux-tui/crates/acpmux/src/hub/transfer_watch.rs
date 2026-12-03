@@ -613,6 +613,29 @@ impl Hub {
             .map(|_| ())
     }
 
+    /// The chat comes here from another daemon while its copy here is still frozen in a move out
+    /// read to its end (a source daemon restarted after its target took the chat waits a whole
+    /// lease before asking): that move's target is asked now, so a chat that landed there counts
+    /// as moved away (its move commits) and coming back is taken, not refused as here already.
+    /// A target that did not take it ends the move here (the chat runs here, and is refused).
+    pub(in crate::hub) async fn settle_move_out_before_receive(session: &Arc<Session>) {
+        if session.status() != SessionStatus::Closed
+            || session.read_meta(|m| m.moved_to.clone()).is_some()
+        {
+            return;
+        }
+        let Some(transfer_id) = session.moving().filter(|id| names_a_move(id)) else { return };
+        let dir = transfers_dir().join(&transfer_id);
+        if fully_read(&dir) != Some(true) {
+            return;
+        }
+        let Some(hub) = session.hub_ref.get().and_then(std::sync::Weak::upgrade) else { return };
+        tracing::info!(session = %session.id, transfer_id, "the chat comes back while its move out is undecided here; its target is asked whether it took the chat");
+        if !hub.end_stalled_move(session, &transfer_id, &dir).await {
+            tracing::warn!(session = %session.id, transfer_id, "the target of the move out cannot say whether it took the chat");
+        }
+    }
+
     /// Ends a move its client left; false when only the target could tell how, and did not.
     pub(in crate::hub) async fn end_stalled_move(
         self: &Arc<Self>,

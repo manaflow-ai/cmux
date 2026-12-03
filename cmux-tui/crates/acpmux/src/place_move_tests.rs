@@ -137,12 +137,34 @@ fn cloud_only_moves_to_a_fresh_machine() {
     assert_eq!(Target::Machine("mini".into()).label(), "mini");
 }
 
+/// A move's machine is found again by the name its create gave it.
+#[test]
+fn a_moves_machine_is_found_by_its_name() {
+    let list = serde_json::json!({"machines": [
+        {"machine_id": "m-1", "title": "vm-aaaaaaaaaaaa"},
+        {"machine_id": "m-2", "title": "vm-0123456789ab"},
+    ]});
+    assert_eq!(machine_named(&list, "vm-0123456789ab").as_deref(), Some("m-2"));
+    assert_eq!(machine_named(&list, "vm-ffffffffffff"), None);
+    assert_eq!(machine_name("short"), "vm-short");
+}
+
 /// The `cmux` steps of a Cloud move are the hybrid driver's own words.
 #[test]
 fn a_cloud_move_runs_the_drivers_cmux_steps() {
+    let id = "019ae3c1-7a2b-7c00-8d4e-0123456789ab";
     assert_eq!(
-        cloud_new_words(&create_key("m-1")),
-        ["vm", "new", "--wait", "--json", "--idempotency-key", "place-move-m-1"]
+        cloud_new_words(id),
+        [
+            "vm",
+            "new",
+            "--wait",
+            "--json",
+            "--name",
+            "vm-0123456789ab",
+            "--idempotency-key",
+            &format!("place-move-{id}")
+        ]
     );
     assert_eq!(cloud_move_words("s1", "m-9"), ["move", "s1", "--to", "vm:m-9", "--json"]);
     assert_eq!(

@@ -242,17 +242,47 @@ pub fn plan(
 /// driver runs (cmux-tui `cli/vm_ready.rs` `new_and_wait`, `cli/chat_start/hybrid_start.rs`
 /// `ready_machine`). The app's sign-in carries it; acpmux reads no credential.
 ///
-/// `key` ([`create_key`]) is kept on disk before the create runs: the same words asked again
-/// (a daemon that died while the machine was made, taking its move up) join or replay that one
-/// create (the app's `action.run` idempotency), so its machine is found, never made twice or
-/// left with an id no one knows.
-pub fn cloud_new_words(key: &str) -> Vec<String> {
-    ["vm", "new", "--wait", "--json", "--idempotency-key", key].map(str::to_owned).to_vec()
+/// Its key ([`create_key`]) and name ([`machine_name`]) come from the move's id, kept on disk
+/// before the create runs: the same words asked again (a daemon that died while the machine was
+/// made, taking its move up) join or replay that one create (the app's `action.run` idempotency),
+/// and a machine the app no longer remembers is found by its name ([`machine_named`]), so it is
+/// never made twice or left with an id no one knows.
+pub fn cloud_new_words(move_id: &str) -> Vec<String> {
+    let (key, name) = (create_key(move_id), machine_name(move_id));
+    ["vm", "new", "--wait", "--json", "--name", &name, "--idempotency-key", &key]
+        .map(str::to_owned)
+        .to_vec()
 }
 
 /// The create key of move `move_id`'s fresh machine ([`cloud_new_words`]).
 pub fn create_key(move_id: &str) -> String {
     format!("place-move-{move_id}")
+}
+
+/// The name of move `move_id`'s fresh machine: `vm-` and the id's last 12 letters (a v7 id's
+/// random part), the form `cmux vm new` gives a machine it names itself.
+pub fn machine_name(move_id: &str) -> String {
+    let letters: Vec<char> = move_id
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    let tail: String = letters[letters.len().saturating_sub(12)..].iter().collect();
+    format!("vm-{tail}")
+}
+
+/// The person's Cloud machines (`cmux vm ls`), to find a move's machine by its name.
+pub fn cloud_list_words() -> Vec<String> {
+    ["cloud", "list-machines", "--json"].map(str::to_owned).to_vec()
+}
+
+/// The machine of that list ([`cloud_list_words`]) named `name`, if one is.
+pub fn machine_named(list: &Value, name: &str) -> Option<String> {
+    list.get("machines")?
+        .as_array()?
+        .iter()
+        .find(|row| row.get("title").and_then(Value::as_str) == Some(name))
+        .and_then(|row| machine_of(row).ok())
 }
 
 /// The move onto that machine: the app's Move to Cloud as the hybrid driver runs it

@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::super::cloud_start_chat::{Ran, Runner};
-use super::{CONFIG_STATUS, DEFAULT_TIMEOUT, NewWait, new_and_wait, parse};
+use super::{
+    CONFIG_STATUS, DEFAULT_TIMEOUT, NewWait, fresh_vm_name, keyed_vm_name, new_and_wait, parse,
+};
 
 fn strings(words: &[&str]) -> Vec<String> {
     words.iter().map(|word| (*word).to_owned()).collect()
@@ -241,6 +243,14 @@ fn the_callers_key_goes_with_the_create_only() {
         strings(&["--idempotency-key", "place-move-1", "cloud", "new-machine"])
     );
     assert!(fake.ran[1..].iter().all(|step| !step.contains(&"--idempotency-key".to_owned())));
+}
+
+/// A keyed create names its machine from the key, so asking it again is the same request.
+#[test]
+fn a_keyed_create_names_its_machine_from_the_key() {
+    assert_eq!(keyed_vm_name("place-move-1"), keyed_vm_name("place-move-1"));
+    assert_ne!(keyed_vm_name("place-move-1"), keyed_vm_name("place-move-2"));
+    assert_eq!(keyed_vm_name("k").len(), fresh_vm_name().len());
 }
 
 #[test]
