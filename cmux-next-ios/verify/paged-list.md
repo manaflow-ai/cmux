@@ -190,6 +190,24 @@ reader) and calls `scrollTo` again once the list shows it.
 An animated scroll rides a spring whose target is read each frame, so rows that land or size themselves on the way retarget it; Reduce Motion makes it a jump. The move is the list's own:
 the shift measure counts it as explained, and the place it ends at is kept.
 
+## Moves the list didn't make
+
+An offset set at rest by no one in the list (a screen's `scrollToItem`, VoiceOver's three-finger page, a
+rig's display link, a UI test's scroll) is the reader's move, as a finger's is: whether the list follows
+its newest row is taken again from where it now is, and the next layout pass takes the place again
+instead of putting the old one back, so rows that arrive next leave the reader where they moved to (I8-3).
+Not counted: a single move while the newest-rows slide runs (UIKit settling a row mid-slide), a move while a
+screen scroll or the list's own reads run, and UIKit's
+moves for a geometry change (the list's size or insets differ from its last own layout pass), which keep the reader
+as before. Not counted either: a move while the list is off screen or not loaded yet, or one that lands in the
+same turn as a size or inset change (that pass keeps the reader); and a move at rest in the same pass as a
+bottom-edge move (the keyboard) takes the new place without riding the edge. Moves away from the newest row
+on three frames in a row while the slide runs (a rig's display link, an app's auto-scroll starting at the top)
+stop the slide and count as the reader's: the slide would fold each one in and never settle. A move at rest
+while a correction for a row that sized itself above is still owed is not counted (it may be UIKit paying
+it); the next pass keeps the reader, and a rig's next step counts. Tests:
+`PagedListOutsideMoveTests`.
+
 ## Holding updates
 
 - **Off screen.** A list with a screen pushed over it is never diffed (only a text size change or
