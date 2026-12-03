@@ -25,8 +25,10 @@ final class MacSession {
     /// Workspace and tab changes on this Mac.
     let creation: LiveWorkspaceCreationBackend
 
-    /// The last tree this Mac sent.
-    var tree: DaemonTree?
+    /// The last tree this Mac sent. The chats its rows are bound to stay in the hub (MEM-CAP).
+    var tree: DaemonTree? {
+        didSet { if let tree { acpmux.pin(Self.boundChats(tree), for: .workspaceRows) } }
+    }
     /// The acpmux sessions' open asks go to the workspace rows at the next display frame
     /// (`LiveCoordinator.wire`): one mapping per frame, not per watch event.
     var pendingSyncScheduled = false
@@ -127,6 +129,16 @@ final class MacSession {
         workspaces.setPending(acpmux.sessions.mapValues { $0.pendingPermissions > 0 },
                               waitingFor: feed.waitingFor,
                               chatTitles: acpmux.sessions.compactMapValues(\.title))
+    }
+
+    /// The chats the workspace rows the phone holds are bound to (their agent tabs'
+    /// `agent_session`), in the rows' order: an unnamed chat tab and its row read as the chat's
+    /// title (`chatTitles`), which the hub's row of it carries, so the hub keeps them however many
+    /// chats the Mac has (``AcpmuxHub/pin(_:for:)``; past its 256, the first rows').
+    static func boundChats(_ tree: DaemonTree) -> [String] {
+        (tree.workspaces + tree.homeWorkspaces).flatMap { workspace in
+            workspace.tabs.compactMap { tree.agentTabs[$0.id]?.session }
+        }
     }
 
     /// Where an acpmux session of this Mac lives (workspace and tab).
