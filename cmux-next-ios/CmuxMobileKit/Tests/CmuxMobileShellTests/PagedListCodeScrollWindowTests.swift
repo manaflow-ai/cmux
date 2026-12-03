@@ -81,11 +81,15 @@ import UIKit
             CATransaction.flush()
         }
 
+        /// Row `id`'s top in the window. Every section: once the window leaves the newest rows, the
+        /// newer edge's spinner is the first section.
         func top(_ id: Int) -> CGFloat? {
-            for item in 0 ..< list.numberOfItems(inSection: 0) {
-                let path = IndexPath(item: item, section: 0)
-                guard controller.rowID(at: path) == id, let attributes = list.layoutAttributesForItem(at: path) else { continue }
-                return list.convert(attributes.frame.origin, to: nil).y
+            for section in 0 ..< list.numberOfSections {
+                for item in 0 ..< list.numberOfItems(inSection: section) {
+                    let path = IndexPath(item: item, section: section)
+                    guard controller.rowID(at: path) == id, let attributes = list.layoutAttributesForItem(at: path) else { continue }
+                    return list.convert(attributes.frame.origin, to: nil).y
+                }
             }
             return nil
         }
