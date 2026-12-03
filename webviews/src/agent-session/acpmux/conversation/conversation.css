@@ -256,6 +256,7 @@
 }
 /* Machine / Cloud handoff divider (MovedDivider.tsx). */
 .cv-moved {
+  --cv-moved-label-gap: 6px;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -269,13 +270,12 @@
 }
 .cv-moved__rule {
   flex: 1 1 0;
-  height: 1px;
-  background: var(--cv-rule);
+  border-top: 1px solid var(--cv-rule);
 }
 .cv-moved__label {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--cv-moved-label-gap);
   flex-shrink: 0;
   max-width: 100%;
   min-width: 0;
