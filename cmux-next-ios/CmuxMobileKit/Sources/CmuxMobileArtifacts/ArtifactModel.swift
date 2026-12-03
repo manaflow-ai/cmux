@@ -45,10 +45,12 @@ public struct TerminalArtifact: Identifiable, Hashable, Sendable {
     public static func newest(_ list: [TerminalArtifact]) -> [TerminalArtifact] {
         guard list.count > heldLimit else { return list }
         let floor = list.map(\.order).sorted(by: >)[trimmedTo - 1]
-        var kept = 0
+        // Every order above the floor stays; ties at the floor fill what is left.
+        var ties = trimmedTo - list.count(where: { $0.order > floor })
         return list.filter { artifact in
-            guard artifact.order >= floor, kept < trimmedTo else { return false }
-            kept += 1
+            if artifact.order > floor { return true }
+            guard artifact.order == floor, ties > 0 else { return false }
+            ties -= 1
             return true
         }
     }

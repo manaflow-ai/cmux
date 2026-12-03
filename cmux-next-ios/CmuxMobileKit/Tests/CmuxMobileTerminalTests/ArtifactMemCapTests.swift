@@ -47,3 +47,15 @@ import Testing
         #expect(TerminalArtifact.newest(small) == small)
     }
 }
+
+@Suite struct ArtifactNewestTieTests {
+    /// Ties at the cut keep every higher order first.
+    @Test func tiesAtTheFloorNeverPushOutHigherOrders() {
+        var list = (0..<(TerminalArtifact.heldLimit + 1)).map { TerminalArtifact(reference: "f\($0).txt", kind: .text, order: $0) }
+        let floor = list.count - TerminalArtifact.trimmedTo
+        list.insert(TerminalArtifact(reference: "tie.txt", kind: .text, order: floor), at: 0)
+        let kept = TerminalArtifact.newest(list)
+        #expect(kept.count == TerminalArtifact.trimmedTo)
+        #expect(kept.contains { $0.order == list.count - 2 })
+    }
+}
