@@ -5,31 +5,23 @@ import Foundation
 
 /// Localized name and feature bullets for one cmux plan, matching the web
 /// pricing page.
-public struct BillingPlanCopy: Equatable {
+struct BillingPlanCopy: Equatable {
     /// The plan this copy describes.
-    public let planID: BillingPlanID
-
-    /// Creates the copy for `planID`.
-    public init(planID: BillingPlanID) {
-        self.planID = planID
-    }
+    let planID: BillingPlanID
 
     /// The localized plan name; an unknown plan shows its capitalized id.
-    public var name: String {
+    var name: String {
         switch planID {
         case .free: L10n.string("mobile.billing.plan.free", defaultValue: "Free")
         case .go: L10n.string("mobile.billing.plan.go", defaultValue: "Go")
         case .pro: L10n.string("mobile.billing.plan.pro", defaultValue: "Pro")
         case .max: L10n.string("mobile.billing.plan.max", defaultValue: "Max")
-        case .nextPlus: L10n.string("mobile.billing.plan.next_plus", defaultValue: "Plus")
-        case .nextPro: L10n.string("mobile.billing.plan.pro", defaultValue: "Pro")
-        case .nextMax: L10n.string("mobile.billing.plan.max", defaultValue: "Max")
         default: planID.rawValue.capitalized
         }
     }
 
     /// The plan's Cloud VM allowances, one line each.
-    public var features: [String] {
+    var features: [String] {
         switch planID {
         case .go:
             [

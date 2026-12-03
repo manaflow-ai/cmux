@@ -1200,6 +1200,7 @@ jobs:
           grep -qx 'locks=true' <<<"$areas" && flags+=(--locks)
           grep -qx 'sdk=true' <<<"$areas" && flags+=(--api-compat)
           grep -qx 'acpmuxir=true' <<<"$areas" && flags+=(--acpmux-ir)
+          grep -qx 'clirequests=true' <<<"$areas" && flags+=(--cli-requests)
           grep -qx 'phoneapi=true' <<<"$areas" && flags+=(--phone-api)
           grep -qx 'iosffi=true' <<<"$areas" && flags+=(--ios-ffi)
           printf '%s\n' ${flags[@]+"${flags[@]}"} > "$out/cargo.flags"
