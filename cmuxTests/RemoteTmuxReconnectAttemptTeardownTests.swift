@@ -137,10 +137,10 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
         let connection = RemoteTmuxControlConnection(
             host: RemoteTmuxHost(destination: "login-\(UUID().uuidString)@example.test"),
             sessionName: "dev",
-            transportProfile: SelfAuthenticatingProfile(executable: client.path)
+            transportProfile: SelfAuthenticatingProfile(executable: client.path),
+            // A clock nobody advances, so the login window cannot close however slow the host is.
+            transportLoginClock: SidebarTestManualClock()
         )
-        // A clock nobody advances, so the login window cannot close however slow the host is.
-        connection.transportLoginClock = SidebarTestManualClock()
         try connection.start()
         defer { connection.stop() }
         try #require(await connection.waitUntilConnected())
@@ -176,10 +176,10 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
         let connection = RemoteTmuxControlConnection(
             host: RemoteTmuxHost(destination: "first-login-\(UUID().uuidString)@example.test"),
             sessionName: "dev",
-            transportProfile: SelfAuthenticatingProfile(executable: client.path)
+            transportProfile: SelfAuthenticatingProfile(executable: client.path),
+            // A clock nobody advances, so the login window cannot close however slow the host is.
+            transportLoginClock: SidebarTestManualClock()
         )
-        // A clock nobody advances, so the login window cannot close however slow the host is.
-        connection.transportLoginClock = SidebarTestManualClock()
         try connection.start()
         defer { connection.stop() }
         let prompted = await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
@@ -239,9 +239,9 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
         let connection = RemoteTmuxControlConnection(
             host: RemoteTmuxHost(destination: "attempt-\(UUID().uuidString)@example.test"),
             sessionName: "dev",
-            transportProfile: SelfAuthenticatingProfile(executable: clientURL.path)
+            transportProfile: SelfAuthenticatingProfile(executable: clientURL.path),
+            transportLoginClock: clock
         )
-        connection.transportLoginClock = clock
         try connection.start()
         defer { connection.stop() }
         try #require(await connection.waitUntilConnected())
@@ -286,9 +286,9 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
         let connection = RemoteTmuxControlConnection(
             host: RemoteTmuxHost(destination: "login-window-\(UUID().uuidString)@example.test"),
             sessionName: "dev",
-            transportProfile: SelfAuthenticatingProfile(executable: client.path)
+            transportProfile: SelfAuthenticatingProfile(executable: client.path),
+            transportLoginClock: clock
         )
-        connection.transportLoginClock = clock
         try connection.start()
         defer { connection.stop() }
         try #require(await connection.waitUntilConnected())
@@ -356,8 +356,11 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
             // The login window and the barrier.
             try #require(await waitForSleepers(clock, count: 2), "the barrier or the login window never started")
             clock.advance(by: barrier)
+            // The barrier records this as it starts waiting on the hold, in the same main-actor turn
+            // that registers the wait, and `remote.tmux.state` reports it. Seeing it means a tap from
+            // here on is one the barrier is waiting for.
             try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
-                connection.transportLoginSettleWaiterCount == 1
+                connection.snapshot().recentEvents.contains("first-attach-deadline-waiting-for-login")
             }, "the barrier passed without waiting for the login")
         }
     }
@@ -380,8 +383,8 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
         let clock = SidebarTestManualClock()
         let connection = RemoteTmuxControlConnection(
             host: host, sessionName: "work",
-            transportProfile: Fixture.SelfAuthenticatingProfile(executable: client.path))
-        connection.transportLoginClock = clock
+            transportProfile: Fixture.SelfAuthenticatingProfile(executable: client.path),
+            transportLoginClock: clock)
         try connection.start()
         let mirror = try #require(controller.createMirrorWorkspace(
             host: host, sessionName: "work", sessionId: nil, connection: connection,
@@ -412,14 +415,11 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
         try await mirror.passTheBarrier()
 
         try Fixture.tap(1, in: mirror.root)
-        let connected = await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
-            mirror.connection.connectionState == .connected || mirror.connection.connectionState == .ended
-        }
-        #expect(connected)
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            mirror.connection.connectionState == .connected
+        }, "the tapped login never reached control mode")
         // The fake transport sends no windows; stand in for the topology it would publish.
-        if mirror.connection.connectionState == .connected {
-            mirror.connection.resolveInitialTopology(ready: true)
-        }
+        mirror.connection.resolveInitialTopology(ready: true)
 
         let result = try await mirror.result()
         #expect(

@@ -358,10 +358,11 @@ final class RemoteTmuxControlConnection {
     /// up before cancelling itself, measured during a reconnect loop, so a longer wait would mostly
     /// hold a process nobody can answer any more. It also caps how late the next attempt starts
     /// when another program signs in to the host first and a fresh connection would get in at once.
-    var transportLoginWindow: Duration = RemoteTmuxControlConnection.defaultTransportLoginWindow
+    private let transportLoginWindow: Duration
     static let defaultTransportLoginWindow: Duration = .seconds(120)
-    /// The clock ``transportLoginWindow`` is measured on. Tests replace it to move time by hand.
-    var transportLoginClock: any Clock<Duration> = ContinuousClock()
+    /// The clock ``transportLoginWindow`` is measured on, fixed at init. Tests pass a manual one to
+    /// move time by hand.
+    private let transportLoginClock: any Clock<Duration>
     /// Waits out ``transportLoginWindow`` for the current spawn. Cancelled when that spawn is torn
     /// down or reaches control mode.
     private var transportLoginWindowTask: Task<Void, Never>?
@@ -372,10 +373,6 @@ final class RemoteTmuxControlConnection {
     /// login runs. A first-attach deadline does not count this time: see
     /// ``RemoteTmuxController/waitOutFirstAttachDeadline(_:connections:clock:)``.
     var isHoldingForTransportLogin: Bool { transportLoginWindowTask != nil }
-
-    /// How many callers are waiting for the current hold to end. Lets a test wait for a waiter to be
-    /// registered instead of guessing.
-    var transportLoginSettleWaiterCount: Int { transportLoginSettleWaiters.count }
 
     /// Returns once the current hold ends: control mode arrived, the window closed, or the spawn was
     /// torn down. Returns at once when nothing is held, and when the calling task is cancelled.
@@ -697,9 +694,13 @@ final class RemoteTmuxControlConnection {
         sessionName: String,
         attachMode: RemoteTmuxControlAttachMode = .attach,
         transportProfile: RemoteTmuxTransportProfile? = nil,
-        pendingPaneSeedByteLimit: Int = RemoteTmuxControlConnection.maximumPendingPaneSeedBytes
+        pendingPaneSeedByteLimit: Int = RemoteTmuxControlConnection.maximumPendingPaneSeedBytes,
+        transportLoginWindow: Duration = RemoteTmuxControlConnection.defaultTransportLoginWindow,
+        transportLoginClock: any Clock<Duration> = ContinuousClock()
     ) {
         self.transportProfile = transportProfile ?? host.transportProfile
+        self.transportLoginWindow = transportLoginWindow
+        self.transportLoginClock = transportLoginClock
         self.host = host
         self.sessionName = sessionName
         self.attachMode = attachMode

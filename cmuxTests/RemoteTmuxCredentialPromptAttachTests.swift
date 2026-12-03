@@ -55,16 +55,21 @@ struct RemoteTmuxCredentialPromptAttachTests {
     /// answer can come from outside the stream, such as a security-key tap. Once the login window
     /// closes the attach ends, and it must not retry, because each attempt is a new connection that
     /// asks again.
-    @Test func aPromptOnAFirstAttachEndsTheWaitWhenItsLoginWindowCloses() async {
-        let connection = brokeredConnection()
+    @Test func aPromptOnAFirstAttachEndsTheWaitWhenItsLoginWindowCloses() async throws {
         let clock = SidebarTestManualClock()
-        connection.transportLoginClock = clock
+        let connection = RemoteTmuxControlConnection(
+            host: RemoteTmuxHost(destination: "user@host", transport: .et, transportPort: 2039),
+            sessionName: "work",
+            transportLoginClock: clock
+        )
+        defer { connection.stop() }
         connection.ingest(Data("Passcode: ".utf8))
         #expect(connection.connectionState == .connecting, "the login may still finish, so the attach waits")
         #expect(connection.initialTopologyState == .pending)
         let window = RemoteTmuxControlConnection.defaultTransportLoginWindow
-        let armed = await AppKitTestEventPump().waitUntil(timeout: .seconds(10)) { clock.sleeperCount == 1 }
-        #expect(armed, "the login window was never armed")
+        try #require(
+            await AppKitTestEventPump().waitUntil(timeout: .seconds(10)) { clock.sleeperCount == 1 },
+            "the login window was never armed")
         clock.advance(by: window)
         let ended = await AppKitTestEventPump().waitUntil(timeout: .seconds(10)) {
             connection.connectionState == .ended
