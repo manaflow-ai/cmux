@@ -517,7 +517,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     var cachesHeights = true
     /// A row's shape (``PagedList/pagedHeightShape(_:)``): rows of one shape share a measured height
     /// at a width and text size. Nil: each row's own.
-    var heightShape: ((Item) -> AnyHashable?)?
+    var heightShape: ((Item, UIContentSizeCategory) -> AnyHashable?)?
     /// A long press's menu for a row, built from the row's value as it opens (nil: no menu).
     var contextMenu: ((Item) -> UIMenu?)? {
         didSet {
@@ -617,7 +617,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// expected for a shape being checked now (debug only: a shape function that promises one height
     /// for rows that draw another shows in the test logs, at no cost in release).
     private var shapesChecked: [HeightTable: Set<AnyHashable>] = [:]
-    private var shapeChecks: [HeightTable: [AnyHashable: CGFloat]] = [:]
+    private var shapeChecks: [HeightTable: [AnyHashable: (width: CGFloat, height: CGFloat)]] = [:]
+    /// ``redrawStaleCells()`` asks rows' heights and measures without ``PagedListSizing/measured``:
+    /// a shape's check waits for a layout pass's measure.
+    private var sizingStaleCells = false
     /// Rows measured at another height than their shape's (debug; tests).
     private(set) var shapeMismatches = 0
     #endif
@@ -972,7 +975,6 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         if probe?.cost != nil { sizing.timed = { [weak self] ms in self?.cost("row.measure", ms) } }
         if cachesHeights {
-            let shape = heightShape?(item)
             sizing.knownHeight = { [weak self] width, size in
                 guard let self else { return nil }
                 let table = HeightTable(size: size, narrowed: self.showsDeleteControl(id))
@@ -982,11 +984,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                     self.heights[table]?[id]?.used = self.heightClock
                     return known.height
                 }
-                guard let shape, let known = self.shapeHeights[table]?[shape], known.width == width else { return nil }
+                // The value's shape at this text size (a row whose lines may wrap at a size has none there).
+                guard let shape = self.heightShape?(item, size), let known = self.shapeHeights[table]?[shape],
+                      known.width == width else { return nil }
                 #if DEBUG
-                if self.shapesChecked[table, default: []].insert(shape).inserted {
+                if !self.sizingStaleCells, self.shapesChecked[table, default: []].insert(shape).inserted {
                     // The second row of this shape is measured, and checked against it (`measured`).
-                    self.shapeChecks[table, default: [:]][shape] = known.height
+                    self.shapeChecks[table, default: [:]][shape] = known
                     return nil
                 }
                 #endif
@@ -1004,12 +1008,15 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 let table = HeightTable(size: size, narrowed: self.showsDeleteControl(id))
                 self.heights[table, default: [:]][id] = KnownHeight(width: width, height: height, item: item, used: self.heightClock)
                 self.boundHeights(at: table)
-                guard let shape else { return }
+                guard let shape = self.heightShape?(item, size) else { return }
                 #if DEBUG
-                if let expected = self.shapeChecks[table]?.removeValue(forKey: shape), abs(expected - height) > 0.5 {
-                    self.shapeMismatches += 1
-                    let text = "PagedList: a row of shape \(shape) measured \(height) pt, its shape \(expected) pt (width \(width), \(size.rawValue)): the screen's pagedHeightShape promises one height for rows that draw another"
-                    Self.shapeLog.error("\(text, privacy: .public)")
+                if let expected = self.shapeChecks[table]?[shape], expected.width == width {
+                    self.shapeChecks[table]?[shape] = nil
+                    if abs(expected.height - height) > 0.5 {
+                        self.shapeMismatches += 1
+                        let text = "PagedList: a row of shape \(shape) measured \(height) pt, its shape \(expected.height) pt (width \(width), \(size.rawValue)): the screen's pagedHeightShape promises one height for rows that draw another"
+                        Self.shapeLog.error("\(text, privacy: .public)")
+                    }
                 }
                 #endif
                 if self.shapeHeights[table, default: [:]].count >= Self.shapeCap, self.shapeHeights[table]?[shape] == nil {
@@ -2004,6 +2011,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private func redrawStaleCells() -> Bool {
         var keepsHeights = true
         let bottom = collectionView.contentOffset.y + collectionView.bounds.height
+        sizingStaleCells = true
+        defer { sizingStaleCells = false }
         for case let cell as UICollectionViewCell & PagedListSizingView in collectionView.subviews
         where cell.sizing.isCurrent?() == false {
             cell.sizing.redraw?()

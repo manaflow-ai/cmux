@@ -48,7 +48,8 @@ import UIKit
             root.view.addSubview(holder)
             controller = PagedListController(direction: .down, row: { RowView(row: $0) }, edgeView: { _, _ in AnyView(EmptyView()) })
             controller.animatesNewest = false
-            if shaped { controller.heightShape = { AnyHashable($0.lines) } }
+            // As the Workspaces list: no shape at accessibility sizes, where lines may wrap.
+            if shaped { controller.heightShape = { row, size in size.isAccessibilityCategory ? nil : AnyHashable(row.lines) } }
             controller.collectionView.frame = holder.bounds
             holder.addSubview(controller.collectionView)
             window.makeKeyAndVisible()
@@ -191,7 +192,8 @@ import UIKit
         #expect(abs(r103 - one) <= 0.5, "row 103 is \(r103) pt with one line (\(one) pt)")
     }
 
-    /// Another width or text size is another height: a shape measured at one is not used at the other.
+    /// Another width or text size is another height: a shape measured at one is not used at the other
+    /// (xxxLarge: the rows still have a shape there).
     @Test func anotherWidthOrTextSizeMeasuresAgain() throws {
         let host = Host()
         let small = try #require(host.frame(4)?.height)
@@ -201,17 +203,36 @@ import UIKit
         let atWidth = host.controller.rowMeasures - measures
         #expect(atWidth >= 2, "\(atWidth) rows measured at the new width: a shape's height was used at another width")
         measures = host.controller.rowMeasures
-        host.list.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        host.list.traitOverrides.preferredContentSizeCategory = .extraExtraExtraLarge
         host.list.updateTraitsIfNeeded()
         host.settle()
         let atSize = host.controller.rowMeasures - measures
         #expect(atSize >= 2, "\(atSize) rows measured at the larger text size")
         let large = try #require(host.frame(4)?.height)
-        #expect(large > small + 8, "row 4 is \(large) pt at the larger text size, \(small) pt before")
+        #expect(large > small + 3, "row 4 is \(large) pt at the larger text size, \(small) pt before")
         host.list.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
         host.list.updateTraitsIfNeeded()
         host.settle()
         #expect(host.controller.shapeMismatches == 0)
+    }
+
+    /// Rows on screen as the text size changes to an accessibility size, where the shape closure
+    /// gives none: it is asked again at the size each row is sized at, so no row there takes a
+    /// shape's height (a shape worked out when the cell was configured, at the old size, did).
+    @Test func aChangeToAnAccessibilitySizeAsksTheShapeAgain() throws {
+        let host = Host()
+        let hits = host.controller.shapeHits
+        let measures = host.controller.rowMeasures
+        let shown = host.list.indexPathsForVisibleItems.count
+        host.list.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        host.list.updateTraitsIfNeeded()
+        host.settle()
+        #expect(host.controller.shapeHits == hits, "\(host.controller.shapeHits - hits) rows took a shape's height at an accessibility size")
+        let measured = host.controller.rowMeasures - measures
+        #expect(measured >= shown, "\(measured) rows measured at the accessibility size, \(shown) on screen")
+        host.list.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
+        host.list.updateTraitsIfNeeded()
+        host.settle()
     }
 
     /// A row's own measured height wins over its shape's: rows measured before the list had shapes
@@ -221,20 +242,31 @@ import UIKit
         let two = try #require(host.frame(3)?.height)
         let one = try #require(host.frame(4)?.height)
         // One shape for every row: rows 150 and on learn the one-line height for it.
-        host.controller.heightShape = { _ in AnyHashable("row") }
+        host.controller.heightShape = { _, _ in AnyHashable("row") }
+        let hits = host.controller.shapeHits
         host.place(151)
+        #expect(host.controller.shapeHits > hits, "no row far down took the shape's height")
         host.place(0)
-        let r3 = try #require(host.frame(3)?.height)
-        let r4 = try #require(host.frame(4)?.height)
-        #expect(abs(r3 - two) <= 0.5, "row 3 is \(r3) pt, its own measure \(two) pt")
-        #expect(abs(r4 - one) <= 0.5, "row 4 is \(r4) pt, its own measure \(one) pt")
+        // What the cache gives each row's cell now (the layout may keep its attributes on the way back).
+        for (id, own) in [(3, two), (4, one)] {
+            let path = try #require(host.indexPath(of: id))
+            let cell = try #require(host.list.cellForItem(at: path) as? (UICollectionViewCell & PagedListSizingView))
+            let known = cell.sizing.knownHeight?(cell.bounds.width, cell.traitCollection.preferredContentSizeCategory)
+            #expect(known.map { abs($0 - own) <= 0.5 } == true, "row \(id): the cache gives \(String(describing: known)) pt, its own measure \(own) pt")
+            let drawn = try #require(host.frame(id)?.height)
+            #expect(abs(drawn - own) <= 0.5, "row \(id) is \(drawn) pt, its own measure \(own) pt")
+        }
     }
 
     /// A shape that promises one height for rows that draw another (every row one shape here) is
     /// caught in debug builds: its second row is measured, and the difference is counted and logged.
     @Test func aShapeThatPromisesTheWrongHeightIsCaught() throws {
         let host = Host(shaped: false)
-        host.controller.heightShape = { _ in AnyHashable("row") }
+        // Every other row has two lines, so any two rows next to each other draw at two heights.
+        host.rows = (0 ..< 200).map { Row(id: $0, lines: $0 % 2 == 0 ? 2 : 1) }
+        host.show()
+        host.settle()
+        host.controller.heightShape = { _, _ in AnyHashable("row") }
         host.place(150)
         #expect(host.controller.shapeMismatches >= 1, "rows of one and two lines shared a shape and nothing was caught")
     }
