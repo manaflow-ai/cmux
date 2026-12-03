@@ -4432,7 +4432,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-verify-final-dmg-nightly-comments.md
       smoked_in_job: ${{ steps.own-smoke.outcome == 'success' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}
-    timeout-minutes: ${{ vars.CI_NIGHTLY_MINI != '' && 150 || 30 }}
+    timeout-minutes: ${{ vars.CI_NIGHTLY_MINI != '' && 150 || 75 }}
     strategy:
       fail-fast: false
       matrix:
@@ -4498,14 +4498,14 @@ jobs:
         timeout-minutes: 12
         run: bash .publish-tooling/scripts/ci/nightly-steps/launch-smoke-gate.sh "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg"
 
-      # The same DMG in a VM of each supported macOS (14, 15, 26, 27): a fail holds the build; a host without
-      # the VM images checks nothing and holds nothing (scripts/ci/nightly-steps/macos-matrix-gate.sh).
+      # The same DMG in a VM of each supported macOS (14.0, 14, 15, 26, 27): on a gate host (one that holds the
+      # VM images) anything but a pass holds the build; elsewhere it warns (scripts/ci/nightly-steps/macos-matrix-gate.sh).
       - name: macOS matrix from the DMG (VMs of each supported macOS)
         if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && env.TRACK == 'nightly-next' && matrix.variant == 'arm64'
-        # Inside the job's own timeout (150 or 30 minutes): past its bound the gate is a cannot-run.
-        timeout-minutes: ${{ vars.CI_NIGHTLY_MINI != '' && 45 || 12 }}
+        # Inside the job's own timeout (150 or 75 minutes): past its bound the gate is a cannot-run (on a gate host, a held build).
+        timeout-minutes: 45
         env:
-          NIGHTLY_MATRIX_SECONDS: ${{ vars.CI_NIGHTLY_MINI != '' && 2400 || 420 }}
+          NIGHTLY_MATRIX_SECONDS: 2400
         run: bash .publish-tooling/scripts/ci/nightly-steps/macos-matrix-gate.sh "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg"
       - name: Upload macOS matrix evidence
         if: always() && hashFiles(format('{0}/macos-matrix/**', runner.temp)) != ''
@@ -4744,7 +4744,7 @@ jobs:
     permissions:
       contents: read
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI || needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.owned || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}
-    timeout-minutes: ${{ vars.CI_NIGHTLY_MINI != '' && 160 || 40 }}
+    timeout-minutes: ${{ vars.CI_NIGHTLY_MINI != '' && 160 || 85 }}
     env:
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-verify-recovered-nightly-next-comments.md
       STAPLED_APP_FALLBACK_ID: ${{ needs.recover-nightly-next-notarization.outputs.stapled_app_fallback_id }}
@@ -4776,9 +4776,9 @@ jobs:
 
       # The same DMG in a VM of each supported macOS (macos-matrix-gate.sh); inside the job's 160 or 40 minutes.
       - name: macOS matrix from the DMG (VMs of each supported macOS)
-        timeout-minutes: ${{ vars.CI_NIGHTLY_MINI != '' && 45 || 15 }}
+        timeout-minutes: 45
         env:
-          NIGHTLY_MATRIX_SECONDS: ${{ vars.CI_NIGHTLY_MINI != '' && 2400 || 600 }}
+          NIGHTLY_MATRIX_SECONDS: 2400
         run: bash scripts/ci/nightly-steps/macos-matrix-gate.sh "recovered/${CHANNEL_DMG_PREFIX}-arm64.dmg"
       - name: Upload macOS matrix evidence
         if: always() && hashFiles(format('{0}/macos-matrix/**', runner.temp)) != ''
@@ -7211,7 +7211,7 @@ jobs:
         if: ${{ !env.LEFT_SLOT }}
         timeout-minutes: 12
         run: bash .publish-tooling/scripts/ci/nightly-steps/launch-smoke-gate.sh "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg"
-      # The same DMG in a VM of each supported macOS: a fail holds the build (macos-matrix-gate.sh).
+      # The same DMG in a VM of each supported macOS: on a gate host anything but a pass holds the build (macos-matrix-gate.sh).
       - name: macOS matrix from the DMG (VMs of each supported macOS)
         if: ${{ !env.LEFT_SLOT }}
         timeout-minutes: 45

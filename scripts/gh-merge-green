@@ -1005,8 +1005,56 @@ merged_head_checks() {
     exit 1
   fi
 }
+# Compile GitHub's merge commit (this head merged with the current tip) on the build
+# fleet right before the merge. Each pull request's compile gates ran on its own
+# base: #73209 and #73303 were each green, and together they left CloudMoveCore with
+# two `pick` parameters (2026-12-03). When GitHub's merge commit is old it makes one
+# in the helper checkout. scripts/ci/merged_compile_gate.py: exit 1 the merge commit
+# does not compile (or does not merge), 3 stale (run again), 4 an unreviewed fork,
+# 75 no verdict (warn and go on: the post-merge check still runs).
+# GH_MERGE_GREEN_MERGED_COMPILE=0 turns it off; GH_MERGE_GREEN_CMUX_CI names the client.
+merged_compile_check() {
+  [ "${GH_MERGE_GREEN_MERGED_COMPILE:-1}" != 0 ] || return 0
+  local verdict status=0
+  local -a trust=()
+  # Compiling an unreviewed fork's merge commit runs its code (build plugins, macros, build.rs) on the fleet.
+  if jq -e '.isCrossRepository == true' <<<"$pr_json" >/dev/null 2>&1 &&
+     [ "$fork_trusted" -ne 1 ] && [ -z "$trust_fork_head" ]; then
+    trust=(--untrusted-fork)
+  fi
+  if verdict=$(printf '%s\n' "$changed" | python3 "$script_dir/ci/merged_compile_gate.py" --repo "$repo" --pr "$num" \
+      --head "$sha" --base "$base" --changed-files - --cmux-ci "${GH_MERGE_GREEN_CMUX_CI:-}" \
+      --repo-dir "${GH_MERGE_GREEN_REPO_DIR:-$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || true)}" \
+      ${trust[@]+"${trust[@]}"}); then
+    return 0
+  else
+    status=$?
+  fi
+  case "$status" in
+    1)
+      refuse \
+        "not merged: the merge commit of $ref with $base does not compile or merge: $(jq -r '.why' <<<"$verdict" 2>/dev/null)" \
+        'fix the break on the pull request (merge the base in, build), push, and retry'
+      ;;
+    4)
+      refuse \
+        "not merged: $ref is from an untrusted fork, and compiling its merge commit would run its code on the build fleet" \
+        "review that code, then rerun with --trust-fork-head $sha; only teamleaderleo/cmux is owner-trusted"
+      ;;
+    3)
+      refuse \
+        "not merged: the merge commit of $ref is stale: $(jq -r '.why' <<<"$verdict" 2>/dev/null)" \
+        'run gh-merge-green again on the current head and tip'
+      ;;
+    *)
+      printf 'warning: the merge commit was not compiled (exit %s): %s\n' "$status" \
+        "$(jq -r '.why' <<<"$verdict" 2>/dev/null || true)" >&2
+      ;;
+  esac
+}
 if [ "$base" = feat-cmux-next ]; then
   merged_head_checks
+  merged_compile_check
 fi
 if [ -n "$trust_fork_head" ]; then
   if ! gh pr comment "$num" --repo "$repo" --body "merge-source-trust: reviewed fork head $trust_fork_head for local merged-tree checks; normal CI, freeze, and merged-tree gates apply." >/dev/null; then

@@ -860,6 +860,12 @@
   line-height: 1.25;
 }
 
+:root[data-settings-look="refined"] .settings .search-results {
+  /* A far search category's box (layout.css .category-sketch) counts this look's group spacing and titles. */
+  --sketch-group-gap: var(--look-section-gap);
+  --sketch-title: calc(var(--text-body) * 1.35 + var(--look-px-9));
+}
+
 :root[data-settings-look="refined"] .settings .group-title {
   margin: 0 var(--grid-half-step) var(--look-px-9);
   font-size: var(--text-body);

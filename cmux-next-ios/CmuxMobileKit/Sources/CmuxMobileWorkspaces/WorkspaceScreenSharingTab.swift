@@ -55,7 +55,7 @@ extension WorkspaceTabsSource {
             subtitle: "Your Macs", systemImage: "rectangle.on.rectangle",
             address: .title(Self.screenSharingTitle, subtitle: "Your Macs"),
             // Back leaves the workspace: the tab has no history of its own.
-            navigation: TabsKitNavigationState(canGoBack: true),
+            navigation: TabsKitNavigationState(canGoBack: true, canGoBackInPage: false),
             features: [.history, .pageMenu]
         )
     }
