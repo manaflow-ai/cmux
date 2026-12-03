@@ -57,9 +57,14 @@ function isTextField(element: Element): boolean {
 }
 
 /// The rows Up and Down step through, in order. Rows a narrower query filtered out, and rows of a
-/// closed More Options, stay mounted but inert: they are not stops.
+/// closed More Options, stay mounted but inert: they are not stops. A search result not drawn yet
+/// (its slot's sketch, GroupList) is one: focused, it draws its row and hands the focus to it.
 function stopRows(root: ParentNode): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>(".content [data-row-key], .content [data-action-row]")].filter(
+  return [
+    ...root.querySelectorAll<HTMLElement>(
+      ".content [data-row-key], .content [data-action-row], .content .search-slot[data-sketch]",
+    ),
+  ].filter(
     (row) => !row.matches("[data-filtered]") && !row.closest("[data-filtered], [inert]"),
   );
 }

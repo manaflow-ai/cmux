@@ -55,8 +55,13 @@ COMPILE = re.compile(r"^compile \(")
 # Compile verdicts the build fleet posts as commit statuses (scripts/ci/fleet_compile_result.py's handoff).
 COMPILE_STATUSES = frozenset({"cmux-next/test-compile"})
 STATUS_RED = {"failure", "error"}
+# The compile gate's own commit status (cmux-next-fast-gates.yml, required_checks_compile_gate.go). In the cheap tier
+# it stays pending ("No compile passed at this head yet") until ready-to-land or full-ci is added: cmux#73303 merged
+# with it pending and every compile check run skipped, so nothing above read it, and its merge did not compile.
+PENDING_WARN_STATUSES = frozenset({"compile (changed Swift and Rust)"})
 RED = {"failure", "timed_out", "cancelled", "action_required", "startup_failure"}
 MARKER = "<!-- cmux-next-merged-before-compile -->"
+WARN_MARKER = "<!-- cmux-next-merged-with-compile-pending -->"
 PAGE_MARKER = "merged-before-compile-page"
 # pr-owner's claim comment (leo-workspace tools/pr_owner.py MARKER_RE).
 OWNER_MARKER = re.compile(r"<!--\s*pr-owner\s+(\{[^<]*?\})\s*-->", re.S)
@@ -95,6 +100,26 @@ def status_runs(statuses: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
                     "started_at": at, "completed_at": at if done else None, "id": int(st.get("id") or 0),
                     "html_url": str(st.get("target_url") or "")})
     return out
+
+
+def pending_at_merge(statuses: Iterable[Mapping[str, Any]], merged_at: str) -> dict[str, str]:
+    """PENDING_WARN_STATUSES whose newest post at or before the merge was pending: context -> its description.
+    A context first posted after the merge was not pending at it."""
+    newest: dict[str, tuple[str, int, Mapping[str, Any]]] = {}
+    for st in statuses:
+        context, at = str(st.get("context") or ""), str(st.get("created_at") or st.get("updated_at") or "")
+        if context not in PENDING_WARN_STATUSES or not at or at > merged_at:
+            continue
+        key = (at, int(st.get("id") or 0))
+        if context not in newest or key > newest[context][:2]:
+            newest[context] = (*key, st)
+    return {c: str(st.get("description") or "") for c, (_, _, st) in sorted(newest.items())
+            if st.get("state") == "pending"}
+
+
+def read_statuses(client: Any, sha: str) -> list[Mapping[str, Any]]:
+    statuses = getattr(client, "statuses", None)
+    return list(statuses(sha)) if statuses else []
 
 
 def compile_runs(client: Any, sha: str) -> list[Mapping[str, Any]]:
@@ -189,6 +214,22 @@ def page_body(number: int, merged_at: str, author: str, merger: str, late: Mappi
     return "\n".join(lines)
 
 
+def warn_body(number: int, merged_at: str, author: str, merger: str, pending: Mapping[str, str],
+              merge_sha: str) -> str:
+    lines = [WARN_MARKER,
+             f"Warning ({_people(author, merger)}): #{number} merged into feat-cmux-next at {merged_at} while its "
+             "compile status was still pending:", ""]
+    for context, description in pending.items():
+        lines.append(f"- `{context}`: {description}" if description else f"- `{context}`")
+    lines += ["", "No compile of this pull request merged with the base had passed, so the merge "
+              f"({merge_sha[:12] or 'its merge commit'}) may not compile on feat-cmux-next (cmux#73303 did not). "
+              "Check the `cmux-next/compile` status of the merge commit, and fix forward at once if it is red. "
+              "Before the next merge, compile its merge commit with the current tip: "
+              "`python3 scripts/ci/merged_compile_gate.py --repo manaflow-ai/cmux --pr N --head <full head sha> "
+              "--base feat-cmux-next` (docs/ci/landing.md)."]
+    return "\n".join(lines)
+
+
 def revert_body(number: int, merge_sha: str, red: Mapping[str, str]) -> str:
     jobs = ", ".join(f"[`{n}`]({u})" if u else f"`{n}`" for n, u in red.items())
     return (f"Reverts #{number} ({merge_sha[:12]}). It merged into feat-cmux-next before its compile gate was green, "
@@ -258,13 +299,24 @@ class GitHub:
 def act(pr: Mapping[str, Any], client: Any, *, wait_s: int, poll_s: int = 60, ack_wait_s: int = ACK_WAIT_S,
         now: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
         log: Callable[[str], None] = print) -> str:
-    """Run the steps for one merged pull request. Returns what happened: "green", "acked", "reverted",
-    "revert-failed" or "late-green"."""
+    """Run the steps for one merged pull request. Returns what happened: "green", "warned" (a compile status was
+    pending at the merge, and nothing compiled late and red), "acked", "reverted", "revert-failed" or "late-green"."""
     number, sha, merged_at = int(pr["number"]), pr["head"]["sha"], str(pr["merged_at"])
-    late = late_compiles(compile_runs(client, sha), merged_at)
+    statuses = read_statuses(client, sha)
+    pending = pending_at_merge(statuses, merged_at)
+    if pending:
+        if any(WARN_MARKER in str(c.get("body") or "") for c in client.comments(number)):
+            log(f"#{number}: merged with {sorted(pending)} pending; warned before")
+        else:
+            client.comment(number, warn_body(number, merged_at, pr["user"]["login"],
+                                             (pr.get("merged_by") or {}).get("login", ""), pending,
+                                             str(pr.get("merge_commit_sha") or "")))
+            log(f"#{number}: merged with {sorted(pending)} pending; warned on the pull request")
+    runs = list(client.check_runs(sha)) + status_runs(statuses)
+    late = late_compiles(runs, merged_at)
     if not late:
         log(f"#{number}: every compile gate was green or skipped at the merge ({merged_at})")
-        return "green"
+        return "warned" if pending else "green"
     log(f"#{number} merged at {merged_at} with compile gates not green: {late}")
     deadline = now() + wait_s
     runs = compile_runs(client, sha)
@@ -277,7 +329,7 @@ def act(pr: Mapping[str, Any], client: Any, *, wait_s: int, poll_s: int = 60, ac
     red = ended_red(runs, late)
     if not red:
         log(f"#{number}: the late compiles ended green or are still running: {still_running(runs, late)}")
-        return "late-green"
+        return "warned" if pending else "late-green"
     author, merger = pr["user"]["login"], (pr.get("merged_by") or {}).get("login", "")
     lane = lane_of(str(pr["head"].get("ref") or ""), client.comments(number))
     paged_at = client.comment(number, page_body(number, merged_at, author, merger, late, red, lane,
@@ -316,12 +368,17 @@ def gate(pr: Mapping[str, Any], client: Any, output: str | None = None) -> int:
         need, why = False, "not merged"
     else:
         try:
-            late = late_compiles(compile_runs(client, pr["head"]["sha"]), str(pr["merged_at"]))
+            sha, merged_at = pr["head"]["sha"], str(pr["merged_at"])
+            statuses = read_statuses(client, sha)
+            late = late_compiles(list(client.check_runs(sha)) + status_runs(statuses), merged_at)
+            pending = pending_at_merge(statuses, merged_at)
         except (RuntimeError, ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError) as error:
             print(f"::warning::merged-before-compile gate could not read the compiles ({error}); the check runs")
             return 0
-        need = bool(late)
-        why = f"late at the merge: {late}" if late else "every compile gate was green or skipped at the merge"
+        need = bool(late or pending)
+        why = (f"late at the merge: {late}" if late else
+               f"pending at the merge (warn): {sorted(pending)}" if pending else
+               "every compile gate was green or skipped at the merge")
     if output:
         with open(output, "a", encoding="utf-8") as handle:
             handle.write(f"need={'true' if need else 'false'}\n")
@@ -350,11 +407,18 @@ def main(argv: list[str] | None = None) -> int:
         print("not merged: nothing to check")
         return 0
     what = act(pr, GitHub(a.repo, a.bot, a.base_dir), wait_s=a.wait_s, poll_s=a.poll_s, ack_wait_s=a.ack_wait_s)
-    if what in ("reverted", "revert-failed", "acked"):  # the compile went red after the merge
+    if what == "warned":
+        print(f"::warning title=Merged with its compile pending::#{pr['number']}: merged while its compile status "
+              "was pending; warned on the pull request")
+    elif exit_code(what):  # the compile went red after the merge
         print(f"::error title=Merged before its compile was green::#{pr['number']}: compile failed after the merge "
               f"({what})")
-        return 1
-    return 0
+    return exit_code(what)
+
+
+def exit_code(what: str) -> int:
+    """1 when a compile went red after the merge (the run goes red), else 0: a pending-status warning is not red."""
+    return 1 if what in ("reverted", "revert-failed", "acked") else 0
 
 
 if __name__ == "__main__":
