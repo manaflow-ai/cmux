@@ -3228,6 +3228,22 @@ final class GhosttyMouseFocusTests: XCTestCase {
         )
     }
 
+    func testShouldNotRequestFirstResponderWhileThePaneFindFieldHasFocus() {
+        XCTAssertFalse(
+            GhosttyNSView.shouldRequestFirstResponderForMouseFocus(
+                focusFollowsMouseEnabled: true,
+                pressedMouseButtons: 0,
+                appIsActive: true,
+                windowIsKey: true,
+                alreadyFirstResponder: false,
+                findFieldHasFocus: true,
+                visibleInUI: true,
+                hasUsableGeometry: true,
+                hiddenInHierarchy: false
+            )
+        )
+    }
+
     func testShouldNotRequestFirstResponderWhenViewCannotSafelyReceiveFocus() {
         XCTAssertFalse(
             GhosttyNSView.shouldRequestFirstResponderForMouseFocus(
