@@ -98,13 +98,15 @@ cmux ext dev --once --json   # one round, for an agent's loop
 | `Particles({choreography, trigger?, phase?, size?})` | A glyph of dots that plays a `cmux.particles/1` document frame by frame (`ParticleChoreography`; app-host `js/ABI.md` "Particles choreography"): `trigger` is an acpmux tool kind or session state (`ChoreographyTrigger`) that picks the phases, `phase` loops one phase. cmux validates the document and draws nothing for one it refuses (the app log says why). |
 | `SDK_VERSION`, `API_VERSION`, `RUNTIME_VERSION` | Versions (below). |
 
-Events (from `cmux-app-host/schema/v2/events.json`; each is an invalidation with no payload):
+Events (from `cmux-app-host/schema/v2/events.json`; each `.changed` is an invalidation with no payload):
 
 | Stream | Scope | Fires when |
 | --- | --- | --- |
 | `workspace.changed` | `workspace:read` | a workspace is created, closed, renamed, reordered, selected or restyled |
 | `screen.changed`, `pane.changed`, `tab.changed` | `workspace:read` | a layout, pane or tab changes |
 | `terminal.changed` | `terminal:read` | a terminal starts, ends or changes its title or folder |
+| `window_record.changed` | `window_record:read` | an app window's record changes: its shown workspace and screen, selected tab per pane, focused pane or order. The focused tab is the front open record's `selected_tabs[focused_pane]` (the window's own selection, not the daemon's shared default) |
+| `terminal.input` | `terminal_typing:read` | the person types, pastes or sends keys into a terminal (from its window, the phone or a TUI); body `{terminal, count}` (inputs since its last event, never the keys), at most once per terminal every 50 ms, never for input an extension sends or an agent or script sends without attaching to the terminal. `onTerminalInput(fn)` hands you the body |
 | `agent.changed` | `agent:read` | an agent's state changes |
 | `agent_chat.changed` | `agent_chat:read` | a chat is added, closed, renamed, read or changes state |
 | `chat.changed` | `chat:read` | a listed field of a chat changes (`chat.list`; not `updated_ms` alone) |
@@ -112,6 +114,23 @@ Events (from `cmux-app-host/schema/v2/events.json`; each is an invalidation with
 | `settings.changed` | `settings:read` | a cmux setting changes (the file, a managed layer, Settings, the CLI); names no keys, carries no values |
 | `theme.changed` | `settings:read` | the theme, app theme, theme file or edits, accent, hue, saturation or highlight color changes |
 | `github.changed` | `integration:github:read` | a pull request, review, check run or suite, or commit status changes on a repository a GitHub connection covers (the Cloud's GitHub App webhooks, within seconds); its body is `{"live": bool}` when the push channel goes up or down, and a new subscriber hears that first. `cmux.watch("github.pulls")` already re-reads on it |
+
+Streams: an op that opens a stream (`terminal.attach`) takes an item callback and resolves once
+the stream is open, with `{value, ended, close()}`. Items arrive in order, at your pace (cmux
+holds at most 4 you have not finished handling); `ended` resolves with the end, or `{reason:
+"canceled"}` after `close()`. Leaving the view that opened it, or `options.signal`, closes it.
+An extension holds at most 8 open streams, and all extensions together 16.
+
+```ts
+const attach = await cmux.terminal.attach({ terminal }, (item) => {
+  // snapshot first, then patch and scroll items; render.cursor has x and y
+  if (item.kind !== "scroll") moveTo(item.render.cursor)
+})
+// later: attach.close()
+```
+
+`terminal.attach` from an extension only reads (scope `terminal:execute`): it never resizes the
+terminal and takes no input lease, so `cols`, `rows` and `read_only` change nothing.
 
 ## Test it
 
