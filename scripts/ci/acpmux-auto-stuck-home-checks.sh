@@ -3,9 +3,8 @@
 # each named test must run and pass, and clippy must be clean. A run that counts 0 passed fails.
 set -euo pipefail
 cd "$(dirname "$0")/../../cmux-tui"
-export RUSTFLAGS="${RUSTFLAGS:-} --cfg acpmux_tests_rest"
 out=$(mktemp)
-cargo test -p acpmux --lib -- \
+RUSTFLAGS="${RUSTFLAGS:-} --cfg acpmux_tests_rest" cargo test -p acpmux --lib -- \
   auto_session::import::folder_tests \
   auto_session::runtime::chats::tests 2>&1 | tee "$out"
 for name in \
@@ -16,5 +15,7 @@ for name in \
   grep -qE "${name} \.\.\. ok" "$out" || { echo "FAIL: ${name} did not run and pass"; exit 1; }
 done
 if grep -qE 'test result: ok\. 0 passed' "$out"; then echo "FAIL: a run counted 0 tests"; exit 1; fi
+# Clippy as the repo's own gate builds it: without the test-group cfg, under which some hub
+# helpers are unused and fail -D warnings on the base already.
 cargo clippy -p acpmux --lib --tests -- -D warnings
 echo "acpmux-auto-stuck-home-checks: all passed"
