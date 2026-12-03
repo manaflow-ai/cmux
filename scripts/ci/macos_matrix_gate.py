@@ -1,39 +1,70 @@
 #!/usr/bin/env python3
-"""The decisions of scripts/ci/nightly-steps/macos-matrix-gate.sh (the nightly's macOS VM matrix), in one
-place a test can run on Linux.
+"""The decisions of nightly.yml's macOS VM matrix (scripts/ci/nightly-steps/macos-matrix-gate.sh in the
+macos-matrix-nightly job, and the signing job's wait for that job), in one place a test can run on Linux.
 
-  macos_matrix_gate.py majors --images images.json --host-os 27.0.1 --cached-file FILE
-      Print "MAJORS SKIPPED" (comma-separated, "-" for none): the images.json majors whose pinned digest is
-      in FILE (`tart list --source oci --quiet` of the host's Tart home) and whose host_os_min the host
-      meets, then the others.
+  macos_matrix_gate.py majors --images images.json --host-os 27.0.1 [--cached-file FILE]
+      Print "MAJORS SKIPPED" (comma-separated, "-" for none): the images.json majors whose host_os_min the
+      host meets (and, with FILE, whose pinned digest is in FILE, `tart list --source oci --quiet`), then the
+      others.
   macos_matrix_gate.py failed --matrix matrix.json
       Print the majors whose verdict is FAIL (comma-separated, "-" for none): the ones a second attempt
       runs again.
   macos_matrix_gate.py no-verdict --majors 26,27 --reason TEXT
-      Print a matrix.json whose rows are NO-VERDICT (a lane that left no matrix.json).
+      Print a matrix.json whose rows are NO-VERDICT (a run that left no matrix.json).
   macos_matrix_gate.py merge --out FILE MATRIX.json...
-      Write the union of the lanes' matrix.json rows to FILE.
+      Write the union of the matrix.json rows to FILE.
   macos_matrix_gate.py verdict --dir DIR --majors 14,15 [--summary FILE]
       Read DIR/attempt-N/matrix.json and print pass, fail or cannot-run for the whole matrix. A major is
       a fail only when its last attempt is a FAIL (a check failed or a crash report); a NO-VERDICT (no
       VM, no image, a harness error) is cannot-run. A fail wins over a cannot-run: a build that failed a
       check on one major is held even when another major could not run. FILE gets a Markdown table.
+  macos_matrix_gate.py need-gb --images images.json --major 15
+      Print the GB one major's image takes on the host while it runs (its unpacked image and the clone's writes).
+  macos_matrix_gate.py await-artifact --name NAME [--name NAME2] --producers JOB[,JOB] --wait-minutes N
+      Wait for this run's artifact NAME (the DMG a producer job hands over; NAME2 only once every producer finished
+      without NAME). Print `found NAME ID DIGEST` (exit 0), `gone WHY` (exit 3: every producer job finished without
+      one) or `timeout WHY` (exit 4).
+  macos_matrix_gate.py download-artifact --id ID --out FILE [--digest sha256:HEX]
+      Download an artifact's zip, refused unless its SHA-256 is DIGEST. The token goes only to the GitHub API,
+      never to the storage host it redirects to.
+  macos_matrix_gate.py job-done --job NAME
+      Exit 0 when this run attempt's job NAME has finished (the matrix stops early when nobody waits for it).
+  macos_matrix_gate.py await-job --job macos-matrix-nightly --marker STEP --hold-minutes N
+      The signing job's wait. Exit 0 only when the job finished with success and its STEP (the pass marker)
+      ran; a failure, a cancelled or skipped job, a job that is not in the run, no answer within N minutes,
+      or an unreadable API exit 1. It fails closed: a build is published only on a pass.
+
+The GitHub reads use GH_TOKEN, GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import sys
+import time
+import urllib.error
+import urllib.request
 from pathlib import Path
+from typing import Any, Callable, Iterable, Mapping
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from github_refusal import describe  # noqa: E402
+
+# An image's room on the host beyond its unpacked size: the clone's own writes while the guest runs.
+CLONE_GB = 8
+# A job not listed yet right after the run queued it is given this long to appear.
+MISSING_GRACE_S = 300
 
 
-def majors(images: Path, host_os: str, cached: list[str]) -> tuple[list[str], list[str]]:
+def majors(images: Path, host_os: str, cached: list[str] | None) -> tuple[list[str], list[str]]:
     host_major = int(host_os.split(".")[0])
     ok, skipped = [], []
     for image in json.loads(images.read_text())["images"]:
         digest = image["digest"]
-        held = any(digest in line for line in cached)
+        held = cached is None or any(digest in line for line in cached)
         new_enough = host_major >= int(image.get("host_os_min") or 0)
         (ok if held and new_enough else skipped).append(image["major"])
     return ok, skipped
@@ -69,9 +100,223 @@ def summary(rows: dict[str, dict]) -> str:
     lines = ["; ".join(bad) if bad else "every checked macOS passed", "",
              "| macOS | guest | verdict | failed checks | crashes | attempt |", "| --- | --- | --- | --- | --- | --- |"]
     for m, r in rows.items():
-        lines.append(f"| {m} | {r.get('os', '?')} | {r.get('verdict')} | {', '.join(r.get('failed_steps') or []) or '-'}"
+        lines.append(f"| {m} | {r.get('os', '?')} | {r.get('verdict')} | {', '.join(r.get('failed_steps') or []) or r.get('failure') or '-'}"
                      f" | {r.get('crashes', '-')} | {r.get('attempt', '-')} |")
     return "\n".join(lines) + "\n"
+
+
+def need_gb(images: Path, major: str) -> int:
+    """GB the major's image takes on the host while it runs: the measured unpacked size when images.json has it,
+    else 1.4 times the compressed size (the measured images unpacked to 1.2 to 1.3 times), else 50; plus the
+    clone's writes."""
+    data = json.loads(images.read_text())
+    image = next(i for i in data["images"] if i["major"] == major)
+    measured_kb = (data.get("images_disk_on_host_kb") or {}).get(major)
+    if measured_kb:
+        size = measured_kb * 1024 / 1e9
+    elif image.get("compressed_bytes"):
+        size = image["compressed_bytes"] * 1.4 / 1e9
+    else:
+        size = 50
+    return int(size + 0.999) + CLONE_GB
+
+
+def read_failure(err: BaseException) -> tuple[str, bool]:
+    """(GitHub's reason, whether it is a spent rate-limit bucket). A spent bucket comes back at its reset, so a wait
+    rides it out up to its own deadline instead of counting it toward max_errors."""
+    why = describe(err)
+    spent = (isinstance(err, urllib.error.HTTPError) and err.code in (403, 429)
+             and ("rate limit" in why.lower() or "X-RateLimit-Remaining=0" in why))
+    return why, spent
+
+
+def newest(jobs: Iterable[Mapping[str, Any]], name: str) -> Mapping[str, Any] | None:
+    found = [j for j in jobs if j.get("name") == name]
+    return max(found, key=lambda j: j.get("id") or 0) if found else None
+
+
+def await_job(fetch: Callable[[], list], job_name: str, marker: str, hold_s: float, *,
+              clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
+              interval_s: float = 60, max_errors: int = 5, grace_s: float = MISSING_GRACE_S) -> tuple[bool, str]:
+    """(passed, why) for the matrix job of this run attempt, read every interval for at most hold_s.
+
+    Only a finished job with conclusion success whose `marker` step succeeded is a pass. Everything else
+    holds the build: a failure; a cancelled, skipped or timed-out job; a job missing from the run; no
+    answer within hold_s; max_errors failed reads in a row (a spent rate-limit bucket is waited out instead).
+    """
+    start = clock()
+    errors = 0
+    why = "never looked"
+    while True:
+        try:
+            jobs = fetch()
+            errors = 0
+        except Exception as err:  # noqa: BLE001 - an unreadable API holds the build
+            reason, spent = read_failure(err)
+            errors += 0 if spent else 1
+            why = f"could not read the run's jobs ({reason})"
+            if errors >= max_errors or clock() - start >= hold_s:
+                return False, why
+            sleep(interval_s)
+            continue
+        elapsed = clock() - start
+        job = newest(jobs, job_name)
+        if job is None:
+            if elapsed >= min(grace_s, hold_s):
+                return False, f"{job_name} is not in this run attempt"
+            why = f"{job_name} is not listed yet"
+        elif job.get("status") == "completed":
+            conclusion = str(job.get("conclusion") or "unknown")
+            marked = any(s.get("name") == marker and s.get("conclusion") == "success"
+                         for s in job.get("steps") or [] if isinstance(s, Mapping))
+            if conclusion == "success" and marked:
+                return True, f"{job_name} passed ({marker!r} ran)"
+            if conclusion == "success":
+                return False, f"{job_name} finished without a verdict on this build ({marker!r} did not run)"
+            return False, f"{job_name} finished: {conclusion}"
+        else:
+            state = "running" if job.get("status") == "in_progress" else "waiting for its runner"
+            why = f"{job_name} is {state} ({int(elapsed // 60)} min)"
+        if elapsed >= hold_s:
+            return False, f"no verdict within {int(hold_s // 60)} min: {why}"
+        sleep(max(1.0, min(interval_s, hold_s - elapsed)))
+
+
+def producers_done(jobs: Iterable[Mapping[str, Any]], producers: list[str]) -> bool:
+    """True when each producer (a job name, or the start of a matrix job's name) is listed and all are finished."""
+    jobs = list(jobs)
+    for name in producers:
+        found = [j for j in jobs if str(j.get("name") or "").startswith(name)]
+        if not found or any(j.get("status") != "completed" for j in found):
+            return False
+    return True
+
+
+def await_artifact(fetch_artifacts: Callable[[], list], fetch_jobs: Callable[[], list], names: list[str],
+                   producers: list[str], wait_s: float, *, clock: Callable[[], float] = time.monotonic,
+                   sleep: Callable[[float], None] = time.sleep, interval_s: float = 60,
+                   jobs_every: int = 3, max_errors: int = 10) -> tuple[str, str]:
+    """("found", "NAME ID [sha256:DIGEST]"); ("gone", why) once every producer finished without one; or ("timeout", why).
+
+    `names` in the order publication prefers them (publish-select-build.sh takes the run's own build over a
+    recovered one): the first is taken as soon as it is there; a later one only once every producer finished, so the
+    matrix never checks a build that publication would pass over."""
+    def look(final: bool) -> str | None:
+        artifacts = [a for a in fetch_artifacts() if not a.get("expired")]
+        for rank, name in enumerate(names):
+            found = [a for a in artifacts if a.get("name") == name]
+            if found and (rank == 0 or final):
+                one = max(found, key=lambda a: a.get("id") or 0)
+                return f"{name} {one['id']} {one.get('digest') or ''}".strip()
+        return None
+
+    start = clock()
+    errors = 0
+    polls = 0
+    why = "never looked"
+    wanted = " or ".join(names)
+    while True:
+        try:
+            found = look(final=False)
+            if found:
+                return "found", found
+            if polls % jobs_every == 0 and producers_done(fetch_jobs(), producers):
+                found = look(final=True)  # every producer is done: any handed-over build, by preference
+                if found:
+                    return "found", found
+                return "gone", f"{', '.join(producers)} finished without handing over {wanted}"
+            errors = 0
+            why = f"{wanted} is not handed over yet"
+        except Exception as err:  # noqa: BLE001 - keep waiting through a few failed reads
+            reason, spent = read_failure(err)
+            errors += 0 if spent else 1
+            why = f"could not read the run ({reason})"
+            if errors >= max_errors:
+                return "timeout", why
+        polls += 1
+        elapsed = clock() - start
+        if elapsed >= wait_s:
+            return "timeout", f"no {wanted} within {int(wait_s // 60)} min: {why}"
+        sleep(max(1.0, min(interval_s, wait_s - elapsed)))
+
+
+def _request(url: str, token: str = "") -> urllib.request.Request:
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "cmux-macos-matrix/1",
+               "X-GitHub-Api-Version": "2022-11-28"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return urllib.request.Request(url, headers=headers)
+
+
+def api_base() -> str:
+    return os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+
+
+def api(path: str, token: str) -> Any:
+    if not token:
+        raise RuntimeError("no GH_TOKEN")
+    with urllib.request.urlopen(_request(f"{api_base()}/{path}", token), timeout=30) as resp:
+        return json.load(resp)
+
+
+def run_jobs(repo: str, token: str, run_id: str, attempt: str) -> Callable[[], list]:
+    def read() -> list:
+        found: list = []
+        for page in range(1, 6):
+            data = api(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100&page={page}", token)
+            batch = data.get("jobs") if isinstance(data, dict) else None
+            if not isinstance(batch, list):
+                raise RuntimeError("the jobs response has no `jobs` list")
+            found.extend(batch)
+            if len(batch) < 100:
+                break
+        return found
+    return read
+
+
+def run_artifacts(repo: str, token: str, run_id: str) -> Callable[[], list]:
+    def read() -> list:
+        found: list = []
+        for page in range(1, 4):
+            data = api(f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100&page={page}", token)
+            batch = data.get("artifacts") if isinstance(data, dict) else None
+            if not isinstance(batch, list):
+                raise RuntimeError("the artifacts response has no `artifacts` list")
+            found.extend(batch)
+            if len(batch) < 100:
+                break
+        return found
+    return read
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def download_artifact(repo: str, token: str, artifact_id: str, out: Path, digest: str = "") -> None:
+    """The artifact's zip: the API answers with a redirect to signed storage, which is fetched without the token.
+    With `digest` (the artifact's sha256:HEX), a zip with any other SHA-256 is refused."""
+    if not token:
+        raise RuntimeError("no GH_TOKEN")
+    url = f"{api_base()}/repos/{repo}/actions/artifacts/{artifact_id}/zip"
+    try:
+        urllib.request.build_opener(_NoRedirect).open(_request(url, token), timeout=30)
+        raise RuntimeError("the artifact API answered without a redirect")
+    except urllib.error.HTTPError as err:
+        location = err.headers.get("Location") if err.code in (301, 302, 303, 307, 308) else None
+        if not location:
+            raise
+    part = out.with_name(out.name + ".part")
+    sha = hashlib.sha256()
+    with urllib.request.urlopen(_request(location), timeout=120) as resp, part.open("wb") as fh:
+        while chunk := resp.read(1 << 20):
+            sha.update(chunk)
+            fh.write(chunk)
+    if digest and digest.removeprefix("sha256:") != sha.hexdigest():
+        part.unlink()
+        raise RuntimeError(f"the artifact's SHA-256 is {sha.hexdigest()}, not {digest}")
+    part.replace(out)
 
 
 def main(argv: list[str]) -> int:
@@ -80,7 +325,7 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("majors")
     p.add_argument("--images", type=Path, required=True)
     p.add_argument("--host-os", required=True)
-    p.add_argument("--cached-file", type=Path, required=True)
+    p.add_argument("--cached-file", type=Path)
     p = sub.add_parser("failed")
     p.add_argument("--matrix", type=Path, required=True)
     p = sub.add_parser("no-verdict")
@@ -93,9 +338,32 @@ def main(argv: list[str]) -> int:
     p.add_argument("--dir", type=Path, required=True)
     p.add_argument("--majors", required=True)
     p.add_argument("--summary", type=Path)
+    p = sub.add_parser("need-gb")
+    p.add_argument("--images", type=Path, required=True)
+    p.add_argument("--major", required=True)
+    for command in ("await-artifact", "download-artifact", "job-done", "await-job"):
+        p = sub.add_parser(command)
+        p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"))
+        p.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
+        p.add_argument("--attempt", default=os.environ.get("GITHUB_RUN_ATTEMPT", "1"))
+        if command == "await-artifact":
+            p.add_argument("--name", action="append", required=True, help="repeat in order of preference")
+            p.add_argument("--producers", required=True)
+            p.add_argument("--wait-minutes", type=float, required=True)
+        elif command == "download-artifact":
+            p.add_argument("--id", required=True)
+            p.add_argument("--out", type=Path, required=True)
+            p.add_argument("--digest", default="")
+        else:
+            p.add_argument("--job", required=True)
+        if command == "await-job":
+            p.add_argument("--marker", required=True)
+            p.add_argument("--hold-minutes", type=float, required=True)
     args = parser.parse_args(argv)
+    token = os.environ.get("GH_TOKEN", "")
     if args.command == "majors":
-        ok, skipped = majors(args.images, args.host_os, args.cached_file.read_text().splitlines())
+        cached = args.cached_file.read_text().splitlines() if args.cached_file else None
+        ok, skipped = majors(args.images, args.host_os, cached)
         print(",".join(ok) or "-", ",".join(skipped) or "-")
     elif args.command == "no-verdict":
         print(json.dumps({m: {"verdict": "NO-VERDICT", "failure": args.reason} for m in args.majors.split(",") if m}))
@@ -106,6 +374,33 @@ def main(argv: list[str]) -> int:
         args.out.write_text(json.dumps(rows, indent=1))
     elif args.command == "failed":
         print(",".join(failed(args.matrix)) or "-")
+    elif args.command == "need-gb":
+        print(need_gb(args.images, args.major))
+    elif args.command == "await-artifact":
+        state, value = await_artifact(run_artifacts(args.repo, token, args.run_id),
+                                      run_jobs(args.repo, token, args.run_id, args.attempt), args.name,
+                                      [p for p in args.producers.split(",") if p], args.wait_minutes * 60)
+        print(state, value)
+        return {"found": 0, "gone": 3}.get(state, 4)
+    elif args.command == "download-artifact":
+        download_artifact(args.repo, token, args.id, args.out, args.digest)
+    elif args.command == "job-done":
+        try:
+            job = newest(run_jobs(args.repo, token, args.run_id, args.attempt)(), args.job)
+        except Exception:  # noqa: BLE001 - unknown: the matrix goes on
+            return 1
+        return 0 if job is not None and job.get("status") == "completed" else 1
+    elif args.command == "await-job":
+        passed, why = await_job(run_jobs(args.repo, token, args.run_id, args.attempt), args.job, args.marker,
+                                args.hold_minutes * 60)
+        if passed:
+            print(f"::notice title=nightly-next macOS matrix::{why}")
+            return 0
+        print(f"::error title=nightly-next macOS matrix::{why}; this build is not published")
+        if os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+                out.write(f"## macOS matrix: not published\n\n{why}. See the {args.job} job of this run.\n")
+        return 1
     else:
         rows = last_rows(args.dir, [m for m in args.majors.split(",") if m])
         if args.summary:
