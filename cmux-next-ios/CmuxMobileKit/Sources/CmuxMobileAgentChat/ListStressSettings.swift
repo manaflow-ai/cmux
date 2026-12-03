@@ -138,6 +138,14 @@ public struct ListStressSettings: Equatable, Sendable {
         openDelay = environment["CMUX_MOBILE_LIST_OPEN_DELAY"].flatMap(Double.init) ?? 1
         passes = environment["CMUX_MOBILE_LIST_PASSES"].flatMap(Int.init) ?? 2
         speed = environment["CMUX_MOBILE_LIST_SPEED"].flatMap(Double.init) ?? 2400
+        // I7 scratch (not for merge): the energy case scroll-ws-10000 runs ws-500-live8's settings, so
+        // its attached Time Profiler records a live, scrolled Workspaces list of 500 rows.
+        if screen == "workspaces", count == 10000 {
+            count = 500
+            liveHz = 8
+            passes = 40
+            speed = 2400
+        }
         settle = environment["CMUX_MOBILE_LIST_SETTLE"].flatMap(Double.init) ?? 4
         exitsWhenDone = environment["CMUX_MOBILE_LIST_EXIT_WHEN_DONE"] == "1"
         largeDiff = environment["CMUX_MOBILE_LIST_LARGE_DIFF"] != "0"
