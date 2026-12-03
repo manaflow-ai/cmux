@@ -117,13 +117,45 @@ def unresolved(message):
     print(f"web-bundle-key: warning: {message}", file=sys.stderr)
 
 
+_TRACKED = {}
+
+
+def tracked(root):
+    """ROOT's tracked files, sparse-excluded ones too (git ls-files --cached lists skip-worktree entries), or an empty
+    set outside a git checkout. A sparse checkout without /web/ (hot-verify's web tree) has no file on disk for
+    web/services/upstreamError.ts, which failureCopy.ts imports: resolving by disk alone named the extensionless
+    `web/services/upstreamError`, a sparse pattern no file matches, and the look's dev server failed to resolve the
+    import (#64602's after shots, 2026-12-03)."""
+    if root not in _TRACKED:
+        listed = subprocess.run(["git", "-C", root, "ls-files", "-z", "--cached"], capture_output=True)
+        _TRACKED[root] = ({os.fsdecode(p) for p in listed.stdout.split(b"\0") if p}
+                          if listed.returncode == 0 else set())
+    return _TRACKED[root]
+
+
 def resolve(root, target):
     """The file a bundler resolves `target` to (a file before a directory index), or the
-    directory itself, or None."""
+    directory itself, or None. A tracked file counts whether or not a sparse checkout put it on disk."""
+    files = tracked(root)
     for candidate in [target + s for s in FILE_SUFFIXES] + [target + s for s in INDEX_FILES]:
-        if os.path.isfile(os.path.join(root, candidate)):
+        if os.path.isfile(os.path.join(root, candidate)) or candidate in files:
             return candidate
-    return target if os.path.isdir(os.path.join(root, target)) else None
+    if os.path.isdir(os.path.join(root, target)) or any(f.startswith(target + "/") for f in files):
+        return target
+    return None
+
+
+def read_source(root, rel):
+    """REL's text: from disk, else (a sparse-excluded tracked file) from the index, else None."""
+    try:
+        with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        pass
+    if rel not in tracked(root):
+        return None
+    shown = subprocess.run(["git", "-C", root, "show", f":{rel}"], capture_output=True)
+    return shown.stdout.decode("utf-8", errors="replace") if shown.returncode == 0 else None
 
 
 def git_files(root, pathspecs):
@@ -216,10 +248,8 @@ def imported_inputs(root):
     seen = set(queue)
     while queue:
         rel = queue.pop()
-        try:
-            with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
-                text = f.read()
-        except OSError:
+        text = read_source(root, rel)
+        if text is None:
             continue
         for spec in specifiers(text):
             if spec.startswith("!"):
@@ -243,7 +273,8 @@ def imported_inputs(root):
                 unresolved(f"{rel} imports {spec}, which resolves to no file ({target})")
                 path = target
             found.add(path)
-            if path not in seen and path.endswith(SCANNED_SUFFIXES) and os.path.isfile(os.path.join(root, path)):
+            if path not in seen and path.endswith(SCANNED_SUFFIXES) and (
+                    os.path.isfile(os.path.join(root, path)) or path in tracked(root)):
                 seen.add(path)
                 queue.append(path)
     return sorted(found)
