@@ -25,6 +25,8 @@ extension WorkspaceTabsSource {
     struct NewTabNow {
         var option: TabsKitNewTabOption
         var tab: WorkspaceTab
+        /// When it was picked (`WorkspaceTabsSource.uptime`).
+        var pickedAt = WorkspaceTabsSource.uptime
         /// The tab on screen when it was picked: its pane is the new tab's in the strip until the
         /// Mac lists the tab in a pane.
         var from: String?
@@ -40,7 +42,13 @@ extension WorkspaceTabsSource {
         let defaults = UserDefaults.standard
         let strip = defaults.object(forKey: CmuxMobilePreferences.Key.horizontalTabs) as? Bool
             ?? CmuxMobilePreferences.defaultHorizontalTabs
-        return strip && defaults.string(forKey: Self.newTabNowKey) != "off"
+        return Self.opensNewTabsNow(in: defaults, stripOn: strip)
+    }
+
+    /// The switch as the tabs read it: on unless `devswitch.tabs.newTabNow` is `off`, and only
+    /// with the paged strip (the catalog's entry is checked against this).
+    public static func opensNewTabsNow(in defaults: UserDefaults, stripOn: Bool) -> Bool {
+        stripOn && defaults.string(forKey: newTabNowKey) != "off"
     }
 
     /// The kind a pick opens at once: a new chat, terminal or browser tab. The others ask first (a
@@ -101,7 +109,8 @@ extension WorkspaceTabsSource {
             guard let self else { return }
             let made = await self.requestTab(pending.option, openingAs: id)
             guard self.newTabsNow[id] != nil else { return }
-            if made == nil {
+            // The Mac's reason when it gave one (`requestTab` put it there), else a plain line.
+            if made == nil, self.newTabNowFailures[id] == nil {
                 self.newTabNowFailures[id] = "\(self.macName) didn't open this tab."
             }
         }
@@ -138,13 +147,17 @@ extension WorkspaceTabsSource {
         if newTabsNow.isEmpty { newTabsNowBaseline = nil }
         refreshTabs()
         store.noteOpened(tabID: real, in: workspaceID)
-        tabsLog.info("new tab \(id, privacy: .public) is the Mac's \(real, privacy: .public)")
+        let ms = Int((Self.uptime - pending.pickedAt) * 1000)
+        tabsLog.notice("new tab \(id, privacy: .public) is the Mac's \(real, privacy: .public) \(ms, privacy: .public) ms after the pick")
         // What was sent while it waited.
         if tab.kind == .agent, !pending.prompts.isEmpty, let workspace = listedWorkspace {
             let chat = chatStore(tab, workspace)
             for prompt in pending.prompts { chat.send(prompt: prompt.text, attachments: prompt.attachments) }
         }
-        if tab.kind == .browser, let address = pending.address, streamed.isLive { navigate(real, to: address) }
+        if tab.kind == .browser, let address = pending.address, streamed.isLive {
+            navigate(real, to: address)
+            tabsLog.notice("replayed address \(address, privacy: .public) on the Mac's \(real, privacy: .public)")
+        }
     }
 
     /// The list as the person sees it while local tabs wait: each local tab at the end, and a tab
@@ -153,6 +166,10 @@ extension WorkspaceTabsSource {
     func withNewTabsNow(_ published: Workspace?) -> Workspace? {
         guard var workspace = published, !newTabsNowOrder.isEmpty else { return published }
         if let baseline = newTabsNowBaseline {
+            let early = workspace.tabs.filter { !baseline.contains($0.id) && newTabViewIDs[$0.id] == nil }
+            for tab in early where newTabsHiddenLogged.insert(tab.id).inserted {
+                tabsLog.notice("tab \(tab.id, privacy: .public) listed by the Mac before its answer; hidden until then")
+            }
             workspace.tabs.removeAll { !baseline.contains($0.id) && newTabViewIDs[$0.id] == nil }
         }
         for id in newTabsNowOrder {
@@ -194,6 +211,54 @@ extension WorkspaceTabsSource {
         newTabsNow[id]?.address = text
     }
 
+    #if DEBUG
+    /// Once per launch.
+    private static var newTabProbeStarted = false
+
+    /// `CMUX_MOBILE_NEWTAB_PROBE=terminal,browser:https://example.com/` (the live pair rig's new-tab
+    /// leg; needs `-cmux-strip-probe`): once the Mac can open tabs, each kind is picked as the New Tab
+    /// menu picks it, an address goes to a browser tab at once (before its Mac made it), and the next
+    /// pick waits until the last one is the Mac's. Every step is a `notice` line for the rig.
+    func runNewTabProbe() {
+        guard let spec = ProcessInfo.processInfo.environment["CMUX_MOBILE_NEWTAB_PROBE"], !Self.newTabProbeStarted else { return }
+        Self.newTabProbeStarted = true
+        let steps = spec.split(separator: ",").map(String.init)
+        Task { @MainActor [weak self] in
+            for _ in 0..<240 {
+                guard let self else { return }
+                if let macID = self.listedWorkspace?.macID, let creator = self.creator,
+                   !creator.backend.tabKinds(on: macID).isEmpty { break }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            try? await Task.sleep(for: .seconds(3))
+            for step in steps {
+                guard let self else { return }
+                let parts = step.split(separator: ":", maxSplits: 1).map(String.init)
+                let kind = parts[0]
+                let address = parts.count > 1 ? parts[1] : nil
+                let before = Set(self.newTabsNowOrder)
+                tabsLog.notice("newtab-probe \(kind, privacy: .public) picking; at once \(self.opensNewTabsNow, privacy: .public)")
+                NotificationCenter.default.post(name: TabsKitStripProbe.pickNotification, object: nil, userInfo: ["option": kind])
+                try? await Task.sleep(for: .milliseconds(150))
+                guard let id = self.newTabsNowOrder.first(where: { !before.contains($0) }) else {
+                    tabsLog.notice("newtab-probe \(kind, privacy: .public) opened no tab here")
+                    try? await Task.sleep(for: .seconds(8))
+                    continue
+                }
+                tabsLog.notice("newtab-probe \(kind, privacy: .public) picked as \(id, privacy: .public) active \(self.activeTabID == id, privacy: .public)")
+                if let address {
+                    self.navigate(id, to: address)
+                    tabsLog.notice("newtab-probe went to \(address, privacy: .public) on \(id, privacy: .public) before its Mac made it")
+                }
+                for _ in 0..<120 where self.newTabsNow[id] != nil { try? await Task.sleep(for: .milliseconds(250)) }
+                tabsLog.notice("newtab-probe \(kind, privacy: .public) \(self.newTabsNow[id] == nil ? "bound" : "still here only", privacy: .public); refused: \(self.newTabNowFailures[id] ?? "no", privacy: .public)")
+                try? await Task.sleep(for: .seconds(5))
+            }
+            tabsLog.notice("newtab-probe end")
+        }
+    }
+    #endif
+
     private static func harness(_ option: TabsKitNewTabOption) -> String? {
         guard option.id.hasPrefix("agent:") else { return nil }
         let rest = option.id.dropFirst("agent:".count)
@@ -221,9 +286,13 @@ struct NewTabNowFailure: View {
                 Text(message)
                     .font(.headline)
                     .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("newTabNow.reason")
                 HStack(spacing: 12) {
+                    // Bordered, not prominent: the app's tint is white in dark mode, and a prominent
+                    // button's label disappeared on it.
                     Button("Try Again", systemImage: "arrow.clockwise") { source.askMac(for: tabID) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.bordered)
+                        .fontWeight(.semibold)
                         .accessibilityIdentifier("newTabNow.retry")
                     Button("Close", role: .cancel) { source.dropNewTabNow(tabID) }
                         .buttonStyle(.bordered)

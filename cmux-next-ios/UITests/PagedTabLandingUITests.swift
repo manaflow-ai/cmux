@@ -146,6 +146,40 @@ final class PagedTabLandingUITests: XCTestCase {
         XCTAssertTrue(shown, "the prompt is in the Mac's chat")
     }
 
+    /// `devswitch.tabs.newTabNow off`: a pick waits for the Mac's tab, as before (no local tab).
+    @MainActor
+    func testNewTabWaitsWithTheSwitchOff() throws {
+        let app = open(appearance: "dark", extra: ["-cmux-mobile-mock-create-delay", "3", "-devswitch.tabs.newTabNow", "off"])
+        let strip = app.descendants(matching: .any)["tabs.strip"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 15))
+        pause(1.5)
+        let center = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY))
+        let menu = app.descendants(matching: .any)["tabs.newTabMenu"]
+        for (n, option) in ["agent", "terminal", "browser"].enumerated() {
+            guard rollToMenu(app, center: center, menu: menu) else { XCTFail("menu for \(option)"); continue }
+            let picks = probePicks(app).count
+            app.buttons["tabs.newTabMenu.\(option)"].tap()
+            pause(1.0)
+            shot(app, "dark-switchoff-\(n)-\(option)-waiting")
+            var pick: [String: Any]?
+            let start = Date()
+            while pick?["opened"] == nil, Date().timeIntervalSince(start) < 10 {
+                let all = probePicks(app)
+                if all.count > picks { pick = all.last }
+                if pick?["opened"] == nil { pause(0.2) }
+            }
+            let opened = pick?["opened"] as? String
+            let activeMs = pick?["activeMs"] as? Double
+            record("CMUX_NEWTAB_SWITCH_OFF option=\(option) opened=\(opened ?? "none") activeMs=\(activeMs.map { String(format: "%.0f", $0) } ?? "-")")
+            pause(0.8)
+            shot(app, "dark-switchoff-\(n)-\(option)-opened")
+            XCTAssertNotNil(opened, "\(option): the Mac's tab opened")
+            XCTAssertFalse(opened?.hasPrefix("pending-") ?? true, "\(option): no local tab with the switch off")
+            XCTAssertGreaterThanOrEqual(activeMs ?? 0, 2900, "\(option): the pick waited for the Mac")
+            dismissKeyboard(app)
+        }
+    }
+
     /// How long the mock Mac takes to make a tab in the New Tab tests: long enough to type into
     /// the new tab before it exists on the Mac.
     private static let createDelay: TimeInterval = 6
@@ -153,8 +187,14 @@ final class PagedTabLandingUITests: XCTestCase {
     /// The Mac refuses the new tab (`-cmux-mobile-mock-tab-fail`): the tab says so on itself with
     /// Try Again; Try Again asks again and the Mac's tab takes over.
     @MainActor
-    func testNewTabNowRetry() throws {
-        let app = open(appearance: "dark", extra: ["-cmux-mobile-mock-create-delay", "1", "-cmux-mobile-mock-tab-fail", "The Mac is busy."])
+    func testNewTabNowRetryDark() throws { try newTabNowRetry(appearance: "dark") }
+
+    @MainActor
+    func testNewTabNowRetryLight() throws { try newTabNowRetry(appearance: "light") }
+
+    @MainActor
+    private func newTabNowRetry(appearance a: String) throws {
+        let app = open(appearance: a, extra: ["-cmux-mobile-mock-create-delay", "1", "-cmux-mobile-mock-tab-fail", "The Mac is busy."])
         let strip = app.descendants(matching: .any)["tabs.strip"]
         XCTAssertTrue(strip.waitForExistence(timeout: 15))
         pause(1.5)
@@ -166,9 +206,13 @@ final class PagedTabLandingUITests: XCTestCase {
         let failed = failure.waitForExistence(timeout: 4)
         let local = activeID(app)
         dismissKeyboard(app)
-        shot(app, "dark-newtab-failed")
-        record("CMUX_NEWTAB_NOW_FAIL failed=\(failed) active=\(local ?? "none")")
+        shot(app, "\(a)-newtab-failed")
+        record("CMUX_NEWTAB_NOW_FAIL appearance=\(a) failed=\(failed) active=\(local ?? "none")")
         XCTAssertTrue(failed, "the refused tab says so\n\(app.debugDescription)")
+        let reason = app.staticTexts["newTabNow.reason"].label
+        record("CMUX_NEWTAB_NOW_REASON \(reason)")
+        XCTAssertTrue(reason.contains("busy"), "the tab gives the Mac's reason: \(reason)")
+        XCTAssertTrue(app.buttons["newTabNow.retry"].label.contains("Try Again"), "Try Again is labelled")
         XCTAssertTrue(local?.hasPrefix("pending-") ?? false, "the refused tab stays, as opened here")
         let retry = app.buttons["newTabNow.retry"]
         XCTAssertTrue(retry.exists, "Try Again")
@@ -180,8 +224,8 @@ final class PagedTabLandingUITests: XCTestCase {
             if !bound { pause(0.1) }
         }
         pause(0.8)
-        record("CMUX_NEWTAB_NOW_RETRY bound=\(bound) active=\(activeID(app) ?? "none") failureGone=\(!failure.exists)")
-        shot(app, "dark-newtab-retried")
+        record("CMUX_NEWTAB_NOW_RETRY appearance=\(a) bound=\(bound) active=\(activeID(app) ?? "none") failureGone=\(!failure.exists)")
+        shot(app, "\(a)-newtab-retried")
         XCTAssertTrue(bound, "Try Again made the Mac's tab")
         XCTAssertFalse(failure.exists, "the failure went with it")
     }

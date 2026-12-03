@@ -72,6 +72,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
     var newTabNowFailures: [String: String] = [:]
     /// A browser tab opened here whose address field opens for typing once it shows.
     @ObservationIgnored var addressEditingRequest: String?
+    /// Mac tabs logged as hidden until their answer (once each).
+    @ObservationIgnored var newTabsHiddenLogged: Set<String> = []
     @ObservationIgnored let store: AppStore
     @ObservationIgnored let terminal: any TerminalTabContent
     @ObservationIgnored let sessions: AgentSessionDirectory
@@ -205,6 +207,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
         // `init` already opened on the requested tab: the next open starts where this screen is left.
         store.takeRequestedTab(workspaceID)
         _ = store.takeFocusOnOpen(workspaceID)
+        #if DEBUG
+        runNewTabProbe()
+        #endif
     }
 
     var macName: String {
@@ -937,7 +942,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     @discardableResult
-    private func beginTab(_ option: TabsKitNewTabOption) -> TabsKitTab.ID? {
+    func beginTab(_ option: TabsKitNewTabOption) -> TabsKitTab.ID? {
         if option.id == Self.chooseAgentOption.id {
             choosingAgent = true
             return nil
@@ -1005,6 +1010,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
         let asked = Self.uptime
         do {
             tab = try await creator.backend.createTab(kind, in: workspace)
+            #if DEBUG
+            // The live rig holds the answer, so the Mac's list names the tab first (+NewTabNow).
+            if provisional != nil, let delay = Double(ProcessInfo.processInfo.environment["CMUX_MOBILE_NEWTAB_ANSWER_DELAY"] ?? "") {
+                try? await Task.sleep(for: .seconds(delay))
+            }
+            #endif
             // T-TABS-06 timing: the Mac's create and list (the page's attach
             // and first output follow in the terminal log).
             tabsLog.notice("new tab \(tab.id, privacy: .public) (\(option.id, privacy: .public)) listed by the Mac \(Int((Self.uptime - asked) * 1000), privacy: .public) ms after the pick")
