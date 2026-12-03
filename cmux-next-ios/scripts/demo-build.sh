@@ -41,7 +41,12 @@
 #   CMUX_MOBILE_XCFRAMEWORK      use this CmuxMobileLinkFFI.xcframework instead of building or the cache
 #   JOBS                 cargo parallelism (default 8)
 set -euo pipefail
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+# The selected Xcode (xcode-select -p), unless it is the command line tools (no iOS SDK).
+if [[ -z "${DEVELOPER_DIR:-}" ]]; then
+  DEVELOPER_DIR="$(xcode-select -p 2>/dev/null || true)"
+  [[ -n "$DEVELOPER_DIR" && "$DEVELOPER_DIR" != *CommandLineTools* ]] || DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+fi
+export DEVELOPER_DIR
 
 ref=HEAD tag=demo install_device="" skip_device=0 skip_mac=0 build_config=Demo print_identity=0
 while [[ $# -gt 0 ]]; do
