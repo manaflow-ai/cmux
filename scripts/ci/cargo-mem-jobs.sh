@@ -17,20 +17,25 @@
 #       runs 46151362183 and 46159118214, 2026-11-28).
 #   cargo-mem-jobs.sh ... --cpu-quota
 #       also at most one job per CPU of the tightest cgroup v2 cpu.max quota on the same path, rounded up. An elastic
-#       pool slot sees its host's 96 threads under a quota of a few CPUs; at a worker per visible thread the cmux-next CI
-#       guard group ran 96 workers there and its steps timed out (job 143866347887). Off by default: a cargo caller
-#       keeps the count it had.
+#       slot (ovh-N-el-wN, hetzner-N-el-wN) sees its host's 96 threads under a small memory.max, and its cpu.max is set
+#       per job (cmuxterm-hq#47481: ovh-3-el-w9 read cpu.max=1 at 19:25:45Z and 8 CPUs at 19:26:00Z, 2026-12-02); at a
+#       worker per visible thread the cmux-next CI guard group ran 96 workers there and its steps timed out (job
+#       143866347887). Off by default: a cargo caller keeps the count it had.
+#   cargo-mem-jobs.sh --mib-per-job M ...
+#       as --gib-per-job, in MiB, for workers far smaller than a rustc: a release-notary guard worker uses 130-200 MiB
+#       (about 1,054 MiB over idle at 8 workers, 398 MiB at 2), so a 2 GiB slot holds 8 of them at 256 MiB, not 2.
 # CARGO_GROUPS_CGROUP_ROOT, CARGO_GROUPS_PROC_CGROUP and CARGO_GROUPS_MEMINFO move /sys/fs/cgroup, /proc/self/cgroup
 # and /proc/meminfo for tests.
 set -euo pipefail
 
-gib="${CARGO_MEM_JOBS_GIB_PER_JOB:-6}" max="" cpu_quota=""
+gib="${CARGO_MEM_JOBS_GIB_PER_JOB:-6}" mib="" max="" cpu_quota=""
 while (($#)); do
   case "$1" in
     --gib-per-job) gib="${2:?--gib-per-job needs G}"; shift 2 ;;
+    --mib-per-job) mib="${2:?--mib-per-job needs M}"; shift 2 ;;
     --max) max="${2:?--max needs N}"; shift 2 ;;
     --cpu-quota) cpu_quota=1; shift ;;
-    *) echo "usage: $0 [--gib-per-job G] [--max N] [--cpu-quota]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--gib-per-job G | --mib-per-job M] [--max N] [--cpu-quota]" >&2; exit 2 ;;
   esac
 done
 
@@ -69,11 +74,16 @@ total=$(awk '$1 == "MemTotal:" { print $2 * 1024; exit }' "${CARGO_GROUPS_MEMINF
 if [[ "$total" =~ ^[0-9]+$ ]] && { [[ -z "$min" ]] || ((total < min)); }; then min=$total; fi
 [[ -n "$min" ]] || fallback
 
-fit=$(((min / 1073741824) / gib)); ((fit >= 1)) || fit=1
+if [[ -n "$mib" ]]; then
+  fit=$(((min / 1048576) / mib)); each="$mib MiB"
+else
+  fit=$(((min / 1073741824) / gib)); each="$gib GiB"
+fi
+((fit >= 1)) || fit=1
 if [[ -n "$max" ]]; then
   jobs=$fit; ((jobs <= max)) || jobs=$max; ((jobs <= cores)) || jobs=$cores
   if [[ -n "$cpus" ]] && ((cpus < jobs)); then jobs=$cpus; fi
-  echo "cargo-mem-jobs: memory $((min / 1073741824)) GiB at $gib GiB a job holds $fit; $jobs of $cores cores (at most $max${cpus:+, cpu.max $cpus CPUs})" >&2
+  echo "cargo-mem-jobs: memory $((min / 1073741824)) GiB at $each a job holds $fit; $jobs of $cores cores (at most $max${cpus:+, cpu.max $cpus CPUs})" >&2
   echo "$jobs"
 else
   if [[ -n "$cpus" ]] && ((cpus < fit)); then fit=$cpus; fi
