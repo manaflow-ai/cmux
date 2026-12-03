@@ -24,6 +24,8 @@ use super::list_guard::BuiltRow;
 use super::session_pages::{PageRow, Picked, pick_page};
 use super::*;
 
+use super::page_replies::Reach;
+
 /// A row a session list may show, before it is built.
 pub(crate) struct Unbuilt {
     source: Source,
@@ -197,7 +199,13 @@ impl Hub {
     /// Every row a list may show, sorted, none built: this daemon's (only its live ones when
     /// `live_only`) and, unless `own_only`, the peers' and the hub machines' (`live_only`: not the
     /// closed ones).
+    #[cfg(test)]
     pub(crate) fn list_rows(&self, live_only: bool, own_only: bool) -> ListRows {
+        self.list_rows_in(live_only, Reach::own_only(own_only))
+    }
+
+    /// [`Self::list_rows`] of the rows `reach` holds.
+    pub(crate) fn list_rows_in(&self, live_only: bool, reach: Reach) -> ListRows {
         // A closed session's row is left out anyway: its handle is not even read.
         let own = if live_only { self.live_session_handles() } else { self.session_handles() };
         // This daemon's rows first, then the peers', then the hub machines': of two rows that
@@ -211,17 +219,19 @@ impl Hub {
                 .filter(|row| !live_only || row.status() != SessionStatus::Closed)
                 .map(Unbuilt::evicted),
         );
-        if !own_only {
+        if reach.peers {
             // The peers' rows in list order from their index (`remote_rows.rs`): a live list reads
             // no closed row.
             let remote = self.remote_sessions.snapshot();
             rows.extend(remote.in_order(None, live_only).cloned().map(Unbuilt::mirrored));
             drop(remote);
+        }
+        if reach.hub {
             let open = |r: &RemoteSession| !live_only || !r.summary.closed();
             rows.extend(self.mesh_book_rows(open).into_iter().map(Unbuilt::mirrored));
         }
         sort_rows(&mut rows);
-        let states = if own_only { HashMap::new() } else { self.peer_link_states() };
+        let states = if reach.is_own() { HashMap::new() } else { self.peer_link_states() };
         ListRows { rows, states }
     }
 
@@ -232,7 +242,7 @@ impl Hub {
     /// may hold and some more, not every chat. A window too short for the page (filters left too
     /// few of its rows) is read again four times longer, until the page is full or the list ends.
     /// Any other page is picked from every row.
-    fn picked_page(&self, params: &Value) -> Result<(ListRows, Picked), RpcError> {
+    fn picked_page(&self, params: &Value, reach: Reach) -> Result<(ListRows, Picked), RpcError> {
         let ordered = params.get("orderBy").is_some_and(|order| !order.is_null());
         let limit = params.get("limit").and_then(Value::as_u64);
         let limit = limit.and_then(|limit| usize::try_from(limit).ok());
@@ -248,7 +258,7 @@ impl Hub {
                 // its `updatedAt` (it moved or went: the page starts at the first row no newer,
                 // as a pick from every row does). Before, a window of only that `updatedAt` started
                 // pages at its first row, and they repeated it (#42131 review, F1).
-                let Window { mut list, all, past } = self.window(from, most, open_only);
+                let Window { mut list, all, past } = self.window(from, most, open_only, reach);
                 list.mark_top_level(self, params)?;
                 let named = |row: &Unbuilt| super::session_pages::names_cursor(params, row);
                 let reached = from.is_none() || past || list.rows().iter().any(named);
@@ -260,7 +270,7 @@ impl Hub {
                 most = most.saturating_mul(4);
             }
         }
-        let mut list = self.list_rows(excludes_closed(params), false);
+        let mut list = self.list_rows_in(excludes_closed(params), reach);
         list.mark_top_level(self, params)?;
         let picked = pick_page(list.rows(), params)?;
         Ok((list, picked))
@@ -269,7 +279,7 @@ impl Hub {
     /// The first `most` rows of the list from `from` (no closed one when `open_only`), sorted:
     /// at most `most` of this daemon's and `most` of the peers', each read in order from where
     /// `from` starts, and the hub machines' from there. Costs `most`, not the list.
-    fn window(&self, from: Option<u64>, most: usize, open_only: bool) -> Window {
+    fn window(&self, from: Option<u64>, most: usize, open_only: bool, reach: Reach) -> Window {
         let (own, own_all) = if open_only {
             self.own_live_from(from, most)
         } else {
@@ -277,16 +287,22 @@ impl Hub {
             (own.into_iter().map(|(s, at)| Unbuilt::placed(s, at)).collect(), all)
         };
         let mut rows = own;
-        let remote = self.remote_sessions.snapshot();
-        let before = rows.len();
-        rows.extend(remote.in_order(from, open_only).take(most).cloned().map(Unbuilt::mirrored));
-        let remote_all = rows.len() - before < most;
-        drop(remote);
-        let within = |r: &RemoteSession| {
-            from.is_none_or(|from| r.summary.updated_ms() <= from)
-                && (!open_only || !r.summary.closed())
-        };
-        rows.extend(self.mesh_book_rows(within).into_iter().map(Unbuilt::mirrored));
+        let mut remote_all = true;
+        if reach.peers {
+            let remote = self.remote_sessions.snapshot();
+            let before = rows.len();
+            rows.extend(
+                remote.in_order(from, open_only).take(most).cloned().map(Unbuilt::mirrored),
+            );
+            remote_all = rows.len() - before < most;
+        }
+        if reach.hub {
+            let within = |r: &RemoteSession| {
+                from.is_none_or(|from| r.summary.updated_ms() <= from)
+                    && (!open_only || !r.summary.closed())
+            };
+            rows.extend(self.mesh_book_rows(within).into_iter().map(Unbuilt::mirrored));
+        }
         sort_rows(&mut rows);
         let all = own_all && remote_all && rows.len() <= most;
         rows.truncate(most);
@@ -320,10 +336,14 @@ impl Hub {
 
     /// The page `params` asks for (`session_pages::pick_page`: filters, cursor, order and
     /// `limit`), picked, none of its rows built yet: [`Hub::session_page_text`] builds them as its
-    /// reply's bytes take them.
-    pub(crate) fn session_page(&self, params: &Value) -> Result<PickedPage, RpcError> {
+    /// reply's bytes take them. Only the rows `reach` holds.
+    pub(crate) fn session_page_in(
+        &self,
+        params: &Value,
+        reach: Reach,
+    ) -> Result<PickedPage, RpcError> {
         let fields = row_fields(params)?;
-        let (list, Picked { rows, next }) = self.picked_page(params)?;
+        let (list, Picked { rows, next }) = self.picked_page(params, reach)?;
         Ok(PickedPage { list, rows, next, fields, made: Default::default() })
     }
 
@@ -391,7 +411,7 @@ impl Hub {
         with_tools: bool,
     ) -> Result<(Vec<BuiltRow>, Option<Value>), RpcError> {
         let fields = row_fields(params)?;
-        let (list, Picked { rows: picked, next }) = self.picked_page(params)?;
+        let (list, Picked { rows: picked, next }) = self.picked_page(params, Reach::ALL)?;
         let built = picked
             .iter()
             .filter_map(|&at| list.rows().get(at))
@@ -413,6 +433,7 @@ impl Hub {
     /// The reply text of a list read with no `limit` (`params`: the whole list, a filter of it,
     /// or a byte page by its `h` cursor) of this daemon's rows and, unless `own_only`, the
     /// peers': at most `budget` bytes of rows (`list_guard::bounded`), each built as it goes.
+    #[cfg(test)]
     pub(crate) fn session_list_text(
         &self,
         params: &Value,
@@ -420,10 +441,21 @@ impl Hub {
         own_only: bool,
         budget: usize,
     ) -> Result<String, RpcError> {
-        if let Some(text) = self.indexed_list_text(params, with_tools, own_only, budget) {
+        self.session_list_text_in(params, with_tools, Reach::own_only(own_only), budget)
+    }
+
+    /// [`Self::session_list_text`] of the rows `reach` holds.
+    pub(crate) fn session_list_text_in(
+        &self,
+        params: &Value,
+        with_tools: bool,
+        reach: Reach,
+        budget: usize,
+    ) -> Result<String, RpcError> {
+        if let Some(text) = self.indexed_list_text(params, with_tools, reach, budget) {
             return Ok(text);
         }
-        let mut list = self.list_rows(excludes_closed(params), own_only);
+        let mut list = self.list_rows_in(excludes_closed(params), reach);
         list.mark_top_level(self, params)?;
         let text = |row: &Unbuilt| list.text(self, row, with_tools);
         super::list_guard::bounded(list.rows(), text, params, budget)
@@ -443,7 +475,7 @@ impl Hub {
         &self,
         params: &Value,
         with_tools: bool,
-        own_only: bool,
+        reach: Reach,
         budget: usize,
     ) -> Option<String> {
         if !plain_whole(params) {
@@ -453,7 +485,7 @@ impl Hub {
             None | Some(Value::Null) => None,
             Some(_) => Some(super::session_pages::hash_cursor(params)?),
         };
-        let states = if own_only { HashMap::new() } else { self.peer_link_states() };
+        let states = if reach.is_own() { HashMap::new() } else { self.peer_link_states() };
         let list = ListRows { rows: Vec::new(), states };
         let fit = |row: &Unbuilt| -> String {
             let text = list.text(self, row, with_tools);
@@ -463,14 +495,14 @@ impl Hub {
         // whole is mostly the same rows, and building a row is most of a page's cost.
         let mut built = HashMap::new();
         if cursor.is_none() {
-            match self.newest_whole(own_only, budget, &fit) {
+            match self.newest_whole(reach, budget, &fit) {
                 Ok(whole) => return Some(super::list_guard::page_text(None, &whole)),
                 Err(rows) => built = rows,
             }
         }
         let mut most = BYTE_WINDOW;
         loop {
-            let (rows, complete) = self.keyed_window(cursor, most, own_only);
+            let (rows, complete) = self.keyed_window(cursor, most, reach);
             let (mut page, mut used, mut last) = (Vec::new(), 0_usize, None);
             let mut ended = true;
             for (hash, row) in &rows {
@@ -499,18 +531,18 @@ impl Hub {
     /// of the kept orders, so a big list stops at its first budget's worth of rows.
     fn newest_whole(
         &self,
-        own_only: bool,
+        reach: Reach,
         budget: usize,
         fit: &dyn Fn(&Unbuilt) -> String,
     ) -> Result<Vec<String>, HashMap<RowPair, String>> {
         let mut most = BYTE_WINDOW;
         let mut built: HashMap<RowPair, String> = HashMap::new();
         loop {
-            let (rows, all) = if own_only {
+            let (rows, all) = if reach.is_own() {
                 let (own, all) = self.own_rows_from(None, most);
                 (own.into_iter().map(|(s, at)| Unbuilt::placed(s, at)).collect::<Vec<_>>(), all)
             } else {
-                let Window { list, all, .. } = self.window(None, most, false);
+                let Window { list, all, .. } = self.window(None, most, false, reach);
                 (list.rows, all)
             };
             let (mut page, mut used) = (Vec::new(), 0_usize);
@@ -543,13 +575,13 @@ impl Hub {
         &self,
         after: Option<u128>,
         most: usize,
-        own_only: bool,
+        reach: Reach,
     ) -> (Vec<(u128, Unbuilt)>, bool) {
         let (own, own_all) = self.own_rows_by_key(after, most);
         let mut bound = (!own_all).then(|| own.last().map_or(0, |(key, _)| *key));
         let mut rows: Vec<(u128, Unbuilt)> =
             own.into_iter().map(|(key, row)| (key, Unbuilt::unplaced(row))).collect();
-        if !own_only {
+        if reach.peers {
             let remote = self.remote_sessions.snapshot();
             let peers: Vec<(u128, Arc<RemoteSession>)> =
                 remote.by_page_key(after).take(most).map(|(key, r)| (key, r.clone())).collect();
@@ -559,6 +591,8 @@ impl Hub {
                 bound = Some(bound.map_or(last, |bound| bound.min(last)));
             }
             rows.extend(peers.into_iter().map(|(key, r)| (key, Unbuilt::mirrored(r))));
+        }
+        if reach.hub {
             let key = |r: &RemoteSession| {
                 super::session_pages::page_key_of(
                     r.summary.session_id().unwrap_or(""),
@@ -649,7 +683,7 @@ struct Window {
     past: bool,
 }
 
-/// A page by `limit` picked ([`Hub::session_page`]): the rows it is picked from, its rows' places
+/// A page by `limit` picked ([`Hub::session_page_in`]): the rows it is picked from, its rows' places
 /// among them in reply order, its `nextCursor` (null when the list ends there), and the rows'
 /// texts built so far, by place.
 pub(crate) struct PickedPage {
@@ -749,6 +783,6 @@ fn excludes_closed(params: &Value) -> bool {
         .is_some_and(|values| values.iter().any(|value| value.as_str() == Some("closed")))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "page_window_tests.rs"]
 mod window_tests;

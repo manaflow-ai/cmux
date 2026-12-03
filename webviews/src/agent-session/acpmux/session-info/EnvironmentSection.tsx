@@ -10,7 +10,7 @@
 // the project opens in the Files tree beside the chat, the branch is a link to GitHub when the folder's
 // repository is there, which the pane opens in the browser as it opens a reply's link, and Changes
 // opens the diff.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
@@ -21,6 +21,7 @@ import { homePath } from "../sessionList";
 import { chatProject } from "./chatFolders";
 import { Counts } from "../changes/Counts";
 import { openCloudEnvironment } from "../cloudEnvironment";
+import { Button } from "../../../ui/Button";
 import { Switch } from "../../../ui/Switch";
 import "../../../ui/controls.css";
 import { CloudRepositoryPicker } from "./CloudRepositoryPicker";
@@ -28,11 +29,16 @@ import { loadAttachedCloudRepos, type AttachedCloudRepo, type PendingCloudRepo }
 import { type Summary, REMOTE_CONTROL_ICON, MACHINE_KIND_LABELS } from "./environmentSectionModel";
 import { SCREEN_SHARING_LABELS, screenSharingKind, useScreenSharing } from "./screenSharing";
 import { WithFacts } from "../chips/FactsHoverCard";
+import { useMachineCard, useMachineName } from "../useMachineCard";
+import { MachineRowMenu } from "../machine/MachineRowMenu";
 import {
+  MachinePlace,
+  MachinePlaceStatus,
   SessionInfoCloudRows,
   type SessionInfoCloudControl,
   type SessionInfoCloudLook,
 } from "../hybrid/SessionInfoCloud";
+import type { MachinePlaceLook } from "../hybrid/machinePlace";
 import type { HybridLook } from "../hybrid/hybridModel";
 /// Something the chat was granted (App.tsx `accessGrants`): its label, and how Revoke takes it back.
 export type AccessGrant = {
@@ -111,6 +117,7 @@ export function EnvironmentSection({
   cloud,
   cloudLook = "where",
   cloudToggleLook = "rainbow",
+  machinePlaceLook = "menu",
   onSave,
   onOpenFolder,
   edits,
@@ -136,6 +143,8 @@ export function EnvironmentSection({
   cloud?: SessionInfoCloudControl;
   cloudLook?: SessionInfoCloudLook;
   cloudToggleLook?: HybridLook;
+  /// How the machine row offers the chat's place when AutoCloud's choices come (`cloud.modes`).
+  machinePlaceLook?: MachinePlaceLook;
   /// Saves this machine and folder as a reusable environment, when the App offers it.
   onSave?: () => Promise<unknown> | void;
   /// Opens a folder in the Files tree beside the chat (a chat on this Mac).
@@ -164,6 +173,29 @@ export function EnvironmentSection({
   const pending = useRef(false);
   const cloudSession = machine.kind === "cloud" ? summary?.sessionId : undefined;
   const canUseCloudRepositories = Boolean(cloudSession && cloudRepositoryAvailable);
+  // The machine row picks the chat's place (Local, AutoCloud, Cloud) when the app offers AutoCloud's
+  // choices; its name stays, and the choice stands where the kind word was.
+  const machinePlace = cloud?.modes?.length ? cloud : undefined;
+  // A started chat's machine row opens the composer machine chip's own menu (MachineRowMenu.tsx): the moves, the
+  // devices by name, a move's Cancel or Retry, and the place choices at its foot. The other looks are gallery-only.
+  const rowMenuSession = machinePlaceLook === "menu" ? summary?.sessionId : undefined;
+  const placeInline = machinePlace && machinePlaceLook !== "stacked" && !rowMenuSession;
+  // A Cloud chat's machine card under its row: the composer's machine chip's own card and data (useMachineCard: size,
+  // Awake or Asleep, its last readings, Wake machine). Leo, 2026-12-01: "i feel like the session info could still use
+  // something like that".
+  // Never a raw id as the name (useMachineName): "chat-9e1847ba…" reads as the machine's name or its size.
+  const shownName = useMachineName(machine.kind, machine.name).name;
+  const cloudComputer = useMemo(
+    () =>
+      machine.kind === "cloud" && machine.name
+        ? { id: machine.name, label: shownName ?? machine.name, kind: "cloud" }
+        : undefined,
+    [machine.kind, machine.name, shownName],
+  );
+  const { card: machineCardView } = useMachineCard(cloudComputer, cloudComputer !== undefined);
+  // The cloud rows that stand in Remote Control's place: Keep Running, or Runs On while the machine row offers no
+  // choices. The machine row's choices alone leave Remote Control where it is until its slider replaces it.
+  const cloudRows = cloud && (cloud.setLit || !cloud.modes?.length) ? cloud : undefined;
   const branch = summary?.branch;
   const project = chatProject(summary, repository);
   const repositoryUrl = repository ? `https://github.com/${repository}` : undefined;
@@ -231,18 +263,37 @@ export function EnvironmentSection({
   );
   return (
     <ul className="acpmux-session-info-list" data-section="environment">
-      <li className="acpmux-session-info-row" data-machine={machine.kind}>
-        <Icon
-          name={machine.icon}
-          size={ROW_ICON}
-          row
-          fit
-          color={machine.kind !== "local" && machine.name ? machineColor(machine.name) : undefined}
-        />
-        <span className="acpmux-session-info-row__name">{machine.name ?? "—"}</span>
-        <span className="acpmux-session-info-row__end" data-machine-kind={machine.kind}>
-          {t(MACHINE_KIND_LABELS[machine.kind])}
-        </span>
+      <li
+        className="acpmux-session-info-row"
+        data-machine={machine.kind}
+        data-machine-place={machinePlace ? machinePlaceLook : undefined}
+      >
+        {rowMenuSession ? (
+          <MachineRowMenu
+            session={rowMenuSession}
+            machine={{ kind: machine.kind, ...(machine.name ? { name: machine.name } : {}) }}
+            localName={machineName}
+            control={cloud}
+          />
+        ) : (
+          <>
+            <Icon
+              name={machine.icon}
+              size={ROW_ICON}
+              row
+              fit
+              color={machine.kind !== "local" && machine.name ? machineColor(machine.name) : undefined}
+            />
+            <span className="acpmux-session-info-row__name">{shownName ?? "—"}</span>
+            {placeInline ? (
+              <MachinePlace control={machinePlace} look={machinePlaceLook} />
+            ) : (
+              <span className="acpmux-session-info-row__end" data-machine-kind={machine.kind}>
+                {t(MACHINE_KIND_LABELS[machine.kind])}
+              </span>
+            )}
+          </>
+        )}
         {save && (
           <button
             type="button"
@@ -264,6 +315,29 @@ export function EnvironmentSection({
           </button>
         )}
       </li>
+      {machinePlace && machinePlaceLook === "stacked" && (
+        <li className="acpmux-session-info-row acpmux-machine-place-line">
+          <MachinePlace control={machinePlace} look="stacked" />
+        </li>
+      )}
+      {cloud && <MachinePlaceStatus control={cloud} />}
+      {machineCardView && (
+        <li className="acpmux-session-info-machine-card" data-testid="session-info-machine-card">
+          {machineCardView.header}
+          {machineCardView.actions.map((action) => (
+            <Button
+              key={action.id}
+              bare
+              className="acpmux-session-info-row acpmux-session-info-row--button"
+              data-action={`machine-${action.id}`}
+              onClick={action.run}
+            >
+              {action.icon}
+              <span className="acpmux-session-info-row__name">{action.text}</span>
+            </Button>
+          ))}
+        </li>
+      )}
       {screenSharingLook !== "grouped" && screenSharingRows}
       {canUseCloudRepositories && cloudSession && (
         <>
@@ -352,7 +426,7 @@ export function EnvironmentSection({
       )}
       {screenSharingLook === "grouped" && screenSharingRows}
       {cloud && <SessionInfoCloudRows control={cloud} look={cloudLook} toggleLook={cloudToggleLook} />}
-      {!cloud && remoteControl && (
+      {!cloudRows && remoteControl && (
         <li className="acpmux-session-info-row">
           <Icon name={remoteControlIcon} size={ROW_ICON} row fit />
           <WithFacts facts={[{ value: t("sessionInfo.environment.remoteControl.help") }]}>

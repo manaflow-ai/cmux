@@ -26,7 +26,7 @@ LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux
 
 GATEWAY_MAC = frozenset({
     "cmux-next-fast-tier-batch.yml#swift-fleet",  # private fallback only
-    "cmux-next-head-compile.yml#compile",
+    "cmux-next-head-compile.yml#compile-fleet",
     "cmux-next-ios-energy-nightly.yml#bench",
     "cmux-next-ios-keyboard-motion.yml#bench",
     "cmux-next-iphone-clips.yml#record",
@@ -53,6 +53,7 @@ GATEWAY_MAC = frozenset({
     "cmux-next-split-table.yml#measure-fleet",
     "cmux-next-ui-shells.yml#build-fleet",
     "cmux-next-tip-test-compile.yml#compile-fleet",
+    "cmux-tui-artifacts.yml#compile-check-fleet",
     "cmux-next-ios-verify-auto.yml#verify-fleet",  # #63833 put it on the pool after #64245 moved the rest
     "nightly-interaction-latency.yml#benches-fleet",
     "rivals-nightly.yml#record-rivals-fleet",
@@ -66,7 +67,12 @@ GATEWAY_MAC = frozenset({
     # Took the gateway by vars.CI_EVAL_STEP_GATEWAY (its fallback cmux-linux has no route to the controller);
     # linux-pickers-gone (gateway) froze them to the label.
     "first-run-setup-check.yml#walk-fleet",
+    # Reads the head's scheme-debug app from the tailnet-only controller and hands it to a Blacksmith VM as an
+    # Actions artifact; cmux-linux has no route (test_no_fleet_client_job_names_only_the_pool), as walk-fleet above.
+    "first-run-decisions-check.yml#app-fleet",
     "nightly-pr-build.yml#swift-fleet",
+    # Took the gateway by vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'; linux-pickers-gone (cmux-next family) froze it.
+    "cmux-next.yml#release-compile-fleet",
 })
 
 MOVED = {
@@ -114,7 +120,6 @@ HOOK_NAMED = frozenset({
 # Gateway jobs the hook's list does not name and whose id does not end in -fleet, from before this check. Each still
 # runs or is skipped by its own condition; renaming one to -fleet takes it off this list.
 HOOK_UNNAMED_KNOWN = frozenset({
-    "cmux-next-head-compile.yml#compile",
     "cmux-next-perf-budgets.yml#measure",
     "cmux-next-web-perf.yml#stress-measure",
     "ios-base-bisect.yml#bisect",
@@ -256,8 +261,8 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertNotIn("exit 0", run)
         # No controller, the fetch script missing from a sparse checkout (#67068), no route to it (every connect
         # failed: tests/test_fleet_client_no_route.py), fetch failed, and (#60339) the installed client is not
-        # executable or fails --help.
-        self.assertEqual(run.count("exit 1"), 6)
+        # executable or fails --help; and the longer fetch that rides out a down controller (probe exit 8).
+        self.assertEqual(run.count("exit 1"), 7)
         self.assertNotIn("::warning", run)
         self.assertIn('"CMUX_CI_"CONTROLLER "$CONTROLLER" >> "$GITHUB_ENV"', run)
 

@@ -58,6 +58,7 @@ inputs = [
   "cmux-tui/crates/cmux-transport/**",
   "cmux-tui/crates/cmux-transport-rewrite/**",
   "cmux-tui/crates/cmux-unix-socket/**",
+  "cmux-tui/crates/cmux-wire-lockstep/**",
   "cmux-tui/crates/cmux-wg/**",
   "cmux-tui/crates/ghostty-vt/**",
   "cmux-tui/crates/ghostty-vt-sys/**",

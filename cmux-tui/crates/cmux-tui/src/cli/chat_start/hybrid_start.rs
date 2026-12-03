@@ -111,7 +111,7 @@ pub(super) fn takes(start: &Start, machine: &Machine, attach: bool) -> Option<St
 /// The plan id in a `cloud.plan.get` answer (`/v1/read` answers `{value}`; the plan is its
 /// `plan_id`): `plan_id`, `planId` or `id`, at the top, under `value` or under `plan`, or `plan`
 /// itself as text.
-pub(super) fn plan_of(answer: &Value) -> Option<String> {
+pub(in crate::cli) fn plan_of(answer: &Value) -> Option<String> {
     let answer = answer.get("value").filter(|value| value.is_object()).unwrap_or(answer);
     let inner = answer.get("plan");
     [answer, inner.unwrap_or(&Value::Null)]
@@ -162,13 +162,18 @@ pub(super) fn flag() -> Option<bool> {
 /// the person's own plan), read with a token the app mints for its current team. None when either
 /// read fails: the start stays the Cloud one.
 fn read_plan() -> Option<String> {
+    plan_of(&read_plan_answer()?)
+}
+
+/// The raw `cloud.plan.get` answer for the app's current team (also what `cmux billing status`
+/// shows as the Cloud plan). None when the token or the read fails.
+pub(in crate::cli) fn read_plan_answer() -> Option<Value> {
     let token = super::super::auth_token::app_token_in(None).ok()?;
     let platform =
         super::super::Platform::new(token.api_origin, token.token.to_string(), PLAN_TIMEOUT)
             .ok()?
             .with_team(Some(token.team));
-    let answer = platform.post("/v1/read", json!({"op": "cloud.plan.get", "params": {}})).ok()?;
-    plan_of(&answer)
+    platform.post("/v1/read", json!({"op": "cloud.plan.get", "params": {}})).ok()
 }
 
 fn account_of(global: &GlobalArgs, flag: Option<bool>) -> Account {

@@ -304,6 +304,7 @@ appearance.statusIndicator.animation
 appearance.statusIndicator.color
 appearance.statusIndicator.honorStatusStyle
 appearance.statusIndicator.iconSet
+appearance.statusIndicator.pulse
 appearance.statusIndicator.showAgentWorkingOnTabs
 appearance.statusIndicator.showPageLoading
 appearance.statusIndicator.size
@@ -439,6 +440,7 @@ cloud.agentMemory.follow
 cloud.agentsStartWithoutAsking
 cloud.autoCloud
 cloud.defaultImage
+cloud.defaultMachineSize
 cloud.newWorkspaceFolder
 cloud.newWorkspacesInCloud
 cloud.turnCheckpoints

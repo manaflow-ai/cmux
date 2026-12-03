@@ -15,6 +15,11 @@ on:
         description: "keys typed per path"
         required: false
         default: "200"
+  # A push of this file to feat-cmux-next registers the workflow with GitHub, so a dispatch of it does not
+  # answer 404 (tests/test_ci_workflows_registered.py); that run starts no job (the job takes a dispatch only).
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/key-glass-probe.yml]
 
 permissions:
   contents: read
@@ -30,8 +35,8 @@ env:
 jobs:
   probe:
     name: Key to glass (LAN direct, relay)
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feat-cmux-next'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 40
     defaults:
       run:
@@ -60,9 +65,11 @@ jobs:
         run: |
           set -euo pipefail
           case "$KEY_GLASS_KEYS" in ''|*[!0-9]*) echo "keys must be a number" >&2; exit 2 ;; esac
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test -p cmux-mobile-link --test key_glass_probe -- --nocapture --test-threads=1 2>&1 \
             | tee "$RUNNER_TEMP/probe.log"
-          grep '^KEY_GLASS ' "$RUNNER_TEMP/probe.log" | sed 's/^KEY_GLASS //' > "$RUNNER_TEMP/key-glass.jsonl"
+          # libtest prints `test NAME ... ` before the line on the same row, so match KEY_GLASS anywhere.
+          grep -o 'KEY_GLASS {.*' "$RUNNER_TEMP/probe.log" | sed 's/^KEY_GLASS //' > "$RUNNER_TEMP/key-glass.jsonl"
           test "$(wc -l < "$RUNNER_TEMP/key-glass.jsonl")" -eq 2
           { echo '### Key to glass'; echo '```json'; cat "$RUNNER_TEMP/key-glass.jsonl"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 

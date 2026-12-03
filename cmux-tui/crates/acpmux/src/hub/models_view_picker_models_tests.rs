@@ -1,5 +1,4 @@
 use super::*;
-use std::collections::BTreeMap;
 
 #[test]
 fn harness_picker_order_survives_catalog_order_and_aliases() {

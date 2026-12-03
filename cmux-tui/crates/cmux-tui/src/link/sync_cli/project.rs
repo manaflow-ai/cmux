@@ -1,38 +1,25 @@
-//! `cmux link project`: a folder of this Mac projected onto a Cloud machine instead of copied (RFD
-//! 0007, "projected folders"; Leo, 2026-11-17: "Big folders: projection is the chosen design;
+//! `cmux link project`: a Mac folder projected onto a Cloud machine, not copied (RFD 0007,
+//! "projected folders"; Leo, 2026-11-17: "Big folders: projection is the chosen design;
 //! build it next").
 //!
-//! The folder is listed by the copy's own rules ([`super::local::listed`]: in git the tracked and
-//! unignored files plus the allowed parts of `.git`, never secrets, heavy folders or links that
-//! leave it) and sent as a stat-only manifest: nothing is read or hashed. The machine mounts it at
-//! the chat's folder (`projection-v1`, `cmux_tui_core::projection`), so the agent's first turn
-//! starts as soon as the manifest is there, and every file of the folder is in it, not a first
-//! pass. A file's bytes come from this Mac when something on the machine first reads it: this
-//! process stays behind as the folder's server, answering over the dial it opened, and dials
-//! again when the link drops (the machine never dials this Mac). Against a Cloud machine it redials
-//! on `carrier serve`'s quiet socket (`<socket>.quiet`), which closes the dial instead of waking a
-//! machine that is asleep, so a dropped link never keeps a paused machine running.
+//! Listed by the copy's rules ([`super::local::listed`]), sent as a stat-only manifest. The
+//! machine mounts it (`projection-v1`, `cmux_tui_core::projection`): the first turn starts at
+//! once, with every file, not a first pass. Bytes come from this Mac on first read; this
+//! process serves over its own dial, redialing on drop (the machine never dials in), against
+//! Cloud via `<socket>.quiet` so a dropped link never wakes a paused machine.
 //!
-//! On by default for every chat started from a local folder, whatever its size and whether or
-//! not it is a git repository: a chat started from a GitHub repository the person picked is
-//! cloned on the machine instead, by its own path, never this one. `cmux link project disable` (or
-//! `CMUX_PROJECTED_FOLDERS=0`) turns it off, and `enable` turns it back on.
+//! On by default for local-folder chats (GitHub-repo chats clone on the machine);
+//! `project disable` or `CMUX_PROJECTED_FOLDERS=0` turns it off.
 //!
-//! What the agent writes lands in the mount's upper layer on the machine and stays there until
-//! Bring Back applies it here. `cmux link sync pull` takes it home like a copy's edits: the server
-//! keeps a base for it here as it projects ([`keep_base`], kept across a redial), each file named by its size and mtime
-//! ([`stand_in`]), so a pull reads and hashes only what the machine changed, and a file this Mac
-//! changed since is a conflict. `project back` plans the same from the upper layer and its
+//! Agent writes stay in the upper layer until Bring Back. `sync pull` uses a base kept
+//! here ([`keep_base`], survives redial; [`stand_in`] by size+mtime), so only remote changes
+//! are hashed and local changes conflict; `project back` plans from upper layer and
 //! whiteouts ([`super::project_back`]).
 //!
-//!     cmux link project serve --socket S --at REMOTE [--name N] FOLDER
-//!     cmux link project back --socket S --at REMOTE FOLDER
-//!     cmux link project release --socket S --at REMOTE FOLDER [--why archived|deleted]
-//!     cmux link project pin | unpin --socket S --at REMOTE FOLDER PATH   (available offline)
-//!     cmux link project pins --socket S --at REMOTE FOLDER
-//!     cmux link project enable | disable | status
-//!     cmux link project sync-back off | on | status FOLDER   (RFD 0211, [`super::sync_back`])
-//!     cmux link project read-only on | off | status FOLDER   (RFD 0211: mounts with no upper layer)
+//!     cmux link project serve|back|release|pins --socket S --at REMOTE FOLDER
+//!     (serve [--name N]; release [--why archived|deleted]; pin|unpin ... FOLDER PATH, offline)
+//!     cmux link project enable|disable|status
+//!     cmux link project sync-back|read-only on|off|status FOLDER  (RFD 0211, [`super::sync_back`])
 
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -56,6 +43,9 @@ use cmux_tui_core::projection::PROJECTION_EXTEND_CAPABILITY;
 
 #[path = "project_head.rs"]
 mod head;
+
+#[path = "project_fit.rs"]
+mod fit;
 
 /// How long a start waits for the machine to mount the folder.
 const START_WAIT: Duration = Duration::from_secs(120);
@@ -1210,7 +1200,36 @@ fn list(folder: &Path) -> anyhow::Result<Listed> {
 
 fn list_with_carry(folder: &Path, carry: Option<&CarryFiles>) -> anyhow::Result<Listed> {
     let (set, _) = local::listed(folder, Rules::Copy, None)?;
-    from_set(folder, set, Vec::new(), carry)
+    fitted(folder, set, Vec::new(), carry)
+}
+
+/// [`from_set`] of a whole folder, its listing first fitted to what a machine takes
+/// ([`fit::fit`]: past it, folders stay on this Mac, named in a note), and refused here with why
+/// when it still does not fit, never sent to be refused after a head mounted.
+fn fitted(
+    folder: &Path,
+    mut set: local::LocalSet,
+    mut dirs: Vec<String>,
+    carry: Option<&CarryFiles>,
+) -> anyhow::Result<Listed> {
+    if let Some(left) = fit::fit(folder, &mut set, &mut dirs, fit::budget())? {
+        eprintln!(
+            "cmux link project: {} is more than a Cloud machine lists; left on this Mac {}",
+            folder.display(),
+            json!({"folders": left.folders.len(),
+                   "entries": left.folders.iter().map(|(_, files)| files).sum::<u64>(),
+                   "bytes_before": left.before, "bytes_after": left.after})
+        );
+    }
+    let listed = from_set(folder, set, dirs, carry)?;
+    let raw = listed.manifest.raw_len()?;
+    let most = cmux_projection::manifest::MAX_DECODED_BYTES;
+    anyhow::ensure!(
+        raw <= most,
+        "{}'s listing is {raw} bytes, more than the {most} a Cloud machine takes",
+        folder.display()
+    );
+    Ok(listed)
 }
 
 /// The manifest of a listed `set`, with `dirs` as explicit folder entries (a head's folders, so
@@ -1579,7 +1598,7 @@ impl Source for Listed {
             let stat = wire::Restat {
                 size: before.len(),
                 mtime_ns: mtime_ns(&before),
-                mode: super::local::permissions_of(before.mode()),
+                mode: local::permissions_of(before.mode()),
             };
             return Part::restated(stat, &bytes);
         }

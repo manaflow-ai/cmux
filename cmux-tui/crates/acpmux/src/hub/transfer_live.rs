@@ -298,15 +298,7 @@ impl Hub {
     /// move copies, before compression. `None` for a store with no folder of its own.
     pub(crate) fn history_bytes(&self, id: &str) -> Option<u64> {
         let events = self.store.session_path(id)?.join("events");
-        let entries = std::fs::read_dir(events).ok()?;
-        Some(
-            entries
-                .flatten()
-                .filter(|e| e.path().extension().is_some_and(|x| x == "ndjson"))
-                .filter_map(|e| e.metadata().ok())
-                .map(|m| m.len())
-                .sum(),
-        )
+        super::super::history_bytes::of(&events)
     }
 }
 
@@ -480,6 +472,6 @@ pub(in crate::hub) fn seeded(dir: &Path, path: &str) -> bool {
         .is_some_and(|s| s.as_array().into_iter().flatten().any(|h| field(h, "path") == path))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_live_tests.rs"]
 mod tests;

@@ -232,30 +232,30 @@ fn key(text: &str) -> u64 {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "processes_index_tests.rs"]
 mod process_index_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "processes_active_tests.rs"]
 mod process_active_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "processes_page_tests.rs"]
 mod process_page_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "processes_shrink_tests.rs"]
 mod process_shrink_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "processes_workflow_tests.rs"]
 mod process_workflow_tests;
 
 #[path = "process_preview.rs"]
 mod preview;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "processes_preview_tests.rs"]
 mod process_preview_tests;
 
@@ -319,10 +319,15 @@ impl ProcessTable {
     /// (`at_once`: once more than `HELD_ENDED` have), whole ends at a time: every ended row held
     /// ended at or after every dropped one, so a chat's page reads only rows it holds
     /// ([`Self::answers_recent`]). Running rows stay, however old.
+    ///
+    /// At `SHRINK_AT`, not one past it: the rows' Vec, grown by doubling from the `HELD_ENDED` a
+    /// shrink leaves, is full at `SHRINK_AT`, and one more push doubled it to `2 * SHRINK_AT`
+    /// slots (1.87 MB of a 1 GB chat's daemon heap peak at that push, dhat; none at 1M) only for
+    /// this shrink to cut it back.
     fn shrink(&mut self, at_once: bool) {
         let live = self.running.len() + self.daemon_running.len();
         let ended = self.processes.len().saturating_sub(live);
-        if self.held_whole || ended <= if at_once { HELD_ENDED } else { SHRINK_AT } {
+        if self.held_whole || if at_once { ended <= HELD_ENDED } else { ended < SHRINK_AT } {
             return;
         }
         let mut ends: Vec<u64> = self
@@ -1691,6 +1696,16 @@ impl Hub {
         }
     }
 
+    /// A new host started for `session`: its `host_started` record, after the old host's shells
+    /// still running end `lost`. A read of the log folds `host_started` as the old harness's end
+    /// (`Folded::Harness`); the live table did not, so a shell whose host died with no `exited`
+    /// record (a daemon restart, a host gone unseen) ran on in the tray for days until the daemon
+    /// read the log again (Leo, 2026-11-30: "timings all got messed up", 86h and 114h shells).
+    pub(super) fn append_host_started(&self, session: &Session, started: Value) {
+        self.processes_lost(session, HARNESS_EXIT);
+        self.append(session, "mux", "host_started", started);
+    }
+
     /// A process still runs in the background: the chat is not idle
     /// (`idle.rs`).
     pub(super) fn any_process_running(&self, session: &Session) -> bool {
@@ -2063,6 +2078,6 @@ fn unknown_process(id: &str) -> RpcError {
     RpcError::not_found(format!("no background process {id:?}"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "processes_process_list_snapshot_tests.rs"]
 mod process_list_snapshot_tests;

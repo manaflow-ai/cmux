@@ -1,7 +1,7 @@
 // Initial geometry of PermissionCard and QuestionCard, before their ResizeObserver reports.
 // Keep the frame on the shared grid; interactive expansion is still measured by the transcript.
 import { layout, prepare, prepareWithSegments, layoutWithLines } from "@chenglou/pretext";
-import { ensureMeasureContext } from "../measureContext";
+import { ensureMeasureContext, notePreparedText } from "../measureContext";
 import typeScale from "../../../../../schemas/type-scale/type-scale.json";
 import { chatDensityTextScale, drawnFontSize, chatDisplay, chatMetrics } from "../chatDisplay";
 import { chatUiFontVariables, chatUiMeasureStack, chatUiTracking } from "../chatUiFont";
@@ -61,6 +61,7 @@ function textHeight(
   if (!mono && !typography?.preserveWhitespace) text = text.replace(/\s+/g, " ");
   try {
     ensureMeasureContext();
+    notePreparedText(text.length);
     return layout(
       prepare(text, typography?.font ?? `${weight} ${size}px ${mono ? "monospace" : cardFont()}`, {
         whiteSpace: "pre-wrap",
@@ -78,6 +79,7 @@ function textHeight(
 function textWidth(text: string, size: number, weight = 400, step?: string): number {
   try {
     ensureMeasureContext();
+    notePreparedText(text.length);
     return (
       layoutWithLines(
         prepareWithSegments(text, `${weight} ${size}px ${cardFont()}`, {
@@ -326,15 +328,11 @@ export function nextStepCardHeight(
   const bodyLine = body.lineHeight * textScale;
   const room = Math.max(1, width - 32);
   const prose = (value: string, available = room) => textHeight(plainText(value), available, bodySize, bodyLine);
-  // The recap box's hairline, a device line at any size.
-  if (!ask.question) return ask.recap ? 24 + 1 + prose(ask.recap, room - 1) : 0;
+  if (!ask.question) return 0;
   if (settled && (settled.answer !== undefined || settled.superseded)) {
     const made = ask.options.find((option) => option.key && option.label === settled.answer)?.key;
     return (
-      24 +
-      (ask.recap ? prose(ask.recap) + 16 : 0) +
-      prose(ask.question) +
-      (settled.answer !== undefined ? 2 + prose(made ? translate(made) : settled.answer) : 0)
+      24 + prose(ask.question) + (settled.answer !== undefined ? 2 + prose(made ? translate(made) : settled.answer) : 0)
     );
   }
   const contentSize = drawnFontSize(chatDisplay());
@@ -342,7 +340,6 @@ export function nextStepCardHeight(
   const question = textHeight(plainText(ask.question), room, contentSize, titleLine);
   const detailLines = ask.detail ? prose(ask.detail) : 0;
   let height = 16 + 28;
-  if (ask.recap) height += 2 + prose(ask.recap) + 8;
   height += 2 + Math.min(8 * titleLine, question) + (ask.detail ? 2 + Math.min(4 * bodyLine, detailLines) : 0) + 8;
   // Show more: its caption line, 4 px tucked under the text and 8 px over the answers.
   if (question > 8 * titleLine + 0.5 || detailLines > 4 * bodyLine + 0.5)

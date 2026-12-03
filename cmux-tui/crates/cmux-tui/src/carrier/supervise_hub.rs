@@ -78,7 +78,7 @@ pub(super) type MakeConfig = Arc<dyn Fn(&str, &str) -> Config + Send + Sync>;
 
 /// Whether `args` (after `carrier`) is an argv `supervise-hub` runs: it takes no flags.
 pub(super) fn takes(args: &[String]) -> bool {
-    args.len() == 1 && args[0] == "supervise-hub"
+    matches!(args, [only] if only == "supervise-hub")
 }
 
 /// `0` spawns each session's serve as a child instead of running it in the

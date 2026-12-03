@@ -248,7 +248,7 @@
   height: var(--ds-control-row);
   padding: 0 var(--ds-space-3);
   border: 1px solid color-mix(in srgb, var(--cmux-text-secondary) 32%, transparent);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: color-mix(in srgb, var(--cmux-hover) 55%, transparent);
   color: var(--cmux-text);
   font: inherit;
@@ -406,7 +406,7 @@
   place-items: center;
   width: 72px;
   aspect-ratio: 1;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   object-fit: cover;
 }
 .hm-first-run__face--monogram {

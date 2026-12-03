@@ -37,8 +37,8 @@ concurrency:
 
 permissions:
   contents: read
-  # The fail-fast steps cancel their own run (POST .../actions/runs/ID/cancel).
-  actions: write
+  # actions: write is on each job whose "Fail fast (cancel the run)" step cancels the run
+  # (tests/test_ci_workflow_permissions_are_job_scoped.py).
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
@@ -106,6 +106,9 @@ jobs:
     needs: validate-inputs
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -197,6 +200,9 @@ jobs:
     if: inputs.mode == 'full'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -216,7 +222,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
@@ -274,6 +282,9 @@ jobs:
     needs: validate-inputs
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -369,6 +380,9 @@ jobs:
             # runs use the available 32-vCPU Blacksmith lane. Honor a repository
             # override only when it names another 32-vCPU lane.
             runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -508,10 +522,15 @@ jobs:
         working-directory: cmux-tui
         run: |
           # A crate whose tests/ files are modules of one `it` binary (tests/it/main.rs, #56677) reaches
-          # them through a generated list cargo fmt cannot follow, so they are named to rustfmt.
+          # them through a generated list cargo fmt cannot follow, so they are named to rustfmt. They
+          # go to rustfmt on their own, as edition 2024: appended to `cargo fmt`, they were parsed
+          # with every package's edition, and the 2021 packages refused their let chains.
           fmt_tests=()
           for it_main in crates/*/tests/it/main.rs; do [[ -f "$it_main" ]] && fmt_tests+=("${it_main%/it/main.rs}"/*.rs); done
-          if ! cargo fmt --check ${fmt_tests[@]+-- "${fmt_tests[@]}"}; then
+          formatted=true
+          cargo fmt --check || formatted=false
+          if (( ${#fmt_tests[@]} )); then rustfmt --edition 2024 --check "${fmt_tests[@]}" || formatted=false; fi
+          if [[ "$formatted" != true ]]; then
             echo "unformatted=true" >> "$GITHUB_OUTPUT"
             echo "::warning title=cmux-tui rustfmt::cmux-tui is not rustfmt-clean; run cargo fmt in cmux-tui"
             [[ "$CMUX_NEXT_STYLE_GUARDS" == warn ]] || exit 1
@@ -523,7 +542,8 @@ jobs:
         run: |
           fmt_tests=()
           for it_main in crates/*/tests/it/main.rs; do [[ -f "$it_main" ]] && fmt_tests+=("${it_main%/it/main.rs}"/*.rs); done
-          cargo fmt ${fmt_tests[@]+-- "${fmt_tests[@]}"}
+          cargo fmt
+          if (( ${#fmt_tests[@]} )); then rustfmt --edition 2024 "${fmt_tests[@]}"; fi
           git diff --binary -- . > "$RUNNER_TEMP/rustfmt.patch"
           # The later lint and test steps check the commit as pushed, not the reformatted tree.
           git checkout -- .
@@ -625,6 +645,9 @@ jobs:
     # Full behavior stays in the normal macOS and Linux suites. Valgrind owns
     # the bounded startup parsers and terminal replay state only.
     timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -865,6 +888,9 @@ jobs:
     needs: valgrind-leak-check-shard
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 2
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - name: Require every Valgrind shard
         env:
@@ -925,6 +951,9 @@ jobs:
     # host group's build and were still building the upgrade-adoption test when 40 min cancelled them with no
     # verdict; 5 of 20 runs that day ended that way, and two were re-run whole.
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -1005,7 +1034,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
@@ -1182,6 +1213,9 @@ jobs:
     timeout-minutes: 60
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -1349,6 +1383,9 @@ jobs:
         include:
           - os: linux
             runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -1537,6 +1574,7 @@ jobs:
           ../scripts/ci/cmux-tui-focused-test.sh "$TEST_FILTER"
 
       - name: Optional Iroh route and auth tests
+        timeout-minutes: 15
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -1554,6 +1592,7 @@ jobs:
           done
 
       - name: crossterm parser tests
+        timeout-minutes: 10
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -1566,6 +1605,7 @@ jobs:
           cargo test --manifest-path vendor/crossterm/Cargo.toml --lib -- --test-threads=1
 
       - name: smoltcp patch tests
+        timeout-minutes: 10
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -1577,6 +1617,9 @@ jobs:
           cargo test --manifest-path vendor/smoltcp/Cargo.toml --lib --features socket-tcp-cubic,socket-tcp-bbr
 
       - name: TUI smoke test (scripted pty)
+        # Bounded: after a red `cargo test` it ran on to the 90 min job timeout (run 46346178470, test (linux)
+        # cancelled at 90 min against a 9.3 min mean). A hang ends at this step, and the job reports the red.
+        timeout-minutes: 20
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -1588,6 +1631,7 @@ jobs:
           python3 scripts/smoke-tui.py
 
       - name: Detach/reattach smoke test
+        timeout-minutes: 10
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -1624,6 +1668,9 @@ jobs:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
       CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -1709,6 +1756,14 @@ jobs:
           # cmux-cas (acpmux's content store) on its own, tests included:
           # its Unix inode/block reads stay behind cfg(unix).
           cargo check --locked --target x86_64-pc-windows-gnu -p cmux-cas --all-targets
+          # Screen Sharing's Open Terminal and Run Command on a Windows PC (Leo, 2026-11-29: "mac
+          # or linux or windows"): the hub carrier's session circuit reaches only this user's own
+          # daemon socket, its gate refuses without the person's consent, and an admitted circuit
+          # opens a workspace whose PowerShell runs the command (ConPTY) and prints its output.
+          cargo test --locked --target x86_64-pc-windows-gnu -p acpmux --features hub-carrier \
+            --lib -- --test-threads=1 session_service::tests:: hub_carrier_session_windows::
+          cargo test --locked --target x86_64-pc-windows-gnu -p acpmux --features hub-carrier \
+            --test windows_session_circuit -- --test-threads=1 --nocapture
           # acpmux on Windows through its CLI and socket: daemon run, status,
           # the start lock, the saved token, shutdown.
           cargo test --locked --target x86_64-pc-windows-gnu -p acpmux \
@@ -1857,6 +1912,9 @@ jobs:
         include:
           - os: linux
             runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -1994,6 +2052,9 @@ jobs:
     if: inputs.mode == 'full'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -2013,7 +2074,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Restore pinned Node from the CI cache bucket
         shell: bash

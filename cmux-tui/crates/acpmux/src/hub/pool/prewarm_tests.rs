@@ -61,6 +61,105 @@ async fn a_bound_claude_token_is_accepted_and_its_withdrawal_supersedes_the_hint
     }
 }
 
+/// A sign-in failure on a harness evicts its pooled entries and advances only that harness's
+/// invalidation epoch, leaving unrelated harnesses' pooled entries and debounced prewarms alone,
+/// and stopping an in-flight prewarm that passed debounce before the eviction.
+#[tokio::test]
+async fn pool_evict_harness_drops_only_that_harness_and_blocks_in_flight_starts() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::store::LocalStore::new(root.path().join("sessions"), 64 * 1024).unwrap();
+    let mut cfg = crate::config::Config::default();
+    cfg.pool.debounce_ms = 5_000;
+    let hub = Hub::new(cfg, Box::new(store));
+    hub.enable_agent_hosts();
+
+    let claude_key = PoolKey { harness: "claude".into(), ..super::key_tests::key("a") };
+    let codex_key = PoolKey { harness: "codex".into(), ..super::key_tests::key("b") };
+    {
+        let mut pool = lock(&hub.pool.pool);
+        assert!(pool.want(Role::Hinted, claude_key.clone(), Duration::ZERO).start.is_some());
+        assert!(pool.want(Role::Hinted, codex_key.clone(), Duration::ZERO).start.is_some());
+    }
+    let hint_before = hub.pool.hint_gen.load(Ordering::SeqCst);
+    let claude_epoch_before = hub.pool_harness_gen("claude");
+    let codex_epoch_before = hub.pool_harness_gen("codex");
+
+    hub.pool_evict_harness("claude");
+
+    assert_eq!(
+        hub.pool.hint_gen.load(Ordering::SeqCst),
+        hint_before,
+        "evicting one harness must not cancel other harnesses' debounced hints"
+    );
+    assert_eq!(hub.pool_harness_gen("claude"), claude_epoch_before + 1);
+    assert_eq!(hub.pool_harness_gen("codex"), codex_epoch_before);
+
+    let remaining: Vec<String> =
+        lock(&hub.pool.pool).view().into_iter().map(|v| v.key.harness).collect();
+    assert_eq!(remaining, vec!["codex".to_owned()]);
+
+    // A prewarm task that finished `pool_spec_in` before the eviction must not re-insert into
+    // the pool when it reaches `pool_want_checked` with its stale epoch.
+    let spawn: HarnessProfile =
+        serde_json::from_value(json!({"kind": "claude-stdio", "argv": ["claude"]})).unwrap();
+    let draft = super::super::resolve::draft_meta(super::super::resolve::Draft {
+        id: String::new(),
+        agent: "claude",
+        profile: &spawn,
+        family: "claude",
+        preset: None,
+        model_request: None,
+        cwd: PathBuf::from("/a"),
+        agent_session_id: None,
+        policy: None,
+        remote: false,
+    });
+    let stale_spec = PoolSpec {
+        key: claude_key,
+        spawn,
+        draft,
+        answer: crate::agent_tools::CodexAnswer::default(),
+    };
+    assert!(
+        !hub.pool_want_checked(Role::Hinted, stale_spec, Some(claude_epoch_before)).await,
+        "stale prewarm must be dropped instead of re-warming an evicted harness"
+    );
+    let after: Vec<String> =
+        lock(&hub.pool.pool).view().into_iter().map(|v| v.key.harness).collect();
+    assert_eq!(after, vec!["codex".to_owned()]);
+}
+
+/// An immediate prewarm (`immediate: true`, sent by `agent-session-prewarm` for a committed Cloud
+/// start) skips `pool.debounce_ms` so the following `agent-session-start` sees the warming entry
+/// instead of missing the pool.
+#[tokio::test]
+async fn immediate_prewarm_skips_pool_debounce() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::store::LocalStore::new(root.path().join("sessions"), 64 * 1024).unwrap();
+    let mut cfg = crate::config::Config::default();
+    cfg.pool.debounce_ms = 5_000;
+    let hub = Hub::new(cfg, Box::new(store));
+    hub.enable_agent_hosts();
+    let started = std::time::Instant::now();
+    let request = PrewarmRequest {
+        harness: Some("nonexistent-harness-for-debounce-test".to_owned()),
+        cwd: Some(root.path().to_path_buf()),
+        wait: true,
+        immediate: true,
+        ..Default::default()
+    };
+    let result = hub.prewarm(request).await;
+    assert!(
+        result.is_err(),
+        "unknown harness should fail immediately without waiting for debounce"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "immediate prewarm waited for debounce_ms: {:?}",
+        started.elapsed()
+    );
+}
+
 /// A `session/new` claim waiting on a warming entry is counted for its key while it waits, and
 /// its arrival wakes a pooled Claude Code's warm call (`start.rs` `warm_claude`), so the claim
 /// never waits on that call's API round trip (run 46309451110: warm `session_new` 7532 ms).

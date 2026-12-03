@@ -207,7 +207,21 @@ pub(super) fn call(mux: &Mux, client: u64, method: &str, params: Value) -> anyho
             return Ok(mux.computer_use.restart(crate::computer_use_host::ENDPOINT_WAIT));
         }
         "status" | "refresh" | "request" | "open_settings" | "restart" | "screen.stop_session" => {}
-        "computer_use.session" => computer_use_session(&caller, &params)?,
+        "computer_use.session" => {
+            computer_use_session(&caller, &params)?;
+            // This daemon runs the Computer Use worker itself (a Mac build with no cmux Remote,
+            // Linux, Windows): the person's Stop, Resume, Show Cursor and Show Window go to it.
+            let own = &mux.computer_use;
+            if own.configured() {
+                let field = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
+                return own
+                    .session_control(field("action"), field("session"), field("label"))
+                    .map_err(|(code, message)| match code {
+                        "bad_request" => RemoteRefused { code: "bad_request", message }.into(),
+                        _ => unavailable(message),
+                    });
+            }
+        }
         // The preview card's place lives in the daemon: it never reaches the host.
         "computer_use.preview" => {
             let event = host
@@ -360,72 +374,12 @@ fn app_stamp(_pid: u32) -> Option<Value> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{RequestOrigin, admit};
-
-    #[test]
-    fn only_a_local_connection_that_is_not_a_page_reaches_cmux_remote() {
-        // The owner's agent: a local Unix connection of this OS user, not the app.
-        assert_eq!(admit(true, RequestOrigin::Agent, false).ok(), Some(false));
-        // The verified app.
-        assert_eq!(admit(true, RequestOrigin::User, true).ok(), Some(true));
-        // A page, even one that relays as the app, is refused.
-        let page = admit(true, RequestOrigin::Page, true).unwrap_err();
-        assert_eq!(page.code, super::ORIGIN_FORBIDDEN);
-        // Another device (a remote link) or a browser socket: refused whatever it claims, so no
-        // agent of another person or another account's device reaches the ticket path.
-        for origin in [RequestOrigin::Agent, RequestOrigin::User] {
-            let remote = admit(false, origin, true).unwrap_err();
-            assert_eq!(remote.code, super::ORIGIN_FORBIDDEN);
-        }
-    }
-}
+#[path = "remote_host_command_tests.rs"]
+mod tests;
 
 #[cfg(test)]
-mod computer_use_session_tests {
-    use super::*;
-
-    fn caller(verified_app: bool) -> Caller {
-        Caller { verified_app, peer_pid: None, peer_token: None }
-    }
-
-    #[test]
-    fn stop_and_spotlight_are_open_to_local_callers_and_resume_needs_the_app() {
-        let stop = json!({"action": "stop", "session": "s1"});
-        let spotlight = json!({"action": "spotlight", "session": "s1"});
-        let resume = json!({"action": "resume", "session": "s1"});
-        assert!(computer_use_session(&caller(false), &stop).is_ok());
-        assert!(computer_use_session(&caller(false), &spotlight).is_ok());
-        let refused = computer_use_session(&caller(false), &resume).unwrap_err();
-        assert_eq!(refused.code, ORIGIN_FORBIDDEN);
-        assert!(computer_use_session(&caller(true), &resume).is_ok());
-    }
-
-    /// Show Window (the menu bar's `raise_window`) brings the agent's app to
-    /// the front: the cmux app may ask, another local connection may not.
-    #[test]
-    fn raise_window_needs_the_app() {
-        let raise = json!({"action": "raise_window", "session": "s1"});
-        assert!(computer_use_session(&caller(true), &raise).is_ok());
-        let refused = computer_use_session(&caller(false), &raise).unwrap_err();
-        assert_eq!(refused.code, ORIGIN_FORBIDDEN);
-    }
-
-    #[test]
-    fn a_session_and_a_known_action_are_required() {
-        for params in [
-            json!({"action": "stop"}),
-            json!({"action": "stop", "session": ""}),
-            json!({"action": "stop", "session": "x".repeat(257)}),
-            json!({"action": "end", "session": "s1"}),
-        ] {
-            assert_eq!(
-                computer_use_session(&caller(true), &params).unwrap_err().code,
-                "bad_request"
-            );
-        }
-    }
-}
+#[path = "remote_host_command_computer_use_session_tests.rs"]
+mod computer_use_session_tests;
 
 #[cfg(test)]
 #[path = "remote_host_capture_tests.rs"]

@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 use super::*;
 
 fn spec(dir: &Path, id: &str, command: &str, gate: bool) -> Spec {
@@ -76,7 +77,7 @@ fn many_tasks_on_one_loop(dir: PathBuf) -> Option<(usize, usize)> {
         let mut joins = Vec::new();
         for i in 0..20 {
             let mut started = start(
-                spec(&dir, &format!("t{i}"), &format!("echo out-{i}; exit {}", i % 3), false),
+                spec(dir, &format!("t{i}"), &format!("echo out-{i}; exit {}", i % 3), false),
                 format!("m-{i}"),
             )
             .unwrap();

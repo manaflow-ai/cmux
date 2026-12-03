@@ -1900,7 +1900,7 @@ mark {
   text-align: center;
   padding: 0 var(--page-size-7);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   color: var(--muted-text);
 }
 
@@ -2213,18 +2213,57 @@ mark {
   border-radius: 0;
 }
 
-/* Key and value lists (browser.siteEngines). */
-.string-map {
-  display: inline-flex;
+/* Key and value lists (browser.siteEngines, agentPane.savedPrompts): a body under the row's title, as wide as the
+   row, like a json row; beside the title its two fields and Add ran off a narrow pane's left edge (first-run N7). */
+.row[data-kind="string_map"] > .row-main {
   flex-direction: column;
-  align-items: flex-end;
+  align-items: stretch;
+  gap: var(--ds-space-2);
+}
+
+.row[data-kind="string_map"] > .row-main > .row-label {
+  flex: none;
+}
+
+:root .settings .row[data-kind="string_map"] > .row-main .row-control {
+  margin-left: 0;
+  justify-content: flex-start;
+}
+
+.row[data-kind="string_map"] .row-control {
+  justify-content: flex-start;
+  max-width: 100%;
+}
+
+.string-map {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   gap: var(--ds-space-1);
+  width: 100%;
 }
 
 .string-map-item {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: var(--ds-space-1);
+}
+
+/* The fields share the line and shrink with the pane; the key column keeps a third of it. */
+.string-map-item > .field {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.string-map-item > [data-map-new-value] {
+  display: flex;
+  flex: 2 1 0;
+  min-width: 0;
+}
+
+.string-map-item > [data-map-new-value] > * {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .string-map-key {
@@ -3602,6 +3641,14 @@ button.menu-disclosure {
   margin-block-start: var(--ds-space-2);
 }
 
+.models-alternative {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding-block-start: var(--ds-space-1);
+  border-block-start: var(--cmux-hairline) solid var(--ds-border-subtle);
+}
+
 .models-access-line {
   display: flex;
   align-items: center;
@@ -4173,12 +4220,6 @@ button.menu-disclosure {
   text-align: left;
 }
 
-/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): a tile's name read 3.9:1 on the busy picture. */
-:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .font-tile {
-  color: var(--ui-picture-ink);
-  background-image: var(--ui-picture-backing);
-}
-
 .font-tile[data-on] {
   border-color: var(--text);
 }
@@ -4628,13 +4669,6 @@ button.menu-disclosure {
   border-color: var(--border);
   background: var(--accent-soft);
   color: var(--text);
-}
-
-/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): a picked slot read #fff on #868686; it lays the field's underlay under its fill. */
-:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .ui-button.row-layout-slot[aria-pressed="true"] {
-  background:
-    linear-gradient(var(--accent-soft), var(--accent-soft)),
-    var(--ui-input-glass-underlay);
 }
 
 .row-layout-slot-check {

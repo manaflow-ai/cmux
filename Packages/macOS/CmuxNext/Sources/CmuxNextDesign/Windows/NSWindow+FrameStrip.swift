@@ -27,7 +27,7 @@ extension NSWindow {
     /// row's count of blank ones, and the row's `blank` is true when the content area or any pane is.
     public func frameStripReport(_ frames: [WindowFrame], sentAt: Double, sentTime: CFTimeInterval,
                                  content contentHost: NSView?, strip stripView: NSView?,
-                                 panes: (before: [CGRect], final: [CGRect]) = ([], []), tolerance: Double, jump: Double?,
+                                 panes: (before: [CGRect], final: [CGRect]) = ([], []), grid: Int = 1, tolerance: Double, jump: Double?,
                                  dir: String) async -> [String: Any]? {
         guard let first = frames.first, let last = frames.last, let before = frames.last(where: { $0.milliseconds < sentAt }) else { return nil }
         let content = contentHost.flatMap { pixelRect(of: $0, frame: first) }
@@ -37,7 +37,7 @@ extension NSWindow {
             CGRect(x: unit.minX * Double(first.width), y: unit.minY * Double(first.height),
                    width: unit.width * Double(first.width), height: unit.height * Double(first.height))
         }
-        let paneRects = WindowFrame.paneRects(before: panes.before.map(pixels), final: panes.final.map(pixels))
+        let paneRects = WindowFrame.paneRects(before: panes.before.map(pixels), final: panes.final.map(pixels), grid: grid)
         var rows: [[String: Any]] = []
         var intermediate = 0, blank = 0, blankPaneFrames = 0, contentIntermediate = 0, desync = 0, stripIntermediate = 0
         var settledAt: Double?, firstChange: Double?

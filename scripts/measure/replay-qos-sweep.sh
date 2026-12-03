@@ -10,13 +10,17 @@
 # "arms":[reading, ...]} in run order (default DIR artifacts/replay-under-load). Exit 0 when every arm read, 1 when
 # any arm failed (its reading carries `error`), 2 on bad arguments.
 set -uo pipefail
+# realpath -m is GNU-only: macOS's realpath takes only -q, so a Mac fleet step died at its first path flag
+# (2026-11-30, step 5ca89cc230ba3684342d935c: "realpath: illegal option -- m"). Python's realpath resolves a
+# path that need not exist, as -m does, on both.
+realpath_m() { python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
 root="$(git rev-parse --show-toplevel)"
 dir="$root/artifacts/replay-under-load"
 arms="default,utility,background,default"
 pass=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --out-dir) dir="$(realpath -m "$2")"; shift 2 ;;
+    --out-dir) dir="$(realpath_m "$2")"; shift 2 ;;
     --arms) arms="$2"; shift 2 ;;
     --out|--load-qos) echo "replay-qos-sweep.sh: $1 is set per arm; use --out-dir and --arms" >&2; exit 2 ;;
     *) pass+=("$1"); shift ;;

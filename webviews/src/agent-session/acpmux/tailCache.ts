@@ -70,7 +70,7 @@ function tailThrough(tail: KeptTail): number {
 function noteShown(sessionId: string, tail: KeptTail): void {
   shownThrough.delete(sessionId);
   shownThrough.set(sessionId, { through: tailThrough(tail), generation: tail.summary?.createdAt });
-  // evicts oldest keys down to SHOWN_CHATS
+  // ends: each pass deletes the oldest key, down to SHOWN_CHATS
   while (shownThrough.size > SHOWN_CHATS) shownThrough.delete(shownThrough.keys().next().value!);
 }
 
@@ -99,7 +99,7 @@ export function rememberReadAhead(sessionId: string, tail: KeptTail): void {
   if (keptTails.has(sessionId)) return;
   readAheadTails.delete(sessionId);
   readAheadTails.set(sessionId, tail);
-  // evicts oldest keys down to READ_AHEAD_TAILS
+  // ends: each pass deletes the oldest key, down to READ_AHEAD_TAILS
   while (readAheadTails.size > READ_AHEAD_TAILS) readAheadTails.delete(readAheadTails.keys().next().value!);
 }
 
@@ -149,7 +149,7 @@ export function rememberTail(
     readAheadTails.delete(sessionId);
     keptTails.delete(sessionId);
     keptTails.set(sessionId, tail);
-    // evicts oldest keys down to KEPT_TAILS
+    // ends: each pass deletes the oldest key, down to KEPT_TAILS
     while (keptTails.size > KEPT_TAILS) keptTails.delete(keptTails.keys().next().value!);
   }
   // `toHost` false: the caller hands it over in its own request (`TailHandOver`).
@@ -206,14 +206,30 @@ export function forgetTail(sessionId: string): void {
 /// Asks the host for this chat's tail and keeps the answer, so a cold page can draw a chat another tab
 /// read. Resolves undefined when there is none or no host (page outside the app).
 ///
-/// A cache never holds up an open: the read races HOST_TAIL_READ_MS, and an unanswering host just
-/// means attaching without a tail, like `chat.scrollAnchor.get`. A late answer is still kept for the
-/// next ask.
-export function readHostTail(sessionId: string): Promise<KeptTail | undefined> {
+/// A cache is never allowed to hold up an open, so the read is raced against HOST_TAIL_READ_MS:
+/// a host that does not answer costs the chat nothing and the attach goes on without a tail, as
+/// `chat.scrollAnchor.get` does for the reading place. A late answer is still kept, for the next
+/// chat that asks.
+///
+/// `late`: that same read's tail when it answers only after HOST_TAIL_READ_MS (a paused Cloud machine's chat, read
+/// from cmux Cloud's own copy over the network, cmux#66354). No second read is made.
+export function readHostTail(sessionId: string, late?: (tail: KeptTail) => void): Promise<KeptTail | undefined> {
   const read = startHostRead(sessionId);
+  let waitedOut = false;
+  if (late)
+    void read
+      .then((tail) => {
+        if (waitedOut && tail) late(tail);
+      })
+      .catch(() => undefined);
   return Promise.race([
     read,
-    new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), HOST_TAIL_READ_MS)),
+    new Promise<undefined>((resolve) =>
+      setTimeout(() => {
+        waitedOut = true;
+        resolve(undefined);
+      }, HOST_TAIL_READ_MS),
+    ),
   ]);
 }
 
@@ -241,7 +257,7 @@ export function keepHandedTail(sessionId: string, value: unknown): boolean {
   if (!tail) return false;
   readAheadTails.delete(sessionId);
   keptTails.set(sessionId, tail);
-  // evicts oldest keys down to KEPT_TAILS
+  // ends: each pass deletes the oldest key, down to KEPT_TAILS
   while (keptTails.size > KEPT_TAILS) keptTails.delete(keptTails.keys().next().value!);
   return true;
 }
@@ -260,7 +276,7 @@ function startHostRead(sessionId: string): Promise<KeptTail | undefined> {
       // chat's: `forgetTail` drops the entry, and an in-flight answer must not put it back.
       if (tail && !keptTails.has(sessionId) && reading.get(sessionId) === read) {
         keptTails.set(sessionId, tail);
-        // evicts oldest keys down to KEPT_TAILS
+        // ends: each pass deletes the oldest key, down to KEPT_TAILS
         while (keptTails.size > KEPT_TAILS) keptTails.delete(keptTails.keys().next().value!);
       }
       return tail;

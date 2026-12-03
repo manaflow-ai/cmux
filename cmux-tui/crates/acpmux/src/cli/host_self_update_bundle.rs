@@ -173,6 +173,6 @@ pub(crate) fn daemon_probe(
     status_gap(&status).map_or(Ok(()), Err)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "host_self_update_bundle_tests.rs"]
 mod tests;

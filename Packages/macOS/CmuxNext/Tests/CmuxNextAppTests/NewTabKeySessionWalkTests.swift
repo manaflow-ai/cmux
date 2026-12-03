@@ -225,7 +225,7 @@ struct NewTabKeySessionWalkTests {
         let sources = services.machines.allWorkspaces.map { workspace, _ in NewTabPlaces.Source(workspace) }
         let current = services.windows.active?.state.workspaceID
         return NewTabPlaces(home: NSHomeDirectory()).places(sources, current: current, excluding: nil) {
-            AppServices.dataURL(services.tabFavicon($0))
+            services.faviconURL(services.tabFavicon($0))
         }
     }
 

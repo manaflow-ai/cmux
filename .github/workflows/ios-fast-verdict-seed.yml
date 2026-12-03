@@ -15,8 +15,7 @@ name: iOS fast verdict seed
 # a seed is due when the newest is older than SEED_INTERVAL_MINUTES or the package graph changed
 # (scripts/ci/ios_fast_dd_key.py due), and a failed seed is only a miss for the reader.
 on:
-  push:
-    branches: [feat-cmux-next]
+  workflow_call:
   workflow_dispatch:
 
 permissions: {}
@@ -34,11 +33,11 @@ jobs:
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Is an iOS fast verdict seed due
     runs-on: cmux-linux
-    timeout-minutes: 5
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 35 || 5 }}
     permissions:
       contents: read
     outputs:
-      due: ${{ steps.due.outputs.due }}
+      due: ${{ steps.due.outputs.due == 'true' && steps.ffi.outputs.ready == 'true' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -46,6 +45,7 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             scripts/ci/ios_fast_dd_key.py
+            scripts/ci/ios_link_ffi_key.py
             .gitmodules
           sparse-checkout-cone-mode: false
 
@@ -57,6 +57,38 @@ jobs:
           newest="$(curl -fsS --max-time 30 "$CI_CACHE_R2_PUBLIC_URL/v1/macOS-ARM64/latest/ios-fast-verdict-" 2>/dev/null | head -c 512 | tr -d '[:space:]')" || newest=""
           echo "newest seed: ${newest:-none}"
           python3 -I scripts/ci/ios_fast_dd_key.py due --newest "$newest" --minutes "$SEED_INTERVAL_MINUTES" | tee -a "$GITHUB_OUTPUT"
+
+      # On a push, the FFI workflow calls this after its R2 copy job finishes. Check the exact object because a
+      # failed copy can leave it absent. A manual dispatch can still wait for a copy running in another workflow.
+      - name: Check for this commit's CmuxMobileLinkFFI.xcframework in R2
+        id: ffi
+        if: ${{ steps.due.outputs.due == 'true' }}
+        env:
+          FFI_WAIT_MINUTES: ${{ github.event_name == 'workflow_dispatch' && (vars.IOS_FAST_SEED_FFI_WAIT_MINUTES || '25') || '0' }}
+        run: |
+          set -uo pipefail
+          if ! inputs="$(python3 scripts/ci/ios_link_ffi_key.py)" || [[ -z "$inputs" ]]; then
+            echo "::notice title=iOS fast verdict seed::FFI key unreadable; no seed this run"
+            exit 0
+          fi
+          key="cmux-next-ios-link-ffi-xcf-fleet-v1-${inputs}"
+          wait="$FFI_WAIT_MINUTES"
+          [[ "$wait" =~ ^[0-9]+$ ]] || wait=25
+          deadline=$(( $(date -u +%s) + wait * 60 ))
+          while :; do
+            for ext in tar.zst tar.gz; do
+              if curl --fail --silent --head --max-time 20 -o /dev/null "${CI_CACHE_R2_PUBLIC_URL%/}/v1/any/objects/${key}.${ext}"; then
+                echo "R2 has ${key}.${ext}"
+                echo "ready=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            done
+            if (( wait == 0 || $(date -u +%s) >= deadline )); then
+              echo "::notice title=iOS fast verdict seed::no ${key} in R2; no seed this run"
+              exit 0
+            fi
+            sleep 20
+          done
 
   seed:
     needs: due

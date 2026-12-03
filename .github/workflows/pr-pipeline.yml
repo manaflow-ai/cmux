@@ -109,8 +109,9 @@ jobs:
     # job, not every later push (update-branch, base merges) while the label sits, as cmux-next-ios-gestures.yml's
     # heavy-at-land rule does; land-judge pulses ready-to-land at the head it lands, and the post-merge run is the
     # backstop. pr pipeline / linux was ~38k runner-min/day on the 24 h to 2026-11-28T18:30Z (NOW by_workflow).
-    # CI_PR_FULL_AT_LAND=1 (unset: as before) does the same for linux, web-browser, ios-runner, ios and mac at once, so
-    # the whole heavy set flips with one variable. Forks and bases other than feat-cmux-next still run on every push.
+    # CI_PR_FULL_AT_LAND=1 (unset: as before) does the same for linux, web-browser and mac at once, so the whole heavy
+    # set flips with one variable (ios and its picker never run on a pull request, #72470). Forks and bases other than
+    # feat-cmux-next still run on every push.
     if: ${{ (inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'linux')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && ((format('{0}', vars.CI_PR_LINUX_AT_LAND) != '1' && format('{0}', vars.CI_PR_FULL_AT_LAND) != '1') || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # A fixed ceiling, not a sum: ci/run bounds every step by its own `timeout` in ci/steps.toml and setup and the tool
@@ -257,9 +258,12 @@ jobs:
           GH_TOKEN: ${{ format('{0}', vars.CI_GUARDS_REACHED_BASE_VERDICTS) != '0' && github.token || '' }}
           # Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time, period." A blocking step that went
           # red ends the launching of further steps (253 of 493 runs of this job were red 11-28 17-20Z, 3835 of 6006
-          # runner-min). Off when the base is red in tooling-tests (a base red must not hide a head-only red behind
-          # it: every step runs) and when vars.CI_PR_PIPELINE_LINUX_FAIL_FAST is set to 0.
-          CI_RUN_FAIL_FAST: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_PR_PIPELINE_LINUX_FAIL_FAST) != '0' && steps.tooling-tests-base-red.outputs.base_red != 'true' && '1' || '0' }}
+          # runner-min). Off when vars.CI_PR_PIPELINE_LINUX_FAIL_FAST is set to 0. While the base is red in
+          # tooling-tests it stays on: the run below leaves tooling-tests-1..5 out, so the base's red is not in this
+          # run to hide a head-only red behind it; only when that route cannot be read (every step runs, the base's
+          # red too) the run turns it off. It was off for every base-red run before, so each such linux job ran all
+          # its routed steps to the end.
+          CI_RUN_FAIL_FAST: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_PR_PIPELINE_LINUX_FAIL_FAST) != '0' && '1' || '0' }}
         run: |
           scope=()
           [ "${CI_PR_PIPELINE_LINUX_PR_SCOPE:-0}" = 1 ] && scope=(--pr-scope)
@@ -277,6 +281,11 @@ jobs:
               echo "No linux step is routed but tooling-tests-1..5, which the base's red skips."
               exit 0
             fi
+          elif [ "${TOOLING_TESTS_BASE_RED:-}" = true ]; then
+            # The route could not be read: every step runs, the base's red tooling-tests too, so fail-fast must
+            # not stop the head's own steps on it.
+            echo "::notice title=Step table::route unreadable on a red base: every step runs, fail-fast off" >&2
+            export CI_RUN_FAIL_FAST=0
           fi
           ci/run run --job linux --tier "$TIER" ${PATHS_FILE:+--paths-file "$PATHS_FILE"} ${only:+--only "$only"} "${scope[@]}"
       # A type check (the `web-typecheck` step) whose every error had one safe language-service fix, and passed with
@@ -562,10 +571,11 @@ jobs:
   # pickers do. Not a job of ci/steps.toml: it runs no step, only places the ios job, and only when that runs.
   ios-runner:
     name: ios runner
-    # The land tier (#54886's condition, tests/test_head_tier.py land_tier_condition), as linux and web-browser:
-    # a ready head into feat-cmux-next runs this job only once it is handed to land, not on every push.
-    # Leo, 2026-11-23: "de facto, im asking for 99% fewer minutes of ci time, period."
-    if: ${{ (inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'ios')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (format('{0}', vars.CI_PR_FULL_AT_LAND) != '1' || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) }}
+    # Exactly the `ios` job's condition: a pull request never builds the iPhone app (#72470), so it never picks a Mac
+    # for it either. A push or a dispatch keeps the land tier (#54886's condition, tests/test_head_tier.py
+    # land_tier_condition), as linux and web-browser. Leo, 2026-11-23: "de facto, im asking for 99% fewer minutes of
+    # ci time, period."
+    if: ${{ github.event_name != 'pull_request' && (inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'ios')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (format('{0}', vars.CI_PR_FULL_AT_LAND) != '1' || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
@@ -710,10 +720,9 @@ jobs:
   ios:
     name: ios
     needs: [ios-runner]
-    # The land tier (#54886's condition, tests/test_head_tier.py land_tier_condition), as linux and web-browser:
-    # a ready head into feat-cmux-next runs this job only once it is handed to land, not on every push.
-    # Leo, 2026-11-23: "de facto, im asking for 99% fewer minutes of ci time, period."
-    if: ${{ (inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'ios')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (format('{0}', vars.CI_PR_FULL_AT_LAND) != '1' || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) }}
+    # A pull request does not build the iPhone app or run its kit tests. The land-tier condition stays for a
+    # push or a dispatch.
+    if: ${{ github.event_name != 'pull_request' && (inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'ios')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (format('{0}', vars.CI_PR_FULL_AT_LAND) != '1' || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON(github.run_attempt > 1 && contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor) && needs.ios-runner.outputs.retry_runs_on || needs.ios-runner.outputs.runs_on) }}
     # ci/run's setup (10 min) and tool downloads (3 min), then the `alone` kit (80 min with the fleet pool's wait) and
     # phone cells (45 min), the fleet pool's build (25 min), with room for the checkout and Xcode
@@ -807,7 +816,8 @@ jobs:
   # verdict (scripts/ci/ios_macos_leg.py): a red one skips the simulator leg and turns `ios` red, as before.
   ios-macos:
     name: ios macos
-    if: ${{ inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'ios') }}
+    # A pull request does not run the kit's macOS swift test.
+    if: ${{ github.event_name != 'pull_request' && (inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'ios')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || 'cmux-mac' }}
     # ci/run's setup (10 min) and tool downloads (3 min), then the `alone` ios-kit-macos (45 min), with room for the
     # checkout and Xcode (tests/test_ci_step_table.py holds this).
@@ -864,7 +874,8 @@ jobs:
   ios-fast-runner:
     name: ios fast verdict runner
     # Why: docs/ci/cmux-next-workflow-notes/2026-11-27-ios-fast-unset-switch.md
-    if: ${{ !cancelled() && !inputs.web_browser_only && !inputs.ios_fast_skip && format('{0}', vars.CI_IOS_FAST_VERDICT) != '0' }}
+    # A pull request does not build the iPhone app. Nightly, iOS INTERNAL, and a push of feat-cmux-next do.
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && !inputs.web_browser_only && !inputs.ios_fast_skip && format('{0}', vars.CI_IOS_FAST_VERDICT) != '0' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
     env:
@@ -1055,8 +1066,12 @@ jobs:
     if: ${{ needs.ios-fast-runner.outputs.run == 'true' && needs.ios-fast-runner.outputs.reused != 'true' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON(github.run_attempt > 1 && contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor) && needs.ios-fast-runner.outputs.retry_runs_on || needs.ios-fast-runner.outputs.runs_on) }}
     # Warm: about 3-4 min. Cold (a new Mac, a changed FFI or Package.resolved): the FFI (the fleet's copy, up to
-    # 10 min, or this Mac builds it) and a full kit build.
-    timeout-minutes: 40
+    # 10 min, or this Mac builds its simulator slice) and a full kit build. 50, not 40: one cold dispatched verdict
+    # (cmux#66704, the FFI built on the Mac) took 23 min on one 6-vCPU Mac (run 46451841043), 39m22s on another
+    # (run 46463896581, 38 s under the limit) and was cancelled at 40 on a third, its tests just started (run
+    # 46454351608). The simulator slice alone saves about 8 min of the slow two's FFI build, which still leaves
+    # the slowest at about 38 min: 40 left it no margin for a runner twice as slow as the fast one.
+    timeout-minutes: 50
     permissions:
       contents: read
       # RFD 0051 route 9's Linux app build by OIDC on a Mac off the tailnet (ios_fast_verdict.sh, fleet_ios_build.py).

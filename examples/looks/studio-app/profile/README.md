@@ -43,7 +43,7 @@ Shift-Command-F (find) are cmux's defaults already.
 
 ## Feature checklist
 
-62 features: 25 matched, 30 partial, 7 missing.
+62 features: 26 matched, 30 partial, 6 missing.
 
 | Feature | Status | How, or the gap |
 | --- | --- | --- |
@@ -59,7 +59,7 @@ Shift-Command-F (find) are cmux's defaults already.
 | Gray selected thread row and styled sidebar menus | matched | `appearance.selection` `neutral` keeps the selected row gray under the violet accent; `sidebar.drawnMenus` draws the right-click and more menus so the look's menu style applies. |
 | Pin threads and reorder them by drag | partial | Shift-Command-P pins (`palette.toggleTabPin`); drag reorders. Gap: pinned threads do not float into a group of their own. |
 | Settle finished threads (mod+shift+S) and archive | matched | `sidebar.settleFinished`; Shift-Command-S settles (`markWorkspaceDone`); `agentPane.archiveChat` archives. |
-| Snooze a thread | missing | Gap: no action hides a thread until later. |
+| Snooze a thread | partial | `sidebar.priority.snooze` (Snooze for 1 Hour, on a chat row's menu in the priority sidebar and in the palette) hides the chat until the hour ends. Gap: one fixed length, no pick of when. |
 | Open a thread beside the current one / side chats | partial | Side chats and `splitRight` put two chats side by side. Gap: no right panel that opens a thread without splitting the workspace. |
 | Fork / branch a conversation | matched | Fork Conversation (`palette.forkAgentConversation`, Option-Command-Y). |
 | Copy thread reference / PR number (mod+shift+C, mod+shift+K) | missing | Gap: no action copies a chat reference or its PR number. |
@@ -89,7 +89,7 @@ Shift-Command-F (find) are cmux's defaults already.
 | Voice dictation (mod+shift+D) | matched | Shift-Command-D (`palette.toggleDictation`). `agentPane.showDictation` is off: the app's composer draws no mic button. |
 | Centered empty-thread composer (draft hero) | matched | `agentPane.emptyChatComposerPosition` `center`. |
 | Composer placeholder 'Ask anything, @tag files/folders, $use skills, or / for commands' | matched | `agentPane.composerPlaceholder` (the r29 parity capture read the reference app's box; the earlier 'Ask for changes, send follow-ups, or attach images' was not its text). |
-| Model picker with provider rail, keyboard nav, custom models | partial | Shift-Command-M; the look's `cmux.composer.model.picker/1` view adds model search; `agentPane.composerLook` `studio`. Gap: no left provider rail with arrow-key provider switching. |
+| Model picker with provider rail, keyboard nav, custom models | matched | Shift-Command-M opens the two-column picker (`agentPane.composerLook` `studio`): a provider rail with Starred first, search on top, the model list and a Reasoning column. Left and Right move between columns, and Settings > Models adds a custom provider. Polish still open: a Standard / Fast switch in the footer, the access chip in the footer, Show more after 6 models, and the model name in the Reasoning header. |
 | Reasoning effort picker, plus bindable increase/decrease effort | partial | Shift-Command-E opens effort; the model picker view's `reasoningMenu` `separate` keeps effort on its own chip, not a column inside the model list. Gap: no increase or decrease effort action. |
 | Change model or provider mid-thread (hand a Claude thread to Codex) | matched | Switch the harness or model inside a chat. |
 | Multiple accounts per provider and account switching | matched | Add and switch accounts per chat; `sidebar.profileMenu.style` `account` makes the profile button open the account menu, not the app menu. |
@@ -113,7 +113,7 @@ Shift-Command-F (find) are cmux's defaults already.
 
 ## Motion checklist
 
-23 motions: 15 matched, 2 partial, 6 gap.
+23 motions: 16 matched, 1 partial, 6 gap.
 
 | Motion | The app | Status | How, or the gap |
 | --- | --- | --- | --- |
@@ -137,6 +137,6 @@ Shift-Command-F (find) are cmux's defaults already.
 | Composer resting / draft-hero to docked transition | 0 ms | matched | `agentPane.emptyChatComposerPosition` `center`; instant, as the app's default. |
 | Send message | unmeasured | gap | cmux: 0 ms; no motion token times it yet (docs/cmux-next/look-addons.md, Motion). |
 | Collapsible height fold (tool groups, details) | 200 ms | matched | The look's `--cmux-motion-settle: 200ms` (cmux's default is 180 ms). |
-| Working status pulse / spinner | 2000 ms | partial | `appearance.statusIndicator.style` `dot`: a pulsing dot, as the app's. Gap: cmux's dot dims to 0.35 smoothly; the app's to 0.5 in 6 steps. |
+| Working status pulse / spinner | 2000 ms | matched | `appearance.statusIndicator.style` `dot` and `pulse` `stepped`: the dot holds, dims to 0.5 in 6 steps, holds and brightens in 6 steps every 2 s, in phase with every other pulse, as the app's (`status-pulse 2s`, `steps(6)`). |
 | Running tool label shimmer | 2200 ms | matched | `agentPane.display.thinking.shimmerPeriod` 2200, `shimmerBand` 72, `shimmerSteps` 30 (`steps(30)`). |
 | Sidebar update pill | 180 ms | gap | cmux: unmeasured; no motion token times it yet (docs/cmux-next/look-addons.md, Motion). |

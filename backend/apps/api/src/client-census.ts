@@ -33,13 +33,15 @@ export interface CensusEntry {
 }
 
 const VERSION = /^\d{1,4}\.\d{1,4}(\.\d{1,6})?$/
+/** A client's version: dotted, optionally a channel build (`1.0.0-nightly.1234`, scripts/ci/nightly_version.py). */
+const CLIENT_VERSION = /^\d{1,4}\.\d{1,4}(\.\d{1,6})?(-[a-z]{1,16}(\.\d{1,9})?)?$/
 const KIND = /^[a-z0-9][a-z0-9-]{0,31}$/
 
-/** The census's name for a header value: a dotted version, `none` when absent, `invalid` otherwise. */
+/** The census's name for a header value: a dotted or channel-build version, `none` when absent, `invalid` otherwise. */
 export const censusVersion = (header: string | null | undefined): string => {
   if (header === null || header === undefined || header.trim() === "") return "none"
   const v = header.trim()
-  return VERSION.test(v) ? v : "invalid"
+  return CLIENT_VERSION.test(v) ? v : "invalid"
 }
 
 export const censusKind = (kind: string | null | undefined): string => (kind && KIND.test(kind) ? kind : "unknown")

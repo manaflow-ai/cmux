@@ -25,6 +25,7 @@ import time
 import unittest
 import unittest.mock
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/bench"))
@@ -365,13 +366,28 @@ class MacFleetDetached(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store = Path(tmp)
             (store / self.PENDING).parent.mkdir(parents=True)
-            (store / self.PENDING).write_text('{"id": "aaaaaaaaaaaa", "sha": "abc"}')
+            (store / self.PENDING).write_text('{"id": "aaaaaaaaaaaa", "sha": "abc", "deadline": "90m"}')
             (store / "status.json").write_text('{"id": "aaaaaaaaaaaa", "state": "queued"}')
             got, out, calls = self.run_script(store)
             self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
             self.assertNotIn("run ", calls)
+            self.assertNotIn("cancel ", calls)
             self.assertIn("is queued", got.stdout)
             self.assertNotIn("log=", out)
+
+    def test_a_queued_step_with_no_deadline_is_resubmitted_with_one(self):
+        # A step queued with no deadline sat behind every light job: a710b319 was still queued 16 h after its submit.
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp)
+            (store / self.PENDING).parent.mkdir(parents=True)
+            (store / self.PENDING).write_text('{"id": "aaaaaaaaaaaa", "sha": "abc"}')
+            (store / "status.json").write_text('{"id": "aaaaaaaaaaaa", "state": "queued"}')
+            got, out, calls = self.run_script(store)
+            self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+            self.assertIn("cancel aaaaaaaaaaaa", calls)
+            self.assertIn("--deadline 90m", calls)
+            kept = json.loads((store / self.PENDING).read_text())
+            self.assertEqual((kept["id"], kept["deadline"]), ("0123456789abcdef01234567", "90m"))
 
     def test_an_ended_step_hands_its_log_and_sha_on_and_clears_the_id(self):
         with tempfile.TemporaryDirectory() as tmp:

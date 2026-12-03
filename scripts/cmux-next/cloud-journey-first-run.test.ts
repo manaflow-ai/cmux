@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { AGENT_PATH, authDetail, authReading, MACHINE_AUTH, flowCommand, flowDetail, flowProblem, flowReceipts, forkProblem, forkRetryable, PLACEHOLDER, PLANT_LOGINS, UNPLANT_LOGINS, sections, showsDeviceCode, urlHosts } from "./cloud-journey-first-run.ts";
+import { AGENT_PATH, authDetail, authReading, MACHINE_AUTH, flowCommand, flowDetail, flowProblem, flowReceipts, forkProblem, forkJobReading, FORK_JOB, forkRetryable, PLACEHOLDER, PLANT_LOGINS, UNPLANT_LOGINS, sections, showsDeviceCode, urlHosts } from "./cloud-journey-first-run.ts";
 
 const out = [
   "@@first-run flow claude",
@@ -101,4 +101,14 @@ test("planted logins hold no token and never overwrite or remove a real one", ()
   expect(PLANT_LOGINS).toContain(PLACEHOLDER);
   expect(PLANT_LOGINS).toContain('[ ! -e "$HOME/.claude/.credentials.json" ]');
   expect(UNPLANT_LOGINS).toContain(`grep -q "${PLACEHOLDER}"`);
+});
+
+test("a fork's one job: its frames are read, a failed login scrub or no frame is a problem", () => {
+  expect(FORK_JOB).toContain("acpmux sub-fork-job");
+  expect(FORK_JOB).toContain('"command":"true"');
+  const ok = forkJobReading('{"base":"abc"}\n{"done":{"exit":0,"patch":""}}\n\n@@first-run exit sub-fork-job 0');
+  expect(ok).toEqual({ problem: null, detail: "base, done exit 0" });
+  const scrub = forkJobReading('{"error":"workload.login_scrub_failed: could not remove .claude"}\n@@first-run exit sub-fork-job 0');
+  expect(scrub.problem).toContain("login_scrub_failed");
+  expect(forkJobReading("acpmux: unknown command\n@@first-run exit sub-fork-job 2").problem).toContain("no frame");
 });

@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextBrowser
 import CmuxNextDesign
+import CmuxNextFocusUI
 import CmuxNextLayout
 
 /// Keeps a window's app overlays above its content child windows.
@@ -70,6 +71,10 @@ final class WindowOverlayLayer {
     private var evaluateAfterLayout = false
     /// A parent move or resize reported during the layout pass.
     private var geometryAfterLayout = false
+    /// In-tree pages on: the page child windows that still showed (`debug.layers` `retired_page_windows`).
+    private var pageWindowSightings = InTreePageWindowSightings()
+    /// In-tree pages on: the last page child windows that showed; must stay empty.
+    var retiredPageWindowSightings: [String] { pageWindowSightings.sightings }
     /// Reorders done (for `debug.layers`).
     var reorderCount: Int { WindowOverlayHost.existingHost(for: window)?.reorderCount ?? 0 }
 
@@ -301,7 +306,13 @@ final class WindowOverlayLayer {
         }
         isEvaluating = true
         defer { isEvaluating = false }
-        let wanted: Placement = window.isVisible && !Self.contentChildWindows(of: window).isEmpty ? .overlayWindow : .inWindow
+        let pageWindows = window.isVisible ? InTreePageWindowSightings.shownPageWindows(Self.contentChildWindows(of: window), over: window) : []
+        // The placement follows the real windows in both modes: in-window while no page window is on screen, the panel
+        // and the catchers while one is. With in-tree pages no page is a window, so this stays in-window; a page window
+        // that still shows (a page the fork refused twice, `CEFInTreeHosting.fellBack`) is served as before and counted
+        // (`InTreeRetiredGuards.dividerCatchers`, `retiredPageWindowSightings`).
+        let wanted: Placement = pageWindows.isEmpty ? .inWindow : .overlayWindow
+        pageWindowSightings.note(pageWindows)
         if wanted != placement {
             placement = wanted
             switch wanted {
@@ -318,10 +329,14 @@ final class WindowOverlayLayer {
     private func showPanel() {
         guard !isTornDown else { return }
         host.onBlockingChange = { [weak self] in self?.syncCatchers() }
+        // A page window on screen: the host's overlays go back to its panel above it, also with in-tree pages on. Only
+        // then: with the mode off the panel serves every page anyway, and the flag's own panel sync would run twice.
+        if InTreePages.shared.isActive { host.servesPageWindows = true }
         host.setPlanesWantPanel(true)
     }
 
     private func hidePanel() {
+        WindowOverlayHost.existingHost(for: window)?.servesPageWindows = false
         WindowOverlayHost.existingHost(for: window)?.setPlanesWantPanel(false)
     }
 
@@ -429,8 +444,6 @@ final class WindowOverlayLayer {
 
     /// The window's agent cursor layer (`WindowOverlayHost.agentCursorLayer`): y-down, content-view coordinates.
     var agentCursorLayer: CALayer { host.agentCursorLayer }
-    /// The mask of the agent cursor's behind-window glass (`WindowOverlayHost.agentCursorGlassLayer`).
-    var agentCursorGlassLayer: CALayer { host.agentCursorGlassLayer }
     /// The window's clickable agent cursor tags (`WindowOverlayHost.agentCursorTags`, held weakly).
     func setAgentCursorTags(_ tags: AgentCursorWindowTags) {
         if host.agentCursorTags !== tags { host.agentCursorTags = tags }

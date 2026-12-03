@@ -106,6 +106,7 @@
     "workspace_status"
   ],
   "offeredActions": [
+    "accounts.createTeam",
     "accounts.githubConnect",
     "accounts.reauthenticate",
     "accounts.refresh",
@@ -156,6 +157,7 @@
     "agentPane.togglePreview",
     "agentPane.toggleQueueing",
     "agentPane.toggleSessionInfo",
+    "agentPane.toggleSessionRecap",
     "agentPane.toggleSideTabs",
     "agentPaneZoomIn",
     "agentPaneZoomOut",
@@ -672,6 +674,7 @@
     "pane.focus",
     "pane.moveToNewWindow",
     "pane.moveToNewWorkspace",
+    "pane.moveToWorkspace",
     "pane.screenshot",
     "pane.setBackground",
     "pane.setTint",

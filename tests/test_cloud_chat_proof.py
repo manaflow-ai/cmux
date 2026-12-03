@@ -219,6 +219,9 @@ class CloudChatProofTests(unittest.TestCase):
                     value = {"deleted": True}
                 elif words == ["app", "quit", "--json"]:
                     value = {"quitting": True}
+                elif words == ["daemon", "stop"]:
+                    # A shipped app's launch first stops the session's owner (any NIGHTLY copy's).
+                    value = {"stopped": False}
                 else:
                     self.fail(f"Unexpected CLI invocation: {words!r}")
                 return subprocess.CompletedProcess(command, code,
@@ -348,6 +351,11 @@ class CloudChatProofTests(unittest.TestCase):
         self.assertFalse(any(words[:2] == ["app", "call"] for words in calls))
         steps = {step["step"]: step for step in evidence["steps"]}
         self.assertEqual(steps["selected backend active and signed in"]["exit"], 0)
+        # Before its launch it stops the NIGHTLY session's owner, which any proof copy's left up (run 46345728152).
+        self.assertIn(["daemon", "stop"], calls)
+        self.assertLess(calls.index(["daemon", "stop"]), calls.index(["app", "identify", "--json"]))
+        self.assertIn("stop the app session's owner", steps)
+        self.assertIn("owners_before_launch", evidence)
 
     def test_a_shipped_nightly_caches_the_login_for_the_user_its_machine_list_names(self):
         # Run 45797490933: the shipped path read sign-in from list-machines but the cache step read `actual`,
@@ -673,7 +681,12 @@ class CloudPausedCaptureTests(unittest.TestCase):
         self.assertIn("a month while paused", evidence["paused_capture"]["detail_text"])
         order = [words[:2] for words in calls if words[0] == "cloud"]
         self.assertLess(order.index(["cloud", "new-machine"]), order.index(["cloud", "pause-machine"]))
-        self.assertEqual(calls[-2], ["cloud", "kill-machine", "--target", "machine:vm_abc", "--confirm", "--json"])
+        # The capture kills its machine last, before the app quits. Since #67857 kill_titled lists the machines once
+        # after the kill (a chat's other machines with its title), so the kill is the last cloud write, not calls[-2].
+        kill = calls.index(["cloud", "kill-machine", "--target", "machine:vm_abc", "--confirm", "--json"])
+        self.assertGreater(kill, max(i for i, words in enumerate(calls) if words[:2] == ["cloud", "pause-machine"]))
+        self.assertEqual(calls[-1], ["app", "quit", "--json"])
+        self.assertTrue(all(words == ["cloud", "list-machines", "--json"] for words in calls[kill + 1:-1]), calls[kill:])
         self.assertFalse(any(words[:2] in (["vm", "token"], ["cloud", "start-chat"]) for words in calls))
 
     def test_reuses_the_machine_its_name_already_has(self):

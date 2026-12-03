@@ -581,7 +581,7 @@ fn intern_sender(
     shared
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod intern_sender_tests {
     use super::*;
 

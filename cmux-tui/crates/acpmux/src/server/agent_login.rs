@@ -133,6 +133,12 @@ pub(super) fn cli_for(cfg: &Config, agent: Agent, selected: Option<HarnessProfil
         Agent::Gemini | Agent::Grok => p.argv.first().is_some_and(|program| {
             Path::new(program).file_name().and_then(|f| f.to_str()) == Some(agent.name())
         }),
+        Agent::Antigravity => p.argv.first().is_some_and(|program| {
+            matches!(
+                Path::new(program).file_name().and_then(|f| f.to_str()),
+                Some("agy" | "agy_acp_server.par")
+            )
+        }),
         // `cursor-agent acp` (or the `agent` link to it): the same program signs in.
         Agent::Cursor => p.kind == HarnessKind::Acp && cursor_launch(&p.argv),
         // `opencode acp`: its env (XDG_DATA_HOME) says where its `auth.json` is.
@@ -160,6 +166,7 @@ pub(super) fn cli_for(cfg: &Config, agent: Agent, selected: Option<HarnessProfil
         Agent::Codex => env.get("CODEX_PATH").filter(|p| !p.is_empty()).cloned(),
         Agent::Claude
         | Agent::Gemini
+        | Agent::Antigravity
         | Agent::Grok
         | Agent::Cursor
         | Agent::Github
@@ -170,6 +177,7 @@ pub(super) fn cli_for(cfg: &Config, agent: Agent, selected: Option<HarnessProfil
         Agent::Codex => crate::cli::harness_login::codex_globals(args).to_vec(),
         Agent::Claude
         | Agent::Gemini
+        | Agent::Antigravity
         | Agent::Grok
         | Agent::Cursor
         | Agent::Github
@@ -207,6 +215,27 @@ async fn cli(hub: &Hub, agent: Agent, params: &Value) -> Result<(Cli, Option<Str
             format!("{} is not installed on this machine", agent.name()),
         ))
     })
+}
+
+/// Where `agent`'s own sign-in for `session` is kept: the store its sign-in card signs in to
+/// ([`cli`]), read from the chat's profile and never from a caller. None for a chat on a provider
+/// route, or whose harness is not `agent`'s.
+pub(crate) async fn login_store(
+    hub: &Hub,
+    session: &crate::hub::Session,
+    agent: Agent,
+) -> Option<std::path::PathBuf> {
+    let (profile, route) = hub.login_profile(session, agent.name()).await.ok()?;
+    if route.is_some() {
+        return None;
+    }
+    let cfg = hub.config.read().await;
+    let cli = cli_for(&cfg, agent, Some(profile.clone())).unwrap_or_else(|| {
+        // No CLI on this machine: its store is still where the profile's env says.
+        let env = profile.env.into_iter().filter(|(_, v)| !v.contains("${")).collect();
+        Cli { program: agent.program().to_owned(), env, ..Cli::default() }
+    });
+    Some(cli.store(agent))
 }
 
 pub(super) fn machine(hub: &Hub) -> Machine {
@@ -296,8 +325,8 @@ async fn recovery_session(
     })?;
     let (profile, route) = hub.login_profile(&session, "claude").await?;
     hub.check_claude_recovery(&session, route.as_deref()).await?;
-    if !cli_for(&*hub.config.read().await, Agent::Claude, Some(profile))
-        .is_some_and(|cli| cli.store(Agent::Claude) == store)
+    if cli_for(&*hub.config.read().await, Agent::Claude, Some(profile))
+        .is_none_or(|cli| cli.store(Agent::Claude) != store)
     {
         return Err(RpcError::invalid_params("this chat uses a different Claude account store"));
     }
@@ -405,14 +434,25 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
     match m {
         method::MUX_AGENT_LOGIN_STATUS => {
             let agent = agent_of(params)?;
-            if agent != Agent::Claude || params.get("sessionId").is_some() {
+            if !matches!(agent, Agent::Claude | Agent::Gemini | Agent::Antigravity)
+                || params.get("sessionId").is_some()
+            {
                 return Err(error(LoginError::new(
                     reason::UNSUPPORTED,
-                    "expected Claude's machine login",
+                    "expected Claude, Gemini, or Antigravity machine login",
                 )));
             }
             let (cli, _) = cli(hub, agent, params).await?;
-            login::claude_status(&machine(hub), &cli).await.map_err(error)
+            match agent {
+                Agent::Claude => login::claude_status(&machine(hub), &cli).await.map_err(error),
+                Agent::Gemini | Agent::Antigravity => {
+                    login::google_oauth_status(&machine(hub), &cli, agent).map_err(error)
+                }
+                _ => Err(error(LoginError::new(
+                    reason::UNSUPPORTED,
+                    "expected Claude, Gemini, or Antigravity machine login",
+                ))),
+            }
         }
         // This machine's own login of one provider off, read back (`machine_sign_out.rs`):
         // Settings' Claude sign-out and the break glass `cmux vm logout`.
@@ -423,7 +463,7 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
             {
                 return Err(error(LoginError::new(
                     reason::UNSUPPORTED,
-                    "expected this machine's Claude, Codex or Gemini login",
+                    "expected this machine's Claude, Codex, Gemini, Antigravity, or OpenCode login",
                 )));
             }
             // A missing CLI does not stop a sign-out: its files are where it would keep them.
@@ -537,11 +577,53 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_server, unix))]
 mod tests {
     use super::*;
     use crate::agent_credentials::{AgentCredential, CLAUDE_OAUTH};
     use crate::hub::NewRequest;
+
+    /// The device code sign-in a signed-out Codex launch names (`codex_device_sign_in.rs`) is
+    /// started only by this machine, its app, or its owner's own machine: another person's
+    /// client (a Web client, a paired device, a team carrier, a phone's Cloud carrier prompt)
+    /// is refused whatever it presents.
+    #[test]
+    fn another_persons_client_never_starts_a_sign_in_on_this_machine() {
+        let plain = json!({});
+        assert!(allowed(Origin::Local, ConnAuth::LocalSocket, &plain));
+        assert!(allowed(Origin::LocalApp, ConnAuth::LocalApp, &plain));
+        assert!(allowed(Origin::Peer, ConnAuth::PeerToken, &plain));
+        for auth in [
+            ConnAuth::None,
+            ConnAuth::LocalSocket,
+            ConnAuth::ListenerToken,
+            ConnAuth::BrowserApp,
+            ConnAuth::Device,
+            ConnAuth::ReadOnlyDevice,
+            ConnAuth::CarrierTeam,
+            ConnAuth::WebDevice,
+        ] {
+            assert!(!allowed(Origin::Web, auth, &plain), "a Web client with {auth:?}");
+        }
+        for auth in [
+            ConnAuth::None,
+            ConnAuth::ListenerToken,
+            ConnAuth::Device,
+            ConnAuth::ReadOnlyDevice,
+            ConnAuth::CarrierTeam,
+            ConnAuth::WebDevice,
+        ] {
+            assert!(!allowed(Origin::Peer, auth, &plain), "a peer with {auth:?}");
+        }
+        // The owner's daemon forwarding for a paired device, or for a Web client.
+        for via in ["device", "web"] {
+            let forwarded = json!({"_meta": {"acpmux": {"via": via}}});
+            assert!(!allowed(Origin::Peer, ConnAuth::PeerToken, &forwarded), "via {via}");
+        }
+        // A phone's prompt through the Cloud carrier is held to the Web's rules.
+        let phone = json!({"_meta": {"acpmux": {"via": "cloud-mobile"}}});
+        assert!(!allowed(Origin::Local, ConnAuth::LocalSocket, &phone));
+    }
 
     #[tokio::test]
     async fn recovery_uses_the_requested_chat_after_a_retry_and_blocks_redelivery() {

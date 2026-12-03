@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(target_os = "linux")]
 fn meta(id: &str) -> crate::store::SessionMeta {
     let mut m: crate::store::SessionMeta = serde_json::from_value(json!({
         "schema": crate::store::META_SCHEMA, "id": id, "name": id, "harness": "fake",
@@ -11,6 +12,7 @@ fn meta(id: &str) -> crate::store::SessionMeta {
     m
 }
 
+#[cfg(target_os = "linux")]
 fn hub_with(id: &str) -> (Arc<Hub>, Arc<Session>) {
     let store = crate::store::MemoryStore::default();
     crate::store::Store::save(&store, &meta(id)).unwrap();
@@ -21,6 +23,7 @@ fn hub_with(id: &str) -> (Arc<Hub>, Arc<Session>) {
 }
 
 /// A Claude child running `script`, spawned as a cold start spawns one, set as the chat's agent.
+#[cfg(target_os = "linux")]
 async fn spawn(hub: &Arc<Hub>, session: &Arc<Session>, script: &str) -> Arc<ChildAgent> {
     let tap = hub.session_tap(session);
     let profile: crate::config::HarnessProfile =
@@ -42,6 +45,7 @@ async fn spawn(hub: &Arc<Hub>, session: &Arc<Session>, script: &str) -> Arc<Chil
     child
 }
 
+#[cfg(target_os = "linux")]
 fn bound_events(hub: &Hub, id: &str) -> Vec<Value> {
     hub.events(id, 0, 1000)
         .unwrap()

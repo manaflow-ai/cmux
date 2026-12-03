@@ -208,7 +208,7 @@ request() { # <args...> -> output in $out, exit in $status
   status=0
   : > "$TMP/gh.log"
   out=$(cd "$src" && env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT -u CMUX_TUI_TREE_DISPATCH PATH="$TMP/bin:$PATH" \
-    RUNNER_TEMP="$TMP/runner" GITHUB_RUN_ID="${RUN_ID:-1}" NIGHTLY_NEXT_PROMOTE="${PROMOTE-1}" \
+    RUNNER_TEMP="$TMP/runner" GITHUB_RUN_ID="${RUN_ID:-1}" NIGHTLY_NEXT_PROMOTE="${PROMOTE-1}" NIGHTLY_NEXT_PROMOTE_BUILDING_TREE="${BUILDING-1}" \
     bash scripts/cmux-next/request-nightly-next.sh --repo o/r "$@" 2>&1) || status=$?
 }
 mkdir -p "$TMP/runner"
@@ -252,11 +252,20 @@ grep -q "precheck red" <<<"$out" || fail "the refusal must identify a red preche
 run_id=3
 for busy in 429 503; do
   echo "$busy" > "$TMP/precheck/$head"
-  RUN_ID=$run_id request --sha "$head" --release-compile-green
-  [[ "$status" == 0 ]] && ! dispatched "$head" || fail "HTTP $busy must defer promotion:" "$out" "$(cat "$TMP/gh.log")"
+  RUN_ID=$run_id NIGHTLY_NEXT_PRECHECK_PENDING=wait request --sha "$head" --release-compile-green
+  [[ "$status" == 0 ]] && ! dispatched "$head" || fail "HTTP $busy must defer promotion under NIGHTLY_NEXT_PRECHECK_PENDING=wait:" "$out" "$(cat "$TMP/gh.log")"
   grep -q "not prechecked yet" <<<"$out" || fail "HTTP $busy must be reported as pending:" "$out"
   run_id=$((run_id + 1))
 done
+# The default (NIGHTLY_NEXT_PRECHECK_PENDING=promote): a pending verdict no longer holds the commit back; the
+# nightly's own Release compile is its check. A red verdict still refuses (above, and again below).
+echo 503 > "$TMP/precheck/$head"
+RUN_ID=40 request --sha "$head" --release-compile-green
+[[ "$status" == 0 ]] && dispatched "$head" || fail "a pending verdict must promote by default:" "$out" "$(cat "$TMP/gh.log")"
+grep -q "promoted without waiting for it" <<<"$out" || fail "the pending promotion must say why:" "$out"
+echo fail > "$TMP/precheck/$head"
+RUN_ID=41 request --sha "$head" --release-compile-green
+grep -q "precheck red" <<<"$out" || fail "a red verdict must still refuse under the default:" "$out"
 rm -f "$TMP/precheck/$head"
 
 # A notes-only child with no own record can reuse the nearest passing ancestor
@@ -288,7 +297,7 @@ git_q -C "$src" commit -m "app change without own precheck"
 changed=$(git -C "$src" rev-parse HEAD)
 publish "$changed"
 echo 404 > "$TMP/precheck/$changed"
-RUN_ID=6 request --sha "$changed" --release-compile-green
+RUN_ID=6 NIGHTLY_NEXT_PRECHECK_PENDING=wait request --sha "$changed" --release-compile-green
 [[ "$status" == 0 ]] && ! dispatched "$changed" || fail "an app change must not reuse an ancestor verdict:" "$out" "$(cat "$TMP/gh.log")"
 grep -q "not prechecked yet" <<<"$out" || fail "the changed app must remain pending:" "$out"
 
@@ -323,11 +332,13 @@ git_q -C "$src" checkout -q --detach "$covered"
 RUN_ID=9 request --sha "$covered" --release-compile-green
 [[ "$status" == 0 ]] && dispatched "$covered" || fail "a superseded commit whose covering tip passed must be promoted:" "$out" "$(cat "$TMP/gh.log")"
 grep -q "superseded by ${checked:0:12}" <<<"$out" || fail "the covering tip must be named in the precheck reason:" "$out"
+# A covering tip that failed or still runs leaves the superseded commit with no verdict (pending): it waits under
+# NIGHTLY_NEXT_PRECHECK_PENDING=wait; the default promotes a pending commit (#71437, the cases above).
 run_id=10
 for word in fail running; do
   echo "$word" > "$TMP/precheck/$checked"
-  RUN_ID=$run_id request --sha "$covered" --release-compile-green
-  [[ "$status" == 0 ]] && ! dispatched "$covered" || fail "a superseded commit whose covering tip is $word must wait:" "$out" "$(cat "$TMP/gh.log")"
+  RUN_ID=$run_id NIGHTLY_NEXT_PRECHECK_PENDING=wait request --sha "$covered" --release-compile-green
+  [[ "$status" == 0 ]] && ! dispatched "$covered" || fail "a superseded commit whose covering tip is $word must wait under NIGHTLY_NEXT_PRECHECK_PENDING=wait:" "$out" "$(cat "$TMP/gh.log")"
   grep -q "${covered:0:12}: not prechecked yet" <<<"$out" || fail "the $word covering tip must leave it pending:" "$out"
   run_id=$((run_id + 1))
 done
@@ -347,10 +358,12 @@ RUN_ID=$run_id request --sha "$covered" --release-compile-green
 [[ "$status" == 0 ]] && dispatched "$covered" || fail "a superseded commit whose named covering check passed must be promoted past a pending commit:" "$out" "$(cat "$TMP/gh.log")"
 grep -q "superseded by ${covering:0:12}" <<<"$out" || fail "the named covering check must be in the precheck reason:" "$out"
 run_id=$((run_id + 1))
-# A named check that is not after it on the branch is not read as covering it.
+# A named check that is not after it on the branch is not read as covering it: the commit stays pending (asserted
+# under NIGHTLY_NEXT_PRECHECK_PENDING=wait; the default would promote it as pending, not as covered).
 echo "superseded:$head" > "$TMP/precheck/$covered"
-RUN_ID=$run_id request --sha "$covered" --release-compile-green
+RUN_ID=$run_id NIGHTLY_NEXT_PRECHECK_PENDING=wait request --sha "$covered" --release-compile-green
 [[ "$status" == 0 ]] && ! dispatched "$covered" || fail "a named check that is not a descendant must not cover it:" "$out" "$(cat "$TMP/gh.log")"
+grep -q "${covered:0:12}: not prechecked yet" <<<"$out" || fail "a named check that is not a descendant must leave it pending:" "$out"
 run_id=$((run_id + 1))
 rm -f "$TMP/precheck/$checked" "$TMP/precheck/$covered"
 git_q -C "$src" update-ref -d refs/heads/feat-cmux-next
@@ -860,6 +873,25 @@ wout=$(cd "$src" && PATH="$TMP/bin:$PATH" R2_ENDPOINT=https://r2.invalid bash sc
   || fail "a tip that does not fetch must not fail the writer:" "$wout"
 [[ -f "$cdn/tree-commits/$head.json" && ! -f "$cdn/tree-commits/$app.json" ]] && grep -q "could not fetch no-such-branch" <<<"$wout" \
   || fail "a tip that does not fetch marks from HEAD alone, with a warning:" "$wout"
+# --unpromoted-from: a commit in neither window (its tree was published after newer commits landed,
+# 0645b23e on 2026-12-01) is marked when the promoted branch does not hold it yet.
+late=$(cd "$src" && GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t git commit-tree -p "$app" -m "late tip" "$app^{tree}")
+git_q -C "$src" update-ref refs/heads/marker-late "$late"
+git_q -C "$src" update-ref refs/heads/marker-promoted "$head"
+wout=$(cd "$src" && PATH="$TMP/bin:$PATH" R2_ENDPOINT=https://r2.invalid bash scripts/cmux-next/tree-commit-marker.sh write --window 1 --tip-branch marker-late 2>&1) \
+  || fail "the writer failed:" "$wout"
+[[ -f "$cdn/tree-commits/$late.json" && ! -f "$cdn/tree-commits/$app.json" ]] \
+  || fail "without --unpromoted-from a commit between the windows stays unmarked:" "$wout"
+wout=$(cd "$src" && PATH="$TMP/bin:$PATH" R2_ENDPOINT=https://r2.invalid bash scripts/cmux-next/tree-commit-marker.sh write --window 1 --tip-branch marker-late --unpromoted-from marker-promoted 2>&1) \
+  || fail "the writer with --unpromoted-from failed:" "$wout"
+[[ -f "$cdn/tree-commits/$app.json" ]] && grep -q "outside the windows: 1" <<<"$wout" && grep -q "1 written" <<<"$wout" \
+  || fail "--unpromoted-from must mark the commit the promoted branch does not hold, once:" "$wout"
+rm -f "$cdn/tree-commits/$app.json"
+wout=$(cd "$src" && PATH="$TMP/bin:$PATH" R2_ENDPOINT=https://r2.invalid CMUX_TREE_MARK_BUDGET_SECONDS=0 SECONDS=5 bash -c 'SECONDS=5; . /dev/null; exec bash scripts/cmux-next/tree-commit-marker.sh write --window 1 --tip-branch marker-late --unpromoted-from no-such-branch' 2>&1) \
+  || fail "a promoted branch that does not fetch must not fail the writer:" "$wout"
+[[ ! -f "$cdn/tree-commits/$app.json" ]] && grep -q "marking the windows only" <<<"$wout" \
+  || fail "a promoted branch that does not fetch marks the windows alone, with a warning:" "$wout"
+rm -f "$cdn/tree-commits/$late.json"
 rc=0; (cd "$src" && PATH="$TMP/bin:$PATH" R2_ENDPOINT=https://r2.invalid bash scripts/cmux-next/tree-commit-marker.sh write --tip-branch 'bad name' >/dev/null 2>&1) || rc=$?
 [[ "$rc" == 2 ]] || fail "a --tip-branch that is not a branch name is a usage error (exit 2), got $rc"
 # A tip commit whose tree key definition (key script or input list) differs from
@@ -1004,6 +1036,11 @@ for run in '{"status":"completed","conclusion":"cancelled","event":"workflow_dis
 done
 rm -f "$TMP/gh-runs-json"
 echo 1 > "$TMP/gh-runs"
+# By default (no NIGHTLY_NEXT_PROMOTE_BUILDING_TREE=1) a tip whose tree is still building is never requested:
+# NIGHTLY 46565402781 (578ae30c) was, and failed its bundle step 20 min before the tree published.
+BUILDING= request --tree-ready "$pending"
+[[ "$status" == 0 ]] && ! dispatched "$pending" && grep -q "before its tree is published" <<<"$out" \
+  || fail "by default a building tree must not be requested:" "$out" "$(cat "$TMP/gh.log")"
 request --tree-ready "$pending"
 [[ "$status" == 0 ]] && dispatched "$pending" || fail "the building tip with the line and an active run must be requested:" "$out" "$(cat "$TMP/gh.log")"
 grep -q "its cmux-tui tree is building" <<<"$out" || fail "the request must say the tree is building:" "$out"
@@ -1015,10 +1052,9 @@ request --tree-ready "$pending"
 ! dispatched "$pending" || fail "only the feat-cmux-next tip is requested before its tree:" "$out"
 rm -f "$TMP/gh-runs"
 
-# An older tree (Leo, 2026-11-26: "cant we just accept the nightly using an older tui version"): a commit whose
-# tree is a confirmed 404 and that no run builds is promoted when the newest published tree within 24 h has its
-# daemon-capabilities.json (scripts/cmux-next/older-tree-for-tip.sh, the nightly's resolver asks the same), and
-# its own nightly.yml has the line and the script. No backfill: the request is the answer.
+# No older tree: a commit whose tree is a confirmed 404 and that no run builds is NOT promoted, even when the
+# newest published tree within 24 h has its daemon-capabilities.json (older-tree-for-tip.sh). NIGHTLY
+# 4633054079301 shipped such an older tree, which lacked `cmux carrier supervise-hub`.
 git_q -C "$src" checkout -q -b older-tree "$pending"
 cp "$ROOT/scripts/cmux-next/older-tree-for-tip.sh" "$src/scripts/cmux-next/"
 mkdir -p "$src/plans/cmux-next"; echo '{"capabilities": ["a"]}' > "$src/plans/cmux-next/daemon-capabilities.json"
@@ -1030,10 +1066,9 @@ older=$(git -C "$src" rev-parse HEAD)
 branch "$older"
 olderkey=$(key "$olderbase")
 RUN_ID=140 request --tree-ready "$older"
-[[ "$status" == 0 ]] && dispatched "$older" && ! backfilled \
-  || fail "a commit with an older matching published tree must be promoted:" "$out" "$(cat "$TMP/gh.log")"
-grep -q "older published tree ${olderkey:0:12} of ${olderbase:0:12}, same daemon-capabilities.json" <<<"$out" \
-  || fail "the request must name the older tree and its commit:" "$out"
+[[ "$status" == 0 ]] && ! dispatched "$older" \
+  || fail "a commit with only an older matching published tree must not be promoted:" "$out" "$(cat "$TMP/gh.log")"
+grep -q "not promoting ${older:0:12}: the nightly cannot resolve" <<<"$out" || fail "the skip must say why:" "$out"
 # The helper answers the nightly's resolver the same way: the tip is the build commit, the tree is the older one.
 helper=$(cd "$src" && PATH="$TMP/bin:$PATH" bash scripts/cmux-next/older-tree-for-tip.sh 2>/dev/null)
 grep -qx "source_commit=$older" <<<"$helper" && grep -qx "key=$olderkey" <<<"$helper" && grep -qx "commit=$olderbase" <<<"$helper" \
@@ -1206,7 +1241,8 @@ batch_walk() { # <commits> <tick cache> <run id>: the tick's loop over the newes
   : > "$TMP/precheck.log"
   for c in $(git -C "$src" rev-list --first-parent -n "$1" "$batch_tip"); do
     git_q -C "$src" checkout -q --detach "$c"
-    PROMOTE="" RUN_ID="$3" GH_TICK_CACHE="$2" request --tree-ready "$c"
+    # The wait mode, so a commit with no verdict says "not prechecked yet" (below); the reads are the same in both.
+    PROMOTE="" RUN_ID="$3" GH_TICK_CACHE="$2" NIGHTLY_NEXT_PRECHECK_PENDING=wait request --tree-ready "$c"
     [[ "$status" == 0 ]] || fail "a walked commit must not fail (exit $status):" "$out"
     printf '%s\n' "$out" > "$TMP/batch-out"
   done

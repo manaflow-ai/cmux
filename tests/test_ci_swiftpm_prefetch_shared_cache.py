@@ -21,6 +21,8 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/swiftpm_prefetch_binary_artifacts.py"
 SPEC = importlib.util.spec_from_file_location("swiftpm_prefetch", SCRIPT)
@@ -130,20 +132,26 @@ class SeedsTheSharedCache(unittest.TestCase):
 
 class EveryOwnedMacKeepStepSeeds(unittest.TestCase):
     def test_keep_steps_seed_the_artifact_cache(self) -> None:
+        # Each step's run as the workflow resolves it: a step that reuses another's block through a YAML alias
+        # (`run: *owned-spm-scratch-prefetch`) is a keep step too.
         found = 0
         for name in SEEDING_WORKFLOWS:
-            lines = (ROOT / name).read_text().splitlines()
-            for i, line in enumerate(lines):
-                if not KEEP_STEP.search(line):
-                    continue
-                found += 1
-                step = "\n".join(lines[i:i + 3])
-                self.assertIn("swiftpm_prefetch_binary_artifacts.py", step,
-                              f"{name}:{i + 1}: an owned-Mac step that keeps SwiftPM builds must seed the shared "
-                              "artifact cache too (python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py "
-                              "--package-path Packages/macOS/CmuxNext), or two runner slots fail with "
-                              "\"already exists in file system\"")
-        self.assertGreaterEqual(found, 6)
+            jobs = yaml.safe_load((ROOT / name).read_text()).get("jobs") or {}
+            for job_name, job in jobs.items():
+                for step in job.get("steps") or []:
+                    run = step.get("run") or ""
+                    if not KEEP_STEP.search(run):
+                        continue
+                    found += 1
+                    self.assertIn("swiftpm_prefetch_binary_artifacts.py", run,
+                                  f"{name} {job_name} {step.get('name')!r}: an owned-Mac step that keeps SwiftPM "
+                                  "builds must seed the shared artifact cache too (python3 "
+                                  "scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext), "
+                                  "or two runner slots fail with \"already exists in file system\"")
+        # Five today, all in cmux-next.yml: #57689 deleted test-ios.yml's Mac mobile-core-package job (and its
+        # keep step) because those packages test on Linux only (tests/test_ios_mobile_core_linux_only.py).
+        # test-ios.yml stays in SEEDING_WORKFLOWS so a keep step added there must seed too.
+        self.assertGreaterEqual(found, 5)
 
 
 class DownloadsThroughTheControllerWhileGitHubRefuses(unittest.TestCase):

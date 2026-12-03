@@ -250,11 +250,6 @@
   text-align: start;
   cursor: default;
 }
-/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
-   OVER A PICTURE): the head keeps its agent's tone, so it lays the stronger backing (2.11:1 before). */
-:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .acpmux-running-tray[data-crown] .acpmux-crown__head-btn.acpmux-running-tray__head {
-  background-image: var(--ui-picture-backing-strong);
-}
 
 .acpmux-running-tray[data-crown] .acpmux-crown__head-btn.acpmux-running-tray__head:hover {
   background: transparent;
@@ -324,7 +319,7 @@
   min-width: calc(3.5 * var(--grid-base));
   height: calc(3.5 * var(--grid-base));
   padding: 0 var(--grid-half-step);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--acpmux-crown-elev);
   /* The cutout ring is an outline in the crown's own color (it follows the pill's radius), not a shadow. */
   outline: 1.5px solid var(--acpmux-crown-bg);

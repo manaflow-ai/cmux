@@ -4,7 +4,7 @@ name: cmux-next iPhone INTERNAL builder trigger
 # and dispatches ios-internal-nightly.yml on rc/cnx-ios-builder with the SHA.
 # A dispatch from GITHUB_TOKEN starts a run (GitHub's documented exception), so
 # no extra credential is needed. Rules: scripts/ci/ios_internal_builder.py plan
-# (iOS change since the last upload, or any change after 12 hours; skip a head
+# (a change to what ships in the app since the last upload, never time alone; skip a head
 # already uploaded, building or failed; back off 30 min doubling to 6 h while
 # builds keep failing). Packages/iOS live in feat-cmux-next itself, so the plan
 # never compares them with another branch. The schedule is the periodic fallback
@@ -66,14 +66,17 @@ jobs:
         with:
           persist-credentials: false
           ref: refs/heads/feat-cmux-next
-          # Blobless and sparse: plan reads trees for the diff and two small
-          # files; ios_internal_builder.py fetches the last uploaded commit.
+          # Blobless and sparse: plan reads trees for the diff and the manifests that say what ships in the app
+          # (every Package.swift and Cargo.toml, the Swift build plugins: shipped_prefixes), fetched here in one
+          # batch instead of one lazy fetch each; ios_internal_builder.py fetches the last uploaded commit.
           fetch-depth: 1
           filter: blob:none
           sparse-checkout: |
             scripts/ci
             cmux-next-ios/project.yml
-            cmux-next-ios/CmuxMobileKit/Package.swift
+            Package.swift
+            Cargo.toml
+            Plugins/
             .gitmodules
           sparse-checkout-cone-mode: false
 

@@ -236,6 +236,7 @@ mod ledger_maintenance;
 mod output_cleanup;
 mod park_eligibility;
 mod pinned_columns;
+mod program_resume;
 #[cfg(unix)]
 mod project_chats;
 mod pty_reclaim;
@@ -657,6 +658,7 @@ pub struct Mux {
     #[cfg(test)]
     terminal_create_after_terminal_reservation: Mutex<Option<TerminalReservationHook>>,
     pending_terminal_hosts: Mutex<HashMap<SurfaceId, TerminalHostIdentity>>,
+    program_resume: Mutex<program_resume::ProgramResumeState>, // OSC 7577 (program_resume.rs)
     reserved_in_process_terminals: Mutex<HashMap<SurfaceId, TerminalHostIdentity>>,
     #[cfg(test)]
     viewport_split_after_spawn: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -952,7 +954,7 @@ pub struct Mux {
     #[cfg(unix)]
     pub(crate) access_requests: crate::access_request_store::AccessRequests,
     /// VM activity facts for `subscribe-activity` (server/activity.rs).
-    pub(crate) activity: crate::activity_stream::ActivityStream,
+    pub(crate) activity: crate::server::activity::ActivityStream,
     idle_close: Mutex<idle_close::IdleCloseTracker>,
     /// Wakes the idle-close reaper when a policy changes.
     idle_close_waker: Mutex<Option<std::sync::mpsc::Sender<idle_close::ReaperMessage>>>,

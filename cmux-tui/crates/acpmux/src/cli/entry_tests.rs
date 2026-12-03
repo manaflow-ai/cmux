@@ -156,3 +156,29 @@ fn the_small_runtime_has_its_workers_and_not_one_per_core() {
         assert!(default.metrics().num_workers() > MCP_WORKERS);
     }
 }
+
+/// `acpmux sessions ls`, `session list`, `agent ls`, `agents ls` and a bare `sessions` are `ls`
+/// with their filters kept (ask-cbd4994acf); a session verb or `sessions NAME` is left alone.
+#[test]
+fn a_session_list_under_a_group_word_is_ls() {
+    let rewrite = |args: &[&str]| {
+        let mut argv: Vec<OsString> =
+            std::iter::once("acpmux").chain(args.iter().copied()).map(Into::into).collect();
+        let at = command_index(&argv);
+        let changed = list_group_is_ls(&mut argv, at);
+        let words: Vec<String> =
+            argv.iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        (changed, words.join(" "))
+    };
+    assert_eq!(rewrite(&["sessions", "ls"]), (true, "ls".into()));
+    assert_eq!(rewrite(&["session", "list", "--all"]), (true, "list --all".into()));
+    assert_eq!(rewrite(&["agent", "ls", "lane"]), (true, "ls lane".into()));
+    assert_eq!(rewrite(&["agents", "ls"]), (true, "ls".into()));
+    assert_eq!(rewrite(&["--json", "sessions", "ls"]), (true, "--json ls".into()));
+    assert_eq!(rewrite(&["sessions"]), (true, "ls".into()));
+    assert_eq!(rewrite(&["sessions", "--all"]), (true, "ls --all".into()));
+    assert_eq!(rewrite(&["session", "stop", "lane"]), (false, "session stop lane".into()));
+    assert_eq!(rewrite(&["session"]), (false, "session".into()));
+    assert_eq!(rewrite(&["chats", "ls"]), (false, "chats ls".into()));
+    assert_eq!(rewrite(&["ls", "session"]), (false, "ls session".into()));
+}

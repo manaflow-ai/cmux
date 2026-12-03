@@ -286,26 +286,55 @@ def row_opener(ctx: Ctx) -> dict:
 
 
 def row_composer(ctx: Ctx) -> dict:
-    """Composer slash commands (#43032) and `@` mentions (#49239): a `cmux.composer.command/1` command is in `apps.composer.list` (the
-    `/` menu's source) and a `cmux.composer.mention/1` item answers `apps.composer.mentions`."""
+    """Composer slash commands (#43032), `@` mentions (#49239) and context chips (#51056, drawn since #57313): a
+    `cmux.composer.command/1` command is in `apps.composer.list` (the `/` menu's source), a `cmux.composer.mention/1`
+    item answers `apps.composer.mentions`, a `cmux.composer.chip/1` chip is in the list's `chips`, and with the Mac
+    app the chip's label is drawn in an open agent chat's composer (same-window capture, `composer_chip_drawn`)."""
     name = f"rows{ctx.token[-6:]}"
+    chip_label = f"CHIP{ctx.token[-6:]}"
     install = install_customize(ctx, {"name": "Rows composer", "description": "A slash command and a mention.",
         "implements": {
             "cmux.composer.command/1": {"options": {"commands": [
                 {"name": name, "description": "Rows probe", "insert": f"{ctx.token} slash"}]}},
             "cmux.composer.mention/1": {"options": {"prefix": "rowsprobe", "items": [
-                {"id": "R-1", "label": f"R-1 {ctx.token}", "insert": "R-1"}]}}}}, {})
+                {"id": "R-1", "label": f"R-1 {ctx.token}", "insert": "R-1"}]}},
+            "cmux.composer.chip/1": {"options": {"chips": [
+                {"id": "rows-chip", "label": chip_label, "insert": f"{ctx.token} chip"}]}}}}, {})
     listed = wait_for(lambda: (r := store_op(ctx, "apps.composer.list")) and
                       any(c.get("name") == name for c in (r.get("data") or {}).get("commands") or []) and r, wait=15) \
         or store_op(ctx, "apps.composer.list")
     mentions = store_op(ctx, "apps.composer.mentions", {"query": "r-1", "prefix": "rowsprobe"})
     commands = [c for c in (listed.get("data") or {}).get("commands") or [] if c.get("app") == CUSTOMIZE_APP]
     found = [m for m in (mentions.get("data") or {}).get("mentions") or [] if m.get("app") == CUSTOMIZE_APP]
-    return {"checks": {"installed": install["installed"],
-                       "slash_command_listed": any(c.get("name") == name for c in commands),
-                       "mention_answered": any(m.get("id") == "R-1" for m in found)},
-            "install": install, "commands": commands, "mentions": found,
-            "composer_list_ok": listed.get("ok"), "mentions_ok": mentions.get("ok")}
+    chips = [c for c in (listed.get("data") or {}).get("chips") or [] if c.get("app") == CUSTOMIZE_APP]
+    out = {"checks": {"installed": install["installed"],
+                      "slash_command_listed": any(c.get("name") == name for c in commands),
+                      "mention_answered": any(m.get("id") == "R-1" for m in found),
+                      "chip_listed": any(c.get("id") == "rows-chip" and c.get("label") == chip_label for c in chips)},
+           "install": install, "commands": commands, "mentions": found, "chips": chips,
+           "composer_list_ok": listed.get("ok"), "mentions_ok": mentions.get("ok")}
+    if not ctx.control:
+        # A headless daemon draws no composer: CLI mode checks the listing only, as ext_new skips its save shot.
+        out["skipped_checks"] = {"chip_drawn": "needs the Mac app: a headless daemon draws no composer"}
+        return out
+    drawing = out["drawing"] = composer_chip_drawn(ctx, chip_label)
+    if drawing.get("skipped"):
+        # Not captured on this Mac (unattended, no screen-capture alert bypass): unproven, never passed or failed.
+        out.update(unproven=True, skipped_checks={"chip_drawn": drawing["skipped"]})
+    else:
+        out["checks"]["chip_drawn"] = drawing.get("drawn") is True
+    return out
+
+
+def composer_chip_drawn(ctx: Ctx, label: str) -> dict:
+    """Opens an agent chat in the NIGHTLY copy (the chat-widget fixture's scripted ACP agent, so no model or key)
+    and reads the chip's label off a same-window capture of its composer."""
+    fixture = load("ext_rows_chat_widget", ROOT / "scripts/measure/ext-rows-chat-widget.py")
+    chat = fixture._start_transcript(ctx)
+    if not chat.get("workspace"):
+        return {"drawn": False, "error": "no agent chat opened", "chat": chat}
+    capture = capture_marker(ctx, "composer-chip", label)
+    return {"drawn": capture.get("drawn"), "skipped": capture.get("skipped"), "chat": chat, "capture": capture}
 
 
 def row_chat_widget_routes(ctx: Ctx) -> dict:
@@ -358,9 +387,16 @@ def row_newtab(ctx: Ctx) -> dict:
         "implements": {"cmux.newtab/1": {"export": "renderNewTab", "title": "Rows new tab", "symbol": "house"}}},
         {"main.js": newtab_script(word)})
     setting = ctx.ext(["settings", "set", "tabs.newTabApp", CUSTOMIZE_APP], timeout=30)
-    opened = ctx.rpc("action.run", {"action": "workspace.newAtBottom", "focus": True}, timeout=30)
-    shown = wait_for(lambda: [v for v in views(ctx, "cmux.newtab/1")
-                              if any(word in t for t in v.get("texts") or [])], wait=20)
+    # `install_customize` waits on the daemon's `apps-list`; the app's own catalog can lag it, and a tab opened in
+    # that gap mounts no page and never mounts one later (2026-12-01 step e4ae6df8, NIGHTLY 4657279696301: views
+    # stayed empty 20 s while ext_new, widget and newtab_widget drew theirs). A second tab after the first stays
+    # bare; `open_attempts` keeps the lag visible.
+    open_attempts, shown, opened = 0, [], None
+    while not shown and open_attempts < 3:
+        open_attempts += 1
+        opened = ctx.rpc("action.run", {"action": "workspace.newAtBottom", "focus": True}, timeout=30)
+        shown = wait_for(lambda: [v for v in views(ctx, "cmux.newtab/1")
+                                  if any(word in t for t in v.get("texts") or [])], wait=10)
     logged = logs_with(ctx, word, wait=5)
     # The hot-reload half: one saved change to the page's script, and the New Tab page already open shows it,
     # with no new tab opened and the copy the same process (no relaunch).
@@ -375,7 +411,7 @@ def row_newtab(ctx: Ctx) -> dict:
     return {"checks": {"installed": install["installed"], "setting_set": setting.get("exit") == 0,
                        "new_tab_shows_page": bool(shown) or bool(logged),
                        "save_changed_page": bool(shown) and resave["installed"] and bool(changed) and same_copy},
-            "install": install, "settings_set": setting, "open": opened,
+            "install": install, "settings_set": setting, "open": opened, "open_attempts": open_attempts,
             "views": shown or views(ctx), "log_lines": logged,
             "save_change": {"install": resave, "word": saved_word, "views": changed, "same_copy": same_copy,
                             "pid": pid_before}}
@@ -438,7 +474,17 @@ def row_web_pane(ctx: Ctx) -> dict:
         "activation": ["onInterface:cmux.pane/1"], "files": ["web/"]}, {"web/index.html": html})
     record = app_record(ctx) or {}
     pages = record.get("web_pages") or []
-    opened = ctx.rpc("action.run", {"action": "app.open", "args": {"app": CUSTOMIZE_APP}}, timeout=30)
+    # The app's catalog can lag the daemon's `apps-list` that `install_customize` waited on: `app.open` then answers
+    # "This app has no page to open" for a page `web_pages` already lists (2026-12-01 step 8d7d2eff, NIGHTLY
+    # 4653689172001). Asked again while that is the answer, for up to 15 s; `open_attempts` keeps the lag visible.
+    open_attempts, opened, deadline = 0, None, time.monotonic() + 15
+    while True:
+        open_attempts += 1
+        opened = ctx.rpc("action.run", {"action": "app.open", "args": {"app": CUSTOMIZE_APP}}, timeout=30)
+        lagging = isinstance(opened, dict) and "no page to open" in json.dumps(opened.get("error") or "")
+        if not lagging or time.monotonic() > deadline:
+            break
+        time.sleep(1)
     tab = f"app:{CUSTOMIZE_APP}"
     snapshot = wait_for(lambda: (s := ctx.rpc("snapshot.get", {}, timeout=15)) and tab in json.dumps(s) and s,
                         wait=15)
@@ -448,7 +494,7 @@ def row_web_pane(ctx: Ctx) -> dict:
                                              if isinstance(p, dict)),
                       "open_answered": isinstance(opened, dict) and "error" not in opened,
                       "page_tab_open": bool(snapshot), "page_content_drawn": drawn["drawn"]},
-           "install": install, "web_pages": pages, "open": opened,
+           "install": install, "web_pages": pages, "open": opened, "open_attempts": open_attempts,
            "page_tab": find_tab(snapshot, tab) if snapshot else None, "drawing": drawn}
     if drawn.get("skipped"):
         # Not captured on this Mac (unattended, no screen-capture alert bypass): the drawing is unproven, not failed.

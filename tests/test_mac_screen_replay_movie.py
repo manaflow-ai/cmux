@@ -10,6 +10,7 @@ Run: python3 tests/test_mac_screen_replay_movie.py
 from __future__ import annotations
 
 import importlib.util
+import json
 import subprocess
 import tempfile
 import unittest
@@ -96,10 +97,27 @@ class TabReadTest(unittest.TestCase):
 
 
     def test_retry_only_a_replay_that_missed_glass(self) -> None:
-        self.assertIsNone(replay.retry_tab({"ok": True, "tab": "t", "decode_present_ms": {"p50": 9}}))
-        self.assertEqual(replay.retry_tab({"ok": False, "tab": "t", "frames_presented": 0}), "t")
-        self.assertEqual(replay.retry_tab({"ok": True, "store_tab": "s", "decode_present_ms": None}), "s")
-        self.assertIsNone(replay.retry_tab({"ok": False, "error": "no app"}))
+        self.assertEqual(replay.retry_tabs({"ok": True, "tab": "t", "decode_present_ms": {"p50": 9}}), [])
+        self.assertEqual(replay.retry_tabs({"ok": False, "tab": "t", "frames_presented": 0}), ["t"])
+        self.assertEqual(replay.retry_tabs({"ok": True, "store_tab": "s", "decode_present_ms": None}), ["s"])
+        self.assertEqual(replay.retry_tabs({"ok": False, "error": "no app"}), [])
+
+    def test_retry_focuses_the_store_tab_before_the_page_key(self) -> None:
+        # A fleet Mac, 2026-11-30 07:30Z: `tab local-page:mac-screen:UUID focus` -> "no tab matches"; tab.focus takes tab_...
+        got = replay.retry_tabs({"ok": False, "tab": "local-page:mac-screen:e98f", "store_tab": "tab_10df",
+                                 "frames_presented": 0})
+        self.assertEqual(got, ["tab_10df", "local-page:mac-screen:e98f"])
+
+    def test_window_tab_picks_a_tab_with_a_window(self) -> None:
+        rows = {"tabs": [{"tab": "a", "window_id": None}, {"tab": "b", "window_id": 41}]}
+        self.assertEqual(replay.window_tab(json.dumps(rows)), "b")
+        self.assertIsNone(replay.window_tab(json.dumps({"tabs": [{"tab": "a", "window_id": None}]})))
+        self.assertIsNone(replay.window_tab("not json"))
+
+    def test_diag_keeps_why_a_window_got_no_present_time(self) -> None:
+        got = replay.diag(json.dumps({"tabs": [{"tab": "b", "window_id": 41, "window_occluded": True, "x": 1}]}))
+        self.assertEqual(got[0]["window_occluded"], True)
+        self.assertNotIn("x", got[0])
 
 
 if __name__ == "__main__":

@@ -21,9 +21,9 @@ import { AgentMark, agentBrand, hasAgentMark } from "../shared/AgentMark";
 import { chipFace as faceFor, harnessFace } from "./chipFace";
 import { agentDisplayName, picksOwnModel } from "./agents";
 import { agentKey } from "../shared/agentKey";
-import { isDefaultChoice } from "./defaultChoice";
+import { isDefaultChoice, modelIdName } from "./defaultChoice";
 import { CheckIcon, ChevronIcon, SearchIcon } from "./ComposerPickers";
-import { PICKER_LABELS, nearestLevel } from "./composerPickerModel";
+import { PICKER_LABELS, carriedEffortForModel, readableShortName } from "./composerPickerModel";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { FORK_ICON } from "./icons/forkIcon";
 import { Icon } from "./icons/Icon";
@@ -46,7 +46,7 @@ import { groupVariants } from "./modelVariants";
 import { registerPicker, ChatViewParked, registerModelCommand } from "./pickerOpeners";
 import { OnNewTab } from "./newTabComposer";
 import { relevantModelSections } from "./relevantModels";
-import { type QuickFamily, type QuickModel, hostTabBrand } from "./quickModelMenuModel";
+import { type QuickFamily, type QuickModel, familyTabs, leadRoute } from "./quickModelMenuModel";
 import { QuickModelColumns } from "./QuickModelColumns";
 import { EffortPicker } from "./EffortPicker";
 import { PickerChoiceGroup } from "./PickerChoiceGroup";
@@ -145,18 +145,21 @@ function sectionsFor(
   const cached = choiceCache.get(entry);
   if (cached?.lang === lang) return cached.sections;
   const seen = new Set<string>();
-  // A route of another brand's tab (Antigravity in Gemini's) lists only that brand's models.
-  const hostBrand = hostTabBrand(entry.acpmuxHarness ?? entry.id);
   const choices = entry.models.flatMap((model): ModelChoice[] => {
     const defaultChoice = entry.family === "prime" && isDefaultChoice(model);
     if (isDefaultChoice(model) && !defaultChoice) return [];
-    if (hostBrand && agentBrand(model.id) !== hostBrand) return [];
     if (seen.has(model.id)) return [];
     seen.add(model.id);
+    const rawName = readableShortName(model.shortName) || model.name || model.id;
+    const name = defaultChoice
+      ? translate("picker.default", {}, lang)
+      : rawName === model.id
+        ? modelIdName(model.id, (key, vars) => translate(key, vars, lang))
+        : rawName;
     return [
       {
         id: model.id,
-        name: defaultChoice ? translate("picker.default", {}, lang) : model.shortName || model.name || model.id,
+        name,
         ...(defaultChoice ? { defaultChoice: true } : {}),
         ...(model.family ? { family: model.family } : {}),
         ...(model.unavailable ? { unavailable: model.unavailable, codexUpdateVersion: model.codexUpdateVersion } : {}),
@@ -245,7 +248,6 @@ function railByHarness(
   list: QuickFamily[],
   running: string | undefined,
   profiles: Readonly<Record<string, readonly PickerProfile[]>> = {},
-  signedOut: (id: string) => boolean = () => false,
   setupRoute: (route: QuickFamily) => QuickFamily = (route) => route,
 ): QuickFamily[] {
   const seen = new Set<string>();
@@ -283,7 +285,6 @@ function railByHarness(
         if (
           seen.has(profile.id) ||
           profile.unavailable ||
-          signedOut(profile.id) ||
           !profile.name ||
           profile.name === own.name ||
           names.some((other) => other.id !== profile.id && other.name === profile.name)
@@ -717,6 +718,20 @@ export function ModelPicker(props: ModelPickerProps) {
     });
     return true;
   };
+  /// Install for a missing harness: the composer's in-place setup with no model (a pick of none).
+  const installHere = useCallback(
+    (owner: HarnessChoice) =>
+      pickerState(owner) === undefined && onSetUpPick
+        ? () =>
+            onSetUpPick({
+              harness: owner.acpmuxHarness ?? owner.id,
+              name: owner.name,
+              model: "",
+              notInstalled: owner.notInstalled === true,
+            })
+        : undefined,
+    [pickerState, onSetUpPick],
+  );
   const t = useT();
   const showChipIcon = useModelChipIcon();
   // The Default row's name follows the pane language (`sectionsFor`), so model rows do too.
@@ -836,7 +851,9 @@ export function ModelPicker(props: ModelPickerProps) {
             (entry) =>
               entry.ids.includes(harness ?? "") ||
               entry.ids.some((id) => forkTargets.has(id)) ||
-              forkTargets.has(entry.acpmuxHarness ?? entry.id),
+              forkTargets.has(entry.acpmuxHarness ?? entry.id) ||
+              entry.notInstalled === true ||
+              !!entry.unavailable,
           )
         : undefined,
     [allHarnesses, forkTargets, harness, props.harnessFixed],
@@ -921,9 +938,23 @@ export function ModelPicker(props: ModelPickerProps) {
       // searchModels' matches, in its order, from the index's keys (nothing per model per key).
       for (const row of searchIndex.find(parsed)) owner.set(row.model, row.entry);
     } else if (starredView) {
-      for (const entry of harnesses)
-        if (!entry.folder && !needsSetup(entry))
-          for (const model of choicesFor(entry, lang)) if (favorites.has(model.id)) owner.set(model, entry);
+      const picked: { model: ModelChoice; entry: HarnessChoice; running: boolean }[] = [];
+      const seen = new Map<string, number>();
+      for (const entry of harnesses) {
+        if (entry.folder || needsSetup(entry)) continue;
+        const running = entry.ids.includes(harness ?? "");
+        for (const model of choicesFor(entry, lang)) {
+          if (!favorites.has(model.id)) continue;
+          const at = seen.get(model.id);
+          if (at === undefined) {
+            seen.set(model.id, picked.length);
+            picked.push({ model, entry, running });
+          } else if (running && !picked[at]!.running) {
+            picked[at] = { model, entry, running };
+          }
+        }
+      }
+      for (const { model, entry } of picked) owner.set(model, entry);
     } else if (selected && listsModels(selected)) {
       // Every model past the top ones folds under More models until opened (cx-jqkx, cx-espus).
       const { latest, older } = shownSections(selected, runsHere, lang);
@@ -1204,19 +1235,19 @@ export function ModelPicker(props: ModelPickerProps) {
     if (active >= rowCount) setActive(Math.max(rowCount - 1, 0));
   }, [active, rowCount]);
 
-  /// The chat's level as `model` takes it: the same level, else the nearest listed; none if the model's
-  /// levels are unknown or the chat has no level.
-  const carriedEffort = (model: ModelChoice) => {
-    const now = props.effort;
-    if (!now || isDefaultChoice({ id: now }) || !model.efforts?.length) return undefined;
-    return nearestLevel(
-      now,
-      model.efforts.map((id) => ({ id, name: id, ...(id === model.defaultEffort ? { recommended: true } : {}) })),
-    );
-  };
+  /// The chat's level as `model` takes it: the same level, else the nearest listed, else the
+  /// model's default; none if the model's levels are unknown.
+  const carriedEffort = (model: ModelChoice) => carriedEffortForModel(props.effort, model);
   const selectModel = (model: ModelChoice) => {
     const owner = owners.get(model);
-    if (model.unavailable || model.defaultChoice || !owner?.pickable || cloudDisconnected(owner)) return;
+    if (
+      model.unavailable ||
+      model.defaultChoice ||
+      !owner?.pickable ||
+      cloudDisconnected(owner) ||
+      (staleHere(owner) && !owner.ids.includes(harness ?? ""))
+    )
+      return;
     // A typed effort/fast mode, or a model of another harness, lands as one combo. A plain pick of another
     // model keeps the chat's nearest level and its Fast where supported (#48444: model, reasoning and Fast
     // are independent; Codex resets its level on a switch).
@@ -1322,17 +1353,6 @@ export function ModelPicker(props: ModelPickerProps) {
       ),
     );
     const list: QuickFamily[] = [];
-    // A harness whose probe failed lends no stale rows to Starred, unless it runs the chat.
-    const stale = (entry: HarnessChoice) => staleHere(entry) && !entry.ids.includes(harness ?? "");
-    const starred = startable
-      .filter((entry) => !needsSetup(entry) && !stale(entry))
-      .flatMap((entry) =>
-        groupChoices(
-          choicesFor(entry, lang).filter((model) => favorites.has(model.id)),
-          entry.ids.includes(harness ?? "") ? props.model : undefined,
-        ).map((model) => row(entry, model)),
-      );
-    if (starred.length) list.push({ id: STARRED, name: starredText, starred: true, models: starred, more: [] });
     for (const entry of startable) {
       const signInNote = signInNoteFor(entry);
       const signInAction = signInActionFor(entry);
@@ -1358,8 +1378,11 @@ export function ModelPicker(props: ModelPickerProps) {
         ...(unavailable ? { unavailable: true } : {}),
         ...(ownModelless ? { note: t("picker.chiefOwnModel") } : {}),
         ...(unavailableHere ? { note: unavailableText } : {}),
-        ...(missing ? { note: t("harnesses.notInstalled") } : {}),
-        ...(missing && onAddAgent ? { setUp: onAddAgent } : {}),
+        ...(missing ? { note: t("harnesses.notInstalled"), notInstalled: true } : {}),
+        // Install runs the CLI's installer in place when the composer can (harnessSetup.ts: install,
+        // look again, sign in), with no model picked yet: the tab then lists its models
+        // (cmux#68911: a started chat had no Install at all, only "Not installed").
+        ...(missing && (installHere(entry) ?? onAddAgent) ? { setUp: (installHere(entry) ?? onAddAgent)! } : {}),
         ...(signInNote ? { note: signInNote } : {}),
         ...(pickerState(entry) === "unsupported" ? { cloudSoon: true } : {}),
         ...(locked ? { locked: true, cloudReason: signInNote } : {}),
@@ -1376,47 +1399,91 @@ export function ModelPicker(props: ModelPickerProps) {
     }
     // One tab per model family (QuickModelMenu's familyTabs): entries running one brand's models are
     // routes of its tab, chosen in the menu's Account row.
-    const rail = railByHarness(
-      list,
-      harness ?? current?.id,
-      props.profiles,
-      (id) => signedOut?.[id] !== undefined,
-      cloudServed
-        ? (route) => {
-            const state = cloudPickerState(cloudServed, route.id);
-            if (state !== "unsupported" && state !== "disconnected") return route;
-            const entry = {
-              id: route.id,
-              ids: [route.id],
-              name: route.name,
-              family: route.accountFamily,
-              models: [],
-              pickable: true,
-            };
-            const action = signInActionFor(entry);
-            return {
-              ...route,
-              note: signInNoteFor(entry),
-              logIn: action?.run,
-              logInLabel: action?.label,
-              cloudSoon: state === "unsupported",
-              ...(state === "disconnected" ? { locked: true, cloudReason: signInNoteFor(entry) } : {}),
-            };
-          }
-        : undefined,
-    );
-    if (cloudServed || !forkTargets || !forkHarnesses) return rail;
+    const running = harness ?? current?.id;
+    const rail = railByHarness(list, running, props.profiles, (route) => {
+      if (cloudServed) {
+        const state = cloudPickerState(cloudServed, route.id);
+        if (state !== "unsupported" && state !== "disconnected") return route;
+        const entry = {
+          id: route.id,
+          ids: [route.id],
+          name: route.name,
+          family: route.accountFamily,
+          models: [],
+          pickable: true,
+        };
+        const action = signInActionFor(entry);
+        return {
+          ...route,
+          note: signInNoteFor(entry),
+          logIn: action?.run,
+          logInLabel: action?.label,
+          cloudSoon: state === "unsupported",
+          ...(state === "disconnected" ? { locked: true, cloudReason: signInNoteFor(entry) } : {}),
+        };
+      }
+      if (signedOut?.[route.id] === undefined) return route;
+      const entry = {
+        id: route.id,
+        ids: [route.id],
+        name: route.name,
+        family: route.accountFamily,
+        models: [],
+        pickable: true,
+      };
+      const action = signInActionFor(entry);
+      return {
+        ...route,
+        note: signInNoteFor(entry),
+        logIn: action?.run,
+        logInLabel: action?.label,
+      };
+    });
     // A started chat lists models of its own harness and each profile Continue In… can take (Leo
     // 2026-11-06: "Everybody wants to see the models"), including launch profiles expanded from a folded
-    // catalog family; a pick of another's is held for the next message, never a fork now.
-    const takes = (id: string) => id === current?.id || forkTargets.has(id);
-    return rail.flatMap((family): QuickFamily[] => {
-      if (family.starred) {
-        const models = family.models.filter((model) => takes(model.family));
-        return models.length ? [{ ...family, models }] : [];
+    // catalog family; a pick of another's is held for the next message, never a fork now. Uninstalled
+    // and probe-failed harnesses stay on the rail (grayed out) so the person can install or check them.
+    const filterFork = !cloudServed && !!forkTargets && !!forkHarnesses;
+    const takes = (id: string) => id === current?.id || !!forkTargets?.has(id);
+    const visibleRail = filterFork
+      ? rail.filter((family) => takes(family.id) || family.notInstalled === true || family.unavailable === true)
+      : rail;
+    // Deduplicate Starred across routes of the same family (and harnesses sharing a model id),
+    // preferring the chat's running harness, then each family tab's lead route, while keeping rail order.
+    const tabs = familyTabs(visibleRail);
+    const leadIds = new Set(tabs.map((tab) => leadRoute(tab, running).id));
+    const tabOf = new Map(tabs.flatMap((tab) => tab.routes.map((route) => [route.id, tab.key] as const)));
+    // A harness whose probe failed lends no stale rows to Starred, unless it runs the chat.
+    const stale = (entry: HarnessChoice) => staleHere(entry) && !entry.ids.includes(harness ?? "");
+    const starred: QuickModel[] = [];
+    const seenStarred = new Map<string, { index: number; rank: number }>();
+    for (const entry of startable) {
+      if (needsSetup(entry) || stale(entry) || (filterFork && !takes(entry.id))) continue;
+      const isRunning = entry.ids.includes(harness ?? "");
+      const rank = isRunning ? 2 : leadIds.has(entry.id) ? 1 : 0;
+      const tabKey = tabOf.get(entry.id);
+      const grouped = groupChoices(
+        choicesFor(entry, lang).filter((model) => favorites.has(model.id)),
+        isRunning ? props.model : undefined,
+      ).map((model) => row(entry, model));
+      for (const model of grouped) {
+        const keys = [model.id];
+        if (tabKey && !model.provider) keys.push(`${tabKey}\u0000${model.name}`);
+        const existing = keys.map((key) => seenStarred.get(key)).find((hit) => hit !== undefined);
+        if (!existing) {
+          const slot = { index: starred.length, rank };
+          starred.push(model);
+          for (const key of keys) seenStarred.set(key, slot);
+        } else if (rank > existing.rank) {
+          starred[existing.index] = model;
+          existing.rank = rank;
+          for (const key of keys) seenStarred.set(key, existing);
+        }
       }
-      return takes(family.id) ? [family] : [];
-    });
+    }
+    return starred.length
+      ? [{ id: STARRED, name: starredText, starred: true, models: starred, more: [] }, ...visibleRail]
+      : visibleRail;
   }, [
     modelsNeeded,
     quick,
@@ -1438,6 +1505,7 @@ export function ModelPicker(props: ModelPickerProps) {
     staleHere,
     pickerState,
     onAddAgent,
+    installHere,
     favorites,
     starredText,
     harness,
@@ -1455,9 +1523,10 @@ export function ModelPicker(props: ModelPickerProps) {
   const pickQuick = (model: QuickModel): boolean => {
     const owner = harnesses.find((entry) => entry.id === model.family);
     if (!owner || model.disabled || !owner.pickable) return false;
+    const here = owner.ids.includes(harness ?? "");
+    if (staleHere(owner) && !here) return false;
     if (needsSetup(owner)) return setUpPick(owner, model.id, model.effort, model.fast);
     const harnessId = owner.acpmuxHarness ?? owner.id;
-    const here = owner.ids.includes(harness ?? "");
     if (onCombo && (model.effort || model.fast || !here)) {
       onCombo({ harness: harnessId, model: model.id, effort: model.effort, fast: model.fast });
       return false;
@@ -1501,7 +1570,7 @@ export function ModelPicker(props: ModelPickerProps) {
     if (id === harness || (state === undefined && signedOut?.[id] !== undefined)) return;
     if (state === "unsupported" || state === "disconnected") return;
     const owner = allHarnesses.find((entry) => entry.id === id);
-    if (owner && needsSetup(owner)) return;
+    if (owner && (needsSetup(owner) || staleHere(owner))) return;
     const target = owner?.acpmuxHarness ?? id;
     if (forkTargets && props.harnessFixed) {
       // The route's label as the menu shows it ("Claude (work)"), for the chip and tooltip.
@@ -2163,17 +2232,27 @@ export function ModelPicker(props: ModelPickerProps) {
           )}
           <div className="acpmux-mp-content flex min-w-0 flex-1 flex-col">
             {!cloudServed && sessionAuthText && (
-              <output className="acpmux-mp-auth flex flex-none items-center gap-2 border-b-[0.5px] border-edge px-3 py-2 text-detail text-muted">
-                <span className="min-w-0 flex-1">{sessionAuthText}</span>
-                {canSessionLogin(props.sessionAuth) && props.onSessionLogin && (
-                  <Button bare type="button" className="acpmux-mp-auth-action" onClick={() => props.onSessionLogin?.()}>
-                    {authLoginText(props.sessionAuth, t)}
-                  </Button>
-                )}
-                {props.onSessionAuthRefresh && (
-                  <Button bare type="button" className="acpmux-mp-auth-action" onClick={props.onSessionAuthRefresh}>
-                    {t("harnesses.checkAgain")}
-                  </Button>
+              <output className="acpmux-mp-auth flex flex-none flex-wrap items-center gap-2 border-b-[0.5px] border-edge px-3 py-2 text-detail text-muted">
+                <span className="min-w-[min(12em,100%)] flex-auto">{sessionAuthText}</span>
+                {/* The actions move as one group: beside the words when they fit, else on their own line. */}
+                {((canSessionLogin(props.sessionAuth) && props.onSessionLogin) || props.onSessionAuthRefresh) && (
+                  <div className="flex max-w-full flex-none flex-wrap items-center gap-2 [&>button]:min-w-0 [&>button]:max-w-full">
+                    {canSessionLogin(props.sessionAuth) && props.onSessionLogin && (
+                      <Button
+                        bare
+                        type="button"
+                        className="acpmux-mp-auth-action"
+                        onClick={() => props.onSessionLogin?.()}
+                      >
+                        {authLoginText(props.sessionAuth, t)}
+                      </Button>
+                    )}
+                    {props.onSessionAuthRefresh && (
+                      <Button bare type="button" className="acpmux-mp-auth-action" onClick={props.onSessionAuthRefresh}>
+                        {t("harnesses.checkAgain")}
+                      </Button>
+                    )}
+                  </div>
                 )}
               </output>
             )}

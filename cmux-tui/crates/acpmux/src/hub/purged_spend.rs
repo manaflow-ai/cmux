@@ -196,6 +196,6 @@ pub(crate) fn append(path: &Path, line: &Value) -> std::io::Result<()> {
     writeln!(f, "{line}")
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "purged_spend_tests.rs"]
 mod tests;

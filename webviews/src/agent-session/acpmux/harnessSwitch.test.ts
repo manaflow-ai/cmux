@@ -447,3 +447,68 @@ test("a held first prompt draws its pastes and images from the Enter, as its sen
   expect(second!.inlineParts?.map((part) => part.kind)).toEqual(["text", "pasted", "text", "image"]);
   expect(second!.images).toMatchObject([{ id: "shot", mimeType: "image/png", src: `data:image/png;base64,${PNG}` }]);
 });
+
+test("a prompt handed off to an async send stays in rows until the session draws it, never flashing empty", async () => {
+  const harnessSwitch = new HarnessSwitch();
+  let raw = {
+    type: "snapshot",
+    protocolVersion: 1,
+    rows: [],
+    sessions: [],
+    connection: "connected",
+    origin: "local",
+    isWorking: false,
+    queue: [],
+    catalog: [{ id: "claude", name: "Claude Code", models: [] }],
+    canLoadOlder: false,
+    turnsEnded: 0,
+  } as unknown as AcpmuxSnapshot;
+  const observedCounts: number[] = [];
+  const observe = () => observedCounts.push(applySwitch(raw, harnessSwitch.view()).rows.length);
+  harnessSwitch.subscribe(observe);
+
+  let releaseSend!: () => void;
+  const sendPending = new Promise<void>((resolve) => {
+    releaseSend = resolve;
+  });
+  harnessSwitch.connect({
+    turnRunning: () => false,
+    shown: () =>
+      raw.sessionId ? { sessionId: raw.sessionId, harness: "claude", empty: raw.rows.length === 0 } : undefined,
+    create: async () => "s-start",
+    leave: () => {},
+    open: async (id) => {
+      raw = { ...raw, sessionId: id, chatRead: true, chatAttached: true, rows: [] };
+      observe();
+      return id;
+    },
+    send: async (text, _att, promptId) => {
+      await sendPending;
+      raw = {
+        ...raw,
+        rows: [{ id: `local-${promptId}`, version: 1, at: 1, kind: "user", text, pending: true }],
+      };
+      harnessSwitch.reconcile(raw);
+      observe();
+    },
+    setModel: async () => {},
+    setMode: async () => {},
+    setConfig: async () => {},
+    discard: () => {},
+    prewarm: () => {},
+    prewarmSupported: () => false,
+  });
+
+  const started = harnessSwitch.switchTo("claude", "/work");
+  const sent = harnessSwitch.send("first prompt", [], undefined, "p-handoff", true);
+  expect(await started).toBe("s-start");
+  // Between `open` completing and `port.send` publishing `local-p-handoff`, the transcript never drops to 0 rows.
+  expect(applySwitch(raw, harnessSwitch.view()).rows.map((row) => row.id)).toEqual(["local-p-handoff"]);
+  releaseSend();
+  await sent;
+  // After first send row appeared, rows never went back to 0.
+  const firstShown = observedCounts.findIndex((count) => count > 0);
+  expect(firstShown).toBeGreaterThanOrEqual(0);
+  expect(observedCounts.slice(firstShown)).not.toContain(0);
+  expect(harnessSwitch.view().settling).toBeUndefined();
+});

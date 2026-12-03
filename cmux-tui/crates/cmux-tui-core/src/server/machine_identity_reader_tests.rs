@@ -127,14 +127,9 @@ fn cmux_next_machine_identity_reader_revisions_name_the_oldest_client_protocol()
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(
         reply["data"]["min_protocol"],
-        json!(crate::server::identify_reply::parts::MIN_CLIENT_PROTOCOL_VERSION)
+        json!(identify_reply::parts::MIN_CLIENT_PROTOCOL_VERSION)
     );
-    assert_eq!(reply["data"]["protocol"], json!(crate::server::PROTOCOL_VERSION));
-    const {
-        assert!(
-            crate::server::identify_reply::parts::MIN_CLIENT_PROTOCOL_VERSION
-                <= crate::server::PROTOCOL_VERSION
-        )
-    };
+    assert_eq!(reply["data"]["protocol"], json!(PROTOCOL_VERSION));
+    const { assert!(identify_reply::parts::MIN_CLIENT_PROTOCOL_VERSION <= PROTOCOL_VERSION) };
     assert!(identify(&mux, json!({}))["data"].get("min_protocol").is_none());
 }

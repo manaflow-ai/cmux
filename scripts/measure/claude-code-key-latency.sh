@@ -19,6 +19,15 @@
 #                 are typed), long-stream (the turns= history open, a reply streaming under it)
 #   claude=V      the Claude Code release, checked against its release manifest
 #   dmg=          the cmux NEXT DMG: nightly (the NIGHTLY feed's newest, default) or one https URL
+#   sample=1      under stream and long-stream, `sample` the app, its Chromium helpers and WebContent while the composer's
+#                 keys are typed (report.tgz keeps each report; KEYLAT-SAMPLE lines print each one's top of stack)
+#   tunable=KEYS  Debug Settings toggles turned on for this launch only (a comma list, e.g.
+#                 browserPage.drawKeysAtOnce), through an override file of this run's own: the row of a setting
+#                 that is off by default, beside the default's row on the same Mac. Prints `KEYLAT tunables ...`
+#   chatperf=1    under stream and long-stream, the chat page's own capture (`agent.chat.perf`) while the composer's
+#                 keys are typed: each key's phases (queued, handler, frame script, render, after the frame) and every
+#                 key at or over 60 ms with the long frames it waited behind and painted in (KEYLAT-CHATPERF lines;
+#                 chatperf-<part>.json in report.tgz)
 # The reply comes from scripts/measure/claude_code_key_latency_route.py: the Messages API on loopback with no model
 # behind it, so no credential reaches the worker and both sides get the same text at the same pace. The history is
 # scripts/measure/claude_code_key_latency_history.py: one conversation file, written once per home, that Claude
@@ -53,7 +62,7 @@ cd "$(dirname "$0")/../.." || exit 3
 here="$PWD"
 out="$here/.build/claude-code-key-latency"
 rm -rf "$out" && mkdir -p "$out/shots" && chmod -R 0777 "$out"
-rounds=4 per_round=10 gap_ms=100 dmg=nightly turns=2000 rate=20 duress=idle,stream,long-stream claude_version=2.1.332
+rounds=4 per_round=10 gap_ms=100 dmg=nightly turns=2000 rate=20 duress=idle,stream,long-stream claude_version=2.1.332 sample=0 chatperf=0 tunable=
 for arg in "$@"; do
   case "$arg" in
     rounds=*) rounds="${arg#rounds=}" ;;
@@ -63,6 +72,9 @@ for arg in "$@"; do
     rate=*) rate="${arg#rate=}" ;;
     duress=*) duress="${arg#duress=}" ;;
     claude=*) claude_version="${arg#claude=}" ;;
+    sample=0|sample=1) sample="${arg#sample=}" ;;
+    chatperf=0|chatperf=1) chatperf="${arg#chatperf=}" ;;
+    tunable=*) tunable="${arg#tunable=}" ;;
     dmg=nightly|dmg=https://*) dmg="${arg#dmg=}" ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
@@ -72,6 +84,7 @@ done
 [[ "$gap_ms" =~ ^[0-9]+$ ]] && (( gap_ms >= 30 && gap_ms <= 1000 )) || { echo "gap-ms= must be 30 to 1000" >&2; exit 2; }
 [[ "$turns" =~ ^[0-9]+$ ]] && (( turns >= 1 && turns <= 20000 )) || { echo "turns= must be 1 to 20000" >&2; exit 2; }
 [[ "$rate" =~ ^[0-9]+$ ]] && (( rate >= 1 && rate <= 1000 )) || { echo "rate= must be 1 to 1000" >&2; exit 2; }
+[[ -z "$tunable" || "$tunable" =~ ^[A-Za-z][A-Za-z0-9.]*(,[A-Za-z][A-Za-z0-9.]*)*$ ]] || { echo "tunable= is a list of Debug Settings keys" >&2; exit 2; }
 [[ "$duress" =~ ^(idle|stream|long-stream)(,(idle|stream|long-stream))*$ ]] || { echo "duress= is a list of idle, stream, long-stream" >&2; exit 2; }
 [[ "$claude_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "claude= must be a release like 2.1.332" >&2; exit 2; }
 
@@ -141,7 +154,7 @@ source scripts/ci/lib/signing-runtime-guard.sh
 cmux_signing_runtime_guard || exit 3
 
 printf '%s\n' "$here" "$out" "$work" "$work/bin/keylat" "$work/bin/claude" "$route" "$rounds" "$per_round" "$gap_ms" "$turns" \
-  "$duress" "$claude_version" "$work/dl/cmux.dmg" >"$work/driver.args"
+  "$duress" "$claude_version" "$work/dl/cmux.dmg" "$sample" "$chatperf" "$tunable" >"$work/driver.args"
 GITHUB_WORKSPACE="$here" scripts/ci/frame-pacing/console-session.sh bash scripts/measure/screen-stream-eval.sh \
   granted-step=claude-code-key-latency "granted-args=$work/driver.args" 2>&1 | tee "$out/run.log"
 rc=${PIPESTATUS[0]}
@@ -184,7 +197,7 @@ for duress, suffix in (("idle", ""), ("stream", "-stream"), ("long-stream", "-lo
         if ratio is not None:
             report["rows"].append({"name": f"typing.rivals.ratio.{duress}", "p95": ratio, "unit": "x"})
         print(f"KEYLAT-RIVAL {duress} claude-code-terminal-app p95 {rival['p95']} cmux-composer p95 {ours['p95']} ratio {ratio}")
-report["lines"] = [line for line in log.splitlines() if re.match(r"KEYLAT(-DEL|-DURESS|-RIVAL)? |KEYLAT version ", line)]
+report["lines"] = [line for line in log.splitlines() if re.match(r"KEYLAT(-DEL|-DURESS|-RIVAL|-CHATPERF)? |KEYLAT version ", line)]
 (out / "report.json").write_text(json.dumps(report, indent=2, sort_keys=True))
 PY
 tar -czf "$work/report.tgz" -C "$out" . 2>/dev/null && mv "$work/report.tgz" "$out/report.tgz"

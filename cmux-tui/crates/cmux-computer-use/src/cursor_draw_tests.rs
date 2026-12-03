@@ -95,6 +95,26 @@ fn the_glide_starts_at_the_old_point_and_ends_at_the_new_one() {
 }
 
 #[test]
+fn codex_glide_uses_critically_damped_approach_with_no_overshoot() {
+    let (a, b) = (p(0.0, 0.0), p(400.0, 200.0));
+    let (p0, done0) = codex_glide(a, b, Duration::ZERO);
+    assert_eq!(p0, a);
+    assert!(!done0);
+    let (p1, done1) = codex_glide(a, b, Duration::from_millis(80));
+    assert!(!done1);
+    assert!(p1.x > 180.0 && p1.x < 400.0, "{p1:?}");
+    assert!(p1.y > 90.0 && p1.y < 200.0, "{p1:?}");
+    // No overshoot even past settle.
+    let (pend, done_end) = codex_glide(a, b, Duration::from_secs(2));
+    assert_eq!(pend, b);
+    assert!(done_end);
+    // Short hop settles faster than a long hop.
+    let (_, short_done) = codex_glide(p(0.0, 0.0), p(40.0, 0.0), Duration::from_millis(320));
+    let (_, long_done) = codex_glide(p(0.0, 0.0), p(1200.0, 0.0), Duration::from_millis(320));
+    assert!(short_done && !long_done);
+}
+
+#[test]
 fn show_cursor_off_draws_nothing_and_hides_what_is_up() {
     let seen = Arc::new(Seen::default());
     let gate = ShowCursor::new(seen.clone(), true);

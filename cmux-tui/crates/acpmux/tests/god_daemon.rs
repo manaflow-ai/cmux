@@ -138,9 +138,15 @@ const PAGE_BYTES: u64 = 131072;
 /// How long the run waits for every chat log to be read, and how often it asks.
 const ALL_LOGS: Duration = Duration::from_secs(120);
 const ALL_LOGS_POLL: Duration = Duration::from_millis(50);
-/// When, after the restarted daemon was spawned, the sweep sends again (`restartSendAfterUs`):
-/// past startup's background passes, so a slower first send names startup work, not size.
-const RESTART_SEND_AFTER_MS: [u64; 2] = [1500, 4000];
+/// When, after the restarted daemon was spawned, its timed sends start (`restartSendFirstTokenUs`):
+/// past startup's background passes (cold segments, retention, packs), the same wait at every
+/// size. The first send right after the restart is kept beside them (`restartFirstSendUs`).
+const RESTART_SETTLE_MS: u64 = 1500;
+/// How many sends the restart's time to first token is the median of: one send's swing (10 to
+/// 18 ms on one host, the same build) decided the size ratio's max on its own.
+const RESTART_SENDS: usize = 7;
+/// When, after the restarted daemon was spawned, the sweep sends once more (`restartSendAfterUs`).
+const RESTART_SEND_AFTER_MS: [u64; 1] = [4000];
 
 /// The longest a size sweep waits for a chat's adoption checkpoint before its restart.
 const ADOPTION_CHECKPOINT_WITHIN: Duration = Duration::from_secs(300);
@@ -2212,6 +2218,9 @@ fn paired_rounds(
     let (mut sized, mut low) = (Rounds::default(), Rounds::default());
     for round in 0..rounds {
         let floor_asks = floor_params(floor, round);
+        // The order alternates: whichever side goes first sets the pace, and `&&` skips the
+        // second after a failed first. Clippy reads the two `&&`s as the same block.
+        #[allow(clippy::if_same_then_else, reason = "the two blocks call in opposite orders")]
         let ok = if round % 2 == 0 {
             low.take(&mut floor.rpc, method, round, &floor.prepared, floor_asks)
                 && sized.take(rpc, method, round, prepared, params(round))
@@ -2603,7 +2612,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
         &mut rpc,
         floor.as_deref_mut(),
         "_acpmux/events",
-        rounds,
+        PROMPT_PAGE_ROUNDS,
         &prepared,
         |_| prompt_page(&id, last),
         |f, _| prompt_page(&f.id, f.last),
@@ -2615,7 +2624,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
     };
     let (forward_us, _, forward_error) = paired_rounds(
         &mut rpc,
-        floor.as_deref_mut(),
+        floor,
         "_acpmux/events",
         rounds,
         &prepared,
@@ -2707,9 +2716,19 @@ fn size_run(label: &str, bytes: u64) -> Value {
         .and_then(|p| oldest_seq(&p))
         .zip(last_before_restart)
         .is_some_and(|(seq, before)| seq > before);
-    let restart_send = send_first_token(&mut rpc, &id, &format!("size {label} restarted"));
+    let restart_first = send_first_token(&mut rpc, &id, &format!("size {label} restarted"));
     let (restart_rss, restart_peak_rss) = daemon.rss();
     let restart_maps = daemon.rss_maps();
+    // The timed sends: the median of `RESTART_SENDS` once startup's passes settle, so the size
+    // ratio reads the chat's size, not one send's luck.
+    let since = daemon.spawned.elapsed().as_millis() as u64;
+    std::thread::sleep(Duration::from_millis(RESTART_SETTLE_MS.saturating_sub(since)));
+    let restart_sends: Vec<Result<u64, Value>> = (0..RESTART_SENDS)
+        .map(|round| send_first_token(&mut rpc, &id, &format!("size {label} restarted {round}")))
+        .collect();
+    let restart_samples: Vec<u64> =
+        restart_sends.iter().filter_map(|r| r.as_ref().ok().copied()).collect();
+    let restart_send_error = restart_sends.iter().find_map(|r| r.as_ref().err().cloned());
     // The same send again once startup's background passes (cold segments, retention, packs)
     // have had time to run: a first send slower than these waited on startup work, not on size.
     let restart_send_after: Vec<(u64, Result<u64, Value>)> = RESTART_SEND_AFTER_MS
@@ -2782,8 +2801,8 @@ fn size_run(label: &str, bytes: u64) -> Value {
         "restartAttachMs": restart_attach_ms, "restartAttachError": restart_attach.as_ref().err(),
         "restartAllLogsMs": restart_all_logs.as_ref().ok(),
         "restartAllLogsError": restart_all_logs.as_ref().err(), "restartAdopted": adopted,
-        "restartSendFirstTokenUs": restart_send.as_ref().ok(),
-        "restartSendError": restart_send.as_ref().err(),
+        "restartSendFirstTokenUs": median(&restart_samples),
+        "restartSendError": restart_send_error,
         "restartSendAfterUs": restart_send_after.iter()
             .map(|(after, r)| json!({"afterMs": after, "us": r.as_ref().ok(), "error": r.as_ref().err()}))
             .collect::<Vec<_>>(),
@@ -2799,6 +2818,10 @@ fn size_run(label: &str, bytes: u64) -> Value {
         "homeBytes": home_bytes, "freeBytes": free,
     });
     result["mallocPhases"] = malloc_phases;
+    // Beside the json! above, which is at serde_json's macro recursion limit.
+    result["restartSendSamplesUs"] = json!(restart_samples);
+    result["restartFirstSendUs"] = json!(restart_first.as_ref().ok());
+    result["restartFirstSendError"] = json!(restart_first.as_ref().err());
     if let Some(out) = std::env::var_os("FAST_CHECKS_OUT") {
         let out = PathBuf::from(out);
         std::fs::create_dir_all(&out).unwrap();
@@ -2887,6 +2910,14 @@ fn a_short_measured_page_is_an_error() {
 
 /// Prompts in the size sweep's fixed prompt-index page: as many as the 1 MB fixture holds.
 const PROMPT_PAGE_ROWS: u64 = 5;
+
+/// How many prompt-page reads each size times, paired with the floor's. The page is a 40 to 90 us
+/// read, so with [`ROUNDS`] a runner's scheduling set its median: three ladders at one head read
+/// 1G/1M at 0.71x, 1.21x and 1.60x, and its 100M 1.36x one run and 0.80x another, more than any
+/// size moved it. A hundred reads cost under 20 ms a size. Leo, 2026-11-19: "we need to be able to
+/// have infinite chats, infinitely long chats, that sort of thing on, you know, current day
+/// hardware".
+const PROMPT_PAGE_ROUNDS: u64 = 100;
 
 /// What each size costs against the first (1 MB): the numbers of the goal (open, scroll,
 /// typing, memory), and the startup loads beside them, which are not in the max.

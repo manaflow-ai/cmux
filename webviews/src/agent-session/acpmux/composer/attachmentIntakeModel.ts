@@ -186,9 +186,15 @@ export type PendingAttachment = {
 };
 
 /// Style giving a tile its thumbnail shape (`size`; imageWork.ts thumbRatio): composerAttachments.css
-/// `[data-sized]` holds the height and width bounds, the ratio picks the width within them.
-export function imageShape(size: { width: number; height: number } | undefined): { aspectRatio: string } | undefined {
-  return size?.width && size.height ? { aspectRatio: String(thumbRatio(size.width, size.height)) } : undefined;
+/// `[data-sized]` holds the height and width bounds, the ratio picks the width within them. The ratio
+/// is a variable too, so a thumbnail in the text (markdownField.css) can pick its height from its
+/// width bound: a wide one is shorter, never cropped.
+export function imageShape(
+  size: { width: number; height: number } | undefined,
+): { aspectRatio: string; "--acpmux-thumb-ratio": string } | undefined {
+  if (!size?.width || !size.height) return undefined;
+  const ratio = String(thumbRatio(size.width, size.height));
+  return { aspectRatio: ratio, "--acpmux-thumb-ratio": ratio };
 }
 
 /// How long a dropped or pasted image's or video's tile may be held unseen for its header, so it
@@ -849,7 +855,7 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
     setPending((chips) => chips.filter((chip) => chip.id !== id));
   });
   /// The person sends while dropped, pasted or picked files are still attaching (path still asked, or bytes still streaming): the send goes now, never held (Leo, 2026-11-17: "I DRAG AND DROP IT IN WTF ARE YOU FUCKING ENCODING"). Each such file leaves the strip as a stand-in chip going with the prompt (composer/sendBehind.ts), settled when the file is its chip; its read or upload continues behind.
-  /// Answers the stand-ins, or undefined when the send must still wait: an image (its preview goes), a `bound` host-made chip, a failed one, or a gesture's files still sorted.
+  /// Answers the stand-ins, or undefined when the send must still wait: a capture whose original is the point (`needsOriginal`), a `bound` host-made chip, a failed one, or a gesture's files still sorted. An image still making its preview goes ahead too: its stand-in settles as the preview chip (`ready`), as the send would have waited for (a remote screenshot's decode held Send ~575 ms).
   const [goAhead] = useState(() => (): ComposerAttachment[] | undefined => {
     const scope = live.current.options.scope;
     const here = pendingRef.current.filter((chip) => chip.scope === scope);
@@ -859,7 +865,9 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
       // A file whose bytes are still being made is not one yet.
       // One the host may not take (`uploads` false) could only be refused: the send waits.
       const file = source && "file" in source && source.uploads && !("then" in source.file) ? source.file : undefined;
-      return chip.image || chip.failed || chip.bound || chip.retrying || !file ? undefined : { chip, file };
+      return needsOriginal.current.has(chip.id) || chip.failed || chip.bound || chip.retrying || !file
+        ? undefined
+        : { chip, file };
     });
     if (files.some((entry) => entry === undefined)) return undefined;
     const standIns = files.map((entry) => {

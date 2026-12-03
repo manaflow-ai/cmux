@@ -134,6 +134,28 @@ def called_readers_outside_environment(uses: str, secrets: set[str], dynamic: bo
     return outside
 
 
+def forwards_by_name(job: dict, secrets: set[str], dynamic: bool) -> bool:
+    """Whether a `uses:` job only forwards signing secrets: no environment of its own, an `if` that binds
+    one exact protected ref, each one passed as `NAME: ${{ secrets.NAME }}` and read nowhere else in the
+    job, into a local workflow whose every reader of them runs in that secret's own environment."""
+    if dynamic or "uses" not in job or not secrets:
+        return False
+    if workflow_jobs.resolve(job).environment is not None:
+        return False
+    if not EXACT_BRANCH_REF.search(str(job.get("if", ""))):
+        return False
+    passed = job.get("secrets")
+    if not isinstance(passed, dict):
+        return False
+    for secret in secrets:
+        if not re.fullmatch(r"\$\{\{\s*secrets\." + re.escape(secret) + r"\s*\}\}", str(passed.get(secret, "")).strip()):
+            return False
+    rest = {key: value for key, value in job.items() if key != "secrets"}
+    if referenced_secrets(rest)[0] & secrets:
+        return False
+    return called_readers_outside_environment(str(job["uses"]), secrets, dynamic) == []
+
+
 def referenced_secrets(node: object) -> tuple[set[str], bool]:
     """The signing secrets a node reads (tests/workflow_jobs.py: secrets.X, secrets['X'], any case), and
     whether it can read every secret at once (a computed index, toJSON(secrets), secrets: inherit)."""
@@ -209,6 +231,14 @@ def main() -> int:
                 secrets = {"<dynamic secrets[...] lookup>"}
             signing_jobs += 1
             where = f"{path.name} {job_name}"
+            if forwards_by_name(job, secrets, dynamic):
+                # A caller with no environment that passes each signing secret by its own name, on one exact
+                # protected ref, into a local workflow whose every reader runs in that secret's environment.
+                # The caller's value is empty (the secret lives only in the environment); GitHub hands the
+                # called job its environment's value for a passed name, and "" for one not passed (runs
+                # 46247187514, 46298962770). The value exists only inside the called reader, so the caller
+                # neither reads it nor needs to be dispatch-only.
+                continue
             if any(secret.startswith("CMUX_FFI_RELEASE_APP_") for secret in secrets):
                 ffi_readers.add((path.name, job_name))
             scripts = "\n".join(

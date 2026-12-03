@@ -57,7 +57,7 @@ async function installAccess(api: Api, origin: string, tag: string, owned: Owned
   if (!user) throw new Error("user.ensure: no id");
   const keys = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"])) as CryptoKeyPair;
   const jwk = (await crypto.subtle.exportKey("jwk", keys.publicKey)) as JsonWebKey;
-  const reg = await api.op("install.register", { public_jwk: { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y }, kind: "cli", name: `punch pair ${tag}`, device_name: "punch-pair runner", platform: "darwin" }, `${tag}-install`);
+  const reg = await api.op("install.register", { public_jwk: { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y }, kind: "cli", name: `punch pair ${tag}`, device_name: "punch-pair runner", platform: "macos" }, `${tag}-install`);
   owned.install = String(reg?.id ?? "");
   if (!owned.install) throw new Error("install.register: no id");
   const ch = await http("POST", `${origin}/v1/auth/challenge`, { user, install: owned.install }, {}, 30_000);

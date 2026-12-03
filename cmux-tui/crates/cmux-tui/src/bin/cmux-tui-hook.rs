@@ -139,6 +139,14 @@ fn run_reading(
     // A Claude that another Claude of this terminal started (plugin_copy.rs)
     // still waits for the repository below; it only reports nothing.
     let nested = plugin_copy::claimed_elsewhere(&args.source, session, |name| env::var_os(name));
+    // Every session start and end goes in the ledger, inside cmux or not
+    // (docs/program-resume.md), before anything that may stand down. The
+    // terminal it names, and the OSC 7577 report to it, only when that
+    // terminal is this session's own: not a nested agent's, nor one a shared
+    // Codex app-server inherited from the shell that started it.
+    let own_terminal =
+        !nested && !inherited_route_is_untrusted(&args.source, |name| env::var_os(name));
+    session_ledger::record_hook_event(&args.source, &args.native_event, &native, own_terminal);
     if !nested
         && plugin_copy::stands_down(&args.source, &args.native_event, session, |name| {
             env::var_os(name)
@@ -312,6 +320,10 @@ mod inbox;
 #[path = "cmux-tui-hook/plugin_copy.rs"]
 mod plugin_copy;
 
+/// The agent session ledger: every session start and end, in cmux or not.
+#[path = "cmux-tui-hook/session_ledger.rs"]
+pub(crate) mod session_ledger;
+
 /// cmux's line under Claude Code's startup banner: how the session compacts.
 #[path = "cmux-tui-hook/session_banner.rs"]
 mod session_banner;
@@ -390,10 +402,10 @@ impl DetachedChildGuard {
 
     /// The child's exit status, if it has exited. An emptied guard (only `release` empties it, and it
     /// consumes the guard) reads as a status-query error, which the caller settles without waiting.
-    fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+    fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
         match self.0.as_mut() {
             Some(child) => child.try_wait(),
-            None => Err(std::io::Error::other("detached child guard is empty")),
+            None => Err(io::Error::other("detached child guard is empty")),
         }
     }
 

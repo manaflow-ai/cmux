@@ -107,6 +107,6 @@ fn render(v: &Value) -> String {
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "daemon_heap_tests.rs"]
 mod tests;

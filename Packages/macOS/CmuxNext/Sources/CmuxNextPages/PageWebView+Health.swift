@@ -30,6 +30,8 @@ public protocol PageHealthFeed: AnyObject {
     func pageLoadFailed(_ page: PageWebView)
     /// The page's web content process or renderer ended.
     func pageCrashed(_ page: PageWebView)
+    /// The page drew a long frame while visible: busy, not dead (``PageWebView/reportBusy()``).
+    func pageBusy(_ page: PageWebView)
     /// The renderer of the page's Chromium tab stopped answering (true) or answers again (false).
     func pageRenderer(_ page: PageWebView, unresponsive: Bool)
     /// The tab closed: the page is gone for good.
@@ -57,6 +59,10 @@ extension PageWebView {
         return window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
     }
 
+    /// The page's own report of a long frame while visible (its `long-frame` lines): its thread runs, so
+    /// app health holds a reload of a page that missed its beats and its probe under load.
+    public func reportBusy() { healthFeed?.pageBusy(self) }
+
     /// App health's `reloadPage`: the page saves its scroll and draft (`cmux.page.save_state`, waited
     /// for at most `saveWait`; a hung page cannot answer, and its last autosave is used), then the
     /// document reloads in whichever engine shows it. Never blocks: the wait is a suspension.
@@ -69,12 +75,14 @@ extension PageWebView {
         guard loaded else {
             // A crashed page its host holds (``holdsCrash``) is the host's to bring back.
             guard !declinesCrashRepair("reloadPage") else { return false }
+            reloadCause = .appHealth
             reloadAfterCrashes()
             return true
         }
         await saveState(within: saveWait)
         // An edit that came while the page saved (a hung page that answers again) is not reloaded away.
         guard !isClosed, !holdsEdits else { return false }
+        reloadCause = .appHealth
         reloadPage()
         return true
     }
@@ -85,6 +93,7 @@ extension PageWebView {
     /// never loaded or whose process ended loads again in a new process.
     public func reloadForPerson(saveWait: Duration = .milliseconds(500)) async {
         guard !isClosed else { return }
+        reloadCause = .user
         guard loaded else { return reloadAfterCrashes() }
         await saveState(within: saveWait)
         guard !isClosed, !Task.isCancelled else { return }
@@ -160,8 +169,13 @@ extension PageWebView {
         return true
     }
 
-    /// Ends this page's WebContent process (WebKit's `_killWebContentProcess`); false when WebKit has no such call.
+    /// Ends this page's WebContent process: SIGKILL to its pid, which WebKit reports as the process ending
+    /// (`webViewWebContentProcessDidTerminate`). On macOS 27 WebKit's `_killWebContentProcess` returned and
+    /// the process still ran 30 s later, so the restart never reloaded the page; it stays only for a page
+    /// whose pid WebKit does not give. False when neither can end it.
     func killWebContentProcess() -> Bool {
+        let pid = PageTermination.webContentPid(of: webView)
+        if pid > 0, kill(pid, SIGKILL) == 0 { return true }
         let selector = NSSelectorFromString("_killWebContentProcess")
         guard webView.responds(to: selector) else { return false }
         webView.perform(selector)

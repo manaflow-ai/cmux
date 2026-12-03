@@ -141,8 +141,9 @@ export function chatSnapshotTimes():
 
 /// This page's writes: how many, and what the host said to the last (`{kept}`), for the report.
 /// `sizes`: the last few writes' viewport, page visibility and cause ("868x712 visible quiet"), newest
-/// last, so a copy refused on size at the next launch names which write left it.
-const writes = { count: 0, last: "none" as string, sizes: [] as string[] };
+/// last, so a copy refused on size at the next launch names which write left it. `skipped`: hides whose
+/// copy was already kept (no capture).
+const writes = { count: 0, skipped: 0, last: "none" as string, sizes: [] as string[] };
 const WRITE_SIZES_KEPT = 6;
 
 /// The chat's copy as this document saw it, for `debug.agent_pane layout_watch` and the chat-open
@@ -482,6 +483,12 @@ export function watchChatSnapshot(
   let changedAt = 0;
   let wroteAt = 0;
   let stopped = false;
+  // What the copy the host last kept was drawn from (its theme and size), until the markup changes after it.
+  // Unset while nothing is kept, a write is in flight, or the page changed since.
+  let keptFrom: string | undefined;
+  let changes = 0;
+  let writeGeneration = 0;
+  const drawnAs = () => `${chatTheme} ${Math.round(view.innerWidth)}x${Math.round(view.innerHeight)}`;
   const write = (cause: string) => {
     timer = undefined;
     // No theme heard yet: nothing to key a copy by, and the one kept stays.
@@ -496,6 +503,10 @@ export function watchChatSnapshot(
     if (doc.querySelector(`[${TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE}]`)) return;
     const snapshot = captureSnapshot(doc, chatTheme);
     wroteAt = performance.now();
+    const from = drawnAs();
+    const changesAtWrite = changes;
+    keptFrom = undefined;
+    const generation = ++writeGeneration;
     // Too large to keep (or no chat drawn): the host forgets the older one, which no longer shows
     // what this chat is, and keeps why, which the next document's record reads.
     writes.count += 1;
@@ -511,6 +522,8 @@ export function watchChatSnapshot(
       (reply) => {
         const kept = (reply as { kept?: unknown } | null)?.kept;
         writes.last = !snapshot ? `forgot: ${miss}` : kept === true ? "kept" : "refused";
+        // Kept, and nothing changed or wrote since it was taken: the host's copy is this markup.
+        if (snapshot && kept === true && generation === writeGeneration && changes === changesAtWrite) keptFrom = from;
       },
       (error) => {
         writes.last = `error: ${String(error)}`;
@@ -563,6 +576,8 @@ export function watchChatSnapshot(
   // find it changed and arm again (that re-arm woke a chat at rest after a switch, bench/chat-switch.bench.ts
   // idle_wakeups). One MutationObserver callback per batch of changes: a clear and a set, no wakeup.
   const changed = () => {
+    changes += 1;
+    keptFrom = undefined;
     changedAt = performance.now();
     if (idleWrite) return;
     slackTimers.cancel(timer);
@@ -593,10 +608,22 @@ export function watchChatSnapshot(
     slackTimers.cancel(timer);
     write(cause);
   };
-  const hidden = () => {
-    if (doc.visibilityState === "hidden") now("hidden");
+  // A hide (or the host's ask) whose copy is already kept writes nothing: the capture lays out and clones the
+  // whole transcript, and a switch storm hides each chat page it passes (CEF also flaps `visibilityState`, see
+  // hiddenRebuild.ts), so a long chat paid that per click with nothing new to keep. Changes the observer has
+  // not delivered yet count (`takeRecords`), as does a theme or size the kept copy was not drawn at.
+  const nowUnlessKept = (cause: string) => {
+    if (observer.takeRecords().length > 0) changed();
+    if (keptFrom !== undefined && keptFrom === drawnAs()) {
+      writes.skipped += 1;
+      return;
+    }
+    now(cause);
   };
-  const asked = () => now("asked");
+  const hidden = () => {
+    if (doc.visibilityState === "hidden") nowUnlessKept("hidden");
+  };
+  const asked = () => nowUnlessKept("asked");
   doc.addEventListener("visibilitychange", hidden);
   view.addEventListener(SNAPSHOT_WRITE_EVENT, asked);
   // A web swap reloads the page next (pages/shared/swapHandoff.ts): the copy the reload paints first is this one.

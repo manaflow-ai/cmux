@@ -61,6 +61,13 @@ pub(crate) const RETRY_DELAYS_SECS: &[u64] = &[2, 5, 10, 30, 60, 120, 300, 600, 
 /// shouldn't time out just bc of load").
 pub(crate) const RETRY_FOR_MS: u64 = KEEP_SETTLED_MS;
 
+/// The longest wait between two attempts of a message once [`RETRY_DELAYS_SECS`] run out: the
+/// wait doubles up to this and stays there. A message queued during an outage of the hub or a
+/// link that no gate or peer wake covers is tried again at most this long after the outage
+/// ends, not up to twice the outage later (a fleet host held 32 notices 27 to 329 minutes on
+/// 2026-11-28/29 behind 1, 2 and 4 hour waits).
+pub(crate) const RETRY_TAIL_CAP_SECS: u64 = 30 * 60;
+
 /// How long a delivery a peer took stays open for that peer's journal to show it
 /// (`Delivery::open_on_peer`), from when it was handed over: 30 days, past any machine that is
 /// off for a while. Past it the delivery fails, with [`OPEN_LAPSED`] as its error, so its sender
@@ -900,9 +907,25 @@ impl OutboxState {
     }
 
     pub fn open_on_peers(&self) -> Vec<Delivery> {
+        self.open_on_peers_where(|_| true)
+    }
+
+    /// The open deliveries `keep` takes, oldest first. `keep` runs under the book's lock, before
+    /// any clone: a reader that wants a few (`open_delivery::proofs_past`, one peer's pinned
+    /// proofs) copies those, not every open delivery's proof records while writers wait.
+    pub(crate) fn open_on_peers_where(&self, keep: impl Fn(&Delivery) -> bool) -> Vec<Delivery> {
         let book = self.book();
-        let mut out: Vec<Delivery> =
-            book.deliveries.values().filter(|d| d.open_on_peer).cloned().collect();
+        let mut out: Vec<Delivery> = book
+            .deliveries
+            .values()
+            .filter(|d| d.open_on_peer && keep(d))
+            .inspect(|_| {
+                #[cfg(test)]
+                OPEN_CLONES.with(|c| c.set(c.get() + 1));
+            })
+            .cloned()
+            .collect();
+        drop(book);
         out.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
         out
     }
@@ -1076,7 +1099,7 @@ impl OutboxState {
                     use std::io::Write;
                     let appended = crate::store::open_private_append(&journal).and_then(|mut f| {
                         let start = f.metadata()?.len();
-                        let written = f.write_all(&lines).and_then(|()| {
+                        let written = f.write_all(lines).and_then(|()| {
                             #[cfg(test)]
                             crate::config::startup_seams::sync(&journal);
                             #[cfg(debug_assertions)]
@@ -1105,7 +1128,7 @@ impl OutboxState {
                 } else {
                     // A new journal: written whole and renamed in, its folder synced, so a power
                     // loss never drops the file a change was answered from.
-                    let fresh = [disk.header.as_slice(), &lines].concat();
+                    let fresh = [disk.header.as_slice(), lines].concat();
                     crate::config::write_atomic(&journal, &fresh)?;
                     disk.torn = false;
                     disk.written += disk.header.len() as u64;
@@ -1151,7 +1174,6 @@ impl OutboxState {
             Ok(())
         };
         let written = crate::qos::off_worker(|| write(&lines));
-        drop(write);
         // Failed writes never advance saved. A retry of the same in-memory intent
         // must try the write again before it can report success.
         if let Err(e) = written {
@@ -1410,12 +1432,19 @@ mod cap;
 mod fail;
 #[path = "outbox_sweep.rs"]
 mod sweep;
+#[cfg(test)]
 pub use cap::{MAX_SETTLED, MAX_SETTLED_RECEIPTS};
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "outbox_model_tests.rs"]
 mod model_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "outbox_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only: open deliveries [`Outbox::open_on_peers_where`] cloned on this thread.
+    pub(crate) static OPEN_CLONES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}

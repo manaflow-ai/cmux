@@ -203,8 +203,12 @@ impl Pool {
                 .ok_or_else(|| format!("no copy {name} in the pool"));
         }
         let leased: Vec<usize> = (0..self.slots.len())
-            .filter(|&index| self.slots[index].state == State::Leased)
-            .filter(|&index| holder.is_none() || self.slots[index].holder.as_deref() == holder)
+            .filter(|&index| {
+                self.slots.get(index).is_some_and(|slot| {
+                    slot.state == State::Leased
+                        && (holder.is_none() || slot.holder.as_deref() == holder)
+                })
+            })
             .collect();
         match leased.as_slice() {
             [one] => Ok(*one),
@@ -216,22 +220,26 @@ impl Pool {
     /// Idle slots that do not carry the newest publication.
     pub(super) fn behind(&self) -> Vec<usize> {
         let Some((newest, _, _)) = &self.newest else { return Vec::new() };
-        (0..self.slots.len())
-            .filter(|&index| {
-                let slot = &self.slots[index];
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| {
                 slot.state == State::Idle && slot.publication.is_none_or(|at| at < *newest)
             })
+            .map(|(index, _)| index)
             .collect()
     }
 
     /// Leases older than [`LEASE_MAX_SECS`]: their holder is gone.
     pub(super) fn abandoned(&self, now: u64) -> Vec<usize> {
-        (0..self.slots.len())
-            .filter(|&index| {
-                let slot = &self.slots[index];
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| {
                 slot.state == State::Leased
                     && slot.leased_at.is_some_and(|at| now.saturating_sub(at) > LEASE_MAX_SECS)
             })
+            .map(|(index, _)| index)
             .collect()
     }
 }
@@ -270,8 +278,28 @@ pub(super) trait Host {
     fn answers(&self, socket: &str) -> bool;
     /// Whether the slot's app is running.
     fn running(&self, name: &str) -> bool;
+    /// Wipes what a holder left in the running app (its workspaces, so their tabs, chats and terminals) and keeps
+    /// the process; the Home workspace stays, as a close never takes it.
+    fn reset(&self, name: &str) -> Result<(), String>;
     /// The newest signed publication: `(committed_at, commit, published_at)`.
     fn newest(&self) -> Result<(u64, String, u64), String>;
+}
+
+/// Every workspace id (`ws_...`) in a `workspace list` reply.
+pub(super) fn workspace_ids(value: &Value, ids: &mut Vec<String>) {
+    match value {
+        Value::Array(items) => items.iter().for_each(|item| workspace_ids(item, ids)),
+        Value::Object(map) => {
+            if let Some(Value::String(id)) = map.get("id")
+                && id.starts_with("ws_")
+                && !ids.contains(id)
+            {
+                ids.push(id.clone());
+            }
+            map.values().for_each(|item| workspace_ids(item, ids));
+        }
+        _ => {}
+    }
 }
 
 /// The real host: side-instance.sh from a cmux checkout, the NIGHTLY as the golden copy.
@@ -332,6 +360,19 @@ impl Host for SideHost {
 
     fn running(&self, name: &str) -> bool {
         self.pid(name).is_some()
+    }
+
+    fn reset(&self, name: &str) -> Result<(), String> {
+        let list = self.side(&["cli", name, "--", "--json", "workspace", "list"])?;
+        let list: Value =
+            serde_json::from_str(&list).map_err(|error| format!("workspace list: {error}"))?;
+        let mut ids = Vec::new();
+        workspace_ids(&list, &mut ids);
+        for id in ids {
+            // The Home workspace refuses a close; every other one goes.
+            let _ = self.side(&["cli", name, "--", "workspace", "close", &id]);
+        }
+        Ok(())
     }
 
     fn newest(&self) -> Result<(u64, String, u64), String> {
@@ -443,7 +484,7 @@ pub(super) fn lease(
     let mut probe_ms = 0;
     let mut skipped = Vec::new();
     loop {
-        let Some(index) = pool.pick() else {
+        let Some(slot) = pool.pick().and_then(|index| pool.slots.get_mut(index)) else {
             let idle = pool.slots.iter().filter(|slot| slot.state == State::Idle).count();
             return Err(format!(
                 "no idle tip copy is ready ({} slots, {idle} idle{}); is the keeper running? `cmux app try tip --keep`",
@@ -456,16 +497,15 @@ pub(super) fn lease(
             ));
         };
         let probe = Instant::now();
-        let socket = pool.slots[index].socket.clone().unwrap_or_default();
+        let socket = slot.socket.clone().unwrap_or_default();
         let ok = host.answers(&socket);
         probe_ms += ms(probe);
         if !ok {
             // A copy that stopped answering goes back to the keeper.
-            skipped.push(pool.slots[index].name.clone());
-            pool.slots[index].state = State::Missing;
+            skipped.push(slot.name.clone());
+            slot.state = State::Missing;
             continue;
         }
-        let slot = &mut pool.slots[index];
         slot.state = State::Leased;
         slot.holder = holder.clone();
         slot.leased_at = Some(now());
@@ -490,12 +530,12 @@ pub(super) fn lease(
     }
 }
 
-/// Gives a slot back: dirty until the keeper resets it.
+/// Gives a slot back: dirty until the keeper resets it in place.
 pub(super) fn drop_slot(store: &Store, named: Option<&str>) -> Result<Value, String> {
     let _lock = store.lock()?;
     let mut pool = store.read()?;
     let index = pool.to_drop(named, None)?;
-    let slot = &mut pool.slots[index];
+    let slot = pool.slots.get_mut(index).ok_or_else(|| format!("no copy {index} in the pool"))?;
     slot.state = State::Dirty;
     slot.holder = None;
     slot.leased_at = None;
@@ -515,7 +555,9 @@ pub(super) fn keep_once(store: &Store, host: &dyn Host, size: usize) -> Result<V
         let mut pool = store.read()?;
         pool.sized(size);
         for index in pool.abandoned(now()) {
-            pool.slots[index].state = State::Dirty;
+            if let Some(slot) = pool.slots.get_mut(index) {
+                slot.state = State::Dirty;
+            }
         }
         for slot in &mut pool.slots {
             if slot.state == State::Idle && !host.running(&slot.name) {
@@ -541,10 +583,18 @@ pub(super) fn keep_once(store: &Store, host: &dyn Host, size: usize) -> Result<V
         let name = slot_name(index);
         let newest = store.read()?.newest;
         let result = match was {
-            // A dirty slot is remade from the golden copy: its state wiped, then relaunched.
-            // TODO(tip-pool slice 2): wipe in place and keep the process (no relaunch on drop).
-            State::Missing | State::Dirty => host.launch(&name).map(|socket| (Some(socket), true)),
-            State::Idle | State::Leased => host.swap(&name).map(|kept| (None, !kept)),
+            // A dropped copy that still runs is reset in place: its workspaces closed, then the newest
+            // publication swapped in, the process kept. Only when that fails is it remade and relaunched.
+            State::Dirty if host.running(&name) => {
+                match host.reset(&name).and_then(|()| host.swap(&name)) {
+                    Ok(true) => Ok((None, false, "reset")),
+                    _ => host.launch(&name).map(|socket| (Some(socket), true, "launch")),
+                }
+            }
+            State::Missing | State::Dirty => {
+                host.launch(&name).map(|socket| (Some(socket), true, "launch"))
+            }
+            State::Idle | State::Leased => host.swap(&name).map(|kept| (None, !kept, "swap")),
         };
         let commit = host.commit(&name);
         let _lock = store.lock()?;
@@ -552,7 +602,7 @@ pub(super) fn keep_once(store: &Store, host: &dyn Host, size: usize) -> Result<V
         let Some(slot) = pool.slots.get_mut(index) else { continue };
         // A slot leased while we worked on it (an idle one being swapped) keeps its lease.
         let record = match result {
-            Ok((socket, relaunched)) => {
+            Ok((socket, relaunched, kind)) => {
                 if let Some(socket) = socket {
                     slot.socket = Some(socket);
                 }
@@ -567,11 +617,11 @@ pub(super) fn keep_once(store: &Store, host: &dyn Host, size: usize) -> Result<V
                 slot.commit = commit.clone();
                 // A fresh launch from the golden copy carries whatever the golden copy is; only a swap is known
                 // to carry the publication, so a launched slot is swapped on the next pass when behind.
-                if matches!(was, State::Idle) {
+                if kind != "launch" {
                     slot.publication = newest.as_ref().map(|(at, _, _)| *at);
                 }
                 json!({
-                    "at": now(), "copy": name, "kind": if matches!(was, State::Idle) { "swap" } else { "launch" },
+                    "at": now(), "copy": name, "kind": kind,
                     "from": format!("{was:?}").to_lowercase(), "relaunched": relaunched, "commit": commit,
                     "publication": newest.as_ref().map(|(at, _, _)| at),
                     "published_at": newest.as_ref().map(|(_, _, published)| published),
@@ -627,7 +677,7 @@ fn human_status(value: &Value) -> String {
             "{}  {}  {}  launches {}  live swaps {}{}",
             slot.get("name").and_then(Value::as_str).unwrap_or("?"),
             slot.get("state").and_then(Value::as_str).unwrap_or("?"),
-            &commit[..commit.len().min(10)],
+            commit.get(..10).unwrap_or(commit),
             slot.get("launches").and_then(Value::as_u64).unwrap_or(0),
             slot.get("live_swaps").and_then(Value::as_u64).unwrap_or(0),
             slot.get("holder")
@@ -715,15 +765,15 @@ pub(super) fn run(global: &GlobalArgs, action: &Action) -> i32 {
             match action {
                 Action::Lease { .. } => println!(
                     "{} at {} ({} ms)\n  cmux --app-socket {} ...\n  give it back: cmux app try tip --drop {}",
-                    value["copy"].as_str().unwrap_or("?"),
-                    value["commit"].as_str().unwrap_or("?"),
+                    value.get("copy").and_then(Value::as_str).unwrap_or("?"),
+                    value.get("commit").and_then(Value::as_str).unwrap_or("?"),
                     value.pointer("/lease/phases_ms/total").unwrap_or(&Value::Null),
-                    value["socket"].as_str().unwrap_or("?"),
-                    value["copy"].as_str().unwrap_or("?"),
+                    value.get("socket").and_then(Value::as_str).unwrap_or("?"),
+                    value.get("copy").and_then(Value::as_str).unwrap_or("?"),
                 ),
                 Action::Drop { .. } => println!(
                     "{} given back; the keeper resets it",
-                    value["copy"].as_str().unwrap_or("?")
+                    value.get("copy").and_then(Value::as_str).unwrap_or("?")
                 ),
                 Action::Status => println!("{}", human_status(&value)),
                 Action::Keep { .. } => println!("{value}"),

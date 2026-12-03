@@ -68,8 +68,11 @@ struct AgentPaneImageMenuActionsTests {
         #expect(file.pathExtension == "png")
         #expect(try Data(contentsOf: file) == Self.png)
         #expect(item.data(forType: .png) == Self.png)
-        // Apps that read only TIFF get the picture too.
-        #expect(item.data(forType: .tiff).flatMap(NSImage.init(data:)) != nil)
+        // Apps that read only TIFF get the picture too: offered now, made when a reader asks, so the
+        // Copy holds the main thread for no decode (ask-80aba21356).
+        #expect(item.types.contains(.tiff))
+        #expect(AgentPaneLazyTIFF(source: Self.png).tiff().flatMap(NSImage.init(data:)) != nil)
+        #expect(AgentPaneLazyTIFF(source: Data("not a picture".utf8)).tiff() == nil)
 
         // No click, no copy.
         let unclicked = await Self.ask(model, "image.copy", ["src": Self.pngSource, "name": "chart.png"], click: false)
@@ -89,8 +92,11 @@ struct AgentPaneImageMenuActionsTests {
         let item = try #require(effects.copied.first)
         #expect(item.string(forType: .fileURL).flatMap(URL.init(string:))?.pathExtension == "jpg")
         #expect(item.data(forType: NSPasteboard.PasteboardType("public.jpeg")) == jpeg)
-        #expect(item.data(forType: .png).flatMap(NSImage.init(data:)) != nil)
-        #expect(item.data(forType: .tiff).flatMap(NSImage.init(data:)) != nil)
+        // PNG and TIFF are offered now and made when a reader asks (ask-80aba21356).
+        #expect(item.types.contains(.png))
+        #expect(item.types.contains(.tiff))
+        #expect(AgentPaneLazyTIFF(source: jpeg).png().flatMap(NSImage.init(data:)) != nil)
+        #expect(AgentPaneLazyTIFF(source: jpeg).tiff().flatMap(NSImage.init(data:)) != nil)
     }
 
     @Test func saveImageAsOffersTheCopyUnderTheImagesOwnName() async throws {

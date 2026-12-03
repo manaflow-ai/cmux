@@ -27,6 +27,12 @@
 //! they are rebuilt on the machine, never waited for. Files the Mac keeps to itself (secrets,
 //! `kept` in the listing) are left out too: they never come.
 //!
+//! Files a `.gitignore` of the tree leaves out are counted apart the same way, as
+//! [`TreeStatus::ignored_bytes`]: a checkout's ignored files are build output, caches and local
+//! env the machine makes or never needs, so they are not what "fully synced" waits for. Only a
+//! `.gitignore` this machine already holds is read (never a fetch for the status); one not here
+//! yet counts its folder in full until it arrives.
+//!
 //! This module is the pure part (the counts, the rate, the state rule, the per-chat sum);
 //! [`crate::overlay::Overlay::sync_status`] walks a mounted overlay into it.
 
@@ -104,7 +110,7 @@ pub enum State {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Paused {
-    /// The copy stopped because the Mac was away; the next mount goes on.
+    /// The copy stopped because the Mac was away; it goes on when the Mac dials again.
     Away,
     /// The copy is not running: stopped, or off (`CMUX_PROJECTION_BULK_COPY=0`).
     Stopped,
@@ -208,6 +214,10 @@ pub struct TreeStatus {
     pub working_set: Counts,
     pub full: Full,
     pub rebuildable_bytes: u64,
+    /// Bytes of files the tree's `.gitignore`s leave out (build output, caches, local env):
+    /// counted apart from the full sync, like [`TreeStatus::rebuildable_bytes`].
+    #[serde(default)]
+    pub ignored_bytes: u64,
 }
 
 /// The state rule: ready when the working set is all held and not empty, or when everything is.
@@ -232,6 +242,7 @@ impl TreeStatus {
             working_set,
             full,
             rebuildable_bytes,
+            ignored_bytes: 0,
         }
     }
 }
@@ -244,6 +255,9 @@ pub struct SyncStatus {
     pub working_set: Counts,
     pub full: Full,
     pub rebuildable_bytes: u64,
+    /// See [`TreeStatus::ignored_bytes`].
+    #[serde(default)]
+    pub ignored_bytes: u64,
     pub trees: Vec<TreeStatus>,
 }
 
@@ -255,12 +269,14 @@ impl SyncStatus {
         let mut working_set = Counts::default();
         let mut counts = Counts::default();
         let mut rebuildable_bytes = 0u64;
+        let mut ignored_bytes = 0u64;
         let mut full = Full::default();
         let mut eta: Option<u64> = Some(0);
         for tree in &trees {
             working_set.merge(&tree.working_set);
             counts.merge(&tree.full.counts());
             rebuildable_bytes = rebuildable_bytes.saturating_add(tree.rebuildable_bytes);
+            ignored_bytes = ignored_bytes.saturating_add(tree.ignored_bytes);
             full.rate_bytes_per_s =
                 full.rate_bytes_per_s.saturating_add(tree.full.rate_bytes_per_s);
             eta = match (eta, tree.full.eta_s) {
@@ -293,6 +309,7 @@ impl SyncStatus {
             working_set,
             full,
             rebuildable_bytes,
+            ignored_bytes,
             trees,
         }
     }
@@ -406,6 +423,21 @@ impl Progress {
         inner.end = Some(end);
     }
 
+    /// Claims the next run of a copy that stopped because the Mac was away: true once per stop,
+    /// and from then on the copy counts as running, so two dials of a Mac that came back start
+    /// one copy between them. False for a copy that runs, never ran, finished or stopped for
+    /// another reason (the disk is full, it was told to stop).
+    #[must_use]
+    pub fn resume_after_away(&self) -> bool {
+        let mut inner = self.lock();
+        if inner.running || !inner.end.is_some_and(|end| end.away) {
+            return false;
+        }
+        inner.running = true;
+        inner.end = None;
+        true
+    }
+
     /// Bytes moved since the overlay opened.
     #[must_use]
     pub fn moved_bytes(&self) -> u64 {
@@ -425,6 +457,12 @@ impl Progress {
             remaining_bytes,
             online_only_past_bytes: (ended_full || predicted_over).then_some(inner.budget),
         }
+    }
+
+    /// The copy's measured rate, in bytes a second (0 before its first sample).
+    #[must_use]
+    pub fn rate_bytes_per_s(&self) -> u64 {
+        self.lock().rate.bytes_per_s()
     }
 
     /// The byte budget of the last start (0 before one).

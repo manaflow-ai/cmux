@@ -717,7 +717,9 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(mint["with"]["permission-administration"], "read")
         # The minis are org runners (glaeda-minis), listed with the org permission.
         self.assertEqual(mint["with"]["permission-organization-self-hosted-runners"], "read")
-        self.assertEqual(mint["with"]["private-key"], "${{ secrets.GLAEDA_ROUTE_APP_KEY }}")
+        # e4491c9598b2: cmux-bot mints it when its App is set, the controller's App only otherwise.
+        self.assertEqual(mint["with"]["private-key"],
+                         "${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}")
         self.assertEqual(steps[ids.index("macos-pool")]["env"]["ROUTE_TOKEN"], BOTH_TOKENS)
         self.assert_repo_fallback_mint(steps, "read")
         late = yaml.safe_load((WORKFLOWS / "ci-macos.yml").read_text())
@@ -1188,6 +1190,21 @@ class OwnedPools(unittest.TestCase):
         self.assertIn("pins Xcode 27.2", problems[0])
         self.assertEqual(pool.slot_problems(raw, "/Applications/Xcode_26.6.app"), [])
         self.assertEqual(pool.slot_problems(json.dumps({"glaeda-ios-sim": 36}), "/Applications/Xcode_27.2.app"), [])
+
+    def test_slot_problems_name_a_pin_with_no_gui_or_session_slot(self):
+        # cmux-next-media.yml run 46409970234 (2026-11-30): one plain 27.2 slot kept the 27.2 pin routable,
+        # but every gui label named 26.6, so the media tour had no runner on the pin.
+        raw = json.dumps({"glaeda-std-xcode-26.6": 60, "glaeda-gui-std-xcode-26.6": 10, "glaeda-std-xcode-27.2": 1})
+        problems = pool.slot_problems(raw, "/Applications/Xcode_27.2.app")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("session or gui runners only for Xcode 26.6", problems[0])
+        self.assertIn("set-owned-slots.sh", problems[0])
+        self.assertEqual(pool.slot_problems(raw, "/Applications/Xcode_26.6.app"), [])
+        with_gui = json.dumps({"glaeda-std-xcode-27.2": 4, "glaeda-session-std-xcode-27.2": 4,
+                               "glaeda-gui-std-xcode-26.6": 10, "glaeda-std-xcode-26.6": 60})
+        self.assertEqual(pool.slot_problems(with_gui, "/Applications/Xcode_27.2.app"), [])
+        # Slots with no gui or session label say nothing about those roles.
+        self.assertEqual(pool.slot_problems(json.dumps({"glaeda-std-xcode-27.2": 4}), "/Applications/Xcode_27.2.app"), [])
 
     def test_routable_xcode_follows_the_slots_when_the_pin_names_no_pool(self):
         # 2026-11-28 23:18Z on: the pin was 27.2, every slot 26.6, and owned PR capacity was 0.
@@ -2579,11 +2596,12 @@ class Wiring(unittest.TestCase):
             if name == "ci-macos.yml":
                 self.assertEqual(len(lanes), 2, name)
                 self.assertTrue(all("inputs.pr_runner" in route for route in lanes), name)
-                self.assertTrue(all("fromJSON(vars.RUNNER_POOLS).macos_15" in route for route in lanes), name)
+                # #67486: these jobs need no SDK 15, so they take the macOS 26 pool.
+                self.assertTrue(all("fromJSON(vars.RUNNER_POOLS).macos_26" in route for route in lanes), name)
             else:
                 self.assertEqual(len(lanes), 1, name)
                 self.assertIn("inputs.pr_runner", lanes[0], name)
-                self.assertIn("fromJSON(vars.RUNNER_POOLS).macos_15", lanes[0], name)
+                self.assertIn("fromJSON(vars.RUNNER_POOLS).macos_26", lanes[0], name)  # #67486
 
     def test_a_rerun_of_failed_jobs_leaves_the_owned_pool_only_past_attempt_two(self):
         cli = self.workflow("ci-macos.yml")["jobs"]["cli-product-tests"]
@@ -2635,6 +2653,9 @@ class Wiring(unittest.TestCase):
                          f"&& vars.CMUX_CI_XCODE_APP_PR || {MACOS_15_POOL_XCODE})")
         main_dispatch = ("${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')"
                          f" && {dispatch_lane} || {MACOS_15_POOL_XCODE} }}}}")
+        # #67486 moved compile admission to the macOS 26 pool, so its pin is the macOS 26 Xcode unless paid overflow.
+        admission_pool = "(vars.CI_PAID_MACOS_OVERFLOW != '1' && vars.CMUX_CI_XCODE_APP_MACOS_26 || vars.CMUX_CI_XCODE_APP_MACOS_15)"
+        main_dispatch = main_dispatch.replace(MACOS_15_POOL_XCODE, admission_pool)
         macos = self.workflow("ci-macos.yml")["jobs"]
         for job in ("macos-compile-admission",):
             self.assertEqual(macos[job]["env"]["CMUX_CI_XCODE_APP"], main_dispatch, job)
@@ -2749,7 +2770,9 @@ class Wiring(unittest.TestCase):
         self.assertEqual(runs_on_of(job).count("swift-package"), 1)
         # The fork pull request and every other non-owned run name the macOS 15 label itself, not the macos_15 pool:
         # the pool fails over to macOS 26 (.github/runners.json), which has no SDK 15 helper Xcode (2026-11-28).
-        self.assertEqual(runs_on_of(job).count("'blacksmith-6vcpu-macos-15'"), 2)
+        # #69303: since #68244 retired blacksmith-6vcpu-macos-15, that label is hosted macos-15.
+        self.assertEqual(runs_on_of(job).replace("github.repository_owner != 'manaflow-ai' && 'macos-15'", "")
+                         .count("'macos-15'"), 2)
         self.assertEqual(runs_on_of(job).count("fromJSON(vars.RUNNER_POOLS).macos_15"), 0)
         # The Xcode follows the same condition: the lane pin on the owned
         # label, the macOS 15 pin everywhere else.
@@ -4576,7 +4599,7 @@ class IOSWiring(unittest.TestCase):
             self.assertEqual(env_of(jobs[name])["CMUX_CI_XCODE_APP"], pin, name)
         # PyYAML reads the `on:` key as True.
         options = self.workflow("test-ios.yml")[True]["workflow_dispatch"]["inputs"]["runner"]["options"]
-        self.assertEqual(options, ["auto", "blacksmith-6vcpu-macos-26", "owned"])
+        self.assertEqual(options, ["auto", "cmux-mac", "owned"])  # #68244: the owned label for the retired Blacksmith one
 
     def test_screenshots_take_the_runner_jobs_pool_without_actions_read(self):
         workflow = self.workflow("ios-screenshots.yml")

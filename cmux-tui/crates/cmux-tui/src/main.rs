@@ -7,10 +7,11 @@
 //! headless) session over that socket, which is how detach/reattach works.
 
 use cmux_json::JsonSet as _;
+#[cfg(unix)]
+use cmux_tui_core::server::agent_session_attach::MuxAgentSessionAttachExt;
 
 #[cfg(unix)]
 mod acp;
-// This build's identity, installed by the binary (cmux-tui src/bin/cmux-tui.rs).
 #[cfg(unix)]
 mod agent_browser_provider;
 #[cfg(unix)]
@@ -18,6 +19,8 @@ mod agent_computer_use;
 #[cfg(unix)]
 mod agent_mcp_choice;
 pub mod build_identity;
+mod resume_exec;
+mod sessions_cli;
 use cmux_tui_hooks as agent_hook_install;
 mod agent_plugin_config;
 #[cfg(unix)]
@@ -696,7 +699,7 @@ struct Args {
     freeing_idle: Option<std::time::Duration>,
     /// `--measure-freeing-clock-fifo`: a FIFO the bench writes seconds to, each line letting that
     /// long pass for the freeing timer (`idle_freeing.rs`, the measure clock).
-    measure_freeing_clock_fifo: Option<std::path::PathBuf>,
+    measure_freeing_clock_fifo: Option<PathBuf>,
     exit_with_pid: Option<local_owner::ExitWith>,
 }
 
@@ -1150,7 +1153,7 @@ fn build_stamp() -> cmux_tui_core::server::BuildStamp {
     // The source commit's time (`identify {revisions: true}`): what
     // `link machine update --if-older` orders two builds by.
     #[cfg(unix)]
-    let build_time = crate::build_identity::time();
+    let build_time = build_identity::time();
     #[cfg(not(unix))]
     let build_time = 0;
     // Test seam, debug builds only: a daemon that reports another build time,
@@ -1193,8 +1196,8 @@ fn version_report_json() -> serde_json::Value {
     let stamp = build_stamp();
     #[cfg(unix)]
     let (build_identity, build_time, remote_protocol) = (
-        Some(crate::build_identity::identity()),
-        crate::build_identity::time(),
+        Some(build_identity::identity()),
+        build_identity::time(),
         Some(u64::from(cmux_remote_protocol::REMOTE_PROTOCOL_VERSION)),
     );
     #[cfg(not(unix))]
@@ -1888,6 +1891,9 @@ pub fn main() -> std::process::ExitCode {
     if let Some(code) = run_folded_host() {
         return code;
     }
+    if let Some(code) = resume_exec::from_args() {
+        return std::process::ExitCode::from(code);
+    }
     cmux_tui_core::startup_timings::process_mark("process.start");
     // SAFETY: the first statements of main: no other thread runs yet (G4).
     unsafe { startup_env::take_link_token_from_env() };
@@ -2049,8 +2055,7 @@ fn run_main() {
     if let Some(code) = private_mode::run(&raw_args) {
         client_log::exit(code);
     }
-    cli::rewrite_help_word(&mut raw_args);
-    cli::hoist_leading_json(&mut raw_args);
+    cli::normalize_args(&mut raw_args);
     // Private process mode used by the daemon when it launches one durable
     // terminal host per PTY. Keep this out of public help and dispatch it
     // before installing the interactive daemon's signal handlers: the host
@@ -2077,7 +2082,7 @@ fn run_main() {
     // Terminal hosts this process starts run from the slim cmux-tui-host
     // beside it when that is this build (macOS; host_exe.rs).
     #[cfg(unix)]
-    cmux_tui_core::host_exe::use_sibling_host(crate::build_identity::identity());
+    cmux_tui_core::host_exe::use_sibling_host(build_identity::identity());
     // `cmux acp …` (and `cmux harness|chats …` = `cmux acp harness|chats …`) runs acpmux in
     // this process. It needs none of the mux's provider credentials or signal handlers.
     // `cmux share screens|start|stop|move …`: the screen shares, read and changed by this
@@ -2205,6 +2210,9 @@ fn run_main() {
     #[cfg(target_os = "macos")]
     if raw_args.first().map(String::as_str) == Some("rd") {
         client_log::exit(cmux_rd_host::run_cli(&raw_args[1..]));
+    }
+    if let Some(code) = sessions_cli::from_args(&raw_args) {
+        client_log::exit(code);
     }
     if remote_cli::is_remote_invocation(&raw_args) {
         discard_provider_secret_environment();
@@ -3207,9 +3215,8 @@ fn start_local_owner_event_loop_with_completion(
 /// trusted listener on for a daemon whose baked launch line predates the flag
 /// (cmux Cloud machines healed in place). Only an exact truthy value counts.
 #[cfg(unix)]
-/// A Cloud machine's default chat folder (`~/work`, what `cmux cloud start-chat --cwd` and the move
-/// use), made at daemon start when the image did not: a machine from an older image had none, and
-/// every chat there was refused for want of a folder. Best effort; a failure leaves it to the caller.
+/// A Cloud machine's default chat folder (`~/work`), made at daemon start if an older image lacked
+/// it (chats there were refused for want of a folder). Best effort; a failure leaves it to the caller.
 #[cfg(unix)]
 fn ensure_cloud_work_folder() {
     let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) else { return };

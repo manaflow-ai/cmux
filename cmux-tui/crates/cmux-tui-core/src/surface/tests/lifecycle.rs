@@ -249,7 +249,7 @@ fn a_parked_reader_lets_go_of_its_ended_threads_handle() {
     let parking = surface.clone();
     let reader = std::thread::spawn(move || {
         installed_rx.recv().unwrap();
-        super::spawn::detach_own_reader_thread(parking.as_pty().unwrap());
+        spawn::detach_own_reader_thread(parking.as_pty().unwrap());
     });
     *pty.reader_thread.lock().unwrap() = Some(reader);
     installed_tx.send(()).unwrap();
@@ -263,7 +263,7 @@ fn a_parked_reader_lets_go_of_its_ended_threads_handle() {
     // Another thread's call leaves a handle it does not own alone.
     let other = std::thread::spawn(|| {});
     *pty.reader_thread.lock().unwrap() = Some(other);
-    super::spawn::detach_own_reader_thread(pty);
+    spawn::detach_own_reader_thread(pty);
     pty.reader_thread.lock().unwrap().take().expect("not this thread's handle").join().unwrap();
 
     let completion = pty.reader_completion.clone();

@@ -60,6 +60,8 @@ on:
       - "backend/packages/ownership/src/**"
       - "backend/packages/ownership/scripts/export-mirror-vectors.ts"
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - "scripts/ci/ios-sim-runtime-pin.txt"
+      - "scripts/ci/ios_sim_runtime.py"
       - "scripts/ci/toolchain-r2.sh"
       - "scripts/ci/warnings_policy.py"
       - "scripts/cmux-next/check-mobile-ffi-pin.sh"
@@ -382,18 +384,33 @@ jobs:
         working-directory: cmux-tui/crates/cmux-mobile-ffi/swift
         run: |
           set -euo pipefail
-          udid="$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          devices = json.load(sys.stdin)["devices"]
-          found = sorted(
-              (runtime, device["udid"])
-              for runtime, items in devices.items()
-              if ".SimRuntime.iOS-" in runtime
-              for device in items
-              if device["name"].startswith("iPhone")
-          )
-          print(found[-1][1] if found else "")
+          # A pool Mac can lack the iOS runtime for the pinned Xcode, or hold it with no iPhone
+          # device (run 46481369884: "no available iPhone simulator"). Install the
+          # platform as ios-e2e.yml does, and create an iPhone when none exists, instead of
+          # failing the publish chain on the host it landed on.
+          xcrun simctl list runtimes available | grep -Eq '\biOS\b' || xcodebuild -downloadPlatform iOS
+          # The runtime and iPhone type come from scripts/ci/ios_sim_runtime.py --prefer-pin: the
+          # fleet's pinned runtime when the host has it, else the newest. A host with iOS 27 beside
+          # the pin runs the pin, as ios-e2e.yml and first-user-journey-ios.yml do (tests/test_ios_sim_runtime.py).
+          read -r runtime devtype < <(xcrun simctl list -j runtimes devicetypes \
+            | python3 -I "$GITHUB_WORKSPACE/scripts/ci/ios_sim_runtime.py" --prefer-pin)
+          # A stock iPhone of that type the host already has on that runtime, else a new one. Never another type (such as
+          # the two-display iPhone Duo the helper skips), and never another job's own simulator (cmux-e2e-*, fuj-*,
+          # cmux-next-ios-sim-*: each deletes its device when its job ends), so the name starts with iPhone too.
+          udid="$(xcrun simctl list devices available -j | RUNTIME="$runtime" DEVTYPE="$devtype" python3 -I -c '
+          import json, os, sys
+          devices = json.load(sys.stdin)["devices"].get(os.environ["RUNTIME"], [])
+          print(next((d["udid"] for d in devices
+                      if d.get("deviceTypeIdentifier") == os.environ["DEVTYPE"] and d.get("name", "").startswith("iPhone")), ""))
           ')"
+          if [[ -z "$udid" ]]; then
+            echo "no $devtype on $runtime; creating one"
+            udid="$(xcrun simctl create "cmux-mobile-ffi-${GITHUB_RUN_ID}" "$devtype" "$runtime")"
+            # The step's own simulator goes when the step ends, as billing.yml's does; a stock one stays.
+            trap 'xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true; xcrun simctl delete "$udid" || true' EXIT
+            trap 'exit 143' TERM
+            trap 'exit 130' INT
+          fi
           if [[ -z "$udid" ]]; then
             echo "::error::no available iPhone simulator on this runner" >&2
             exit 1
@@ -610,8 +627,17 @@ jobs:
       run_id: ${{ format('{0}', github.run_id) }}
       source: ${{ needs.apple.outputs.source }}
       checksum: ${{ needs.apple.outputs.checksum }}
-    # The base pin's push identity only (repo-level, not signing material); the
-    # FFI release App credentials stay in the called jobs' ffi-release environment.
+    # The base pin's push identity (repo-level, not signing material), and the
+    # FFI release App credentials by name only. A called workflow's secrets are
+    # what its caller passes; a passed name that the called job's own
+    # environment also holds takes that environment's value. This job has no
+    # environment and the credentials live only in ffi-release, so here they
+    # are empty: the value exists only inside the called publish and repin jobs,
+    # on feat-cmux-next (the environment's branch policy). Not passed, the
+    # called job's secrets.CMUX_FFI_RELEASE_APP_ID is "" and the publish fails
+    # with no app-id (runs 46247187514, 46298962770).
     secrets:
       CMUX_PR_AUTOFIX_APP_ID: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
       CMUX_PR_AUTOFIX_APP_KEY: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
+      CMUX_FFI_RELEASE_APP_ID: ${{ secrets.CMUX_FFI_RELEASE_APP_ID }}
+      CMUX_FFI_RELEASE_APP_KEY: ${{ secrets.CMUX_FFI_RELEASE_APP_KEY }}

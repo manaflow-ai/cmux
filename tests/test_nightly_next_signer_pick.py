@@ -41,7 +41,7 @@ def runner(name: str, busy: bool = False, status: str = "online", signer: bool =
 def fleet(**overrides) -> list[dict]:
     """Two runners per signer Mac, all online and idle, plus a nightly-only runner on cmux15."""
     base = {name: runner(name) for name in ("cmux15-glaeda", "cmux15-glaeda-1", "ultra1-glaeda", "ultra1-glaeda-1")}
-    base["cmux15-glaeda-nightly-only-4"] = runner("cmux15-glaeda-nightly-only-4", busy=True, signer=False)
+    base["cmux15-glaeda-nightly-only-4"] = runner("cmux15-glaeda-nightly-only-4", signer=False)
     for name, value in overrides.items():
         base[name.replace("_", "-")] = value
     return list(base.values())
@@ -103,6 +103,42 @@ class PickTests(unittest.TestCase):
         host, pin, why = pick_mod.pick(runners, [one("in_progress", "cmux15-glaeda")])
         self.assertEqual(host, "ultra1", why)
         self.assert_pin(pin, "ultra1-glaeda")
+
+    def test_a_free_signer_whose_mac_runs_another_job_goes_after_a_wholly_idle_one(self):
+        """WHOLLY_IDLE_FIRST: nightly-next-one takes the whole Mac, so a free signer whose Mac runs a trusted-main
+        seed waits for it (ultra1, 2026-12-01: 393 s in Set up runner behind seed job 142465147304)."""
+        seeding = runner("cmux15-glaeda-trusted-main", busy=True, signer=False)
+        host, pin, why = pick_mod.pick(fleet(cmux15_glaeda_trusted_main=seeding), [])
+        self.assertEqual(host, "ultra1", why)
+        self.assert_pin(pin, "ultra1-glaeda")
+        seeding = runner("ultra1-glaeda-trusted-main", busy=True, signer=False)
+        host, _, why = pick_mod.pick(fleet(ultra1_glaeda_trusted_main=seeding), [])
+        self.assertEqual(host, "cmux15", why)
+
+    def test_a_free_signer_that_must_drain_still_beats_a_building_host(self):
+        runners = fleet(cmux15_glaeda=runner("cmux15-glaeda", busy=True),
+                        ultra1_glaeda_trusted_main=runner("ultra1-glaeda-trusted-main", busy=True, signer=False))
+        host, pin, why = pick_mod.pick(runners, [one("in_progress", "cmux15-glaeda")])
+        self.assertEqual(host, "ultra1", why)
+        self.assert_pin(pin, "ultra1-glaeda")
+        self.assertIn("drains ultra1-glaeda-trusted-main", why)
+
+    def test_both_macs_busy_beside_their_free_signers_keeps_cmux15_first(self):
+        runners = fleet(cmux15_glaeda_trusted_main=runner("cmux15-glaeda-trusted-main", busy=True, signer=False),
+                        ultra1_glaeda_trusted_main=runner("ultra1-glaeda-trusted-main", busy=True, signer=False))
+        host, _, why = pick_mod.pick(runners, [])
+        self.assertEqual(host, "cmux15", why)
+
+    def test_a_sick_wholly_idle_host_still_goes_after_a_healthy_one_that_must_drain(self):
+        runners = fleet(cmux15_glaeda_trusted_main=runner("cmux15-glaeda-trusted-main", busy=True, signer=False))
+        host, _, why = pick_mod.pick(runners, [], {"ultra1"})
+        self.assertEqual(host, "cmux15", why)
+
+    def test_another_hosts_busy_runner_never_counts(self):
+        runners = fleet(cmux22_glaeda=runner("cmux22-glaeda", busy=True, signer=False),
+                        tally=runner("glaeda-minis-tally-0-1", busy=True, signer=False))
+        host, _, why = pick_mod.pick(runners, [])
+        self.assertEqual(host, "cmux15", why)
 
     def test_a_host_with_a_waiting_build_is_not_free_even_before_its_runner_is_busy(self):
         """A nightly-next-one queued for cmux15 (pinned, or on the label alone) claims it: the census can't see it."""
@@ -442,8 +478,10 @@ class WorkflowTests(unittest.TestCase):
         import yaml
         text = yaml.safe_dump(self.pick)
         # One secret: the glaeda-route App key for a read-only (contents, actions) token, as decide mints on the same
-        # runner, so the pick has its own API budget (run 45575194160's pick 403d on github.token's).
-        self.assertEqual(set(re.findall(r"secrets\.\w+", text)), {"secrets.GLAEDA_ROUTE_APP_KEY"})
+        # runner, so the pick has its own API budget (run 45575194160's pick 403d on github.token's). Since #69728 a
+        # CI pool token with budget left comes first (pick-spare-token) and the App key's read token is the fallback.
+        self.assertEqual(set(re.findall(r"secrets\.\w+", text)),
+                         {"secrets.GLAEDA_ROUTE_APP_KEY", "secrets.CI_POOL_TOKEN_1", "secrets.CI_POOL_TOKEN_2"})
         self.assertEqual(self.pick["environment"], {"name": "ci-routing-agent", "deployment": False})
         self.assertIn("github.ref == 'refs/heads/nightly-next'", self.pick["if"])
         self.assertEqual(self.pick.get("permissions"), {"actions": "read", "contents": "read"})

@@ -63,4 +63,13 @@ git -C "$repo" commit -q -am other
 git -C "$repo" update-ref refs/ab/lane/other HEAD
 git -C "$repo" checkout -q --detach "$base"
 if ab_make_tree "$repo" "$tmp/conflict" "$base" lane/clash lane/other >/dev/null 2>&1; then fail "a conflicting merge was measured"; fi
+# A long fetch keeps the step log alive: the heartbeat prints while the command runs, and the command's status returns.
+beats="$(AB_HEARTBEAT_S=1 ab_heartbeat "slow" bash -c 'sleep 2.5; exit 3' 2>&1)" && fail "heartbeat lost the command's status"
+grep -q "slow: still running" <<<"$beats" || fail "no heartbeat while the command ran: $beats"
+AB_HEARTBEAT_S=1 ab_heartbeat "fast" true || fail "heartbeat failed a passing command"
+
+# The branch fetches are bounded to a window before BEFORE's commit date (a shallow fleet source fetched whole history).
+since="$(cd "$repo" && AB_SINCE_DAYS=7 ab_since "$base")" || fail "ab_since failed"
+[[ "$since" == "@$(( $(git -C "$repo" log -1 --format=%ct "$base") - 7 * 86400 ))" ]] || fail "ab_since: $since"
+if (cd "$repo" && ab_since 0000000000000000000000000000000000000000) >/dev/null 2>&1; then fail "ab_since accepted a missing commit"; fi
 echo "relaunch-shift-ab: ok"

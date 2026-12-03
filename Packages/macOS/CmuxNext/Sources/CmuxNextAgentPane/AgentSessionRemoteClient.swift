@@ -67,6 +67,15 @@ public nonisolated protocol AgentSessionRemoteClient: Sendable {
     /// The composer's `/btw <question>` on that machine (`agent-session-btw-v1`): acpmux's inline
     /// side question about the chat, `{text}` or `{refused: {reason}}`.
     func btw(_ question: String) async throws -> Data
+    /// Whether that machine's daemon forks this chat through a turn there (`agent-session-fork-v1`).
+    func servesFork() async -> Bool
+    /// Whether that machine's daemon also forks this chat as it is now (`agent-session-fork-live-v1`).
+    func servesLiveFork() async -> Bool
+    /// Fork from here and Fork Conversation (`agent-session-fork-v1`): that machine's acpmux forks
+    /// this chat through the turn `throughSeq` ends, or as it is now with `throughSeq` nil
+    /// (`agent-session-fork-live-v1`), leaving it as it is. Answers `{sessionId}`: the fork's id on
+    /// that machine.
+    func fork(throughSeq: Int?) async throws -> Data
     /// Whether that machine's daemon opens a side chat of this chat there (`agent-session-side-v1`).
     func servesSide() async -> Bool
     /// New side chat and `/side [prompt]` (`agent-session-side-v1`): that machine's acpmux forks
@@ -124,6 +133,12 @@ extension AgentSessionRemoteClient {
     }
     /// A daemon without `agent-session-login-v1` offers no sign-in.
     public func servesLogin() async -> Bool { false }
+    /// A daemon without `agent-session-fork-v1` forks nothing there.
+    public func servesFork() async -> Bool { false }
+    public func servesLiveFork() async -> Bool { false }
+    public func fork(throughSeq: Int?) async throws -> Data {
+        throw AgentSessionRemoteError(code: "agent_session.fork_unsupported", message: "Update cmux on that machine to fork this chat there.")
+    }
     /// A daemon without `agent-session-side-v1` opens no side chat there.
     public func servesSide() async -> Bool { false }
     public func side(throughSeq: Int?, prompt: String?, promptID: String) async throws -> Data {

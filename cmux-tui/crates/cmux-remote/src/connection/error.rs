@@ -45,10 +45,13 @@ impl ConnectionError {
     pub fn is_retryable_carrier_failure(&self) -> bool {
         match self {
             Self::Provider(error) => error.is_retryable_carrier_failure(),
+            // The target said why it refused, and whether a redial can get past it (a busy
+            // daemon can; a protocol mismatch or a stale pinned key cannot).
+            Self::Crypto(CryptoError::Refused(refusal)) => refusal.retryable,
             Self::Crypto(CryptoError::LinkError(
                 LinkError::Closed | LinkError::Transport(_) | LinkError::Refused(_),
             ))
-            | Self::Crypto(CryptoError::UnexpectedEof)
+            | Self::Crypto(CryptoError::UnexpectedEof { .. })
             | Self::Crypto(CryptoError::HandshakeTimeout { .. })
             | Self::Link(LinkError::Closed | LinkError::Transport(_) | LinkError::Refused(_))
             | Self::Session(SessionError::Link(
@@ -87,12 +90,15 @@ impl fmt::Display for ConnectionError {
             Self::GenerationChanged { expected, actual } => {
                 write!(formatter, "connection generation changed from {expected} to {actual}")
             }
+            // retry-prompt-ok: reports the automatic reconnect loop giving up, not a prompt
             Self::ReconnectExhausted { attempts, last } => {
                 write!(formatter, "reconnect failed after {attempts} attempts: {last}")
             }
+            // retry-prompt-ok: reports the automatic reconnect loop giving up, not a prompt
             Self::ReconnectAttemptTimedOut { timeout } => {
                 write!(formatter, "reconnect attempt timed out after {}ms", timeout.as_millis())
             }
+            // retry-prompt-ok: reports the automatic reconnect loop giving up, not a prompt
             Self::ReconnectDeadlineExceeded { attempts } => {
                 write!(formatter, "reconnect deadline expired after {attempts} attempts")
             }

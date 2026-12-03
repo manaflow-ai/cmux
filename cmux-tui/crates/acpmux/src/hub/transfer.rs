@@ -548,6 +548,15 @@ impl Hub {
             return Err(RpcError::internal("import: could not durably record imported"));
         }
         steps.step("imported_receipt");
+        // The background processes its copied log shows running ran under the source's harness,
+        // and ended with it there (`move_interrupts.rs`): none runs here. Logged lost before its
+        // queue runs, so a start here reads no port as its own (RFD 0181 B7 step 18: the port a
+        // moved dev server held is checked, `session_manifest::check_ports`) and no row shows a
+        // process this machine never ran.
+        if moved_in {
+            self.processes_lost(&session, super::processes::HARNESS_EXIT);
+            steps.step("processes_lost");
+        }
         // Its queued prompts run now (`end_move` follows its policy, then wakes the queue).
         if !hold {
             self.end_move(&session);
@@ -1107,13 +1116,13 @@ pub(super) enum Live {
     Moved(Option<crate::agent_credentials::AgentCredential>),
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "fork_reference_export_tests.rs"]
 mod fork_reference_export_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "import_publish_tests.rs"]
 mod import_publish_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_tests.rs"]
 mod tests;

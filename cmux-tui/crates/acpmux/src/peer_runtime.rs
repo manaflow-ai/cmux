@@ -124,6 +124,7 @@ impl Peer {
             host_key_refused: AtomicBool::new(false),
             remote_listen: StdMutex::new(None),
             link_timed_out: AtomicBool::new(false),
+            silence_ended: AtomicBool::new(false),
             admitting: AtomicBool::new(false),
             attached: StdMutex::new(HashMap::new()),
             marks: AtomicU64::new(0),
@@ -370,6 +371,7 @@ impl Peer {
             return Err(self.unreachable_error());
         }
         let peer: &Self = self;
+        // retry-prompt-ok: the label of this automatic retry (Patience), not a prompt
         // retry-prompt-ok: the label of this automatic wait (it reconnects by itself); it asks the person for nothing.
         Patience::new(format!("{} to reconnect", self.name), wait)
             .quiet()

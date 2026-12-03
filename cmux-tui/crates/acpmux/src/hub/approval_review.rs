@@ -78,6 +78,7 @@ static TO_PERSON: AtomicU64 = AtomicU64::new(0);
 static MS_TOTAL: AtomicU64 = AtomicU64::new(0);
 
 /// This daemon's counts so far: reviewed, allowed, sent to the person, total ms.
+#[cfg(test)]
 pub(crate) fn counts() -> Value {
     json!({
         "reviewed": REVIEWED.load(Ordering::Relaxed),

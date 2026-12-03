@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 use super::{MESSAGE_NOTICES_KEPT, MessageNoticeBook, MessageNotices};
 
 /// A long-lived connection keeps a bounded count of one chat's messages: past the bound the

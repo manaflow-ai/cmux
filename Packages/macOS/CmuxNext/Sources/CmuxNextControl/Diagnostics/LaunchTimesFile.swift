@@ -266,7 +266,7 @@ public nonisolated struct LaunchTimesRecord: Codable, Equatable, Sendable {
         "main.environment", "main.state_folder", "main.reads_started", "main.crash_handlers", "main.nsapp_made", "main.launch_shell_made", "main.delegate.fields", "main.control.fields", "main.delegate.first_frame_gate", "main.delegate.main_work", "main.delegate.control", "main.delegate_made", "main.nsapp", "main.run", "app.did_finish_launching_entry", "app.launch_snapshot_awaited", "app.cloud_env_awaited", "app.cloud_env_failed", "app.settings_awaited", "app.daemon_prestarted",
         "settings_read.started", "settings_read.file", "settings_read.managed_reader", "settings_read.source", "settings_read.managed", "settings_read.parsed", "settings_read.merged", "settings_read.themes", "settings_read.sidebar_look", "settings_read.snapshot", "settings_read.done",
         "cloud_env.start", "cloud_env.cli_exited", "cloud_env.awaited",
-        "app.control_start", "app.control_started", "app.control_methods_registered", "did_finish_launching_start", "dfl.settings_read", "dfl.theme", "dfl.services", "dfl.app_actions", "dfl.bind", "dfl.settings", "dfl.menu",
+        "app.control_start", "control.first_frame_seen", "control.socket_bound", "control.errors_made", "control.release_methods", "control.publisher_started", "app.control_started", "app.control_methods_registered", "did_finish_launching_start", "dfl.settings_read", "dfl.theme", "dfl.services", "dfl.app_actions", "dfl.bind", "dfl.settings", "dfl.menu",
         "daemon.prepare_start", "daemon.binary_resolved", "daemon.spawned", "daemon.reused", "daemon.prepare_end", "daemon.socket_connected", "daemon_connected",
         "dfl.daemon_cloud_updater", "dfl.first_window_hooks", "dfl.home_history",
         "launch_snapshot_applied", "launch_snapshot_shown", "window.make_start", "window.sidebar_bridge_made", "window.profile_control_made", "window.sidebar_made", "window.root_made", "window.shell_made", "window.content_installed", "window.backdrop_applied",
@@ -347,13 +347,9 @@ public nonisolated struct LaunchTimesFile: Sendable {
         return support.appending(path: bundleID, directoryHint: .isDirectory)
     }
 
-    /// The app's file; nil in a test process (`swift test`, XCTest hosts), so no test writes the person's file.
+    /// The app's file; nil in a test process (``TestProcess``), so no test writes the person's file.
     public static func app(bundleID: String, process: ProcessInfo = .processInfo) -> LaunchTimesFile? {
-        let environment = process.environment
-        if ["swiftpm-testing-helper", "xctest"].contains(process.processName)
-            || ["XCTestConfigurationFilePath", "XCTestBundlePath", "XCTestSessionIdentifier"].contains(where: environment.keys.contains) {
-            return nil
-        }
+        if TestProcess(process).matches { return nil }
         return LaunchTimesFile(url: supportDirectory(bundleID: bundleID).appending(path: fileName))
     }
 

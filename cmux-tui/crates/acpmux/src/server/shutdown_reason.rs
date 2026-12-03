@@ -16,6 +16,6 @@ pub(super) fn shutdown_reason(params: &Value) -> String {
     given.chars().take(SHUTDOWN_REASON_MAX).map(|c| if c.is_control() { ' ' } else { c }).collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "shutdown_reason_shutdown_reason_tests.rs"]
 mod shutdown_reason_tests;

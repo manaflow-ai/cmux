@@ -96,9 +96,20 @@ const SHAPES = new Set([
   ".cv-subagent-started__face",
   '.acpmux-hybrid-toggle[data-look="aurora"] .acpmux-hybrid-glyph::before',
   ".acpmux-plan-usage-pace",
+  // The settings ask chip was already a pill on base, written as `var(--ds-radius-full, 999px)`. This guard couldn't read
+  // the token until the styling audit's radius pass, so it went unseen. Listed so that pass changes no
+  // look; whether it should be a rect is a separate design call.
+  ".cv-settings-ask-chip",
 ]);
 
-const px = (value: string | undefined) => (value && /^-?[\d.]+px$/.test(value) ? parseFloat(value) : undefined);
+/** A length in px: a literal, or the capsule token (desktop.css `--ds-radius-full: 999px`, with or without a
+ * fallback), so moving `999px` onto the token keeps the rule in view. */
+const px = (value: string | undefined): number | undefined => {
+  if (!value) return undefined;
+  const v = value.trim();
+  if (/^-?[\d.]+px$/.test(v)) return parseFloat(v);
+  return /^var\(--ds-radius-full\b/.test(v) ? 999 : undefined;
+};
 
 /** Each selector's last border-radius, height and width, in source order. */
 function boxes(css: string) {
@@ -141,7 +152,8 @@ function boxes(css: string) {
 function capsules(css: string) {
   return [...boxes(css)].flatMap(([selector, box]) => {
     if (SHAPES.has(selector)) return [];
-    const radius = px(box.radius?.split(/\s+/)[0]);
+    // The first corner; a space inside a var() (`var(--x, 999px)`) is not a corner break.
+    const radius = px(box.radius?.split(/\s+(?![^(]*\))/)[0]);
     const height = px(box.height);
     const width = px(box.width);
     if (radius === undefined) return [];
@@ -194,6 +206,12 @@ describe("capsule detection", () => {
     ["a fully rounded rectangle", ".control { width: 60px; height: 24px; border-radius: 999px; }", true],
     ["a half-height radius", ".control { width: 60px; height: 24px; border-radius: 12px; }", true],
     ["an auto-height pill", ".control { border-radius: 999px; }", true],
+    ["an auto-height pill on the capsule token", ".control { border-radius: var(--ds-radius-full, 999px); }", true],
+    [
+      "a circle on the capsule token",
+      ".control { width: 32px; height: 32px; border-radius: var(--ds-radius-full); }",
+      false,
+    ],
     ["a toggle track", ".acpmux-quick-fast-toggle { width: 30px; height: 20px; border-radius: 999px; }", false],
     ["an app circle primitive", ".cmux-app-scene-circle { border-radius: 999px; }", false],
     ["an app capsule primitive", ".cmux-app-scene-capsule { border-radius: 999px; }", false],

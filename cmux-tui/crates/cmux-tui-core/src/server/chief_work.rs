@@ -15,6 +15,7 @@ use super::agent_session_attach::agent_session_link::AcpmuxLink;
 use super::{ClientTransport, MessageWriter, Mux, Response, send_response};
 use crate::chief_registry::{ChiefStore, DEFAULT_CHIEF};
 use crate::conversation_store::LOCAL_USER;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 pub(super) const CAPABILITY: &str = "chief-work-v1";
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -476,10 +477,10 @@ fn plan(raw: &Value) -> Value {
     if total == 0 {
         return Value::Null;
     }
-    let source = match list.get_nonempty_str("source") {
-        Some(source @ ("agent" | "chief")) => source,
-        _ => "harness",
-    };
+    let source = list
+        .get_nonempty_str("source")
+        .filter(|source| matches!(*source, "agent" | "chief"))
+        .unwrap_or("harness");
     json!({"source": source, "done": done.min(total), "total": total,
         "current": list.get_nonempty_str("current"), "next": list.get_nonempty_str("next"),
         "updatedAt": list.get("updatedAt")})
@@ -495,7 +496,9 @@ fn chief_plans(sessions: &[&Value], children: &HashSet<String>) -> Vec<Value> {
             let plan = plan(s);
             (!plan.is_null()).then(|| {
                 let mut row = agent(s);
-                row["plan"] = plan;
+                if let Some(fields) = row.as_object_mut() {
+                    fields.insert("plan".into(), plan);
+                }
                 row
             })
         })
