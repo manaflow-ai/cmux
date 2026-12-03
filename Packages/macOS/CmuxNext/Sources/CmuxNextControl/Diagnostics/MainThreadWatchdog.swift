@@ -122,10 +122,16 @@ public final class MainThreadWatchdog: Sendable {
     /// Finished stalls of a hang's length by beat, the newest few, until their file takes one (+Episodes).
     let hangEnds = Mutex<[(beat: UInt64, nanos: UInt64, cpuNanos: UInt64)]>([])
     /// The process's fault counters and the host's memory when the watchdog first sampled the
-    /// stall of `beat`: the base of its hang file's page-ins and memory line (+Episodes), and the
-    /// highest host load read since (``stallHost(beat:)``). The watchdog thread, and the main
-    /// thread once as the stall ends.
-    let stallEvents = Mutex<(beat: UInt64, counts: TaskEventCounts?, memory: HostMemory?, host: HostLoad?)?>(nil)
+    /// stall of `beat`: the base of its hang file's page-ins and memory line (+Episodes), the
+    /// highest host load read since (``stallHost(beat:)``), and the counters at the watchdog's
+    /// latest check of it. Only the watchdog thread reads the host; the main thread takes these
+    /// readings as the stall ends and makes no syscall for them: a `getloadavg` there sat 2 s in
+    /// `__sysctl` on a pressured Mac (cmuxterm-hq#8670, 2026-11-30T13:50Z). Read outside the lock.
+    let stallEvents = Mutex<StallReadings?>(nil)
+    /// Reads the host load and this process's event counters (``HostLoad/current()``,
+    /// ``TaskEventCounts/current()``); tests block them and count where they run. Watchdog thread only.
+    let readHostLoad: @Sendable () -> HostLoad?
+    let readTaskEvents: @Sendable () -> TaskEventCounts?
     let hangNanos: UInt64
     let hangIntervalNanos: UInt64
     private let hangAssertNanos: UInt64?
@@ -240,9 +246,13 @@ public final class MainThreadWatchdog: Sendable {
         self.init(configuration: configuration, uptime: { MainThreadWatchdog.now() })
     }
 
-    init(configuration: Configuration, uptime: @escaping @Sendable () -> UInt64) {
+    init(configuration: Configuration, uptime: @escaping @Sendable () -> UInt64,
+         readHostLoad: @escaping @Sendable () -> HostLoad? = { HostLoad.current() },
+         readTaskEvents: @escaping @Sendable () -> TaskEventCounts? = { TaskEventCounts.current() }) {
         self.configuration = configuration
         self.uptime = uptime
+        self.readHostLoad = readHostLoad
+        self.readTaskEvents = readTaskEvents
         self.log = HangLog(capacity: configuration.capacity)
         self.busy = BusyWatchdog(log: log)
         self.thresholdNanos = UInt64(clamping: max(configuration.threshold.wholeMilliseconds, 1)).saturatingMultiplication(1_000_000)
@@ -449,8 +459,10 @@ public final class MainThreadWatchdog: Sendable {
             lastHangUptime.store(start &+ nanos, ordering: .releasing)
             hangEnds.withLock { $0.append((beat, nanos, cpuNanos)); if $0.count > 4 { $0.removeFirst() } }
         }
+        // What the watchdog thread read while the stall ran: no syscall on this thread.
+        let readings = stallEvents.withLock { $0?.beat == beat ? $0 : nil }
         return EndedStall(start: start, nanos: nanos, cpuNanos: cpuNanos, addresses: addresses, details: details,
-                          host: stallHost(beat: beat), processCores: stallProcessCores(beat: beat))
+                          host: readings?.host, processCores: readings?.processCores)
     }
 
     /// The rest of a stall's record, once the next heartbeat is published: its verdict, the log
@@ -513,8 +525,10 @@ public final class MainThreadWatchdog: Sendable {
             if beat == beatSequence.load(ordering: .acquiring), !mainAsleep.load(ordering: .acquiring), beat != sampledBeat,
                endingBeat.load(ordering: .acquiring) != beat {
                 sampledBeat = beat
-                // A few syscalls per sampled stall: the base of a hang's page-in count and memory line.
-                stallEvents.withLock { $0 = (beat, TaskEventCounts.current(), HostMemory.current(), HostLoad.current()) }
+                // A few syscalls per sampled stall, outside the lock the main thread takes as the stall
+                // ends: the base of a hang's page-in count and memory line.
+                let readings = StallReadings(beat: beat, counts: readTaskEvents(), memory: HostMemory.current(), host: readHostLoad())
+                stallEvents.withLock { $0 = readings }
                 if let sampler {
                     let board = boardSink.withLock { $0 }
                     // Raw addresses only: symbolicating here can outlast a short stall.
@@ -524,6 +538,10 @@ public final class MainThreadWatchdog: Sendable {
                     afterSampleForTesting.load()?()
                     #endif
                 }
+            }
+            if beat == sampledBeat, endingBeat.load(ordering: .acquiring) != beat {
+                // Past its first sample: this check's host load and counters, for the main thread to end it with.
+                refreshStallReadings(beat: beat)
             }
             checkHang(beat: beat, sampler: sampler, state: &hang)
             // Check again one threshold later; once the turn ended the next pass parks.
