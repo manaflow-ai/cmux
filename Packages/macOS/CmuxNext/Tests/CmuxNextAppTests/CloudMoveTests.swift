@@ -37,8 +37,7 @@ struct CloudMoveTests {
             let moved = try await move.read()
 
             let synced = move.workRoot.appendingPathComponent(moved.folderName).path
-            #expect(move.allCalls().first == ["link", "start-chat", "preflight", "--local", move.project.path],
-                    "the folder's preflight did not run before the sync")
+            #expect(move.calls(preflight: true).first == ["link", "start-chat", "preflight", "--local", move.project.path], "no preflight before the sync")
             #expect(moved.calls.first == ["link", "seed", "push", "--socket", move.vmSocket, move.project.path, synced])
             #expect(moved.calls.dropFirst().first == ["link", "agent", "move", "--from-socket", moved.macSocket, "--surface", String(moved.surface),
                                                      "--to-socket", move.vmSocket, "--cwd", synced, "--interrupt",
@@ -272,7 +271,7 @@ struct CloudMoveTests {
         try await Self.withMove("lateRefusal") { move in
             let error = await CloudCLIActionRun(services: move.services, deadline: .seconds(2))([
                 "action": "cloud move", "cli": true, "origin": "cli", "wait": true,
-                "target": .string("tab:" + move.tabID), "args": ["path": .string(move.project.path)],
+                "target": .string("tab:" + move.tabID), "args": ["path": .string(move.project.path), "machine": .string("vm-move")],
             ])
             let refusal = try #require(error)
             #expect(refusal.message.contains("transfer refused by test destination"), "\(refusal)")
@@ -659,15 +658,13 @@ struct CloudMoveTests {
             let services = services, tabID = tabID, path = project.path
             Task { @MainActor in
                 _ = await Self.send(services, ["action": .string("cloud move"), "cli": .bool(true), "origin": .string("cli"), "wait": .bool(true),
-                                               "target": .string("tab:" + tabID), "args": .object(["path": .string(path)])])
+                                               "target": .string("tab:" + tabID), "args": .object(["path": .string(path), "machine": .string("vm-move")])])
             }
         }
 
-        /// `cmux cloud move` on the chat tab; its error when it stopped.
-        func run() async -> ControlError? {
-            await send(["action": .string("cloud move"), "cli": .bool(true), "origin": .string("cli"), "wait": .bool(true),
-                        "target": .string("tab:" + tabID), "args": .object(["path": .string(project.path)])])
-        }
+        /// `cmux cloud move` on the chat tab, naming the harness machine (since cmux#68875 a move naming none makes a new one,
+        /// which this harness has no API for); its error when it stopped.
+        func run() async -> ControlError? { await cli("cloud move", args: ["path": .string(project.path), "machine": .string("vm-move")]) }
 
         /// `cmux <action>` on the chat tab, as the CLI sends it; its error when it stopped.
         /// With `targeted` false it names no target, as `cmux cloud bring-back` run bare does: it acts on the focused tab.
@@ -684,7 +681,7 @@ struct CloudMoveTests {
             // The chat's folder, as this Mac's acpmux reports it for the chat's session.
             services.agentTabs.localSessionHost = SessionFolderHost(folder: project.path)
             return await send(["action": .string(action), "cli": .bool(true), "origin": .string("cli"), "wait": .bool(true),
-                        "caller": .object(["agent_session": .string("chat-live")])])
+                        "caller": .object(["agent_session": .string("chat-live")])].merging(action == "cloud move" ? ["args": .object(["machine": .string("vm-move")])] : [:]) { $1 })
         }
 
         /// The chat's page's tool cards as the page gets them (its `toolCards` event), once there are
@@ -719,16 +716,11 @@ struct CloudMoveTests {
         }
 
         /// The stand-in CLI's calls so far, each as its arguments; not `link access` (a moved chat's
-        /// file requests, polled on their own: ``CloudBringBackTests``), nor the folder's
-        /// `link start-chat preflight` (a read before any machine, cmux#45324; ``allCalls()`` has it).
-        func calls() -> [[String]] {
-            allCalls().filter { $0.prefix(3) != ["link", "start-chat", "preflight"] }
-        }
-
-        /// ``calls()`` with the preflight.
-        func allCalls() -> [[String]] {
+        /// file requests, polled on their own: ``CloudBringBackTests``), nor unless asked the folder's preflight (cmux#45324).
+        func calls(preflight: Bool = false) -> [[String]] {
             let lines = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
-            return lines.split(separator: "\n").map { $0.split(separator: "\u{1f}").map(String.init) }.filter { $0.prefix(2) != ["link", "access"] }
+            return lines.split(separator: "\n").map { $0.split(separator: "\u{1f}").map(String.init) }
+                .filter { $0.prefix(2) != ["link", "access"] && (preflight || $0.prefix(3) != ["link", "start-chat", "preflight"]) }
         }
 
         /// Both trees once the machine shows a chat and this Mac's tab is gone (or a minute passed).
