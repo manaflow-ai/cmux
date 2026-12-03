@@ -85,11 +85,8 @@ public struct WorkspacesList: View {
     @State private var listControl = PagedListControl<String>()
     /// The list's rows on ``PagedList``: the list and its search results, each its own windowed model.
     @State private var feeds = WorkspacesFeeds()
-    /// The list's scroll events: a finger that starts scrolling lets a pressed row's attach ahead go
-    /// (``listScrollBegan()``, #73099). PagedList's public probe, as Cloud chats use it.
-    @State private var listProbe = PagedListProbe()
     /// Reveal Workspace in List: the row whose fill flashes once it is in view.
-    @State private var revealFlash: String?
+    @State var revealFlash: String?
     /// Settings → Compact Workspace List.
     @AppStorage(CmuxMobilePreferences.Key.compactWorkspaceList) private var compactList = false
     /// Settings → Needs You Look (the Mac's `notifications.attention.mark`): badge, or a glow until opened.
@@ -740,11 +737,14 @@ public struct WorkspacesList: View {
     /// it was (WS-5).
     private func pagedList(_ model: WorkspacesListModel) -> some View {
         let searching = !query.isEmpty
-        let feed = feeds.feed(searching: searching, reading: feeds.main.readingRow(listControl, probe: listProbe))
+        let feed = feeds.feed(searching: searching, reading: feeds.main.readingRow(listControl))
         feed.publish(model, stamp: listMemo.builds &+ listMemo.patches)
         let host = self
-        // A press that became a scroll was not a tap: its warm ahead lets go (#73099).
-        listProbe.scrolling = { began in if began { host.listScrollBegan() } }
+        #if DEBUG
+        // The list rig's reader watch reads the rows through this (ListRowsLookup).
+        ListRowsLookup.register("workspaces.list", ListRowsLookup.Rows(ids: { feed.model.items.map(\.id) },
+                                                                        frame: { listControl.frame(of: $0) }))
+        #endif
         return PagedList(feed.model, sections: WorkspacesListFeed.sections) { entry in
             WorkspacesEntryView(item: feed.item(entry), host: host)
         } empty: {
@@ -765,15 +765,15 @@ public struct WorkspacesList: View {
         // person scrolls and lands when the list rests (#72460, WS-7).
         .pagedHoldsReorders()
         .pagedControl(listControl)
-        .pagedProbe(listProbe)
         .pagedRefreshIfLive(refresh)
         .pagedIdentifier("workspaces.list")
-        // The screen's content scroll view, so the search drawer, the navigation bar's scroll edge and
-        // the tab bar's minimize on scroll follow the list (lib request I7-3 would do this in PagedList).
-        .background { ContentScrollViewClaim(identifier: "workspaces.list") }
+        // The screen's content scroll view (search drawer, nav bar edge, tab bar minimize), the old
+        // list's keyboard dismissal, and a drag's start: a press that became a scroll was not a tap,
+        // so its warm ahead lets go (#73099).
+        .background { WorkspacesListHook(identifier: "workspaces.list") { host.listScrollBegan() } }
         .onChange(of: searching) { _, now in
             if now {
-                feeds.startSearch(reading: feeds.main.readingRow(listControl, probe: listProbe))
+                feeds.startSearch(reading: feeds.main.readingRow(listControl))
             } else if let row = feeds.endSearch() {
                 // The list where it was before the search (WS-5, WS-PAGE-29), once its rows are back.
                 host.scrollWhenHeld(row, at: .top, animated: false)
@@ -903,8 +903,12 @@ public struct WorkspacesList: View {
         revealedRequest = store.revealRequest?.id
         guard let ws = store.workspace(id: workspaceID) else { return }
         if let macID = scope.macID, macID != ws.macID { select(.all) }
-        // Out of the search and out of a collapsed group, as the Mac opens the row's folds.
-        if !query.isEmpty { query = "" }
+        // Out of the search and out of a collapsed group, as the Mac opens the row's folds. The search
+        // ends without its scroll back to the row read before it: the reveal's scroll wins.
+        if !query.isEmpty {
+            _ = feeds.endSearch()
+            query = ""
+        }
         if let group = ws.group, group.isCollapsed { creator.setGroupCollapsed(group, on: ws.macID, false) }
         // An offline Mac's rows sit in its fold: open it (`unfolded` is read only for folds).
         unfolded.insert(ws.macID)
@@ -914,8 +918,11 @@ public struct WorkspacesList: View {
             // far from the reader is read into the list's window first.
             await Task.yield()
             feeds.main.bringIntoWindow(id)
-            // Reduce Motion: the list jumps there. The fill is a fade, not motion: kept either way.
-            scrollWhenHeld(id, at: .center, animated: !UIAccessibility.isReduceMotionEnabled) { result in
+            // Reduce Motion: the list jumps there. The fill is a fade, not motion: kept either way. A
+            // try that finds the row gone from the window again (the list's reader moved it back)
+            // brings it in again before the next try.
+            scrollWhenHeld(id, at: .center, animated: !UIAccessibility.isReduceMotionEnabled,
+                           beforeRetry: { feeds.main.bringIntoWindow(id) }) { result in
                 guard result == .arrived else { return }
                 revealFlash = ws.id
                 Task { @MainActor in
@@ -931,14 +938,16 @@ public struct WorkspacesList: View {
     /// reaches the list a run-loop turn or two later (the model applies once per turn, then the list
     /// draws it), so a `notHeld` asks again on the next turns, a few times, never on a timer.
     func scrollWhenHeld(_ id: String, at position: PagedListScrollPosition, animated: Bool, tries: Int = 8,
-                        completion: ((PagedListScrollResult) -> Void)? = nil) {
+                        beforeRetry: (() -> Void)? = nil, completion: ((PagedListScrollResult) -> Void)? = nil) {
         listControl.scrollTo(id, at: position, animated: animated) { result in
             guard result == .notHeld, tries > 1 else {
                 completion?(result)
                 return
             }
+            beforeRetry?()
             DispatchQueue.main.async {
-                scrollWhenHeld(id, at: position, animated: animated, tries: tries - 1, completion: completion)
+                scrollWhenHeld(id, at: position, animated: animated, tries: tries - 1, beforeRetry: beforeRetry,
+                               completion: completion)
             }
         }
     }
@@ -1062,12 +1071,17 @@ public struct WorkspacesList: View {
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) {
                     if opening { unfolded.insert(fold.mac.id) } else { unfolded.remove(fold.mac.id) }
                 }
-                // Rows opening below the visible area: bring the first into view.
+                // Rows opening below the visible area (above the floating New Task button's room): bring
+                // the first into view. With the button showing, `.visible` would put the row's bottom
+                // at the list's bottom edge, under the button (the room is a footer, not an inset, on
+                // PagedList): the row goes to the middle then.
+                let visibleBottom = listControl.visibleBottom - bottomRoom
                 if opening, let first = fold.workspaces.first,
-                   (rowFrames.frame(of: "fold.\(fold.mac.id)")?.maxY ?? 0) + WorkspaceRow.minHeight > listControl.visibleBottom {
+                   (rowFrames.frame(of: "fold.\(fold.mac.id)")?.maxY ?? 0) + WorkspaceRow.minHeight > visibleBottom {
+                    let position: PagedListScrollPosition = bottomRoom > 0 ? .center : .visible
                     Task { @MainActor in
                         await Task.yield()
-                        listControl.scrollTo(WorkspacesListModel.rowID(first.id), at: .visible, animated: true)
+                        scrollWhenHeld(WorkspacesListModel.rowID(first.id), at: position, animated: true)
                     }
                 }
             case .notConnected, .failed:

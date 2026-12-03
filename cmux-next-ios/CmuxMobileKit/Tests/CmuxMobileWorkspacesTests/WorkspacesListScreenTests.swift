@@ -36,6 +36,11 @@ import UIKit
     }
 
     private func host(count: Int, bottomRoom: CGFloat = 0) throws -> (UIWindow, UICollectionView) {
+        let (window, list, _) = try hostWithStore(count: count, bottomRoom: bottomRoom)
+        return (window, list)
+    }
+
+    private func hostWithStore(count: Int, bottomRoom: CGFloat = 0) throws -> (UIWindow, UICollectionView, AppStore) {
         let store = AppStore.mock()
         let macID = try #require(store.activeWorkspaces.first).macID
         store.replaceWorkspaces(macID: macID, with: (0..<count).map {
@@ -49,7 +54,34 @@ import UIKit
         settle()
         let list = try #require(Self.find(in: window) { ($0 as? UICollectionView)?.accessibilityIdentifier == "workspaces.list" } as? UICollectionView,
                                 "no Workspaces list in the page")
-        return (window, list)
+        return (window, list, store)
+    }
+
+    /// Whether workspace `id`'s row is on screen (each row carries a frame probe named by its id).
+    private static func showsRow(_ id: String, in list: UICollectionView, window: UIWindow) -> Bool {
+        list.layoutIfNeeded()
+        let visible = list.convert(list.bounds.inset(by: list.adjustedContentInset), to: window)
+        return find(in: list) { view in
+            guard let probe = view as? FrameProbe.Probe, probe.window != nil, probe.id == id else { return false }
+            return visible.intersects(probe.convert(probe.bounds, to: window))
+        } != nil
+    }
+
+    /// Review of #73366: Reveal Workspace in List of a row on a page not read yet, with the reader in
+    /// the middle of a long list (the list's own reader report pulled the window back off the row).
+    /// The row ends on screen.
+    @Test func revealOfAFarRowWithTheReaderMidListShowsIt() throws {
+        let (window, list, store) = try hostWithStore(count: 3000)
+        defer { window.isHidden = true }
+        // Read down a few screens: pages load as the reader nears the end.
+        for _ in 0..<12 {
+            list.setContentOffset(CGPoint(x: 0, y: list.contentOffset.y + list.bounds.height), animated: false)
+            settle(0.15)
+        }
+        #expect(list.contentOffset.y > list.bounds.height * 4)
+        store.requestReveal("screen-w2500")
+        settle(2.0)
+        #expect(Self.showsRow("screen-w2500", in: list, window: window), "the revealed row is not on screen")
     }
 
     /// The list is its screen's content scroll view (top and bottom), so the search drawer, the
@@ -57,9 +89,11 @@ import UIKit
     @Test func theListIsItsScreensContentScrollView() throws {
         let (window, list) = try host(count: 30)
         defer { window.isHidden = true }
-        let controller = try #require(ContentScrollViewClaim.ClaimView.controller(of: list))
+        let controller = try #require(WorkspacesListHook.HookView.controller(of: list))
         #expect(controller.contentScrollView(for: .top) === list)
         #expect(controller.contentScrollView(for: .bottom) === list)
+        // The old list's keyboard dismissal.
+        #expect(list.keyboardDismissMode == .onDrag)
     }
 
     /// Scrolled to its end, the last row sits above the floating New Task button's room, not under it.

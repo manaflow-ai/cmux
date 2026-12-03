@@ -130,63 +130,122 @@ final class WorkspacesListSource: PagedListSource {
         return updates.isEmpty ? [] : [.update(updates)]
     }
 
-    /// What changed for the rows the list holds since the last look, as one walk down the order:
-    /// rows gone; then each held row out of its place put after the row before it, each changed
-    /// row's new value, and the rows not held that sit between held rows inserted (a new row, or one
-    /// that moved up into the run: a row into Needs You). The run ends at its last held row; the rows
-    /// after it wait for their pages (all of them inserted when the list was read to its end). A gap
-    /// of more than a page of rows not held (a held row moved far down) ends the run there: the held
-    /// rows past it are taken out, and their pages list them again where they are.
+    /// What changed for the rows the list holds since the last look, as one walk down the new order:
+    ///
+    /// - rows gone are removed;
+    /// - the held rows that kept their order among themselves (the longest such run) stay where they
+    ///   are, and only the others are moved (each put after the row before it), so a row that moved
+    ///   costs one change, not one per row it passed;
+    /// - rows not held that now sit between held rows are inserted where they are: a new row, a row
+    ///   from a page not read yet that moved up (into Needs You), a fold or group opened;
+    /// - the rows after the last held row wait for their pages, unless the list was read to its end
+    ///   (then they are inserted: no page will read them). When no held row is left, nothing is
+    ///   inserted: the feed starts the list again from a first page.
+    ///
+    /// One case ends the run early: a few held rows (at most ``farMoveRows``) that moved more than a
+    /// page of unread rows down, in a list not read to its end. They are taken out, and their page
+    /// lists them again where they are, so a row that left the top for the bottom of a long list
+    /// does not pull every row between in at once.
     private func diff(changed: Set<String>?) -> [PagedListChange<WorkspacesListEntry>] {
         var changes: [PagedListChange<WorkspacesListEntry>] = []
-        let gone = listed.all().filter { places[$0] == nil }
+        let held = listed.all()
+        let gone = held.filter { places[$0] == nil }
         if !gone.isEmpty {
             changes.append(.remove(gone))
-            for id in gone { forget(id) }
+            for id in gone { hashes[id] = nil }
         }
+        let kept = held.filter { places[$0] != nil }
+        var oldIndex: [String: Int] = [:]
+        oldIndex.reserveCapacity(kept.count)
+        for (index, id) in kept.enumerated() { oldIndex[id] = index }
+        // The held rows in their new order, and the longest run of them still in their old order.
+        let inNewOrder = kept.sorted { places[$0, default: 0] < places[$1, default: 0] }
+        let staying = Self.longestIncreasing(inNewOrder.map { oldIndex[$0, default: 0] }).reduce(into: Set<String>()) {
+            $0.insert(inNewOrder[$1])
+        }
+
+        var order: [String] = []
+        order.reserveCapacity(kept.count)
         var prior: String?
-        var past = false
-        var leaving: [String] = []
         var gap: [WorkspacesListEntry] = []
+        var visited = 0
+        var cut = false
+        var leaving: [String] = []
         func place(_ row: WorkspacesListEntry) {
-            changes.append(prior.map { .insert([row], after: $0) } ?? .newest([row]))
-            listed.insert(row.id, after: prior)
+            // Consecutive rows put after one another are one change.
+            if let prior, case .insert(let rows, let after)? = changes.last, rows.last?.id == prior {
+                changes[changes.count - 1] = .insert(rows + [row], after: after)
+            } else {
+                changes.append(prior.map { .insert([row], after: $0) } ?? .newest([row]))
+            }
             hashes[row.id] = row.hashValue
             rehashed += 1
             prior = row.id
+            order.append(row.id)
         }
         for row in all {
             let id = row.id
-            guard listed.contains(id) else {
-                if !past { gap.append(row) }
+            guard oldIndex[id] != nil else {
+                if !cut { gap.append(row) }
                 continue
             }
-            if past || gap.count > pageSize {
-                past = true
+            if !cut, !complete, prior != nil, gap.count > pageSize, kept.count - visited <= Self.farMoveRows {
+                cut = true
+            }
+            if cut {
                 leaving.append(id)
-                forget(id)
+                hashes[id] = nil
                 continue
             }
+            visited += 1
             for waiting in gap { place(waiting) }
             gap.removeAll(keepingCapacity: true)
-            if listed.before(id) != prior {
+            guard staying.contains(id) else {
                 place(row)
-            } else {
-                if changed?.contains(id) ?? true {
-                    let hash = row.hashValue
-                    rehashed += 1
-                    if hashes[id] != hash {
-                        changes.append(.update([row]))
-                        hashes[id] = hash
-                    }
-                }
-                prior = id
+                continue
             }
+            if changed?.contains(id) ?? true {
+                let hash = row.hashValue
+                rehashed += 1
+                if hashes[id] != hash {
+                    changes.append(.update([row]))
+                    hashes[id] = hash
+                }
+            }
+            prior = id
+            order.append(id)
         }
-        if !past, complete { for waiting in gap { place(waiting) } }
-        if past { complete = false }
+        if !cut, complete, !order.isEmpty { for waiting in gap { place(waiting) } }
+        if cut { complete = false }
         if !leaving.isEmpty { changes.append(.remove(leaving)) }
+        listed = IDOrder(order)
         return changes
+    }
+
+    /// Held rows that moved far down and are taken out rather than reached (``diff(changed:)``).
+    static let farMoveRows = 3
+
+    /// The indices of a longest strictly increasing subsequence of `values` (patience sorting,
+    /// O(n log n)).
+    static func longestIncreasing(_ values: [Int]) -> [Int] {
+        var tails: [Int] = []
+        var previous = [Int](repeating: -1, count: values.count)
+        for (index, value) in values.enumerated() {
+            var low = 0, high = tails.count
+            while low < high {
+                let mid = (low + high) / 2
+                if values[tails[mid]] < value { low = mid + 1 } else { high = mid }
+            }
+            if low > 0 { previous[index] = tails[low - 1] }
+            if low == tails.count { tails.append(index) } else { tails[low] = index }
+        }
+        var out: [Int] = []
+        var cursor = tails.last ?? -1
+        while cursor >= 0 {
+            out.append(cursor)
+            cursor = previous[cursor]
+        }
+        return out.reversed()
     }
 
     private func forget(_ id: String) {
@@ -279,15 +338,22 @@ final class WorkspacesListFeed {
         }
         let rows = entries(list)
         if source.heldCount == 0, !rows.isEmpty {
-            // The list held nothing (a first load, or every row had gone): these rows are read as a
-            // first page, a page at a time, never all inserted at once; the new model has it on hand.
-            source.restart()
-            _ = source.publish(rows)
-            model = PagedListModel(direction: .down, source: source, memory: .window(window))
-            models += 1
+            restart(rows)
             return
         }
         send(source.publish(rows, changed: changed))
+        // Every row the list held went (another team, a filter): the rows there are now are read
+        // from a first page, as on a first load.
+        if source.heldCount == 0, !rows.isEmpty { restart(rows) }
+    }
+
+    /// The list held nothing (a first load, or every row had gone): `rows` are read as a first page,
+    /// a page at a time, never all inserted at once; the new model has it on hand.
+    private func restart(_ rows: [WorkspacesListEntry]) {
+        source.restart()
+        _ = source.publish(rows)
+        model = PagedListModel(direction: .down, source: source, memory: .window(window))
+        models += 1
     }
 
     private func send(_ changes: [PagedListChange<WorkspacesListEntry>]) {
@@ -394,11 +460,9 @@ final class WorkspacesListFeed {
         return true
     }
 
-    /// The row the reader is on now: the list's own reading row when its probe has one (the rule the
-    /// list keeps still by), else the first row of the window whose bottom is below the list's top
+    /// The row the reader is on now: the first row of the window whose bottom is below the list's top
     /// edge. Nil when the list shows none of the window.
-    func readingRow(_ control: PagedListControl<String>, probe: PagedListProbe? = nil) -> String? {
-        if let id = probe?.readingID?.base as? String, source.holds(id) { return id }
+    func readingRow(_ control: PagedListControl<String>) -> String? {
         for entry in model.items where entry.isRow {
             if let frame = control.frame(of: entry.id), frame.maxY > 0 { return entry.id }
         }
@@ -449,6 +513,15 @@ struct WorkspacesEntryView: View {
     var body: some View {
         if let item {
             content(item)
+                .overlay {
+                    // Reveal Workspace in List's flash, for UI tests and the parity rig (the old list's
+                    // `workspaces.revealed` fill).
+                    if case let .row(model) = item, model.isReturning, host.revealFlash == model.workspace.id {
+                        Color.clear
+                            .accessibilityElement()
+                            .accessibilityIdentifier("workspaces.revealed")
+                    }
+                }
                 .padding(Self.margins(item))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(item.isRow ? theme.colors.bg.color : Color.clear)

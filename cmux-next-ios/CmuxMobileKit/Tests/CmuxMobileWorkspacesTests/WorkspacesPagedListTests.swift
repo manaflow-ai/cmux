@@ -149,6 +149,60 @@ import UIKit
         #expect(ids(feed) == order.map { WorkspacesListModel.rowID("w\($0)") })
     }
 
+    /// Review r2 of #73366 (High): in a list read to its end, more than a page of rows opening in the
+    /// middle (a fold, a group) or arriving at the top (a second Mac) all land, and nothing is lost.
+    @Test(arguments: [0, 60])
+    func aCompleteListTakesMoreThanAPageOfNewRowsAnywhere(at: Int) async {
+        let feed = WorkspacesListFeed(window: 1000, pageSize: 40)
+        feed.publish(Self.model(120), stamp: 1)
+        while feed.model.edge == .more { await feed.model.loadMore() }
+        #expect(feed.model.edge == .end)
+        let added = Array(1000..<1045)
+        let order = Array(0..<at) + added + Array(at..<120)
+        var model = Self.model(165, order: order, version: 2)
+        for index in added { model.items[WorkspacesListModel.rowID("w\(index)")] = Self.row(index) }
+        feed.publish(model, stamp: 2)
+        await settle()
+        #expect(ids(feed) == order.map { WorkspacesListModel.rowID("w\($0)") })
+        #expect(feed.source.listedIDs == ids(feed))
+    }
+
+    /// A held row that moved up past many rows is one change, not one per row it passed.
+    @Test func aRowMovedUpIsOneChange() async {
+        let feed = WorkspacesListFeed(window: 1000, pageSize: 200)
+        feed.publish(Self.model(200), stamp: 1)
+        await settle()
+        let sent = feed.changesSent
+        let order = [150] + Array(0..<150) + Array(151..<200)
+        feed.publish(Self.model(200, order: order, version: 2), stamp: 2)
+        await settle()
+        #expect(feed.changesSent - sent == 1)
+        #expect(ids(feed) == order.map { WorkspacesListModel.rowID("w\($0)") })
+    }
+
+    /// Every row the list held goes (another team): the new rows are read from a first page.
+    @Test func everyRowGoneStartsAgainFromAFirstPage() async {
+        let feed = WorkspacesListFeed(window: 1000, pageSize: 40)
+        feed.publish(Self.model(100), stamp: 1)
+        let models = feed.models
+        var other = WorkspacesListModel()
+        other.sections = [ListSectionIDs(id: "recent", items: (500..<600).map { WorkspacesListModel.rowID("w\($0)") })]
+        for index in 500..<600 { other.items[WorkspacesListModel.rowID("w\(index)")] = Self.row(index) }
+        other.version = 2
+        feed.publish(other, stamp: 2)
+        await settle()
+        #expect(feed.models == models + 1)
+        #expect(ids(feed) == (500..<540).map { WorkspacesListModel.rowID("w\($0)") })
+    }
+
+    @Test func longestIncreasingFindsTheRowsThatKeptTheirOrder() {
+        #expect(WorkspacesListSource.longestIncreasing([]) == [])
+        #expect(WorkspacesListSource.longestIncreasing([0, 1, 2]) == [0, 1, 2])
+        // 30 moved to the top: every other row kept its order.
+        #expect(WorkspacesListSource.longestIncreasing([3, 0, 1, 2]) == [1, 2, 3])
+        #expect(WorkspacesListSource.longestIncreasing([0, 2, 3, 1, 4]).count == 4)
+    }
+
     /// Review of #73366 (High): Reveal in List of a row on a page not read yet, with the reader at
     /// the top: the pages down to it are read and the window centers on it.
     @Test func bringingAFarRowIntoTheWindowReadsDownToIt() async {

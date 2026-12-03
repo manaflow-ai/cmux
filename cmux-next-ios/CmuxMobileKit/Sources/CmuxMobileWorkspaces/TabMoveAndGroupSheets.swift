@@ -301,6 +301,13 @@ struct IDOrder {
     /// The last id, nil when empty.
     var last: String? { tail }
 
+    init() {}
+
+    /// `ids` in this order (each once).
+    init(_ ids: [String]) {
+        for id in ids { append(id) }
+    }
+
     func all() -> [String] {
         var out: [String] = []
         var cursor = head
