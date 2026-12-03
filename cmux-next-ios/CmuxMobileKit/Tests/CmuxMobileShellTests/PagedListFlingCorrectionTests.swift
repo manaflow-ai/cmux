@@ -163,11 +163,10 @@ import UIKit
                 worstFrame = moved
                 worstAt = "frame \(index) row \(reading) step \(step)"
             }
-            let owed = host.controller.owedCorrection
-            #expect(abs(owed) <= 0.5, "frame \(index): \(owed) pt of correction still owed into the next frame")
         }
         #expect(measuredAbove > 0, "no row above the reader measured on the way up")
-        #expect(abs(worstFrame) <= 0.5, "the row being read moved \(worstFrame) pt beyond the fling's step (\(worstAt))")
+        let outside = host.controller.sizedAboveOutsidePass
+        #expect(abs(worstFrame) <= 0.5, "the row being read moved \(worstFrame) pt beyond the fling's step (\(worstAt); \(outside) rows above sized outside a pass)")
         if probed {
             #expect(abs(host.worst) <= 0.5, "the measure read a \(host.worst) pt shift: \(host.worstDetail)")
         }

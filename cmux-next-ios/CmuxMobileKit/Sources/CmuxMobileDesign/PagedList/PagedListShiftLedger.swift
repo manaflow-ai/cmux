@@ -14,6 +14,9 @@ struct PagedListShiftLedger {
     private var owed: [Int: CGFloat] = [:]
     /// Rows whose correction is still owed (tests).
     var owedRows: Int { owed.count }
+    /// Rows whose correction an offset move paid as one whole row's (``pays(_:exactly:)``): a later
+    /// move of the same size does not pay it again.
+    private var paidRows: Set<Int> = []
 
     /// An offset move the scroll explains: the finger, a fling, the list's own deliberate move.
     mutating func explain(_ delta: CGFloat) {
@@ -49,7 +52,10 @@ struct PagedListShiftLedger {
     /// never explained, and the next pass undid it (a fling that stalled a frame).
     mutating func pays(_ delta: CGFloat, exactly: Bool = false) -> Bool {
         guard pending != 0, delta * pending > 0, abs(delta) <= abs(pending) + 0.5 else { return false }
-        if exactly, abs(delta - pending) >= 0.5, !owed.values.contains(where: { abs(delta - $0) < 0.5 }) { return false }
+        if exactly, abs(delta - pending) >= 0.5 {
+            guard let row = owed.first(where: { !paidRows.contains($0.key) && abs(delta - $0.value) < 0.5 })?.key else { return false }
+            paidRows.insert(row)
+        }
         pending = abs(pending - delta) < 0.5 ? 0 : pending - delta
         return true
     }
@@ -68,5 +74,6 @@ struct PagedListShiftLedger {
         explained = 0
         pending = 0
         owed.removeAll(keepingCapacity: true)
+        paidRows.removeAll(keepingCapacity: true)
     }
 }

@@ -675,8 +675,6 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var shiftSample: ShiftSample?
     /// What the scroll explains since the last sample, and the corrections UIKit still owes.
     private var ledger = PagedListShiftLedger()
-    /// The correction the ledger still holds as owed (tests: a pass leaves none).
-    var owedCorrection: CGFloat { ledger.pending }
     /// Counts every offset move the scroll explains (the finger, a fling, the list's own slide): a
     /// landing measured after one is judged per frame instead.
     private var explainedMoves = 0
@@ -1005,11 +1003,16 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// A row's cell gave the layout its size: one that differs from what the layout had, for a row
     /// starting above the reader's top edge, is corrected by the offset (by UIKit, or by
     /// ``PagedListLayout``) to keep what the reader sees in place.
+    /// Rows above the reader that sized outside a layout pass (tests: whether a case reached UIKit's
+    /// cells prepared ahead of the scroll, or only the pass's own sizing).
+    private(set) var sizedAboveOutsidePass = 0
+
     private func rowSized(_ attributes: UICollectionViewLayoutAttributes, _ height: CGFloat) {
         let delta = height - attributes.size.height
         guard abs(delta) > 0.25 else { return }
         let above = attributes.frame.minY < readerTop - 0.5
         ledger.sized(item: ledgerKey(attributes), by: delta, aboveReader: above)
+        if above, collectionView.laying == 0 { sizedAboveOutsidePass += 1 }
         note(above ? "m" : "m_", delta)
     }
 
@@ -1598,11 +1601,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
 
     /// The rows ``place`` keeps as the frame is left: the first ones whose bottom is below the reader's
-    /// top edge. Only while the reader scrolls or the list slides (the passes that hold it), so a list
-    /// at rest pays nothing for it.
+    /// top edge (at most four lookups). Also at rest: the first pass of a drag, or of a `.down` list's
+    /// slide, holds the reader where the frame before it left them.
     private func takePlaceRows() {
         place.removeAll(keepingCapacity: true)
-        guard collectionView.isTracking || collectionView.isDecelerating || spring.isRunning else { return }
         let top = readerTop
         let offset = collectionView.contentOffset.y
         let starts = sectionStarts()

@@ -83,6 +83,9 @@ struct PagedListShiftLedgerTests {
         #expect(!step)
         let oneRow = ledger.pays(30, exactly: true)
         #expect(oneRow)
+        // That row is paid: a step of the same size is the scroll's.
+        let samePaid = ledger.pays(30, exactly: true)
+        #expect(!samePaid)
         let rest = ledger.pays(74, exactly: true)
         #expect(rest)
         #expect(ledger.pending == 0)
