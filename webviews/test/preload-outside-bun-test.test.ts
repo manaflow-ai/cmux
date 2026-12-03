@@ -6,8 +6,8 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 
 test("test/preload.ts loads as a plain script, outside bun test", () => {
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined && key !== "NODE_ENV") env[key] = value;
+  // `bun test` sets NODE_ENV=test; the probe's plain `bun` run has none.
+  const { NODE_ENV: _nodeEnv, ...env } = process.env;
   const run = Bun.spawnSync([process.execPath, join(import.meta.dir, "preload.ts")], {
     cwd: join(import.meta.dir, ".."),
     env,
