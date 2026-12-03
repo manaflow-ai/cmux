@@ -868,19 +868,13 @@ mod driver_cut {
         for (n, side) in sides.iter().enumerate() {
             let log = std::fs::read_to_string(side.daemon.home.with_extension("stderr"))
                 .unwrap_or_default();
-            let lines: Vec<&str> = log
-                .lines()
-                .filter(|l| {
-                    l.contains("move")
-                        || l.contains("transfer")
-                        || l.contains("target")
-                        || l.contains("WARN")
-                        || l.contains("ERROR")
-                })
-                .collect();
+            // Every line, not a filtered few: the moves' info lines name no fixed word.
+            let lines: Vec<&str> = log.lines().collect();
             out.push_str(&format!(
-                "\n--- side {n} log:\n{}",
-                lines[lines.len().saturating_sub(40)..].join("\n")
+                "\n--- side {n} log ({} lines, {} bytes):\n{}",
+                lines.len(),
+                log.len(),
+                lines[lines.len().saturating_sub(80)..].join("\n")
             ));
         }
         out
