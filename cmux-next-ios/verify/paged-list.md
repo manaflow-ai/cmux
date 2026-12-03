@@ -140,7 +140,8 @@ list through a `PagedListRowEngine`, held by a `PagedListEngineList`:
   cell) or names the rows to reconfigure and those that need a new cell.
 - A UIKit host owns the newest end: its insets, the bottom edge (a composer, the keyboard), following
   the newest row (`followsNewest`) and jumping to it. It tells the list when it moved the rows on purpose
-  (`readerMoved()`, after a jump or the keyboard) and while it moves them (`holdsPlace`, a disclosure
+  (`readerMoved()`, after a jump or the keyboard; it reads `follows` again, so a jump that moved no offset
+  still clears the arrivals) and while it moves them (`holdsPlace`, a disclosure
   that opens). The engine draws its own edge rows: the edge only says when to read.
 
 Proof: `PagedListRowEngineTests` (a one-column engine: a page landing, a row growing at rest and in an
