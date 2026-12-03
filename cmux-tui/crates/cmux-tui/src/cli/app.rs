@@ -1209,6 +1209,10 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
     {
         eprintln!("{note}");
     }
+    // A move says it started at once, not at its end (app/move_wait.rs).
+    if global.output == OutputMode::Human && move_wait::waits(method, &params) {
+        eprintln!("{}", move_wait::start_note(&params));
+    }
     // Tabs before the run, so the new one is the absent one (mac_screen_view).
     let mac_screens_before = super::mac_screen_view::opens_tab(method, &params)
         .then(|| super::mac_screen_view::request_state(stream, None).ok())

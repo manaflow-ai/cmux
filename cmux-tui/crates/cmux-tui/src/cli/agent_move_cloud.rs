@@ -372,6 +372,18 @@ pub(super) fn human_line(described: &Value, dry_run: bool) -> String {
     format!("{session}: {verb}{how}")
 }
 
+/// The line `cmux move` says the moment it hands a route to the app, before the app answers (a
+/// move is seconds to minutes; a silent terminal reads as a hang).
+pub(super) fn start_line(described: &Value) -> String {
+    let text = |key: &str| described.get(key).and_then(Value::as_str).unwrap_or_default();
+    let (session, machine) = (text("session_id"), text("machine"));
+    if text("path") == "cloud_move" {
+        format!("{session}: moving to Cloud machine {machine}: started")
+    } else {
+        format!("{session}: coming back here from Cloud machine {machine}: started")
+    }
+}
+
 /// Options of acpmux's move that the app's move does not take, with why.
 fn app_refuses_option(option: &str) -> Option<&'static str> {
     match option {
@@ -506,6 +518,9 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
         let mut route_global = global.clone();
         route_global.idempotency_key = Some(key);
         let started = Instant::now();
+        if global.output == OutputMode::Human {
+            eprintln!("{}", start_line(&described));
+        }
         let ran = super::cloud_start_chat::app_step(&route_global, &action_words(route));
         let app_ms = started.elapsed().as_millis() as u64;
         if let Err(error) = &ran {
