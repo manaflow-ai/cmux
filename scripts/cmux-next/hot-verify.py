@@ -2035,8 +2035,13 @@ def missing_inputs(tree: Path, named: list[str]) -> None:
     """A LookError when an input web-bundle-key.py names is on no disk path of TREE after its sparse patterns: the
     head's dev server would draw Vite's "Failed to resolve import" overlay, and the look shot it as the after
     (cmux#72893, 2026-12-02: `web/services/upstreamError` named without its .ts matched no file, and the PR's
-    before/after showed a build error instead of the change). Globs (":(glob)...") are skipped."""
-    absent = [p for p in (p.rstrip("/") for p in named if not p.startswith(":")) if not (tree / p).exists()]
+    before/after showed a build error instead of the change). Globs (":(glob)...") and paths git does not track at
+    HEAD (a path the key names that no commit has: nothing a sparse pattern could add) are skipped."""
+    off_disk = [p for p in (p.rstrip("/") for p in named if not p.startswith(":")) if not (tree / p).exists()]
+    if not off_disk:
+        return
+    tracked = git(tree, "ls-files", "--cached", "--", *off_disk, check=False).splitlines()
+    absent = [p for p in off_disk if any(t == p or t.startswith(p + "/") for t in tracked)]
     if absent:
         raise LookError(f"the look's web tree lacks {len(absent)} input(s) its webviews import "
                         f"({', '.join(absent[:4])}): its dev server would show a build error, not the change")
