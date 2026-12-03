@@ -78,6 +78,9 @@ extension CEFEngine {
     /// `none`, `creating`, `live`, `taken` or `closed` (`debug.cef`).
     public var spareWindowState: String { CEFRuntime.shared.spareWindow.state.rawValue }
 
+    /// `waiting` or `none`: the spare page made ahead (`debug.cef` `spare_page`, `debug.hibernation` `cef_spare_page`).
+    public var sparePageState: String { CEFRuntime.shared.spareWindow.pageState }
+
     /// The spare windows' `debug.cef` fields, as Foundation values:
     /// - `spare_window`: the web spare window's state (``spareWindowState``);
     /// - `spare_page`: `waiting` or `none`, the spare page made ahead; `spare_pages_taken`: spare pages a new tab
