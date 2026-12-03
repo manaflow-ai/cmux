@@ -249,5 +249,22 @@ import UIKit
         // The first frame (no frame before it): the slice.
         #expect(budget(previous: 0, now: 0.001) == slice)
     }
+
+    /// A row that fits the frame's spare time is sized; one dearer than any frame's spare time
+    /// still is after 3 frames that sized nothing, given some time to spare, however dear it is.
+    @Test func aRowDearerThanAnyFramesSpareTimeIsStillSized() {
+        let host = Host(rows: 0 ..< 10)
+        defer { host.close() }
+        let list = type(of: host.controller)
+        let slice = list.sizingSlice
+        #expect(list.sizesRow(spent: 0, budget: slice, rowCost: 0.002, starvedFrames: 0))
+        #expect(!list.sizesRow(spent: 0.003, budget: slice, rowCost: 0.002, starvedFrames: 0))
+        // 20 ms a row, never within a frame's slice: after 3 starved frames, with a slice to spare.
+        #expect(!list.sizesRow(spent: 0, budget: slice, rowCost: 0.020, starvedFrames: 2))
+        #expect(list.sizesRow(spent: 0, budget: slice, rowCost: 0.020, starvedFrames: 3))
+        #expect(list.sizesRow(spent: 0, budget: slice / 2, rowCost: 0.020, starvedFrames: 3))
+        // No time to spare (the frame before ran late): nothing, however long it starved.
+        #expect(!list.sizesRow(spent: 0, budget: 0, rowCost: 0.020, starvedFrames: 100))
+    }
 }
 #endif
