@@ -228,6 +228,11 @@ with open(os.environ["CALLS"], "a") as calls:
                             "hang": os.environ.get("CMUX_NEXT_TEST_HANG_SECONDS"),
                             "startup_retry": os.environ.get("CMUX_NEXT_TEST_STARTUP_RETRY")}) + "\n")
 listed = open(os.environ["LISTING"]).read().split()
+hang = os.environ.get("STARTUP_HANG")
+if hang and os.environ.get("CMUX_NEXT_TEST_STARTUP_RETRY") == "0" and (re.search(filt, hang) or re.search(filt, hang + "/x.swift:1:1")):
+    print("\n::error title=cmux-next swift test startup hang::test helper 123 printed no test in 120s and the run used"
+          " 0.40 s of CPU in that time (CMUX_NEXT_TEST_STARTUP_SECONDS 120): a deadlock before the first test; sampling")
+    sys.exit(1)
 chosen = [t for t in listed if re.search(filt, t) or re.search(filt, t + "/CloudBringBackTests.swift:12:6")]
 chosen = [t for t in chosen if t != os.environ.get("EMPTY")]
 live = os.access(os.environ.get("CMUX_NEXT_TUI_TREE_PATH") or "/nonexistent", os.X_OK)
@@ -269,7 +274,8 @@ class BringBackRun:
 def run_bring_back_step(listed: list[str], list_status: int = 0, tree: str = "published", red: str = "",
                         empty: str = "", tree_skip: str = "", other_skip: str = "", preset: bool = False,
                         github_env: bool | str = True, job_end_in: int | None = None, list_fails: int = 0,
-                        extra_env: dict[str, str] | None = None, settle: float = 0) -> BringBackRun:
+                        extra_env: dict[str, str] | None = None, settle: float = 0,
+                        startup_hang: str = "") -> BringBackRun:
     """The CloudBringBack step run as the workflow runs it (`bash -e` from Packages/macOS/CmuxNext), with a `swift`
     whose `swift test list` prints LISTED, FAKE_SWIFT_TEST as the hang-sampler wrapper, and a pin-cmux-tui.sh whose
     `path` names this tree's cmux-tui and whose `fetch` puts it there. TREE: "here" (fetched before), "published"
@@ -279,7 +285,8 @@ def run_bring_back_step(listed: list[str], list_status: int = 0, tree: str = "pu
     GITHUB_ENV: as in a workflow step, unset as when run by hand, or "unwritable". JOB_END_IN: the job's deadline
     (JOB_END_EPOCH) that many seconds from now; none by default. LIST_FAILS: how many `swift test list` calls fail first on SwiftPM's
     package state. EXTRA_ENV: more of the step's env. SETTLE: seconds to wait after the step ends before looking for
-    the cmux-tui (a fetch the step left running would place it then)."""
+    the cmux-tui (a fetch the step left running would place it then). STARTUP_HANG: the test whose process hangs at
+    startup when the sampler's retry is off (with it on, the retry runs it)."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         step = root / "scripts/ci/cmux-next-steps" / BRING_BACK.name
@@ -325,7 +332,7 @@ def run_bring_back_step(listed: list[str], list_status: int = 0, tree: str = "pu
         package.mkdir(parents=True)
         calls, summary = root / "calls", root / "summary.md"
         env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "TMPDIR": tmp, "CALLS": str(calls), "LISTING": str(listing),
-               "RED": red, "EMPTY": empty, "TREE_SKIP": tree_skip, "OTHER_SKIP": other_skip,
+               "RED": red, "EMPTY": empty, "TREE_SKIP": tree_skip, "OTHER_SKIP": other_skip, "STARTUP_HANG": startup_hang,
                "GITHUB_STEP_SUMMARY": str(summary), "CLOUD_BRING_BACK_LIST_RETRY_DELAYS": "0 0", **(extra_env or {})}
         github_env_file = root / "github-env"
         if github_env == "unwritable":
@@ -543,11 +550,55 @@ class CloudBringBackCases(unittest.TestCase):
         self.assertEqual({call["startup_retry"] for call in run.calls}, {"0"})
         self.assertIn("no startup-hang retry for this case: it and a retry do not both fit before the step's timeout",
                       run.out)
-        # 300 + 300 + 90 fits in 700 s: the retry stays on.
+        # 300 + 330 + 90 = 720 s fits in 800 s: the retry stays on.
         run = run_bring_back_step(tests, tree="here", extra_env={"CMUX_NEXT_TEST_HANG_SECONDS": "300",
-                                                                  "CLOUD_BRING_BACK_STEP_SECONDS": "700"})
+                                                                  "CLOUD_BRING_BACK_STEP_SECONDS": "800"})
         self.assertEqual({call["startup_retry"] for call in run.calls}, {"1"}, run.out)
         self.assertNotIn("no startup-hang retry", run.out)
+
+    def test_the_900_second_case_runs_first_and_is_held_to_its_own_budget(self):
+        tests = bring_back_test_ids()
+        argument = next(test for test in tests if test.endswith(":)"))
+        env = {"CMUX_NEXT_TEST_HANG_SECONDS": "300"}
+        # 1020 s: the argument case starts first (900 + 90 fits) with its retry off (900 + 330 + 90 does not);
+        # the 300 s cases keep theirs (300 + 330 + 90 fits).
+        run = run_bring_back_step(tests, tree="here", extra_env={**env, "CLOUD_BRING_BACK_STEP_SECONDS": "1020"})
+        self.assertEqual((run.status, len(run.calls), run.github_env), (0, len(tests), ""), run.out)
+        self.assertEqual(self.selected(run.calls[0], tests), [argument], "the longest case runs first")
+        self.assertEqual((run.calls[0]["hang"], run.calls[0]["startup_retry"]), ("900", "0"))
+        self.assertEqual({(call["hang"], call["startup_retry"]) for call in run.calls[1:]}, {("300", "1")})
+        # 980 s: the argument case does not fit at all; the rest run, and the run is no verdict.
+        run = run_bring_back_step(tests, tree="here", extra_env={**env, "CLOUD_BRING_BACK_STEP_SECONDS": "980"})
+        self.assertEqual(run.status, 0, run.out)
+        self.assertEqual(sorted(t for call in run.calls for t in self.selected(call, tests)),
+                         sorted(test for test in tests if test != argument))
+        self.assertIn(f"required tests did not run: 1 of {len(tests)} did not fit before the step's timeout",
+                      no_verdict_reason(run))
+        self.assertIn(argument, no_verdict_reason(run))
+        self.assertIn("No verdict: not every case ran.", run.summary)
+
+    def test_a_startup_hang_with_the_retry_off_is_no_verdict_for_that_case(self):
+        tests = [test for test in bring_back_test_ids() if not test.endswith(":)")]
+        n = len(tests)
+        stuck, red = tests[2], tests[5]
+        tight = {"CMUX_NEXT_TEST_HANG_SECONDS": "300", "CLOUD_BRING_BACK_STEP_SECONDS": "600"}
+        run = run_bring_back_step(tests, tree="here", extra_env=tight, startup_hang=stuck)
+        self.assertEqual((run.status, len(run.calls)), (0, n), run.out)
+        self.assertNotIn("::error title=CloudBringBack cases red", run.out)
+        why = no_verdict_reason(run)
+        self.assertIn(f"required tests did not run: 1 of {n} hung at startup with no room for the sampler's retry: {stuck}",
+                      why)
+        self.assertTrue(TEST_REDS.NO_RESULT.search(f"::error title=CloudBringBack no verdict::{why}"))
+        self.assertIn(f"1 of {n} hung at startup with no room for the sampler's retry.", run.summary)
+        # Beside a real red, the red is the verdict and the hung case is named.
+        run = run_bring_back_step(tests, tree="here", extra_env=tight, startup_hang=stuck, red=red)
+        self.assertEqual((run.status, run.github_env), (3, ""), run.out)
+        self.assertIn(f"::error title=CloudBringBack cases red::1 of {n}: {red}", run.out)
+        self.assertIn(f"::error title=CloudBringBack cases not run::1 of {n} hung at startup", run.out)
+        # With room for the retry, the sampler runs it again: a pass.
+        run = run_bring_back_step(tests, tree="here", startup_hang=stuck,
+                                  extra_env={"CMUX_NEXT_TEST_HANG_SECONDS": "300", "CLOUD_BRING_BACK_STEP_SECONDS": "800"})
+        self.assertEqual((run.status, run.github_env), (0, ""), run.out)
 
     def test_a_github_env_it_cannot_write_is_a_red_here(self):
         tests = bring_back_test_ids()
@@ -662,8 +713,9 @@ class CloudBringBackCases(unittest.TestCase):
 
 
 class CloudBringBackKeyedInputs(unittest.TestCase):
-    """swift-test reuses a pass on the same inputs (job_input_fingerprint.py): the CloudBringBack step's helpers, and the
-    scripts/ci modules they import, are keyed, so a change to them never reuses an old pass."""
+    """swift-test's input list (job_input_fingerprint.py --list-inputs) names the CloudBringBack step's helpers and the
+    scripts/ci modules they import. Its reuse key hashes the whole tree (whole_tree), so this keeps the list true;
+    it does not change the key."""
 
     def test_the_step_s_helpers_and_what_they_import_are_keyed(self):
         sys.path.insert(0, str(ROOT / "scripts/ci"))
