@@ -3081,6 +3081,13 @@ pub struct ProcessInfoRequest {
 }
 
 #[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ProgramResumeRecordsRequest {
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub terminal_id: Optional<String>,
+}
+
+#[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PutBlobRequest {
     pub data: String,
@@ -5804,6 +5811,10 @@ impl CmuxClient {
 
     pub fn process_info(&mut self, request: ProcessInfoRequest) -> Result<T::ProcessInfoResult> {
         self.execute(&PROCESS_INFO_METADATA, &request)
+    }
+
+    pub fn program_resume_records(&mut self, request: ProgramResumeRecordsRequest) -> Result<T::ProgramResumeRecordsResult> {
+        self.execute(&PROGRAM_RESUME_RECORDS_METADATA, &request)
     }
 
     pub fn put_blob(&mut self, request: PutBlobRequest) -> Result<PutBlobResult> {

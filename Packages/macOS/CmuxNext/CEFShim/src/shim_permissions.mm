@@ -4,7 +4,9 @@
 // (kHostPermissions, clipboard alone, or notifications alone) go to the host as PERMISSION_PROMPT, answered
 // with cmux_shim_permission_continue; every other kind keeps Chromium's default
 // (permission_prompt_policy.h).
-// Chromium persists Accept and Deny in its own content settings.
+// Chromium persists Accept and Deny in its own content settings, except an Accept of location,
+// camera or microphone while the helper serves location (shim_location.mm): the fork applies those
+// once, and an allowed location opens the tab's session in the helper's worker first.
 
 #include <map>
 #include <string>
@@ -27,11 +29,19 @@ static_assert(kPermissionCamera == CEF_PERMISSION_TYPE_CAMERA_STREAM, "camera bi
 static_assert(kPermissionMicrophone == CEF_PERMISSION_TYPE_MIC_STREAM, "microphone bit");
 static_assert(kPermissionCameraPanTiltZoom == CEF_PERMISSION_TYPE_CAMERA_PAN_TILT_ZOOM, "camera pan-tilt-zoom bit");
 
+// A waiting prompt: its callback, and what an Allow opens (a location session for the tab and origin).
+struct PermissionPrompt {
+  CefRefPtr<CefPermissionPromptCallback> callback;
+  int browser_id = 0;
+  std::string origin;
+  uint32_t requested = 0;
+};
+
 // Waiting prompts by token (prompt id + 1), UI thread. Never destroyed at
 // exit (its callbacks would outlive CefShutdown); ForgetPermissionPrompts
 // empties it before shutdown.
-std::map<int, CefRefPtr<CefPermissionPromptCallback>>& prompts() {
-  static auto* table = new std::map<int, CefRefPtr<CefPermissionPromptCallback>>();
+std::map<int, PermissionPrompt>& prompts() {
+  static auto* table = new std::map<int, PermissionPrompt>();
   return *table;
 }
 
@@ -74,7 +84,7 @@ class Handler : public CefPermissionHandler {
     }
     if (!browser) return false;
     const int token = TokenOf(prompt_id);
-    prompts()[token] = callback;
+    prompts()[token] = {callback, browser->GetIdentifier(), requesting_origin.ToString(), requested_permissions};
     Emit(CMUX_SHIM_PERMISSION_PROMPT, browser->GetIdentifier(), token, requested_permissions, 0,
          requesting_origin.ToString());
     return true;
@@ -220,8 +230,15 @@ int cmux_shim_permission_continue(int prompt_token, int result) {
   }
   auto it = prompts().find(prompt_token);
   if (it == prompts().end()) return 0;
-  CefRefPtr<CefPermissionPromptCallback> callback = it->second;
+  const PermissionPrompt prompt = it->second;
+  CefRefPtr<CefPermissionPromptCallback> callback = prompt.callback;
   prompts().erase(it);
+  // The helper serves location: an allowed page's site gets its session (and consent) before Chromium hears
+  // the Allow. With no worker (the host starts it before it allows), Chromium's watch reports the position
+  // unavailable (shim_location.mm) and the Allow, applied once, is taken back after (never a Deny Chromium
+  // would keep), so the page's next use asks again.
+  const bool unserved = result == 1 && (prompt.requested & kPermissionGeolocation) && LocationInHelper() &&
+                        !AllowPageLocation(prompt.browser_id, prompt.origin);
   switch (result) {
     case 1: callback->Continue(CEF_PERMISSION_RESULT_ACCEPT); break;
     case 2: callback->Continue(CEF_PERMISSION_RESULT_DENY); break;
@@ -230,6 +247,7 @@ int cmux_shim_permission_continue(int prompt_token, int result) {
     // when the page goes away.
     default: break;
   }
+  if (unserved) RevokeUnservedLocation(prompt.origin);
   return 1;
 }
 

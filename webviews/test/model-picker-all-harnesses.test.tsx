@@ -114,16 +114,37 @@ describe("harnesses this machine does not have", () => {
       pickable: true,
       models: [],
     });
-    const installed = { id: "claude", name: "Claude Code", models: [], auth: { login: "claude login" } };
+    const installed = {
+      id: "claude",
+      name: "Claude Code",
+      kind: "claude-stdio",
+      models: [],
+      auth: { login: "claude login" },
+    };
     const entries = composerPickerEntries({ catalog: [installed], summary: undefined } as never, {
       harnesses: [harness("claude", true), harness("pi", false)],
       provisional: false,
     });
+    expect(entries[0]?.kind).toBe("claude-stdio");
     expect(entries.map((entry) => [entry.id, entry.pickable, entry.notInstalled])).toEqual([
       ["claude", true, undefined],
       ["pi", false, true],
     ]);
     expect(entries[0]?.auth?.login).toBe("claude login");
+  });
+
+  test("switchTargets keeps probe-failed launch profiles so Agent Chat matches New Tab", async () => {
+    const { switchTargets } = await import("../src/agent-session/acpmux/cmuxCommands");
+    const targets = switchTargets(
+      [
+        { id: "claude-sr2", name: "Claude Code (sr2 internal)" },
+        { id: "claude-sr", name: "Claude Code (sr)", unavailable: "probe timed out", probeFailed: true },
+        { id: "claude", name: "Claude Code" },
+        { id: "broken", name: "Broken", unavailable: "missing binary" },
+      ],
+      "claude-sr2",
+    );
+    expect(targets.map((target) => target.id)).toEqual(["claude-sr", "claude"]);
   });
 
   test("a composer combo lands on the mounted picker without first opening its menu", async () => {

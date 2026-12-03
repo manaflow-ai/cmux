@@ -38,10 +38,6 @@ public final class AddressBarView: NSView {
     /// The card top's reach above the bar (`OmnibarStyle.cardTopOutset(bar:)`), measured at each layout from where the
     /// bar sits in its window.
     private lazy var backdropTop = backdrop.topAnchor.constraint(equalTo: topAnchor)
-    /// The chip's x and the text's gap after it: Chrome indents both while the suggestions are open
-    /// (``OmnibarStyle/popupChipLeading``), so the icon and the text sit on the rows' columns.
-    private lazy var chipLeading = chip.leadingAnchor.constraint(equalTo: leadingAnchor)
-    private lazy var fieldLeading = field.leadingAnchor.constraint(equalTo: chip.trailingAnchor)
     let chip = PageInfoChipButton()
     let field = AddressField()
     private let machineBadgeView = MachineBadgeView()
@@ -221,13 +217,13 @@ public final class AddressBarView: NSView {
             backdropTop,
             backdrop.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            density.bind(chipLeading) { [weak self] in self?.indentsForPopup == true ? OmnibarStyle.popupChipLeading : OmnibarStyle.chipLeading },
+            density.bind(chip.leadingAnchor.constraint(equalTo: leadingAnchor)) { OmnibarStyle.chipLeading },
             chip.centerYAnchor.constraint(equalTo: centerYAnchor),
             density.bind(chip.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)) { OmnibarStyle.chipSize },
             density.bind(chip.heightAnchor.constraint(equalToConstant: 0)) { OmnibarStyle.chipSize },
 
-            density.bind(fieldLeading) { [weak self] in
-                self?.indentsForPopup == true ? OmnibarStyle.popupTextLeading : OmnibarStyle.textLeading
+            density.bind(field.leadingAnchor.constraint(equalTo: chip.trailingAnchor)) {
+                OmnibarStyle.textLeading
             },
             fieldToEdge,
             fieldCenter,
@@ -354,8 +350,6 @@ public final class AddressBarView: NSView {
         let fit = widths.fit(at: bounds.width)
         chip.collapsesLabel = !fit.showsChipLabel
         if badges.isHidden == fit.showsBadges { badges.isHidden = !fit.showsBadges }
-        // A folded label lets the open card indent the icon and text again (Chrome's `should_indent`).
-        updatePopupIndent()
     }
 
     /// Shows the page's URL again after a commit that loaded nothing in
@@ -615,18 +609,6 @@ public final class AddressBarView: NSView {
         if textArea != cursorTextArea, !isServedByPanePointerArea { window?.invalidateCursorRects(for: self) }
     }
 
-    /// Chrome indents the icon and the text while the suggestions are open, unless the chip shows a label (a "Not
-    /// secure" or keyword chip) (`LocationBarView::Layout`'s `should_indent`, location_bar_view.cc:797-813).
-    private var indentsForPopup: Bool { controller.state.isPopupOpen && (chip.indicator.label == nil || chip.collapsesLabel) }
-
-    private func updatePopupIndent() {
-        let indent = indentsForPopup
-        let chipX = indent ? OmnibarStyle.popupChipLeading : OmnibarStyle.chipLeading
-        let gap = indent ? OmnibarStyle.popupTextLeading : OmnibarStyle.textLeading
-        if chipLeading.constant != chipX { chipLeading.constant = chipX }
-        if fieldLeading.constant != gap { fieldLeading.constant = gap }
-    }
-
     /// Keeps the card top's reach on the tab pills above the bar as the bar moves (a resize, a split, a density).
     private func updateBackdropReach() {
         let reach = -OmnibarStyle.cardTopOutset(bar: self)
@@ -658,7 +640,6 @@ public final class AddressBarView: NSView {
         }
         let site = PageInfoSite(url: state.pageURL, security: security)
         chip.indicator = PageInfoIndicator.resolve(site: site, chip: OmnibarPresentation(state).chip)
-        updatePopupIndent()
         updateStarVisibility()
         updateBadgeSpace() // a new label (Not secure, a keyword) may not fit the bar's width
         updateQuietIcons(fade: nil)

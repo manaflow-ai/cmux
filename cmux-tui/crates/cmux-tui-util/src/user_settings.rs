@@ -172,30 +172,40 @@ impl Drop for ScopedPlacement {
 
 /// Settings-file `sessions.resumeAgents` ("Resume Agents After Restart"):
 /// whether a terminal respawned after its host died (a crash or reboot)
-/// runs its agent's resume (`claude --resume <id>`, `codex resume <id>`).
+/// runs its agent's resume (`claude --resume <id>`, `codex resume <id>`),
+/// or the resume command a program in it reported (OSC 7577,
+/// docs/program-resume.md).
 /// On by default. A file that does not parse, or a value that is not a
 /// boolean, gives `false`: the person's choice is unknown, so the resume is
 /// only shown, never run.
 pub fn resume_agents_from_config_text(text: &str) -> bool {
+    session_flag_from_config_text(text, "/sessions/resumeAgents")
+}
+
+/// [`resume_agents_from_config_text`] of the settings file, read at each
+/// respawn (a change applies with no reload); on without a file.
+pub fn resume_agents() -> bool {
+    session_flag(resume_agents_from_config_text)
+}
+
+fn session_flag_from_config_text(text: &str, pointer: &str) -> bool {
     if text.trim().is_empty() {
         return true;
     }
     let Ok(document) = serde_json::from_str::<Value>(&strip_jsonc(text)) else { return false };
-    match document.pointer("/sessions/resumeAgents") {
+    match document.pointer(pointer) {
         None | Some(Value::Null) => true,
         Some(Value::Bool(on)) => *on,
         Some(_) => false,
     }
 }
 
-/// [`resume_agents_from_config_text`] of the settings file, read at each
-/// respawn (a change applies with no reload); on without a file.
-pub fn resume_agents() -> bool {
+fn session_flag(read: fn(&str) -> bool) -> bool {
     let path = config_path();
     match std::fs::metadata(&path) {
-        Ok(metadata) if metadata.is_file() => std::fs::read_to_string(&path)
-            .map(|text| resume_agents_from_config_text(&text))
-            .unwrap_or(false),
+        Ok(metadata) if metadata.is_file() => {
+            std::fs::read_to_string(&path).map(|text| read(&text)).unwrap_or(false)
+        }
         Ok(_) => false,
         Err(error) => error.kind() == std::io::ErrorKind::NotFound,
     }
