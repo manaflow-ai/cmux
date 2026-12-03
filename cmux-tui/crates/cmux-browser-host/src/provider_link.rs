@@ -363,7 +363,6 @@ impl ProviderDriver {
         apply_lease(&self.leases, &self.writer, op, caller)
     }
 
-    /// Adds an event receiver (one per session); returns its id.
     /// Blocks an agent's call while the person holds `target_id`, until
     /// they hand it back or stop the agent, the tab or link ends, or
     /// `deadline` passes ([`lease_wire::wait_for_hand_back`]).
@@ -386,6 +385,7 @@ impl ProviderDriver {
             .map(|record| record.lease.state)
     }
 
+    /// Adds an event receiver (one per session); returns its id.
     pub fn subscribe(&self, sink: EventSink) -> u64 {
         let id = self.next_subscriber.fetch_add(1, Ordering::Relaxed);
         self.subscribers.lock().unwrap_or_else(PoisonError::into_inner).push((id, sink));
