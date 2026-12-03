@@ -447,6 +447,29 @@ class NightlyGateTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaisesRegex(ci_steps.TableError, "land_gate"):
                 table(f'[step.a]\njob = "linux"\n{bad}\nrun = "true"')
 
+    def test_a_landing_head_checks_each_api_compat_snapshot_input(self) -> None:
+        # #65208 changed the SDK schema without refreshing the compatibility snapshot.
+        for path in (
+            "cmux-tui/spec/sdk-schema.json",
+            "cmux-tui/spec/api-compat.json",
+            "cmux-tui/spec/api-compat-fixtures.json",
+            "cmux-tui/spec/api-compat.surface.json",
+            "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
+            "cmux-tui/crates/acpmux/spec/acpmux-abi.compat.json",
+            "cmux-tui/crates/acpmux/spec/acpmux-abi.surface.json",
+            "cmux-tui/crates/cmux-api-compat/src/bin/api-compat-check.rs",
+        ):
+            with self.subTest(path=path):
+                start, _, (jobs, only) = self.landing([path])
+                self.assertIn("pr-pipeline.yml", start)
+                self.assertIn("linux", jobs)
+                self.assertIn("api-compat-surface", only)
+
+        for path in ("docs/x.md", "cmux-tui/crates/cmux-api-compat/README.md"):
+            with self.subTest(path=path):
+                _, _, (_, only) = self.landing([path])
+                self.assertNotIn("api-compat-surface", only)
+
     def test_a_landing_head_that_touches_web_ts_runs_web_typecheck(self) -> None:
         # cmux#61511: a web test file with type errors landed on the affected tier, pr-pipeline.yml never ran, and
         # web-typecheck stayed red on feat-cmux-next until #62788.
