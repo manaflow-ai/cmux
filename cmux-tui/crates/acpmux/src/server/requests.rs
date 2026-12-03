@@ -1503,8 +1503,11 @@ async fn dispatch_request_with_identity(
             | method::MUX_FILE_PUT_FINISH
             | method::MUX_FILE_PUT_CANCEL
             | method::MUX_FILE_PUT_STATUS
-    ) && super::remote_guard::control_of(conn.origin, conn.auth, &params)
+    ) && (super::remote_guard::control_of(conn.origin, conn.auth, &params)
         == crate::hub::Control::Web
+        // A phone served with the app's rules keeps the capability-scoped uploads it began
+        // with (its prompts, under the app's rules, read any upload of the chat).
+        || conn.app_phone())
     {
         return crate::hub::file_uploads::web::handle(hub, m, params).await;
     }
@@ -2783,17 +2786,54 @@ async fn dispatch_method(
             "_acpmux/move_targets answers on this machine's unix socket only",
         )),
         "_acpmux/move_targets" => Ok(super::move_targets::targets(hub, &params)),
+        // A folder's child folders (and, asked, its files), a page at a time, sorted here
+        // (`directory_listing.rs`). The legacy reply (`directories`, every child folder) is the
+        // first page's folders when the request names no page.
         "_acpmux/directories" => {
             let home = dirs::home_dir().unwrap_or_default();
             let base = str_param(&params, "cwd").map(PathBuf::from).unwrap_or_else(|| home.clone());
             let value = str_param(&params, "path").unwrap_or("");
             let path = crate::directory_input::resolve(&base, value, &home, None)
                 .map_err(|e| RpcError::invalid_params(e.to_string()))?;
+            let flag = |key: &str| params.get(key).and_then(Value::as_bool).unwrap_or(false);
+            let options =
+                crate::directory_listing::Options { hidden: flag("hidden"), files: flag("files") };
+            let paged =
+                ["cursor", "limit", "hidden", "files"].iter().any(|k| params.get(*k).is_some());
+            let offset = match params.get("cursor") {
+                None | Some(Value::Null) => 0,
+                Some(Value::String(c)) => {
+                    crate::directory_listing::parse_cursor(c).ok_or_else(|| {
+                        RpcError::invalid_params("cursor is not one this daemon gave")
+                    })?
+                }
+                Some(_) => return Err(RpcError::invalid_params("cursor must be a string")),
+            };
+            let limit = match params.get("limit") {
+                None | Some(Value::Null) if paged => crate::directory_listing::DEFAULT_LIMIT,
+                None | Some(Value::Null) => usize::MAX,
+                Some(v) => {
+                    v.as_u64().ok_or_else(|| RpcError::invalid_params("limit must be a number"))?
+                        as usize
+                }
+            };
             let result = tokio::task::spawn_blocking(move || -> Result<Value, std::io::Error> {
                 let path = std::fs::canonicalize(path)?;
                 if !path.is_dir() { return Err(std::io::Error::other("not a directory")); }
-                let children = crate::directory_input::children(&path);
-                Ok(json!({"path": path, "parent": path.parent(), "home": home, "directories": children}))
+                if !paged {
+                    // The legacy reply: every child folder, hidden ones too, by path.
+                    let children = crate::directory_input::children(&path);
+                    return Ok(json!({"path": path, "parent": path.parent(), "home": home, "directories": children}));
+                }
+                let page = crate::directory_listing::page(&path, options, offset, limit)?;
+                let directories: Vec<&PathBuf> = page.entries.iter().filter(|e| e.dir).map(|e| &e.path).collect();
+                let entries: Vec<Value> = page.entries.iter().map(crate::directory_listing::Entry::value).collect();
+                let mut reply = json!({"path": path, "parent": path.parent(), "home": home,
+                    "directories": directories, "entries": entries, "total": page.total});
+                if let Some(next) = page.next {
+                    reply["nextCursor"] = json!(crate::directory_listing::cursor_text(next));
+                }
+                Ok(reply)
             }).await.map_err(|e| RpcError::internal(e.to_string()))?.map_err(|e| RpcError::invalid_params(e.to_string()))?;
             Ok(result)
         }

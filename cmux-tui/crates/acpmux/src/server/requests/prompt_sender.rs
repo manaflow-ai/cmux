@@ -40,7 +40,10 @@ pub(in crate::server) fn person_admitted(conn: &Conn, params: &Value) -> bool {
                     .and_then(Value::as_bool)
                     == Some(true)
         }
-        super::super::Origin::Local | super::super::Origin::LocalApp => false,
+        // A paired phone served with the Mac app's rules (`pairing.rs` `origin_of`) is the
+        // person's own phone, as its Web connection was; the app's own pane proves the person.
+        super::super::Origin::LocalApp => conn.auth == ConnAuth::Device,
+        super::super::Origin::Local => false,
     }
 }
 

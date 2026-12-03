@@ -307,6 +307,10 @@ pub(super) fn initialize(
         "dualPrincipal": conn.dual_principal.is_some(),
         // A paired device's Full-access setting covers it now (`crate::pairing`):
         // a phone offers the modes that do not ask by it. Read again per request.
+        // This connection runs under the Mac app's own rules (the unix socket, the app's pane,
+        // or a paired phone whose Full-access setting is on: `pairing.rs` `origin_of`): every
+        // chat, folder, mode and approval the Mac app has (the chat index, `_acpmux/directories`).
+        "appRules": matches!(conn.origin, Origin::Local | Origin::LocalApp),
         "fullAccess": conn.device.as_deref().is_some_and(|d| conn.auth == ConnAuth::Device && hub.pairing.full_access(d)),
         // This connection is the person (`hub/person.rs`): never yet,
         // as the proof comes after this reply.
@@ -365,7 +369,7 @@ pub(super) fn initialize(
     {
         reply.set_path(&["_meta", "acpmux", "cliPath"], json!(path));
     }
-    if matches!(conn.origin, Origin::Local | Origin::LocalApp) {
+    if matches!(conn.origin, Origin::Local | Origin::LocalApp) && !conn.app_phone() {
         hub.mark_local_ready();
     }
     // Advertised only where they work; other builds answer `not_built`.

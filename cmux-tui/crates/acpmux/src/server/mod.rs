@@ -940,6 +940,12 @@ impl Conn {
         self.refusal(what, crate::hub::person::person_required(what))
     }
 
+    /// Whether it is a paired phone served with the Mac app's own rules (`pairing::origin_of`):
+    /// the app's origin, proven by the phone's own credential rather than the app's token.
+    pub(super) fn app_phone(&self) -> bool {
+        self.origin == Origin::LocalApp && self.auth == ConnAuth::Device
+    }
+
     /// Whether this connection gets the person challenge: the unix socket or the proven local app.
     pub(super) fn challengeable(&self) -> bool {
         matches!(self.origin, Origin::Local | Origin::LocalApp)
@@ -1914,12 +1920,15 @@ pub async fn serve_ws_gated(
             // The first frame decides LocalApp; it reaches the protocol handler without the token.
             let mut origin = Origin::Web;
             let mut first = None;
+            let mut access_epoch = 0;
             let presented =
                 std::mem::take(&mut *seen_peer.lock().unwrap_or_else(|e| e.into_inner()));
             if browser_app.load(std::sync::atomic::Ordering::Relaxed) {
                 proof = ConnAuth::BrowserApp;
             } else if let Some(device) = &device {
-                (origin, proof) = pairing::origin_of(device);
+                // Read before the rules, so a change between the two still ends it (`ended`).
+                access_epoch = hub.pairing.access_epoch(&device.id);
+                (origin, proof) = pairing::origin_of(device, hub.pairing.app_rules(device));
             } else if peer_auth.as_ref().is_some_and(|a| a.is_peer(peer, &presented)) {
                 origin = Origin::Peer;
                 proof = ConnAuth::PeerToken;
@@ -2005,14 +2014,16 @@ pub async fn serve_ws_gated(
             // presented its own. Ending its read half closes `in_rx`, so
             // `serve_connection_with` returns through its own cleanup
             // (detach counts, fan-out task) before the writer sends Close.
-            // LocalApp also proved this launch's LocalApp token, so it stays.
+            // LocalApp also proved this launch's LocalApp token, so it stays; a phone served with
+            // the app's rules (`pairing::origin_of`) proved its own credential, which ends it, as
+            // does a change of its Full-access setting (its rules were read above).
             let _open = device.as_ref().map(|d| hub.pairing.opened(&d.id));
             let ends: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
                 match &device {
-                    Some(d) => Box::pin(hub.pairing.revoked(&d.id)),
+                    Some(d) => Box::pin(hub.pairing.ended(&d.id, access_epoch)),
                     None => Box::pin(rotated),
                 };
-            let watcher = matches!(origin, Origin::Web | Origin::Peer).then(|| {
+            let watcher = (matches!(origin, Origin::Web | Origin::Peer) || device.is_some()).then(|| {
                 let read_half = reader.abort_handle();
                 tokio::spawn(async move {
                     ends.await;
@@ -2035,10 +2046,8 @@ pub async fn serve_ws_gated(
                 None
             };
             let (origin, proof, device) = match device {
-                Some(device) => {
-                    let (origin, proof) = pairing::origin_of(&device);
-                    (origin, proof, Some(device.id))
-                }
+                // Served as the handshake above read its rules.
+                Some(device) => (origin, proof, Some(device.id)),
                 None => (origin, proof, None),
             };
             serve_connection_from(
@@ -2205,7 +2214,7 @@ pub(crate) async fn serve_device_link(
     slot: Arc<crate::link_v2::Slot>,
     device: crate::pairing::DeviceAuth,
 ) {
-    let (origin, auth) = pairing::origin_of(&device);
+    let (origin, auth) = pairing::origin_of(&device, hub.pairing.app_rules(&device));
     serve_connection_from(
         hub,
         inbound,

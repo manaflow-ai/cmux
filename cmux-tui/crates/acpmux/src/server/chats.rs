@@ -341,7 +341,10 @@ pub(super) async fn route(
     if !m.starts_with(PREFIX) || of_a_session {
         return heap(|| super::requests::handle_request(hub, conn, m, params, sender_token)).await;
     }
-    if conn.origin != Origin::Local {
+    // A paired phone served with the Mac app's rules (`pairing.rs` `origin_of`) reads and
+    // opens the device's chats as the Mac does: every Claude Code, Codex and other agent chat
+    // on this machine, opened in cmux or not, and resumes or forks one.
+    if conn.origin != Origin::Local && !(conn.app_phone() && phone_reads(m)) {
         return Err(RpcError::method_not_found(&format!(
             "{m} (served only on the local unix socket)"
         )));
@@ -833,3 +836,26 @@ fn terminal_unverified() -> RpcError {
 #[cfg(all(test, acpmux_tests_server))]
 #[path = "chats_prompt_suggestions_push_tests.rs"]
 mod prompt_suggestions_push_tests;
+
+/// The chat index methods a paired phone with the Mac app's rules may call: the list, its
+/// window and watch, search, a chat's transcript, open plan and fork. Not the index's roots or
+/// settings writes, nor an export to a path.
+fn phone_reads(m: &str) -> bool {
+    matches!(
+        m,
+        "_acpmux/chats"
+            | "_acpmux/chat_settled"
+            | "_acpmux/chats_watch"
+            | "_acpmux/chats_search"
+            | "_acpmux/chats_warm"
+            | "_acpmux/chat_roots"
+            | "_acpmux/chat_open"
+            | "_acpmux/chat_resolve"
+            | "_acpmux/chat_transcript"
+            | "_acpmux/chat_fork"
+            | "_acpmux/chat_projects"
+            | "_acpmux/chats_window"
+            | "_acpmux/chats_window_close"
+    ) || m == transcript::PAGE
+        || m == transcript::FIND
+}

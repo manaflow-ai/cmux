@@ -564,10 +564,6 @@ impl Acpmux {
         self.next += 1;
         let id = format!("mailbox-{}", self.next);
         let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string();
-        // The phone's own narrowing on top of acpmux's remote guard.
-        if crate::acpmux_policy::refusal(&request).is_some() {
-            return Err(refused("an agent from iPhone runs only in a mode that asks"));
-        }
         self.socket.send(Message::Text(request.into())).await.map_err(|e| refused(e.to_string()))?;
         Ok(id)
     }
@@ -881,7 +877,6 @@ mod tests {
     fn requests_pass_the_policies_a_link_uses() {
         // The prompt keeps the session's mode (no mode change in it).
         let prompt = json!({"jsonrpc": "2.0", "id": 1, "method": "session/prompt", "params": prompt_params(&reply("completed", ActionKind::Text))});
-        assert!(crate::acpmux_policy::refusal(&prompt.to_string()).is_none());
         assert_eq!(prompt["params"]["_meta"]["acpmux"]["promptId"], "r1");
         // Chief: message.send of the phone's text.
         let line = serde_json::to_vec(&chief_line(&reply("chief", ActionKind::Text))).unwrap();

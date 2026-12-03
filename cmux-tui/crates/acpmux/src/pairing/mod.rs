@@ -236,6 +236,10 @@ pub struct Pairing {
     /// Revoked device ids, read by the `revoked` futures of open connections.
     revoked_ids: Arc<StdMutex<HashSet<String>>>,
     revoked: tokio::sync::watch::Sender<u64>,
+    /// Each device's Full-access changes, counted: a connection served under the rules its
+    /// setting gave at its handshake ends when the count moves (`Pairing::ended`), so a phone
+    /// reconnects under its new rules (`server/pairing.rs` `origin_of`).
+    access_epochs: Arc<StdMutex<HashMap<String, u64>>>,
     /// The phones the owner's peer daemons vouch for ([`vouched_phone_id`] to their Full-access
     /// setting there), in memory only. Each forwarded request carrying the vouching daemon's
     /// word sets its entry (`Pairing::vouch`); the vouching daemon's notice that the phone's
@@ -271,6 +275,7 @@ impl Default for Pairing {
             }),
             revoked_ids: Arc::default(),
             revoked: tokio::sync::watch::channel(0).0,
+            access_epochs: Arc::default(),
             vouched: StdMutex::default(),
             narrowed: StdMutex::default(),
         }
@@ -529,8 +534,58 @@ impl Pairing {
     }
 
     /// Turn the Full-access setting of a live device (by id or name) on or off.
+    /// A phone's open connections end, so it reconnects under the rules the new setting gives
+    /// (the Mac app's with it on, the Web's with it off: `server/pairing.rs` `origin_of`).
     pub fn set_full_access(&self, key: &str, on: bool) -> Result<Device, RpcError> {
-        self.change(|s| s.set_full_access(key, on))
+        let device = self.change(|s| s.set_full_access(key, on))?;
+        *self
+            .access_epochs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(device.id.clone())
+            .or_insert(0) += 1;
+        self.revoked.send_modify(|n| *n += 1);
+        Ok(device)
+    }
+
+    /// Whether `device`'s connections are served with the Mac app's own rules: a live phone
+    /// whose Full-access setting is on (the default for a phone). Owner-approved (Aziz,
+    /// 2026-12-03): the phone's agent chat is the Mac app's, one to one.
+    pub fn app_rules(&self, device: &DeviceAuth) -> bool {
+        device.role == Role::Phone && self.full_access(&device.id)
+    }
+
+    /// Device `id`'s Full-access change count now, read before its rules are ([`Self::ended`]).
+    pub fn access_epoch(&self, id: &str) -> u64 {
+        self.access_epochs.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied().unwrap_or(0)
+    }
+
+    /// Resolves once device `id` is revoked or its Full-access setting changed after `epoch`
+    /// ([`Self::access_epoch`], read before the connection's rules were): the connection's
+    /// rules no longer hold, so it ends.
+    pub fn ended(
+        &self,
+        id: &str,
+        epoch: u64,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let mut rx = self.revoked.subscribe();
+        let ids = self.revoked_ids.clone();
+        let epochs = self.access_epochs.clone();
+        let id = id.to_owned();
+        async move {
+            loop {
+                if ids.lock().unwrap_or_else(|e| e.into_inner()).contains(&id) {
+                    return;
+                }
+                let now = epochs.lock().unwrap_or_else(|e| e.into_inner()).get(&id).copied();
+                if now.unwrap_or(0) != epoch {
+                    return;
+                }
+                if rx.changed().await.is_err() {
+                    return;
+                }
+            }
+        }
     }
 
     /// Revoke a ticket or a device by id (or a device by name). Returns the

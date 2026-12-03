@@ -84,10 +84,17 @@ pub(super) fn admit(
 
 /// The origin and proof a paired machine's connection is served with:
 /// `client` as a peer daemon, `read-only` as Web with the read-only gate,
-/// `phone` as Web with its own id (what its Full-access setting reads).
-pub(super) fn origin_of(device: &DeviceAuth) -> (Origin, ConnAuth) {
+/// `phone` as the Mac app's own pane (`LocalApp`, with its own id) while its
+/// Full-access setting is on (`app_rules`, the default for a phone), else as
+/// Web with its own id (what its Full-access setting reads). Owner-approved
+/// (Aziz, 2026-12-03): the phone's agent chat is the Mac app's, one to one:
+/// the same chats, folders, agents, permission modes and approvals.
+/// `ConnAuth::Device` stays the proof, so nothing reads it as the app's own
+/// LocalApp token (`Conn::app_phone`).
+pub(super) fn origin_of(device: &DeviceAuth, app_rules: bool) -> (Origin, ConnAuth) {
     match device.role {
         Role::ReadOnly => (Origin::Web, ConnAuth::ReadOnlyDevice),
+        Role::Phone if app_rules => (Origin::LocalApp, ConnAuth::Device),
         Role::Phone => (Origin::Web, ConnAuth::Device),
         _ => (Origin::Peer, ConnAuth::Device),
     }
@@ -96,16 +103,38 @@ pub(super) fn origin_of(device: &DeviceAuth) -> (Origin, ConnAuth) {
 /// A paired machine's connection, served as its role says
 /// (`pairing::origin_of`): the WebSocket listener's, once the handshake
 /// proved `device`'s credential, or an in-process caller that vouches for it.
+/// It ends when the device is revoked or its Full-access setting changes
+/// (`Pairing::ended`): its rules were read at the start.
 pub async fn serve_connection_device(
     hub: Arc<Hub>,
-    inbound: tokio::sync::mpsc::Receiver<String>,
+    mut inbound: tokio::sync::mpsc::Receiver<String>,
     out: tokio::sync::mpsc::Sender<String>,
     device: crate::pairing::DeviceAuth,
 ) {
-    let (origin, auth) = origin_of(&device);
+    let epoch = hub.pairing.access_epoch(&device.id);
+    let (origin, auth) = origin_of(&device, hub.pairing.app_rules(&device));
+    let ended = hub.pairing.ended(&device.id, epoch);
+    // The connection reads from `rx`; once the rules end, `tx` drops and the connection ends.
+    let (tx, rx) = tokio::sync::mpsc::channel(inbound.max_capacity().max(1));
+    let relay = tokio::spawn(async move {
+        tokio::pin!(ended);
+        loop {
+            tokio::select! {
+                biased;
+                () = &mut ended => {
+                    tracing::info!("closing a paired machine's connection: its credential or rules changed");
+                    return;
+                }
+                line = inbound.recv() => match line {
+                    Some(line) => if tx.send(line).await.is_err() { return },
+                    None => return,
+                },
+            }
+        }
+    });
     super::serve_connection_from(
         hub,
-        inbound,
+        rx,
         out,
         origin,
         auth,
@@ -119,7 +148,8 @@ pub async fn serve_connection_device(
         None,
         None,
     )
-    .await
+    .await;
+    relay.abort();
 }
 
 /// The read-only gate, before any dispatcher: a refusal, or the params the
