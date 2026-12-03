@@ -1399,6 +1399,14 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
     func path()  -> LinkPath
     
     /**
+     * Where the direct path's peer address is: `lan`, `tailnet` (100.64.0.0/10 or Tailscale's
+     * IPv6 range), `wan`, or empty on a relayed path or before a route
+     * (`cmux_mobile_link::dial::peer_scope`). The app's DEBUG hand-off receipt names it, so a dev
+     * link over Tailscale says so.
+     */
+    func peerScope()  -> String
+    
+    /**
      * Round-trip one ping; milliseconds.
      */
     func ping() async throws  -> UInt32
@@ -1676,6 +1684,20 @@ open func openSurface(argsJson: String, observer: BrowserObserver)async throws  
 open func path() -> LinkPath  {
     return try!  FfiConverterTypeLinkPath_lift(try! rustCall() {
     uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_path(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Where the direct path's peer address is: `lan`, `tailnet` (100.64.0.0/10 or Tailscale's
+     * IPv6 range), `wan`, or empty on a relayed path or before a route
+     * (`cmux_mobile_link::dial::peer_scope`). The app's DEBUG hand-off receipt names it, so a dev
+     * link over Tailscale says so.
+     */
+open func peerScope() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_peer_scope(
             self.uniffiCloneHandle(),$0
     )
 })
@@ -2753,6 +2775,26 @@ public struct ConnectOptions: Equatable, Hashable {
      */
     public var blockUdp: Bool
     /**
+     * Debug "simulate a network whose only way out is its proxy": like
+     * `block_udp`, and TURN over TLS must leave through the system's proxy
+     * (Settings > Wi-Fi > HTTP Proxy, PAC, an MDM profile); with none for the
+     * TURN server the dial fails at once and says so. WebRTC ignores it.
+     */
+    public var proxyOnly: Bool
+    /**
+     * Debug "simulate a firewall that drops WireGuard": STUN and TURN's own
+     * requests pass, every UDP datagram carrying WireGuard (plain, or inside
+     * TURN over UDP) is dropped both ways, so WireGuard falls through to TURN
+     * over TLS (path `TurnTls`). WebRTC ignores it.
+     */
+    public var dropWireguard: Bool
+    /**
+     * Debug "Relay via cmux (HTTPS) only": WireGuard sends no plain UDP and
+     * takes no TURN allocation; it joins cmux's WebSocket relay at once and
+     * rides it (path `HttpsRelay`). WebRTC ignores it.
+     */
+    public var forceRelay: Bool
+    /**
      * Debug: do not offer the media lane, so browser video rides its
      * reliable channel on either transport (the comparison baseline).
      */
@@ -2786,6 +2828,23 @@ public struct ConnectOptions: Equatable, Hashable {
          * TLS on 443 (path `TurnTls`). WebRTC ignores it.
          */blockUdp: Bool = false, 
         /**
+         * Debug "simulate a network whose only way out is its proxy": like
+         * `block_udp`, and TURN over TLS must leave through the system's proxy
+         * (Settings > Wi-Fi > HTTP Proxy, PAC, an MDM profile); with none for the
+         * TURN server the dial fails at once and says so. WebRTC ignores it.
+         */proxyOnly: Bool = false, 
+        /**
+         * Debug "simulate a firewall that drops WireGuard": STUN and TURN's own
+         * requests pass, every UDP datagram carrying WireGuard (plain, or inside
+         * TURN over UDP) is dropped both ways, so WireGuard falls through to TURN
+         * over TLS (path `TurnTls`). WebRTC ignores it.
+         */dropWireguard: Bool = false, 
+        /**
+         * Debug "Relay via cmux (HTTPS) only": WireGuard sends no plain UDP and
+         * takes no TURN allocation; it joins cmux's WebSocket relay at once and
+         * rides it (path `HttpsRelay`). WebRTC ignores it.
+         */forceRelay: Bool = false, 
+        /**
          * Debug: do not offer the media lane, so browser video rides its
          * reliable channel on either transport (the comparison baseline).
          */noVideoLane: Bool = false, 
@@ -2802,6 +2861,9 @@ public struct ConnectOptions: Equatable, Hashable {
          */ultra: String = "auto") {
         self.relayOnly = relayOnly
         self.blockUdp = blockUdp
+        self.proxyOnly = proxyOnly
+        self.dropWireguard = dropWireguard
+        self.forceRelay = forceRelay
         self.noVideoLane = noVideoLane
         self.noWebrtcMedia = noWebrtcMedia
         self.ultra = ultra
@@ -2825,6 +2887,9 @@ public struct FfiConverterTypeConnectOptions: FfiConverterRustBuffer {
             try ConnectOptions(
                 relayOnly: FfiConverterBool.read(from: &buf), 
                 blockUdp: FfiConverterBool.read(from: &buf), 
+                proxyOnly: FfiConverterBool.read(from: &buf), 
+                dropWireguard: FfiConverterBool.read(from: &buf), 
+                forceRelay: FfiConverterBool.read(from: &buf), 
                 noVideoLane: FfiConverterBool.read(from: &buf), 
                 noWebrtcMedia: FfiConverterBool.read(from: &buf), 
                 ultra: FfiConverterString.read(from: &buf)
@@ -2834,6 +2899,9 @@ public struct FfiConverterTypeConnectOptions: FfiConverterRustBuffer {
     public static func write(_ value: ConnectOptions, into buf: inout [UInt8]) {
         FfiConverterBool.write(value.relayOnly, into: &buf)
         FfiConverterBool.write(value.blockUdp, into: &buf)
+        FfiConverterBool.write(value.proxyOnly, into: &buf)
+        FfiConverterBool.write(value.dropWireguard, into: &buf)
+        FfiConverterBool.write(value.forceRelay, into: &buf)
         FfiConverterBool.write(value.noVideoLane, into: &buf)
         FfiConverterBool.write(value.noWebrtcMedia, into: &buf)
         FfiConverterString.write(value.ultra, into: &buf)
@@ -3990,6 +4058,11 @@ public enum LinkPath: Equatable, Hashable {
      */
     case turnTls
     /**
+     * Through cmux's own WebSocket relay over HTTPS (neither UDP nor TURN
+     * gets through: a network that allows only cmux's hosts, or only HTTPS).
+     */
+    case httpsRelay
+    /**
      * No working route at the moment.
      */
     case noPath
@@ -4020,7 +4093,9 @@ public struct FfiConverterTypeLinkPath: FfiConverterRustBuffer {
         
         case 3: return .turnTls
         
-        case 4: return .noPath
+        case 4: return .httpsRelay
+        
+        case 5: return .noPath
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -4042,8 +4117,12 @@ public struct FfiConverterTypeLinkPath: FfiConverterRustBuffer {
             writeInt(&buf, Int32(3))
         
         
-        case .noPath:
+        case .httpsRelay:
             writeInt(&buf, Int32(4))
+        
+        
+        case .noPath:
+            writeInt(&buf, Int32(5))
         
         }
     }
@@ -4241,6 +4320,113 @@ public func FfiConverterTypeTabFace_lower(_ value: TabFace) -> RustBuffer {
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
+ * Why a Tailscale-only dial failed, from its error text (the app's message
+ * and its fallback to the built-in transport).
+ */
+
+public enum TailnetFailure: Equatable, Hashable {
+    
+    /**
+     * Tailscale is off or not connected on this iPhone.
+     */
+    case phoneOff
+    /**
+     * Tailscale is off on the Mac.
+     */
+    case macOff
+    /**
+     * The Mac's tailnet address did not answer.
+     */
+    case unreachable
+    /**
+     * The Mac never answered (its cmux predates Tailscale-only links, or it slept).
+     */
+    case noAnswer
+    /**
+     * The cmux service does not relay Tailscale-only dials yet.
+     */
+    case serviceTooOld
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TailnetFailure: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTailnetFailure: FfiConverterRustBuffer {
+    typealias SwiftType = TailnetFailure
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TailnetFailure {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .phoneOff
+        
+        case 2: return .macOff
+        
+        case 3: return .unreachable
+        
+        case 4: return .noAnswer
+        
+        case 5: return .serviceTooOld
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TailnetFailure, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .phoneOff:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .macOff:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .unreachable:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .noAnswer:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .serviceTooOld:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTailnetFailure_lift(_ buf: RustBuffer) throws -> TailnetFailure {
+    return try FfiConverterTypeTailnetFailure.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTailnetFailure_lower(_ value: TailnetFailure) -> RustBuffer {
+    return FfiConverterTypeTailnetFailure.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
  * What a tap on face `to` does.
  */
 
@@ -4342,6 +4528,11 @@ public enum Transport: Equatable, Hashable {
     
     case webRtc
     case wireGuard
+    /**
+     * Tailscale only: plain TCP over the person's tailnet, through the
+     * Tailscale app's VPN; the built-in WireGuard never runs.
+     */
+    case tailnet
 
 
 
@@ -4367,6 +4558,8 @@ public struct FfiConverterTypeTransport: FfiConverterRustBuffer {
         
         case 2: return .wireGuard
         
+        case 3: return .tailnet
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -4381,6 +4574,10 @@ public struct FfiConverterTypeTransport: FfiConverterRustBuffer {
         
         case .wireGuard:
             writeInt(&buf, Int32(2))
+        
+        
+        case .tailnet:
+            writeInt(&buf, Int32(3))
         
         }
     }
@@ -4652,6 +4849,30 @@ fileprivate struct FfiConverterOptionTypePredictionLayout: FfiConverterRustBuffe
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypePredictionLayout.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeTailnetFailure: FfiConverterRustBuffer {
+    typealias SwiftType = TailnetFailure?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeTailnetFailure.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeTailnetFailure.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -5038,6 +5259,27 @@ public func setKeepaliveAlignment(on: Bool)  {try! rustCall() {
 }
 }
 /**
+ * The Tailscale-only failure `message` (a dial error's text) names, if any.
+ */
+public func tailnetFailure(message: String) -> TailnetFailure?  {
+    return try!  FfiConverterOptionTypeTailnetFailure.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_tailnet_failure(
+        FfiConverterString.lower(message),$0
+    )
+})
+}
+/**
+ * Whether this device has a tailnet address now (the Tailscale app's VPN is
+ * connected): Settings > Connection shows it, and a Tailscale-only dial
+ * fails at once without it.
+ */
+public func tailscaleConnected() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_tailscale_connected($0
+    )
+})
+}
+/**
  * Whether this launch should run the cleanup: the marker is missing, not a
  * number, or from an older version of the rules.
  */
@@ -5219,6 +5461,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_set_keepalive_alignment() != 23404) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_tailnet_failure() != 62433) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_tailscale_connected() != 55466) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_classic_cleanup_due() != 41191) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5295,6 +5543,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_path() != 46489) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_peer_scope() != 11861) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_ping() != 22934) {

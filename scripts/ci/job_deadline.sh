@@ -16,7 +16,7 @@
 job_deadline_epoch() {
   local best="" at
   for at in "${JOB_END_EPOCH:-}" "$(h="${GH_HTTP_DEADLINE_AT:-}"; echo "${h%%.*}")" \
-    "$(cat "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-budget-wait/deadline" 2>/dev/null)"; do
+    "$(l="$(cat "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-budget-wait/deadline" 2>/dev/null)"; case "$l" in '' | *[!0-9]*) ;; *) [ "$l" -gt "$(date +%s)" ] && echo "$l" ;; esac)"; do
     case "$at" in '' | *[!0-9]*) continue ;; esac
     if [ -z "$best" ] || [ "$at" -lt "$best" ]; then best="$at"; fi
   done
