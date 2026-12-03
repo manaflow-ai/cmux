@@ -414,6 +414,14 @@ final class ShellModel {
     /// offline fallbacks when it is nil (the mocks only in DEBUG mock mode). RootView creates the coordinator when the account
     /// resolves, which can be after this shell was built (a restored session,
     /// a DEBUG auto sign-in), so this runs on every change, not once.
+    /// ``attach(live:)`` when `live` is not the coordinator this shell already has: each new
+    /// ShellView (the kept model outlives it) hands its coordinator over on appearing, and the
+    /// same one is never wired twice.
+    func follow(live: LiveCoordinator?) {
+        guard self.live !== live else { return }
+        attach(live: live)
+    }
+
     func attach(live: LiveCoordinator?) {
         if self.live !== live, self.live != nil { terminalTabs.reset() }
         self.live = live

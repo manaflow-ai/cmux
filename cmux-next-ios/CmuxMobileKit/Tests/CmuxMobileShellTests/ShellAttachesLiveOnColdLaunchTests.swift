@@ -83,5 +83,30 @@ import UIKit
         try await Task.sleep(for: .milliseconds(100))
         #expect(model.creator.backend as AnyObject === backend)
     }
+
+    /// The handover itself: a coordinator the shell has not got is attached; the one it has is left as it is.
+    @Test func followAttachesOnlyANewCoordinator() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "cmux-shell-follow-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
+        let auth = CmuxMobileAuthModel.live(environment: ["CMUX_MOBILE_MOCK_AUTH": "1"], bundleIdentifier: nil,
+                                            devTag: nil, devBuild: false)
+        let suite = "cmux-shell-follow-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = ShellModel(store: store, auth: auth, settings: SettingsStore(defaults: defaults), sidebar: SidebarModel())
+        model.attach(live: nil)
+        let live = Self.coordinator(directory)
+        defer { live.stop() }
+        model.follow(live: live)
+        #expect(model.live === live)
+        let backend = model.creator.backend as AnyObject
+        #expect(backend is MultiMacWorkspaceBackend)
+        model.follow(live: live)
+        #expect(model.creator.backend as AnyObject === backend)
+        model.follow(live: nil)
+        #expect(model.live == nil)
+        #expect(!(model.creator.backend is MultiMacWorkspaceBackend))
+    }
 }
 #endif
