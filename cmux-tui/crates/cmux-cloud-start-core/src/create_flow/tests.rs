@@ -513,3 +513,21 @@ fn an_unknown_place_falls_back_to_create_and_nothing_else_does() {
     );
     assert_eq!(fallback_op(BOOT_OP, "apps.op.unknown", "x"), None);
 }
+
+#[test]
+fn the_fallback_create_sends_its_own_key_derived_from_the_place_key() {
+    // Runs 46857805735, 46864699156: the same key replayed the approved place's stored
+    // `unknown op cloud.machine.place`, so the create never ran.
+    let key = "6f1c2d3e-0000-4000-8000-000000000001";
+    assert_eq!(fallback_key(key), format!("{key}:create"));
+    assert_ne!(fallback_key(key), key);
+    // A Retry of the same place key falls back to the same create key (its stored answer, no second machine).
+    assert_eq!(fallback_key(key), fallback_key(key));
+    // Never past the Cloud's 128 characters, and cut on a character boundary.
+    let long = "k".repeat(200);
+    assert_eq!(fallback_key(&long).len(), 128);
+    assert!(fallback_key(&long).ends_with(":create"));
+    let wide = "\u{e9}".repeat(100);
+    assert!(fallback_key(&wide).len() <= 128);
+    assert!(fallback_key(&wide).ends_with(":create"));
+}

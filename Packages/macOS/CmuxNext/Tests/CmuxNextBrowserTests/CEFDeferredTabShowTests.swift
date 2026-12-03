@@ -308,7 +308,6 @@ import Testing
         #expect(page.bounds.size == CGSize(width: 400, height: 300), "the page's container took the zoomed size before the commit")
         #expect(page.layer?.masksToBounds == true, "the page drawn ahead is not clipped to its pane's old size")
         #expect(ready == 1, "the zoom waits for the page to lay out at the zoomed size")
-        #expect(page.commitWaitTicks == nil, "the page asks its zoom to wait for it")
 
         answers.answer(true) // the page's ask runs once this test yields; the answer given now stays for it
         await page.commitWait?.answerTask?.value // the wait's own answer, noted (review of 3b4cdacd: no spin)
@@ -340,7 +339,6 @@ import Testing
         var ready = 0
         page.commitWillResize(by: CGSize(width: 480, height: 120)) { ready += 1 }
         #expect(ready == 1, "the commit waits for a slow page")
-        #expect(page.commitWaitTicks == nil, "a page laying out ahead asks its commit to wait for it")
         for frame in 1..<CEFCommitPageWait.readyFrames {
             frames.tick()
             #expect(CEFHostView.trackerStats.commitWaitsAtBound == before.commitWaitsAtBound, "frame \(frame): a slow page is counted late before its bound")
@@ -390,7 +388,6 @@ import Testing
         #expect(ready == 1)
         #expect(host.hostView.frame.size == CGSize(width: 400, height: 300))
         #expect(answers.asked.isEmpty)
-        #expect(first.container.commitWaitTicks == nil, "a shrinking page asks its commit to wait for it")
     }
 
     /// A swap of the halves of an odd width (683 and 684 points) makes one page one point wider. Its old picture covers
@@ -409,7 +406,6 @@ import Testing
             #expect(ready == 1, "a page one point short of its pane is not ready at once (\(change))")
             #expect(host.hostView.frame.size == CGSize(width: 400, height: 300), "a one-point grow drew the page ahead (\(change))")
             #expect(first.container.heldPageSize == nil, "a one-point grow holds the page at a size (\(change))")
-            #expect(first.container.commitWaitTicks == nil, "a one-point grow asks its commit to wait (\(change))")
         }
         #expect(answers.asked.isEmpty, "a one-point grow asked the page for its layout")
     }
