@@ -167,7 +167,7 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "compact-list-on", args: ["-cmux-mobile-tab", "settings", "-cmuxMobile.settings.compactWorkspaceList", "YES"]),
         ]
         let pages = ["account", "team", "transport", "devices", "terminal", "terminalSizing", "composer", "notifications",
-                     "acknowledgements", "chiefCalls", "accentColor", "automations", "longPressMenus"]
+                     "acknowledgements", "chiefCalls", "accentColor", "longPressMenus"]
         for page in pages {
             scenes.append(Scene(group: g, id: "page-\(page)", args: ["-cmux-mobile-settings-page", page], settle: 3.5))
         }

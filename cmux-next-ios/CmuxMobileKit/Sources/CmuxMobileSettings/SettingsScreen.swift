@@ -96,7 +96,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                 } header: {
                     Text("Connection")
                 }
-                if let cloudPages {
+                if let cloudPages, CloudGate.enabled {
                     // The Mac's Automations and Artifacts pages and Connect GitHub, with this account's own sign-in.
                     Section {
                         NavigationLink(value: SettingsRoute.cloudMachines) {
@@ -361,6 +361,8 @@ public enum SettingsRoute: Hashable, Sendable {
         guard let route = all.first(where: { "\($0)" == name }) else { return nil }
         // Screen Sharing's page only while the feature shows (UnfinishedFeature, hidden for v1).
         if route == .screenSharing, !UnfinishedFeature.screenSharing.isEnabled() { return nil }
+        // No Cloud on the iPhone for now (CloudGate).
+        if route == .cloudMachines || route == .automations, !CloudGate.enabled { return nil }
         self = route
     }
 }
@@ -656,15 +658,18 @@ private struct DeveloperSection: View {
                     .foregroundStyle(theme.colors.label3)
                     .lineLimit(1)
             }
-            HStack {
-                SettingsLabel("Cloud backend", symbol: "cloud")
-                Spacer()
-                Text(verbatim: cloudBackend?.label ?? "None")
-                    .foregroundStyle(theme.colors.label3)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+            // No Cloud on the iPhone for now (CloudGate): no Cloud backend to name.
+            if CloudGate.enabled {
+                HStack {
+                    SettingsLabel("Cloud backend", symbol: "cloud")
+                    Spacer()
+                    Text(verbatim: cloudBackend?.label ?? "None")
+                        .foregroundStyle(theme.colors.label3)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .accessibilityIdentifier("settings.developer.cloudBackend")
             }
-            .accessibilityIdentifier("settings.developer.cloudBackend")
             if mockData != launchedWithMock || !launchDemo.isEmpty {
                 Button(role: .destructive) {
                     exit(0)

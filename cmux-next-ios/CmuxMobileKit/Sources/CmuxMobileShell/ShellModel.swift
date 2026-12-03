@@ -112,7 +112,11 @@ final class ShellModel {
     /// Connected Devices for the terminal on screen (its title menu).
     var connectedDevices: ConnectedDevicesItem?
     var cloudChats: CloudChatsPresentation? {
-        didSet { if cloudChats == nil { cloudMacID = nil } }
+        didSet {
+            // No Cloud on the iPhone for now (CloudGate): no route presents the Cloud sheet.
+            if cloudChats != nil, !CloudGate.enabled { cloudChats = nil }
+            if cloudChats == nil { cloudMacID = nil }
+        }
     }
     var cloudMacID: String? { didSet { updateShownMacs() } }
 

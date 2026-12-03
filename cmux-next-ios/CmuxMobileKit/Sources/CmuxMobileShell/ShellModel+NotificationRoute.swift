@@ -71,6 +71,8 @@ extension ShellModel {
     /// tries again when it does.
     func openRoute(_ route: NotificationRoute) -> Bool {
         if let cloud = route.cloud {
+            // No Cloud on the iPhone for now (CloudGate): a Cloud push opens nothing.
+            guard CloudGate.enabled else { return true }
             cancelRestore()
             tab = .home
             cloudChats = CloudChatsPresentation(attention: cloud)
