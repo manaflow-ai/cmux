@@ -204,7 +204,8 @@ export const RowFrame = React.memo(function RowFrame({
   /// A person's own message right over another of theirs (transcriptGrid.ts: the two stick together, the
   /// footer gap apart): its action row sits beside its bubble, not in the gap (conversation.css).
   beforeOwnMessage: boolean;
-  /// Whether the row (a reply) keeps its action row's room (model.ts `keepsReplyRoom`).
+  /// Whether the row (a reply) keeps its action row's room (model.ts `keepsReplyRoom`): its height
+  /// depends on it, so the frame redraws and measures again when it changes.
   replyActions: boolean;
   /// Next to a status row (model.ts `statusEdge`): the room between the row and the next one is the
   /// status gap, so a status line between two replies sits in the middle of it.
@@ -388,9 +389,9 @@ export const RowFrame = React.memo(function RowFrame({
     observer.observe(node, { box: "border-box" });
     return () => observer.unobserve(node);
   }, [observer]);
-  const queuedFor = useRef<{ frame: readonly unknown[]; className: string; beforeFooter: boolean } | undefined>(
-    undefined,
-  );
+  // What the last queue was for, but the version: a commit that changed only the version (a streamed
+  // token) is one the row's observer reports when it changed the row's size (queueDrawn).
+  const queuedFor = useRef<readonly unknown[] | undefined>(undefined);
   const writeSetSizeOnMount = useEffectEvent(() => {
     // The mount that puts this row in the list writes its `aria-setsize`. A later length is written
     // by the transcript's own sweep, which runs only when the length changed, so a streamed token
@@ -408,32 +409,42 @@ export const RowFrame = React.memo(function RowFrame({
     const node = ref.current;
     if (!node) return;
     const was = queuedFor.current;
-    const frame = [
+    const now = [
       row.id,
+      replyActions,
       status,
       rowWidth,
       expanded,
       joinsPrevious,
       joinsNext,
+      beforeFooter,
       lastFooter,
       continuationFooter,
       lastTurn,
       queueDrawn,
+      // The observer sees the content box: a class that moves the padding is read here.
+      node.className,
     ];
-    const { className } = node;
-    queuedFor.current = { frame, className, beforeFooter };
-    const sameFrame = was !== undefined && frame.every((value, at) => value === was.frame[at]);
-    // The footer and reply-room hooks have the same box in the shipped styles. A chunk can still
-    // grow the reply during this swap, so the observer follows the border box before paint.
+    queuedFor.current = now;
+    const previousClassName = was?.[was.length - 1];
     const footerToReplyRoom =
-      sameFrame &&
-      was.beforeFooter &&
+      was !== undefined &&
+      was[7] === true &&
       replyActions &&
-      className === was.className.replace(" acpmux-row--before-footer", " acpmux-row--reply-room");
-    const defer = footerToReplyRoom ? "reply-room" : sameFrame && className === was.className ? "token" : undefined;
+      typeof previousClassName === "string" &&
+      previousClassName.replace(" acpmux-row--before-footer", " acpmux-row--reply-room") === node.className;
+    const versionOnly = was !== undefined && now.every((value, at) => value === was[at]);
     // The row is read for its open state; its id and version say when that changed, so a new object
     // with the same version queues nothing again (a toggle inside it is its observer's report).
-    return queueDrawn(node, row.id, row.version, status, defer, drawnRow.current);
+    return queueDrawn(
+      node,
+      row.id,
+      row.version,
+      replyActions,
+      status,
+      footerToReplyRoom ? "reply-room" : versionOnly,
+      drawnRow.current,
+    );
   }, [
     row.id,
     row.version,

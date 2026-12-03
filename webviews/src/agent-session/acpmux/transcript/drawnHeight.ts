@@ -4,11 +4,14 @@ import { shelvedRow } from "../conversation/shelvedRows";
 import type { AcpmuxRow } from "../model";
 
 /// A row's height as the page drew it at a width. It places the row until its next version is drawn.
+/// `actions`: whether a reply kept its action row's room then (model.ts `keepsReplyRoom`); a drawn
+/// height taken without it, or with it, is stale once the row after the reply changes that.
 export type DrawnHeight = {
   sessionId?: string;
   version: number;
   width: number;
   height: number;
+  actions?: boolean;
   /// model.ts `statusEdge` when it was drawn: the room under the row depends on it.
   status?: string;
   /// Whether the row was collapsing to nothing then (it holds `[data-row-collapsing]`): its gaps
@@ -25,20 +28,23 @@ export type ReportDrawn = (
   id: string,
   version: number,
   height: number | undefined,
+  actions?: boolean,
   status?: string,
   collapsing?: boolean,
   row?: AcpmuxRow,
 ) => void;
 
 /// Enqueues a row's pre-paint measurement after all sibling content layout effects have written.
-/// `defer`: a streamed token or the footer-to-reply-room swap. A compatible cached height holds
-/// until the row's ResizeObserver reports a size change.
+/// `versionOnly`: only the row's version changed since its last queue (a streamed token), which the
+/// row's ResizeObserver reports if it changed the row's size (queueDrawn). `reply-room` marks the
+/// footer-to-reply-room class swap, whose border-box change is likewise reported by the observer.
 export type QueueDrawn = (
   node: HTMLElement,
   id: string,
   version: number,
+  actions?: boolean,
   status?: string,
-  defer?: "token" | "reply-room",
+  versionOnly?: boolean | "reply-room",
   row?: AcpmuxRow,
 ) => () => void;
 
