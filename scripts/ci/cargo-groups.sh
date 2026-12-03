@@ -305,7 +305,7 @@ for i in "${order[@]}"; do
     running=0
     for pid in "${pids[@]:-}"; do [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && running=$((running + 1)); done
     ((running < max_par)) && break
-    wait -n || true
+    wait -n || true  # bash32-parse: ok (a memory budget, read from cgroups or /proc/meminfo: Linux only)
   done
   # HEAVY_GROUPS_ONE_AT_A_TIME (above): a heavy group starts once no other heavy group is running.
   while [[ -n "$heavy_serial" ]] && is_heavy "$n"; do
@@ -314,7 +314,7 @@ for i in "${order[@]}"; do
       is_heavy $((j + 1)) && kill -0 "${pids[j]}" 2>/dev/null && running=1
     done
     ((running == 0)) && break
-    wait -n || true
+    wait -n || true  # bash32-parse: ok (a memory budget, read from cgroups or /proc/meminfo: Linux only)
   done
   starts[i]=$(date +%s)
   run_group "$i" "$dir" &

@@ -18,24 +18,7 @@ final class ChatRowContext {
     var openDiff = OpenDiffAction { _, _ in }
     var openFile = OpenFileAction { _, _ in }
     var attachmentLoader = AttachmentLoader { _ in nil }
-    /// Override for opening a link in a transcript row (used by tests); nil routes via `ChatLinkRouter`
-    /// (`cmux://` in-app, `FileLink` in preview, `http(s)` / system schemes via `UIApplication.shared.open`).
-    var openLink: ((URL) -> ChatLinkRouter.Outcome)?
-
-    @discardableResult
-    func open(_ url: URL) -> ChatLinkRouter.Outcome {
-        if let openLink { return openLink(url) }
-        return ChatLinkRouter.open(url, openFile: { [openFile] path, line in
-            openFile(path, line: line)
-        })
-    }
-
-    var openURL: OpenURLAction {
-        OpenURLAction { [weak self] url in
-            guard let self else { return .discarded }
-            return self.open(url) == .ignored ? .discarded : .handled
-        }
-    }
+    var openURL = OpenURLAction { _ in .systemAction }
     /// A tapped disclosure holds its line while it opens or closes (the dock sets it).
     var foldHold = TranscriptFoldHold(begin: {}, end: {})
     /// A subagent row tapped in a nested-subagent card: the chat pushes its transcript (the
@@ -122,15 +105,15 @@ struct ChatRowView: View {
             UserBubble(prompt: text, attachments: attachments, promptAt: at, isLast: isLast,
                        editAndResend: { context.editAndResend(turnID: turnID) },
                        editEarlier: context.canEditEarlier(turnID: turnID) ? { context.editEarlier(turnID: turnID) } : nil,
-                       polishActions: { ChatPolishMenus.promptItems(turnID: turnID, text: text, store: store) })
+                       polish: ChatPolishMenuButtons(store: context.store, turnID: turnID, prompt: text))
                 .frame(maxWidth: .infinity, alignment: .trailing)
         case .chiefContext(let text, let lines):
             ChiefContextRow(context: text, lines: lines, id: row.id)
         case .incoming(let incoming, let attachments, let at):
-            AgentIncomingCard(incoming: incoming, attachments: attachments, at: at, disclosureKey: AgentIncomingCard.key(row.id))
+            AgentIncomingCard(incoming: incoming, attachments: attachments, at: at)
         case .steer(let message):
             if let incoming = message.incoming {
-                AgentIncomingCard(incoming: incoming, attachments: message.attachments, at: message.at, disclosureKey: AgentIncomingCard.key(row.id))
+                AgentIncomingCard(incoming: incoming, attachments: message.attachments, at: message.at)
             } else {
                 UserBubble(prompt: message.text, attachments: message.attachments, promptAt: message.at, isLast: false,
                            editAndResend: {})
@@ -151,6 +134,8 @@ struct ChatRowView: View {
                 let turnID = row.turnID
                 DiffSnippet(call: call, previews: files) { await context.changeSet(turnID: turnID, fallbackID: call.id) }
             }
+        case .plan(let entries):
+            PlanCard(entries: entries)
         case .permission(let record, let offersChoices):
             let surface = context.surface
             PermissionCard(record: record, agentName: store.summary.agentName,
@@ -191,7 +176,7 @@ struct ChatRowView: View {
             }
             .padding(.top, 4)
         case .failed(_, let errorText):
-            let failure = TurnFailureCopy(message: errorText, harness: store.summary.harness)
+            let failure = TurnFailureCopy(message: errorText, harness: store.summary.harness, harnessName: store.summary.agentName)
             let turn = store.turns.last { $0.id == row.turnID }
             // The latest failed turn retries through acpmux (its input and context kept).
             FailureCard(title: "Agent stopped", message: failure.sentence, detail: failure.detail,
@@ -208,11 +193,6 @@ struct ChatRowView: View {
             }
         case .whoElse(let id, let call):
             WhoElseCard(id: id, call: call, open: openWhoElse)
-        case .githubSignIn(let need):
-            // Back from GitHub, the chat goes on by itself: its Continue (the Mac card's).
-            GitHubSignInCard(need: need) { store.send(prompt: GitHubSignInNeed.continuePrompt) }
-        case .worked(let fold):
-            WorkedForRow(fold: fold, context: context)
         case .actions(let turn, let isLast):
             AnswerActionRow(turn: turn, isLast: isLast, insetsTargets: false, retryWith: RetryModelChoice(store: store, turn: turn),
                             polish: ChatPolishMenuButtons(store: store, turnID: turn.id, prompt: nil)) {
@@ -240,18 +220,12 @@ struct MarkdownBlockRow: View {
     var body: some View {
         MarkdownBlockView(block: block, margin: 20)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .selectionMenu { source in messageSelectionActions(message, from: source) }
+            .contextMenu {
+                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message() }
+                Button("Select Text", systemImage: "selection.pin.in.out") { ChatSelectText.present(message()) }
+                Button("Share", systemImage: "square.and.arrow.up") { ChatShare.present(message()) }
+            }
     }
-}
-
-/// The system's Copy and Share act on the selected range. These act on the original message.
-@MainActor
-func messageSelectionActions(_ message: @escaping () -> String, from source: UIView) -> [UIMenuElement] {
-    [
-        SelectionMenu.action("Copy Message", "doc.on.doc") { UIPasteboard.general.string = message() },
-        SelectionMenu.action("Select Text", "selection.pin.in.out") { SelectableTextView(message()).present() },
-        SelectionMenu.share(message(), from: source, title: "Share Message"),
-    ]
 }
 
 /// Edit and Resend while the composer holds a draft: replace it only on a choice here, and

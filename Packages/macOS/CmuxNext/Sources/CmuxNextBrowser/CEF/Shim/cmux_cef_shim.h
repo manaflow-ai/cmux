@@ -55,7 +55,8 @@ typedef enum {
   CMUX_SHIM_FIND_RESULT = 14,     // request = find id, a = count, b = active | final << 32
   CMUX_SHIM_CLOSE_REQUESTED = 15, // the page asked to close (window.close)
   CMUX_SHIM_TAB_EVENT = 16,       // request = cmux_tab_event_t, a = window id, b = value
-  CMUX_SHIM_POPUP = 17,           // s1 = url, a = WindowOpenDisposition, b = 1 with a user gesture
+  CMUX_SHIM_POPUP = 17,           // s1 = url, a = WindowOpenDisposition, b = 1 with a user gesture; request -1:
+                                  // a link's tab, inserted: a = window, b = AFTER_CREATED's opener packing
   // Reply to an async site call (ABI 3): request = the caller's reply id,
   // a = result (1 success, or the deleted cookie count), s1 = JSON.
   CMUX_SHIM_REPLY = 18,
@@ -202,6 +203,14 @@ typedef enum {
   // s1 = the host (host:port when not the default port), s2 = the realm.
   // Chromium waits for cmux_shim_auth_continue.
   CMUX_SHIM_AUTH_PROMPT = 52,
+  // A page's alert, confirm or prompt (only after cmux_shim_set_js_dialogs(1);
+  // Chromium's own dialog does not show). request = the question's token,
+  // a = 0 alert, 1 confirm, 2 prompt; s1 = the asking origin's URL; s2 = JSON
+  // {"message","default"}. Chromium waits for cmux_shim_js_dialog_reply.
+  CMUX_SHIM_JS_DIALOG = 53,
+  // Chromium ended the browser's waiting JS_DIALOG questions itself (the
+  // renderer ended, the page navigated or closed). Not sent after an answer.
+  CMUX_SHIM_JS_DIALOG_DISMISSED = 54,
 } cmux_shim_event_kind_t;
 
 typedef enum {
@@ -367,6 +376,16 @@ CMUX_SHIM_EXPORT int cmux_shim_browser_resize_fence(int browser_id, unsigned int
 // Detached hosting: a layer-hosted page window that never orders in, visible
 // to Chromium while the parent view shows; input only by forwarding.
 CMUX_SHIM_EXPORT int cmux_shim_browser_set_detached_hosting(int browser_id, int enabled);
+// Fork API 39: in-tree pages (plans/cmux-next/in-tree-pages.md). UI thread only; NULL, 0 or -1 when the fork
+// lacks the call or off the UI thread.
+// Puts the page's WebContentsViewCocoa as the bottom subview of container_view (an NSView* in the parent view's
+// window, or in none yet), frame = bounds; the page window goes headless. Returns the page NSView (unretained),
+// NULL when refused. NULL container ends it (the page window is a child again).
+CMUX_SHIM_EXPORT void* cmux_shim_browser_set_in_tree_hosting(int browser_id, void* container_view);
+// The current main-frame RenderWidgetHostViewCocoa (unretained); it changes with the renderer: re-query, never cache.
+CMUX_SHIM_EXPORT void* cmux_shim_browser_in_tree_content_view(int browser_id);
+// 0: the headless widget's compositor is stopped (expected); 1: it still draws; -1: not in tree.
+CMUX_SHIM_EXPORT int cmux_shim_browser_in_tree_widget_drawing(int browser_id);
 // The key state of a detached page (page focus without a key window).
 CMUX_SHIM_EXPORT int cmux_shim_browser_set_embedder_active(int browser_id, int active);
 // Fork API 35: draw on input. With `enabled`, each key event the browser's page
@@ -477,6 +496,17 @@ CMUX_SHIM_EXPORT char* cmux_shim_tab_navigation_entries(int browser_id);
 // (negative = back). 1 when it went; 0 on forks before API 14.
 CMUX_SHIM_EXPORT int cmux_shim_tab_go_to_entry(int browser_id, int offset);
 CMUX_SHIM_EXPORT int cmux_shim_tab_window_id(int browser_id);
+// A page view reads its visibility again, as Chromium does when a page view
+// moves into a window, hides or shows, or its window's occlusion changes
+// (-[WebContentsViewCocoa updateWebContentsVisibility]): hidden in no window or
+// under a hidden view, occluded in an occluded window, else visible. For a page
+// a DevTools freeze hid (Page.setWebLifecycleState frozen calls WasHidden; its
+// thaw does not show it again). In tree, browser_id's own page view; out of tree,
+// the page view its page window shows, its active tab's: call it only for the
+// window's active tab, since for a background tab that is another page's view.
+// The number of page views that read it (0: none, off the UI thread, or
+// Chromium's class or method is missing), -1 for an unknown browser.
+CMUX_SHIM_EXPORT int cmux_shim_tab_update_visibility(int browser_id);
 
 CMUX_SHIM_EXPORT void cmux_shim_load_url(int browser_id, const char* url);
 CMUX_SHIM_EXPORT void cmux_shim_go_back(int browser_id);
@@ -523,6 +553,14 @@ CMUX_SHIM_EXPORT int cmux_shim_try_close(int browser_id);
 // Answers BEFORE_UNLOAD_DIALOG `token` (accept = 1: Leave or Reload).
 // Returns 0 when the token is unknown or already answered.
 CMUX_SHIM_EXPORT int cmux_shim_before_unload_reply(int token, int accept);
+// 1: a page's alert, confirm and prompt come to the host as
+// CMUX_SHIM_JS_DIALOG (it must answer each); 0 (the default): Chromium shows
+// its own. The host turns it on with in-tree pages. UI thread.
+CMUX_SHIM_EXPORT void cmux_shim_set_js_dialogs(int enabled);
+// Answers JS_DIALOG `token`: accept 1 is OK, 0 Cancel; `text` is a prompt's
+// answer (ignored otherwise; NULL is ""). Returns 0 when the token is
+// unknown or already answered.
+CMUX_SHIM_EXPORT int cmux_shim_js_dialog_reply(int token, int accept, const char* text);
 // DevTools protocol message ids. Raw sends (cmux_shim_devtools_send) and
 // shim-internal calls (cmux_shim_devtools_call, the DevTools calls of a CEF
 // tab) share ONE id space per browser. Raw sends use ids >= 2^30
@@ -702,10 +740,55 @@ CMUX_SHIM_EXPORT int cmux_shim_download_continue(int download_id, const char* pa
 // its first update.
 CMUX_SHIM_EXPORT int cmux_shim_download_control(int download_id, int command);
 // Answers PERMISSION_PROMPT (prompt_token = its token): result 1 allows,
-// 2 denies (Chromium remembers both for the origin); any other value drops
+// 2 denies (Chromium remembers both for the origin, except an Allow of
+// location, camera or microphone with cmux_shim_capture_use_helper_location,
+// applied once); any other value drops
 // it unanswered (no dismissal is recorded; Chromium ends it with the page).
 // Returns 0 when the prompt is not waiting.
 CMUX_SHIM_EXPORT int cmux_shim_permission_continue(int prompt_token, int result);
+// Page capture in the Screen Sharing helper (plans/cmux-next/browser-permissions-shared-helper.md;
+// CEFShim/src/shim_capture.mm). 1 when the engine takes captures from the host (the fork's external
+// capture API, fork version >= 42); without it every call below does nothing and screen sharing
+// stays in cmux. From cmux_shim_shutdown on, every call below does nothing too.
+CMUX_SHIM_EXPORT int cmux_shim_capture_supported(void);
+// The worker's lines, on the CEF UI (main) thread: each JSON line it sends ({"ready":..},
+// {"permissions":..}, {"sources":..}, {"error":..}, {"ended":..}, ...;
+// cmux-tui/crates/cmux-rd-host/src/browser_capture.rs), {"gone":{}} once its channel closed (it
+// exited, or refused this process), and last a NULL line: the shim is done with `context` (the
+// worker was replaced, or the shim shut down) and never passes it again.
+typedef void (*cmux_shim_capture_line_fn)(void* context, const char* line);
+// Makes the channel and frame port of a new worker, whose lines go to on_line(context, ...), and
+// returns the descriptor the host starts `cmux-screen-sharing __browser-capture` with, as its stdin
+// and stdout. A previous worker's captures end, its channel closes and its context gets its NULL
+// line. -1 on failure: the shim keeps nothing and never calls on_line.
+CMUX_SHIM_EXPORT int cmux_shim_capture_prepare(cmux_shim_capture_line_fn on_line, void* context);
+// The host started the worker as `pid` on that descriptor: the shim closes its own copy, says hello
+// and reads the worker. Returns 0 when nothing was prepared.
+CMUX_SHIM_EXPORT int cmux_shim_capture_attach(int pid);
+// Asks the worker: what 1 its grants, 2 macOS's Screen Recording prompt for the helper (then its
+// grants), 3 its displays and windows (request = the answer's id). The answer is a line.
+CMUX_SHIM_EXPORT int cmux_shim_capture_ask(int what, int request);
+// Answers a screen-share PERMISSION_PROMPT (prompt_token) with the person's pick: source is a
+// "display:<id>" or "window:<id>" the worker listed, label the name the page's track gets (UTF-8,
+// cut to 256 bytes at a character boundary, the engine's limit). Mints
+// that capture's single-use consent (60 s), registers it with the engine and grants the request
+// (video only). Returns 0, leaving the request waiting, when the prompt is not waiting, the source
+// is not one of those forms, no worker is attached or the engine refused the source.
+CMUX_SHIM_EXPORT int cmux_shim_display_capture_allow(int prompt_token, const char* source, const char* label);
+// Stops the screen captures of browser_id: for the host's Stop control, which is not built yet (no caller; the
+// capture indicator and Stop are plans/cmux-next/browser-permissions-shared-helper.md §9).
+CMUX_SHIM_EXPORT void cmux_shim_browser_stop_capture(int browser_id);
+// Before cmux_shim_initialize: pages' location comes from the helper's worker instead of Chromium's
+// CoreLocation in cmux's process (CEFShim/src/shim_location.mm; fork API 42; a host whose build has the
+// helper). Chromium's own location source is never made; every Allow of a page's location, camera or
+// microphone is applied once (the fork's cmux-capture-grants-once switch), so each use passes the
+// host's decision. When cmux_shim_permission_continue allows a page's location, the shim opens that
+// tab's location session in the running worker with a single-use consent first (the host starts the
+// worker before it allows; with none, the page's position is unavailable); the session ends when the
+// tab closes. The worker's location lines
+// ({"location":..}, {"position":..}, {"location_error":..}, {"location_refused":..}) reach the
+// engine and the host's line callback. Returns 1 when it will, 0 with a shim or engine without it.
+CMUX_SHIM_EXPORT int cmux_shim_capture_use_helper_location(void);
 // Answers AUTH_PROMPT (token): a non-NULL user continues with user and password;
 // NULL cancels (the server's 401 page loads). Returns 0 when it is not waiting.
 CMUX_SHIM_EXPORT int cmux_shim_auth_continue(int token, const char* user, const char* password);

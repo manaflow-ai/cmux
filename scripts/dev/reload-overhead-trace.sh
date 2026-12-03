@@ -74,7 +74,8 @@ PY
   : >"$log"
   t0=$(python3 -c 'import time; print(time.time())')
   if [[ -n "$bash5" ]]; then
-    ( exec 9>"$xt"; RTRACE_LOG="$log" BASH_XTRACEFD=9 PS4='+${EPOCHREALTIME} ${BASH_SOURCE[0]##*/}:${LINENO} ' PATH="$shims:$PATH" \
+    ps4='+${EPOCHREALTIME} ${BASH_SOURCE[0]##*/}:${LINENO} '  # bash32-parse: ok (the PS4 of "$bash5" -x below)
+    ( exec 9>"$xt"; RTRACE_LOG="$log" BASH_XTRACEFD=9 PS4="$ps4" PATH="$shims:$PATH" \
         "$bash5" -x scripts/reload.sh --tag "$tag" --no-global-cli-links >"$out/r$r.out" 2>&1 )
   else
     ( RTRACE_LOG="$log" PATH="$shims:$PATH" scripts/reload.sh --tag "$tag" --no-global-cli-links >"$out/r$r.out" 2>&1 )

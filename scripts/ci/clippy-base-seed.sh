@@ -129,8 +129,10 @@ restore() {
   # The delta next to the target, on its filesystem: cargo-target-delta.sh apply hard-links it in (cp -a --link) and
   # falls back to copying every byte when that fails across filesystems. From $TMPDIR the 77,774-file delta was copied,
   # 54 s and 52 s of the 273 s and 194 s restores (compile jobs 142203384937, 142203935658, 2026-11-30).
+  # The target exists (mkdir above), so cd resolves it as realpath -m did, with no GNU-only flag
+  # (scripts/measure/tests/gnu-only-realpath.test.sh); a target it cannot enter falls back to $TMPDIR, as mktemp does.
   local beside
-  beside="$(dirname -- "$(realpath -m -- "$target")")"
+  beside="$(CDPATH='' cd -- "$target" 2>/dev/null && pwd -P)" && beside="$(dirname -- "$beside")" || beside="${TMPDIR:-/tmp}"
   sweep_stale_overlays "$beside"
   overlay="$(mktemp -d "$beside/.clippy-seed-ws.XXXXXX" 2>/dev/null || mktemp -d "${TMPDIR:-/tmp}/clippy-seed-ws.XXXXXX")" || return 0
   stamp="$overlay.stamp"

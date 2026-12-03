@@ -26,6 +26,9 @@ export function composerPickerEntries(
   const authByHarness = new Map(
     snapshot.catalog.flatMap((entry) => (entry.auth ? [[entry.id, entry.auth] as const] : [])),
   );
+  const kindByHarness = new Map(
+    snapshot.catalog.flatMap((entry) => (entry.kind ? [[entry.id, entry.kind] as const] : [])),
+  );
   return pickerCatalog
     ? [
         ...pickerCatalog.harnesses
@@ -37,19 +40,24 @@ export function composerPickerEntries(
           // harness"): it picks its own model and lives on Home. A chat that already runs on it keeps
           // it, so its own chip still has its menu.
           .filter((entry) => !picksOwnModel(entry.family) || (entry.acpmuxHarness ?? entry.id) === summary?.harness)
-          .map((entry) => ({
-            id: entry.acpmuxHarness ?? entry.id,
-            ...(entry.endpoint ? { endpoint: true as const } : {}),
-            name: entry.name,
-            models: !listed && LISTS_ONCE_HARNESSES_LISTED.has(entry.id) ? [] : entry.models,
-            auth: authByHarness.get(entry.acpmuxHarness ?? entry.id),
-            ...(entry.family ? { family: entry.family } : {}),
-            ...(entry.unavailable ? { unavailable: entry.unavailable } : {}),
-            pickable: entry.pickable && (entry.acpmuxHarness !== null || !listed),
-            // The picker lists it anyway, with its Install… row (Leo 2026-10-26: "show all harnesses").
-            ...(listed && !entry.installed && entry.pickable ? { notInstalled: true as const } : {}),
-            ...(entry.topModels ? { top: entry.topModels } : {}),
-          })),
+          .map((entry) => {
+            const id = entry.acpmuxHarness ?? entry.id;
+            const kind = kindByHarness.get(id);
+            return {
+              id,
+              ...(entry.endpoint ? { endpoint: true as const } : {}),
+              ...(kind ? { kind } : {}),
+              name: entry.name,
+              models: !listed && LISTS_ONCE_HARNESSES_LISTED.has(entry.id) ? [] : entry.models,
+              auth: authByHarness.get(id),
+              ...(entry.family ? { family: entry.family } : {}),
+              ...(entry.unavailable ? { unavailable: entry.unavailable } : {}),
+              pickable: entry.pickable && (entry.acpmuxHarness !== null || !listed),
+              // The picker lists it anyway, with its Install… row (Leo 2026-10-26: "show all harnesses").
+              ...(listed && !entry.installed && entry.pickable ? { notInstalled: true as const } : {}),
+              ...(entry.topModels ? { top: entry.topModels } : {}),
+            };
+          }),
         // The chat folder's own profiles are acpmux's alone; the model catalog never lists them.
         ...snapshot.catalog.filter((entry) => entry.folder),
       ]

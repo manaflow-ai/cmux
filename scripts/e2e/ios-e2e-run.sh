@@ -295,7 +295,8 @@ wait_for_app_ready_trace() {
   [[ -n "$data_container" ]] || return 1
   local log_path="$data_container/Library/Application Support/cmux-debug.log"
   local surface_prefix="${target_surface:0:8}"
-  surface_prefix="${surface_prefix,,}"
+  # tr, not ${x,,}: a macOS runner's /bin/bash is 3.2.
+  surface_prefix="$(printf '%s' "$surface_prefix" | tr '[:upper:]' '[:lower:]')"
   local deadline=$(( $(date +%s) + STEP_TIMEOUT ))
   while (( $(date +%s) < deadline )); do
     if [[ -f "$log_path" ]]; then

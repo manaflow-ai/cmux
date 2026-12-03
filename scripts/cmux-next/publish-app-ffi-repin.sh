@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Prepare the GitHub-signed pin before moving the PR's stable head (#33943).
+# bash32-parse: skip (app-ffi-repin.yml and app-ffi-release.yml run it on Linux; mapfile)
 set -euo pipefail
 branch=app-ffi-repin
 staging="${branch}-stage-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"

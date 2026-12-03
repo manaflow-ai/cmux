@@ -60,8 +60,8 @@ ab_fetch_branch() {
     [[ "$remote" == origin ]] && ! git -C "$root" remote get-url origin >/dev/null 2>&1 && continue
     t0=$SECONDS
     echo "relaunch-shift-ab: fetching $b from $remote ${depth[*]-}"
-    if ab_heartbeat "fetch $b" git -C "$root" -c gc.auto=0 -c maintenance.auto=false fetch --no-tags \
-      --no-recurse-submodules ${depth[@]+"${depth[@]}"} "$remote" "+refs/heads/$b:refs/ab/$b"; then
+    if ab_heartbeat "fetch $b" git -C "$root" -c gc.auto=0 -c maintenance.auto=false fetch --no-recurse-submodules \
+      --no-tags ${depth[@]+"${depth[@]}"} "$remote" "+refs/heads/$b:refs/ab/$b"; then
       echo "relaunch-shift-ab: fetched $b in $((SECONDS - t0)) s"
       return 0
     fi

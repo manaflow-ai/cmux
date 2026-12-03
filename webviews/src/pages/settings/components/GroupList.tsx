@@ -1,4 +1,4 @@
-import { memo, startTransition, useEffect, useState, Fragment } from "react";
+import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useState, Fragment } from "react";
 import type { SchemaRow } from "../schema";
 import type { CategoryGroup } from "../categories";
 import { locale, text } from "../strings";
@@ -12,6 +12,7 @@ import { GroupHeader } from "./GroupHeader";
 import { BackgroundShelf } from "./BackgroundShelf";
 import { Card } from "./cardModules";
 import { Phase1CustomRow } from "./Phase1Rows";
+import { useNearViewport } from "../nearViewport";
 
 /** Rows a category draws in its first frame: more than a tall window shows. */
 const FIRST_FRAME_ROWS = 24;
@@ -48,7 +49,7 @@ export function shownGroupTitle(title: string, pageTitle?: string): string {
 
 /**
  * Rows under their group titles, separated by spacing and hairlines; no fills. With `shown` (a
- * filter), rows and groups outside it collapse in place instead of unmounting. With `pageTitle`
+ * filter), rows and groups outside it hide in place instead of unmounting. With `pageTitle`
  * (a category's page), a group title never repeats it (shownGroupTitle).
  */
 export function GroupList({
@@ -56,7 +57,7 @@ export function GroupList({
   query,
   focus,
   shown,
-  mounted,
+  eager,
   pageTitle,
   groupHelp,
 }: {
@@ -64,8 +65,9 @@ export function GroupList({
   query?: string;
   focus?: string | null;
   shown?: ReadonlySet<string>;
-  /** With a filter: the rows that draw their editors (the rest are empty collapsed slots). */
-  mounted?: ReadonlySet<string>;
+  /** With a filter: the matching rows that draw their editors in the search's first frame (those a
+   * window shows first); the others draw theirs when they come near the viewport. */
+  eager?: ReadonlySet<string>;
   /** The category page's own title; its groups' titles leave it out (shownGroupTitle). */
   pageTitle?: string;
   groupHelp?: Readonly<Record<string, string>>;
@@ -89,14 +91,24 @@ export function GroupList({
     const proposed = group as ArrangedGroup;
     const title = proposed.untitled ? "" : shownGroupTitle(text(group.title), pageTitle);
     const help = groupHelp?.[group.key];
+    // The card's first and last shown rows take its rounded edges (layout.css `data-edge`).
+    let firstShown: string | undefined;
+    let lastShown: string | undefined;
+    if (shown)
+      for (const row of rows)
+        if (shown.has(row.key)) {
+          firstShown ??= row.key;
+          lastShown = row.key;
+        }
     return (
       <section
-        className={shown ? "group collapse" : "group"}
+        className="group"
         key={group.key}
         data-group={group.key}
         data-open={shown && open ? "" : undefined}
+        hidden={shown && !open ? true : undefined}
       >
-        <div className={shown ? "collapse-body" : undefined}>
+        <div>
           {title && (help ? <GroupHeader title={title} help={help} /> : <h3 className="group-title">{title}</h3>)}
           <div className="rows">
             {!shown && proposed.leadWidget === "updateHero" && (
@@ -126,7 +138,8 @@ export function GroupList({
                       key={row.key}
                       row={row}
                       open={shown.has(row.key)}
-                      drawn={mounted?.has(row.key) ?? true}
+                      eager={eager?.has(row.key) ?? true}
+                      edge={edgeOf(row.key, firstShown, lastShown)}
                       // Only the terms the row's title, summary or key show: a row outside the filter,
                       // or one matched on its help or keywords alone, highlights nothing, so its props
                       // stay equal and it skips the keystroke's render.
@@ -159,27 +172,78 @@ const shownText = (row: SchemaRow) => {
   ];
 };
 
+/** Characters of a row's summary on one line, about: what a sketch counts its summary's lines by. */
+const SUMMARY_LINE_CHARS = 64;
+
 /**
- * A row's slot in the search results: open while the row matches, collapsed in place while it does
- * not; its editor draws once the row has matched. Its props are the row and three plain values, so a
- * keystroke draws only the slots whose match or highlight changed.
+ * A search result not drawn yet is a sketch: its slot alone, about as tall as the row (its title
+ * line, its key line and its summary's lines, counted from its length: `data-sketch`, layout.css),
+ * with no element and no text inside. A one-letter search sketches some 200 rows; laying out their
+ * words cost the key 40 ms in the app.
+ */
+const sketchLines = (row: SchemaRow) =>
+  String(Math.min(4, 1 + Math.ceil(shownText(row)[1].length / SUMMARY_LINE_CHARS)));
+
+const edgeOf = (key: string, first: string | undefined, last: string | undefined) =>
+  key === first ? (key === last ? "first last" : "first") : key === last ? "last" : undefined;
+
+/**
+ * A row's slot in the search results: shown while the row matches, hidden in place while it does
+ * not, with no motion (a keystroke changes the results at once). Its editor draws while the row
+ * matches, once it is among the search's first rows (`eager`) or near the viewport; until then the
+ * slot is the row's sketch (sketchLines), about as tall as the row, so rows drawing above the viewport
+ * move nothing under it. So the rows drawn are the matching ones a window shows,
+ * whatever earlier searches drew. Its props are the row and plain values, so a keystroke draws only
+ * the slots whose match, edge or highlight changed.
  */
 const SearchSlot = memo(function SearchSlot({
   row,
   open,
-  drawn,
+  eager,
+  edge,
   query,
 }: {
   row: SchemaRow;
   open: boolean;
-  drawn: boolean;
+  eager: boolean;
+  edge: string | undefined;
   query: string | undefined;
 }) {
+  const [drawn, setDrawn] = useState(false);
+  if (open && eager && !drawn) setDrawn(true);
+  // A row that stops matching drops its editor: a later key that shows many rows (one letter) never
+  // draws again every row an earlier search drew.
+  if (!open && drawn) setDrawn(false);
+  const draw = useCallback(() => setDrawn(true), []);
+  const near = useNearViewport<HTMLDivElement>(open && !drawn, draw);
+  // Up/Down step onto a sketch (keyboard.ts): it draws its row at once and hands it the focus.
+  const sketched = open && !drawn;
+  const [handOff, setHandOff] = useState(false);
+  useLayoutEffect(() => {
+    if (!handOff || !drawn) return;
+    setHandOff(false);
+    near.current?.querySelector<HTMLElement>("[data-row-key]")?.focus();
+  }, [handOff, drawn, near]);
   return (
-    <div className="collapse" data-open={open ? "" : undefined}>
-      <div className="collapse-body">
-        {drawn && <SettingRow row={row} query={query} searching={open} filtered={!open} />}
-      </div>
+    <div
+      ref={near}
+      className="search-slot"
+      data-open={open ? "" : undefined}
+      data-edge={edge}
+      data-sketch={sketched ? sketchLines(row) : undefined}
+      tabIndex={sketched ? -1 : undefined}
+      onFocus={
+        sketched
+          ? (event) => {
+              if (event.target !== event.currentTarget) return;
+              setHandOff(true);
+              setDrawn(true);
+            }
+          : undefined
+      }
+      hidden={!open}
+    >
+      {drawn && <SettingRow row={row} query={query} searching={open} filtered={!open} />}
     </div>
   );
 });
