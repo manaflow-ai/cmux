@@ -84,7 +84,11 @@ fn a_cloud_that_did_not_answer_says_why_when_it_knows() {
 #[test]
 fn a_folder_that_could_not_come_back_is_not_moved_to_the_cloud() {
     let error = no_way_back(std::path::Path::new("/Users/p/scratch"));
-    assert!(error.message.starts_with("This chat was not moved to the Cloud: "), "{}", error.message);
+    assert!(
+        error.message.starts_with("This chat was not moved to the Cloud: "),
+        "{}",
+        error.message
+    );
     assert!(error.message.contains("/Users/p/scratch"), "{}", error.message);
     assert!(error.message.contains("It stays where it is."), "{}", error.message);
     assert_eq!(reason(&error), Some(NO_WAY_BACK));

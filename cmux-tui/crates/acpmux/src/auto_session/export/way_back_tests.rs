@@ -62,5 +62,8 @@ fn only_a_folder_whose_origin_has_its_commits_comes_back_from_the_cloud() {
     assert!(folder::comes_back_in(&unpushed, Some(&home)), "commits past origin's still go as git");
     let sub = unpushed.join("src");
     std::fs::create_dir_all(&sub).unwrap();
-    assert!(folder::comes_back_in(&sub, Some(&home)), "a subfolder of a checkout goes from its top");
+    assert!(
+        folder::comes_back_in(&sub, Some(&home)),
+        "a subfolder of a checkout goes from its top"
+    );
 }
