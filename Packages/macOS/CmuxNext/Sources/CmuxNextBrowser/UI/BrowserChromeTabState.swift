@@ -28,10 +28,10 @@ public final class BrowserChromeTabState: Sendable {
         get { loads.onPageCommitted }
         set { loads.onPageCommitted = newValue }
     }
-    /// A main-frame commit replaced a page the tab committed earlier (`BrowserPageLoads.onPageReplaced`).
-    public var onPageReplaced: (() -> Void)? {
-        get { loads.onPageReplaced }
-        set { loads.onPageReplaced = newValue }
+    /// Each new document the tab commits, with its URL and whether it replaced another page (`BrowserPageLoads.onNewDocument`).
+    public var onNewDocument: ((_ url: URL, _ replaces: Bool) -> Void)? {
+        get { loads.onNewDocument }
+        set { loads.onNewDocument = newValue }
     }
     public var loadOverride: ((URL) -> Bool)? { didSet { chrome?.loadOverride = loadOverride } }
     public var onOpenURL: ((URL, OmnibarDisposition) -> Void)? { didSet { chrome?.onOpenURL = onOpenURL } }

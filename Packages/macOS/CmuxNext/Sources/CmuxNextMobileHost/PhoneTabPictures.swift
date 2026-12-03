@@ -185,7 +185,7 @@ public final class PhoneTabPictures {
 
     /// Tab `key` closed: its pictures leave the phones' cache folder and the host's replay.
     public func forget(tab key: String) {
-        offeredHeld.remove(key)
+        offeredHeld.remove(key); thumbnailDrops[key] = nil
         guard let surface = surfaces.removeValue(forKey: key) else { return }
         forget(surface: surface)
     }

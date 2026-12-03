@@ -456,7 +456,7 @@ final class TabContentCache {
         let page = entry.tab
         entry.state.tabKey = key
         showPendingNotice(on: entry, key: key); MachineBrowserPages(cache: self).wireChip(entry, page: page, key: key)
-        entry.state.onReturnFocusToPage = { [weak self] in self?.onPageFocusRequest?(key) }; entry.state.onPageReplaced = { [weak self, weak page] in if page?.picturesAtHide == false { self?.forgetPagePicture(key, kept: true) } } // a page pictured only while shown keeps no picture of a page it left (a stale picture is worse than none)
+        entry.state.onReturnFocusToPage = { [weak self] in self?.onPageFocusRequest?(key) }; entry.state.onNewDocument = { [weak self, weak page] url, replaces in if page?.picturesAtHide == false, let self, self.pageThumbnailURLs[key].map({ $0 != url.absoluteString }) ?? replaces { self.forgetPagePicture(key, kept: true) } } // a page pictured only while shown keeps no picture of a page it left (a stale picture is worse than none): its picture names another URL, or none and the new document replaced a page
         serveAppPages(entry, key: key)
         entry.state.profileBadge = profileBadge?(key)
         onBrowserEntryCreated?(entry)

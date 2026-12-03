@@ -117,6 +117,7 @@ public nonisolated struct BrowserTabStateMachine: Sendable {
             state.media = nil
             mediaFrames = BrowserMediaFrames()
             state.phase = .committed
+            state.commits &+= 1
             state.security = Self.security(for: state.url)
             committedURL = state.url
 
