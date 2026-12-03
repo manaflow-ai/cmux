@@ -198,7 +198,8 @@ its newest row is taken again from where it now is, and the next layout pass tak
 instead of putting the old one back, so rows that arrive next leave the reader where they moved to (I8-3).
 Not counted: a move while the newest-rows slide, a screen scroll or the list's own reads run, and UIKit's
 moves for a geometry change (the list's size or insets differ from its last pass), which keep the reader
-as before. Tests:
+as before. Not counted either: a move while the list is off screen or not loaded yet, or one that lands in the
+same turn as a size, inset or content-size change (that pass keeps the reader). Tests:
 `PagedListOutsideMoveTests`.
 
 ## Holding updates

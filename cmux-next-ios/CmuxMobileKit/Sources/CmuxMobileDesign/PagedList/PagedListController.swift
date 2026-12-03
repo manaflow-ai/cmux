@@ -1573,7 +1573,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         laying = true
         defer {
             laying = false
-            geometryAtPass = (collectionView.bounds.size, collectionView.adjustedContentInset)
+            // Only a pass of the list's own layout: a pass run from the inset callback comes before
+            // UIKit's own follow-up move of the offset.
+            if collectionView.laying > 0 {
+                geometryAtPass = (collectionView.bounds.size, collectionView.adjustedContentInset, collectionView.contentSize)
+            }
         }
         // Inside an update that keeps the reader with its own anchor, the update places them once its
         // layout is done; this pass only sizes (the bottom gap below). The bottom edge's move waits for
@@ -1613,6 +1617,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         if direction == .up, followsNewest {
             if !collectionView.isDecelerating, !spring.isRunning, !arriving { stayOnNewest(edgeMove: edgeMove) }
             kept = nil
+            placeStale = false
         } else if let edgeMove, pinning == .ridesBottomEdge, !followsNewest, !placeStale, let kept, !keeping {
             // The bottom edge moved (the keyboard, a composer that grew): what the reader sees goes
             // with it, as in Messages.
@@ -1910,7 +1915,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         let moved = readerMovedAtRest
         readerMovedAtRest = false
-        pullToRefresh?.scrolled()
+        // The place kept is where the reader moved the list: the next pass takes it, not puts back the
+        // old one (marked before pull-to-refresh, whose inset change can run a pass at once).
+        if moved { placeStale = true }
         // Only the person's moves decide whether the list follows its newest row: the list's own
         // slide or a correction under a resting finger is not them leaving it.
         if personMoves || moved {
@@ -1922,25 +1929,26 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             if followsNewest, !wasFollowing { newest.arrived = 0 }
             if onReading != nil, let id = readingRowID() { report(id) }
         }
+        pullToRefresh?.scrolled()
         updateAway()
         readAheadIfNear()
-        // The place kept is where the reader moved the list: the next pass takes it, not puts back the old one.
-        if moved { placeStale = true }
     }
 
     /// A move of the offset at rest that the list didn't make and UIKit didn't make for a geometry
-    /// change (the list's size or insets differ from its last pass: that pass keeps the reader).
+    /// change: the list's size, insets or content size differ from its last pass (a row above that
+    /// sized itself, a clamp after the content shrank), and that pass keeps the reader.
     private func isReadersMoveAtRest(_ delta: CGFloat) -> Bool {
         abs(delta) > 0.01 && loaded && collectionView.window != nil && !spring.isRunning && seek == nil
             && querying == 0 && !scrollingToTop
             && collectionView.bounds.size == geometryAtPass.size && collectionView.adjustedContentInset == geometryAtPass.insets
+            && collectionView.contentSize == geometryAtPass.content
     }
     /// The step being handled is the reader's move at rest (read and cleared within the same call).
     private var readerMovedAtRest = false
     /// The place kept is from before the reader's move at rest: the next pass takes it again.
     private var placeStale = false
-    /// The list's size and insets as its last layout pass left them.
-    private var geometryAtPass: (size: CGSize, insets: UIEdgeInsets) = (.zero, .zero)
+    /// The list's size, insets and content size as its last layout pass (from `layoutSubviews`) left them.
+    private var geometryAtPass: (size: CGSize, insets: UIEdgeInsets, content: CGSize) = (.zero, .zero, .zero)
 
     /// The row being read, by a hit test at the reader's top edge (cheap enough for every scroll step):
     /// the row there, or the row after it when the top edge cuts it and that row's top shows, as
@@ -2346,6 +2354,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     /// A scroll the screen asked for runs (tests).
     var isSeeking: Bool { seek != nil }
+    /// The newest-rows slide runs (tests).
+    var isSliding: Bool { spring.isRunning }
 
     // MARK: Context menu and editing
 
