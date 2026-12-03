@@ -9,6 +9,7 @@ import { settleReact } from "../../../../test/support/domTeardown";
 import { setCloudMachinesForTest, setCloudMachinesForTestAccount } from "../cloudMachines";
 import type { HeaderMoveTarget } from "../header/headerState";
 import type { MoveView, PlaceState } from "../place/placeModel";
+import { translate } from "../i18n";
 import { MachineChipView, type MachineChipActions, type MachineChipProps } from "./MachineChip";
 
 let dom: JSDOM | undefined;
@@ -142,6 +143,7 @@ async function hover(element: HTMLElement) {
       element.dispatchEvent(new view.PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
     for (const type of ["mouseover", "mouseenter", "mousemove"])
       element.dispatchEvent(new view.MouseEvent(type, { bubbles: true }));
+    // timeout: a test's wait for the tooltip; past it the test's own assertion fails.
     const deadline = Date.now() + 5000;
     while (!document.querySelector('[role="tooltip"]') && Date.now() < deadline)
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -409,6 +411,17 @@ test("a move in flight offers Cancel alone, on every reopen, and one click is on
   await open();
   expect(rows()).toEqual([]);
   expect(document.querySelector('.acpmux-machine-menu [role="separator"]')).toBeNull();
+});
+
+test("Cancel on a move to a Cloud machine known only by its id says Cloud, not this Mac", async () => {
+  const { actions } = recorder();
+  const moving: PlaceState = { ...LOCAL, move: { ...MOVE, to: "chat-9e1847ba4db343bc" } };
+  await draw({ machine: { kind: "local", name: "Studio" }, place: moving, offloads: ["move"] }, actions);
+  await open();
+  const cancel = row("machine-cancel-move")!;
+  expect(cancel.textContent).toBe(translate("machineChip.cancelMove", { to: translate("place.cloud") }));
+  expect(cancel.textContent).not.toContain("Studio");
+  expect(cancel.textContent).not.toContain("chat-9e18");
 });
 
 test("the chip opens from the keyboard and names its machine and state for VoiceOver", async () => {

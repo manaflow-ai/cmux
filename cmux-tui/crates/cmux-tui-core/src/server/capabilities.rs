@@ -2,8 +2,11 @@
 //! always serves, plus the ones a binary installs at startup.
 
 use super::*;
+#[cfg(unix)]
 use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
+#[cfg(unix)]
 use crate::server::agent_transfer::MuxAgentTransferExt;
+#[cfg(unix)]
 use crate::server::agent_transfer::agent_update::MuxAgentUpdateExt;
 use crate::server::page_listener::MuxPageListenerExt;
 
@@ -299,6 +302,7 @@ pub fn build_capabilities() -> Vec<&'static str> {
             && *capability != crate::blob_fetch::BLOB_FETCH_CAPABILITY
             && *capability != crate::projection::PROJECTION_CAPABILITY
             && *capability != crate::projection::PROJECTION_EXTEND_CAPABILITY
+            && *capability != crate::projection::PROJECTION_HEAD_ONLY_CAPABILITY
             && *capability != crate::live_sync::CAPABILITY
             && *capability != BROWSER_RUNTIME_CAPABILITY
     });

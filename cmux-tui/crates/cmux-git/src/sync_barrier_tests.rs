@@ -219,3 +219,29 @@ fn an_ended_head_sync_is_marked_ready_by_the_whole_remount() {
     assert!(matches!(probe(&repo).unwrap(), Probe::Incomplete));
     assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Marked);
 }
+
+/// A probe leases every folder of a path, and the path itself unless it is a regular file: no
+/// producer begins at a file. Each tool call's probe made one lease file per file it named.
+#[test]
+fn a_probe_leases_no_file_only_its_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let full = root.join("full");
+    std::fs::create_dir(&full).unwrap();
+    let file = full.join("lib.rs");
+    std::fs::write(&file, "fn main() {}").unwrap();
+    let absent = full.join("new.rs");
+    let lease = |path: &Path| creation_lock_path(path);
+    for path in [&full, &file, &absent] {
+        let _ = std::fs::remove_file(lease(path));
+    }
+    for path in [&file, &absent] {
+        assert!(matches!(probe(path).unwrap(), Probe::Ready(_)));
+    }
+    assert!(!lease(&file).exists(), "a regular file gets no lease");
+    assert!(lease(&full).exists(), "its folder is leased: a sync may begin on a folder with files");
+    assert!(lease(&absent).exists(), "a path not there yet is leased: a producer may begin there");
+    for path in [&full, &absent] {
+        let _ = std::fs::remove_file(lease(path));
+    }
+}

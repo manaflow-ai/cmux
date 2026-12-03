@@ -313,10 +313,9 @@ final class PaneController: SurfacePresenter, PresentablePane {
             item.setMachineBadge(machine, name: machine.flatMap { _ in services.machines.machineName(daemon.machineID) }, cloud: services.machines.session(daemon.machineID) != nil); if daemon.isLocal, let cloud = CloudChatTabMark.mark(agent: tab.agentSession != nil, frontedMachine: services.agentTabs.frontedChats.front(of: AgentTabKey(machine: daemon.machineID, key: tab.id))?.machine, sentToCloud: services.cloudStartTitles.marksCloud(tab, workspace: ownWorkspace?.id), localSession: tab.agentSession?.session != nil) { item.setCloudChatBadge(name: cloud.machine.flatMap { services.machines.machineName($0) }) } // a Cloud chat this Mac's tab sends, starts or shows in place: the cloud from the Send (cmux#51000)
             item.themeBadge = services.themes.badge(forTerminal: TerminalThemeKey(machine: daemon.machineID, tab: tab))
         } else {
-            // A browser tab names the machine whose localhost it sees.
+            // A browser tab names the machine whose localhost it sees; a Cloud browser tab wears the cloud icon.
             let engine: BrowserEngineKind = tab.browserEngine == BrowserEngineTag.cef.rawValue ? .cef : .webkit
-            let badge = services.remoteLocalhost.badge(for: tab, url: tab.url.flatMap(URL.init(string:)), engine: engine, known: (daemon, ownWorkspace?.id))
-            (item.machineBadge, item.machineBadgeHelp, item.machineName) = (badge?.text, badge?.help, services.machines.tabColorName(daemon.machineID, badge: badge?.text))
+            CloudFrontedChats.applyBrowserBadge(for: tab, daemon: daemon, workspace: ownWorkspace?.id, engine: engine, to: &item, services: services)
             if BrowserTabIconState.pageIcon(tab.url.flatMap(URL.init(string:))) == .remoteDisplay { item.setCloudBadgeIfUnbadged() } // a Cloud desktop
             // Incognito tabs have only a placeholder record in the daemon; its own workspace answers (a lookup by key walks every store).
             let incognito = ownWorkspace.map { services.windows.isIncognito(workspace: $0) } ?? services.cache.browserTabs.isIncognitoTab(tab.id)
@@ -493,7 +492,17 @@ final class PaneController: SurfacePresenter, PresentablePane {
         DebugTabSwitch.mark(self, "reveal")
         if view.stripView.window != nil { BenchSpans.measure("switch.strip") { view.stripView.syncFromModel() } } // strip + content: one transaction (L4)
         DebugTabSwitch.mark(self, "stripSync")
-        BenchSpans.measure("switch.view") { _ = view.show(content?.view) }
+        // A new browser tab whose page follows the key's frame (a stand-in, `TabContentCache.browser(for:)`) in a pane
+        // that shows its one browser chrome: the chrome stays, toolbar row and all, with an empty address and no page,
+        // until the page binds a frame later (Chrome's model: the toolbar is the window's). Showing no content there made
+        // a burst of new tabs show the pane bare (in-tree sweep D8: 28-34 frames without the omnibar row).
+        let awaitsPage = content == nil && key.map { services.cache.pendingBrowsers.contains($0) } == true
+            && view.hostsContent && view.browserChrome.chrome.map { view.content === $0 } == true
+        if awaitsPage {
+            view.browserChrome.chrome?.awaitNewTab()
+        } else {
+            BenchSpans.measure("switch.view") { _ = view.show(content?.view) }
+        }
         showTerminalHistoryLink(in: content)
         dropGuestTerminal(keeping: key) // after its view left the pane
         syncGuestTerminal()

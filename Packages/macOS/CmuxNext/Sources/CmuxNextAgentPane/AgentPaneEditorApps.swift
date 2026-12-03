@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 public import Foundation
 import CmuxNextPages
 import CmuxNextWindowRules
@@ -34,6 +35,6 @@ extension AgentPaneEditorApps {
     }
 
     public func open(_ url: URL, withApplicationAt app: URL) {
-        workspace.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        workspace.openInBackground([url], withApplicationAt: app)
     }
 }
