@@ -1301,6 +1301,8 @@ export class FreestyleProvider implements VMProvider {
             // account default with automatic restart disabled must not remain
             // unrecoverable after a provider/VMM failure.
             automaticRestart: options.runtimeBudgetSeconds === undefined,
+            // A runtime budget is Go's prepaid allowance, a billing limit:
+            // it wins over never-sleep, which only removes the default caps.
             ...(options.runtimeBudgetSeconds !== undefined
               ? { maxRunTotalSeconds: Math.max(0, Math.floor(options.runtimeBudgetSeconds)) }
               : options.neverSleep

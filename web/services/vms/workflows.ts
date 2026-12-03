@@ -10,6 +10,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Duration from "effect/Duration";
 import * as Either from "effect/Either";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -4015,10 +4016,11 @@ function boundedVmStatusReconcileLimit(limit: number | undefined): number {
 }
 
 const RESUME_STATUS_PROBE_TIMEOUT = "5 seconds";
-// Freestyle resumes take ~107 s at the median; 45 * 2 s = 90 s gives a slow
+// Freestyle resumes take ~107 s at the median; a 90 s budget gives a slow
 // memory restore time to settle before rolling back or reporting a conflict.
-const RESUME_SETTLE_ATTEMPTS = 45;
-const RESUME_SETTLE_INTERVAL = "2 seconds";
+// One absolute deadline covers probes, probe timeouts and sleeps together.
+const RESUME_SETTLE_BUDGET_MS = 90_000;
+const RESUME_SETTLE_INTERVAL_MS = 2_000;
 const RESUME_RETRY_BACKOFF = "1 second";
 type VmResumeSource = "exec" | "attach" | "ssh" | "scp" | "fork" | "open_port" | "resize" | "user" | "idle_pause_lost";
 
@@ -4071,10 +4073,13 @@ function waitForRunningOutcome(
     let observedNotRunning = false;
     let lastStatus: VMStatus | null = null;
     let probeFailure: unknown;
-    for (let attempt = 0; attempt < RESUME_SETTLE_ATTEMPTS; attempt += 1) {
+    const deadline = (yield* Clock.currentTimeMillis) + RESUME_SETTLE_BUDGET_MS;
+    for (;;) {
+      const remaining = deadline - (yield* Clock.currentTimeMillis);
+      if (remaining <= 0) break;
       const status = yield* getStatus(vm.provider, providerVmId).pipe(
         Effect.timeoutFail({
-          duration: RESUME_STATUS_PROBE_TIMEOUT,
+          duration: Duration.min(RESUME_STATUS_PROBE_TIMEOUT, Duration.millis(remaining)),
           onTimeout: () =>
             new VmProviderOperationError({
               provider: vm.provider,
@@ -4093,7 +4098,9 @@ function waitForRunningOutcome(
         lastStatus = status;
         if (status === "paused") return { settled: false, observedNotRunning, lastStatus, probeFailure };
       }
-      yield* Effect.sleep(RESUME_SETTLE_INTERVAL);
+      const left = deadline - (yield* Clock.currentTimeMillis);
+      if (left <= 0) break;
+      yield* Effect.sleep(Duration.millis(Math.min(RESUME_SETTLE_INTERVAL_MS, left)));
     }
     return { settled: false, observedNotRunning, lastStatus, probeFailure };
   });
@@ -4158,21 +4165,49 @@ function settleResumedHandle(
   vm: CloudVmRow,
   providerVmId: string,
   handleStatus: VMStatus,
+  /** Set on a first resume: a machine that falls back to paused gets one retry with these options. */
+  retryOpts?: ResumeRetryOptions,
 ): Effect.Effect<void, VmWorkflowError> {
   if (handleStatus === "running") return Effect.void;
   return Effect.gen(function* () {
-    const settled = yield* waitForRunningStatus(providers, vm, providerVmId);
-    if (settled) return;
+    const outcome = yield* waitForRunningOutcome(providers, vm, providerVmId);
+    if (outcome.settled) return;
+    const notRunning = new VmProviderOperationError({
+      provider: vm.provider,
+      operation: `resume(${providerVmId})`,
+      cause: new Error("VM did not reach running after resume"),
+    });
+    if (outcome.lastStatus === "paused" && retryOpts && providers.resume) {
+      return yield* retryPausedResume(providers, vm, providerVmId, retryOpts);
+    }
     // The provider start already happened; roll back so a started-but-
     // unrecorded VM is never left running outside Postgres accounting.
     yield* bestEffortPause(providers, vm, providerVmId);
-    return yield* Effect.fail(
-      new VmProviderOperationError({
-        provider: vm.provider,
-        operation: `resume(${providerVmId})`,
-        cause: new Error("VM did not reach running after resume"),
-      }),
-    );
+    return yield* Effect.fail(notRunning);
+  });
+}
+
+type ResumeRetryOptions = { readonly customer?: ProviderCustomer | null; readonly neverSleep?: boolean };
+
+/** The single retry for a machine confirmed paused after a resume; rolls back only a machine that may be half-started. */
+function retryPausedResume(
+  providers: VmProviderGatewayShape,
+  vm: CloudVmRow,
+  providerVmId: string,
+  resumeOpts: ResumeRetryOptions,
+): Effect.Effect<void, VmWorkflowError> {
+  return Effect.gen(function* () {
+    const resume = providers.resume!;
+    yield* Effect.sleep(RESUME_RETRY_BACKOFF);
+    const retry = yield* resume(vm.provider, providerVmId, resumeOpts).pipe(Effect.either);
+    if (Either.isRight(retry)) {
+      return yield* settleResumedHandle(providers, vm, providerVmId, retry.right.status);
+    }
+    const afterRetry = yield* probeProviderStatusBestEffort(providers, vm, providerVmId);
+    if (afterRetry === "running") return;
+    if (afterRetry === "creating" && (yield* waitForRunningStatus(providers, vm, providerVmId))) return;
+    if (afterRetry !== "paused") yield* bestEffortPause(providers, vm, providerVmId);
+    return yield* Effect.fail(retry.left);
   });
 }
 
@@ -4188,7 +4223,7 @@ function recoverFromResumeError(
   providers: VmProviderGatewayShape,
   vm: CloudVmRow,
   providerVmId: string,
-  resumeOpts: { readonly customer?: ProviderCustomer | null; readonly neverSleep?: boolean },
+  resumeOpts: ResumeRetryOptions,
   originalError: VmProviderOperationError,
 ): Effect.Effect<void, VmWorkflowError> {
   return Effect.gen(function* () {
@@ -4205,16 +4240,7 @@ function recoverFromResumeError(
       observed = "paused";
     }
     if (observed === "paused" && providers.resume) {
-      yield* Effect.sleep(RESUME_RETRY_BACKOFF);
-      const retry = yield* providers.resume(vm.provider, providerVmId, resumeOpts).pipe(Effect.either);
-      if (Either.isRight(retry)) {
-        return yield* settleResumedHandle(providers, vm, providerVmId, retry.right.status);
-      }
-      const afterRetry = yield* probeProviderStatusBestEffort(providers, vm, providerVmId);
-      if (afterRetry === "running") return;
-      if (afterRetry === "creating" && (yield* waitForRunningStatus(providers, vm, providerVmId))) return;
-      if (afterRetry !== "paused") yield* bestEffortPause(providers, vm, providerVmId);
-      return yield* Effect.fail(retry.left);
+      return yield* retryPausedResume(providers, vm, providerVmId, resumeOpts);
     }
     yield* bestEffortPause(providers, vm, providerVmId);
     return yield* Effect.fail(originalError);
@@ -4276,7 +4302,7 @@ function resumeAndWaitRunning(
       if (neverSleep) yield* applyNeverSleepPolicyBestEffort(providers, vm, providerVmId);
       return;
     }
-    yield* settleResumedHandle(providers, vm, providerVmId, first.right.status);
+    yield* settleResumedHandle(providers, vm, providerVmId, first.right.status, resumeOpts);
   });
 }
 

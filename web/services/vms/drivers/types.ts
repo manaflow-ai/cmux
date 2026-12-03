@@ -110,7 +110,12 @@ export type CreateOptions = {
   forked?: boolean;
   /** Provider-enforced lifetime runtime allowance for this allocation. */
   runtimeBudgetSeconds?: number;
-  /** Disable provider-side idle timeout and runtime caps so the machine never auto-sleeps. */
+  /**
+   * Remove the provider's runtime caps (per-run and lifetime) and turn
+   * automatic restart on. In production it also removes the idle timeout;
+   * elsewhere the provider's finite idle timer stays as a backstop for leaked
+   * dev machines. A `runtimeBudgetSeconds` (Go's prepaid allowance) still wins.
+   */
   neverSleep?: boolean;
   /** Human-facing machine label; providers may ignore this cosmetic field. */
   displayName?: string;
@@ -219,7 +224,7 @@ export type ResumeOptions = {
    * Absent: leave the customer alone.
    */
   readonly customer?: ProviderCustomer | null;
-  /** Enforce never-sleep policy (no idle timeout or runtime caps, automatic restart on). */
+  /** Enforce the never-sleep policy (see CreateOptions.neverSleep and applyNeverSleepPolicy). */
   readonly neverSleep?: boolean;
 };
 
@@ -657,7 +662,11 @@ export interface VMProvider {
    */
   detachCustomer?(vmId: string): Promise<void>;
   setRuntimeBudget?(vmId: string, remainingSeconds: number | null): Promise<void>;
-  /** Remove the provider's idle timeout and runtime caps and turn automatic restart on. */
+  /**
+   * Remove the provider's runtime caps and turn automatic restart on; in
+   * production also remove the idle timeout (elsewhere a finite idle timer
+   * stays as the backstop).
+   */
   applyNeverSleepPolicy?(vmId: string): Promise<void>;
 
   exec(vmId: string, command: string, opts?: ExecOptions): Promise<ExecResult>;

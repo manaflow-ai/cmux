@@ -78,8 +78,10 @@ export function enforceVmIdlePause(input: { readonly now?: () => number; readonl
     // Without the teams' never-sleep settings this run cannot tell which
     // machines it may pause, so a failed read fails the run: nothing pauses
     // until the next run reads them.
+    // Only this batch's owner and billing teams are read.
+    const teamIds = [...new Set(rows.flatMap((row) => [row.ownerTeamId, row.billingTeamId]).filter((id): id is string => typeof id === "string" && id.length > 0))];
     const neverSleepOverrides: ReadonlyMap<string, boolean> = repo.teamNeverSleepOverrides
-      ? yield* repo.teamNeverSleepOverrides()
+      ? yield* repo.teamNeverSleepOverrides({ teamIds })
       : new Map<string, boolean>();
     let checked = 0;
     const now = input.now ?? Date.now;
