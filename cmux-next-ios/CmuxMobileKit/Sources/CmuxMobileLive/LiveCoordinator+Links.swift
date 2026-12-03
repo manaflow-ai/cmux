@@ -355,17 +355,36 @@ extension LiveCoordinator {
                 if let error = session.workspaces.lastError, session.currentLink === link, self.store.macData[macID]?.source != .live {
                     session.daemonError = error
                     self.updateDiagnostics(session)
-                    self.store.handleMacData(.failed("Offline"), macID: macID)
+                    self.holdOffline(macID)
                 }
             } catch {
                 log.error("daemon channel: \(String(describing: error), privacy: .public)")
                 if session.currentLink === link {
                     session.daemonError = LinkController.reason(error)
                     self.updateDiagnostics(session)
-                    self.store.handleMacData(.failed("Offline"), macID: macID)
+                    self.holdOffline(macID)
                 }
             }
         }
+    }
+
+    /// Says `macID`'s workspace list is offline only once the drop has lasted the shared quiet bound
+    /// (``QuietStatusGate/threshold``; hq docs/handbook/connection-state-with-no-action-or-bound.md):
+    /// a blip leaves the cached rows as they were, and a Mac back in time is never called offline.
+    func holdOffline(_ macID: String) {
+        guard offlineHolds[macID] == nil else { return }
+        offlineHolds[macID] = Task { [weak self, clock] in
+            do { try await clock.sleep(for: QuietStatusGate.threshold) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.offlineHolds[macID] = nil
+            guard self.store.macData[macID]?.source != .live else { return }
+            self.store.handleMacData(.failed("Offline"), macID: macID)
+        }
+    }
+
+    /// The Mac answered: its offline hold ends unsaid.
+    func endOfflineHold(_ macID: String) {
+        offlineHolds.removeValue(forKey: macID)?.cancel()
     }
 
     /// Fails the workspace list when `link` does not bring it in time.
@@ -485,11 +504,6 @@ extension LiveCoordinator {
         let onWaiting: @MainActor @Sendable () -> Void = { [weak self, weak session] in
             // Only the current link's pairing speaks for the banner (review M1).
             guard let self, let session, session.currentLink === link else { return }
-            // A code for this Mac came in after this link's challenge: a new link presents it.
-            if pairing.invites.pending(mac: macID) != nil {
-                self.redial(session)
-                return
-            }
             self.setPairing(keys.takeReplaced() ? .waitingAfterNewKeys(mac: name) : .waiting(mac: name), for: session)
         }
         let outcome = Task.detached { await pairing.finish(auth, macID: macID, onWaiting: onWaiting) }
@@ -500,8 +514,6 @@ extension LiveCoordinator {
             case .paired(let macDevice):
                 self.setPairing(.paired, for: session)
                 session.pairingRetries = 0
-                // Allowed already: a code for this Mac has nothing left to approve.
-                pairing.invites.drop(mac: macID)
                 session.acpmux.approver = AcpmuxHub.Approver(phoneID: pairing.phoneID, macDevice: macDevice) { _ in
                     try keys.approvalSigner()
                 }
@@ -975,8 +987,9 @@ extension LiveCoordinator {
             }
         case .connected:
             store.macConnection[macID] = .connected
+            endOfflineHold(macID)
         case .waiting:
-            store.handleMacData(.failed("Offline"), macID: macID)
+            holdOffline(macID)
             store.macConnection[macID] = .failed("Offline")
         }
         scheduleSnapshotSave()

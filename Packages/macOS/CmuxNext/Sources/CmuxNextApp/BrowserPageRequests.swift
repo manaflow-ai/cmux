@@ -6,6 +6,7 @@ import CmuxNextBrowser
 import CmuxNextBrowserHistory
 import CmuxNextBrowserTabs
 import CmuxNextDaemon
+import CmuxNextDesignTokens
 import CmuxNextMacScreen
 import CmuxNextNowPlaying
 import CmuxNextPages
@@ -248,7 +249,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
         case .devTools, .goToHistoryEntry:
             break // run above (`runMenuRow`)
         case .protectedMediaUnavailable(let media):
-            reopenInWebKit(page, for: media, tab: openerTab, pane: pane)
+            drm.failed(page, media)
         case .unhandledEscape, .resizePopup:
             break
         case .takeFocus:
@@ -256,37 +257,19 @@ final class BrowserPageRequests: BrowserTabDelegate {
         }
     }
 
-    /// A Chromium tab whose page was refused protected media (Widevine) reopens
-    /// in WebKit at the same address, right after it, once, with a note; the
-    /// Chromium tab closes. A tab whose engine someone asked for stays.
-    private func reopenInWebKit(_ page: any BrowserTab, for media: BrowserProtectedMedia, tab: TabModel, pane: PaneModel) {
-        guard let services else { return }
-        let browserTabs = services.cache.browserTabs
-        guard media.reopensInWebKit(engineIsChromium: page.engineKind == .cef, enginePinned: browserTabs.isEnginePinned(tab),
-                                    alreadyReopened: browserTabs.reopenedForProtectedMedia(tab)), let url = page.state.url else { return }
-        reopenInWebKit(tab, pane: pane, url: url, background: false)
-    }
+    /// Moves to WebKit for a protected media failure or a site rule (`BrowserDRMFallbackMover`, AppServices+BrowserDRMFallbackHost.swift).
+    private(set) lazy var drm = BrowserDRMFallbackMover(mode: { BrowserDRMFallback(variant: VariantSwitch.browserDRMFallback.current) }) { [weak self] in self?.services }
 
-    /// `browser.siteEngines` for the pages a Chromium tab reaches after it opens (Spotify typed on the New Tab page, #45018).
-    private(set) lazy var siteEngines = BrowserSiteEngineFollower(
-        rules: { [weak self] in self?.services?.cache.browserTabs.preference.siteEngines ?? .fallback },
-        tab: { [weak self] page in
-            guard let self, let services, let (key, _) = home(of: page), !key.hasPrefix(ProvisionalTab.idPrefix), let tab = services.cache.tabModel(key) else { return nil }
-            return .init(enginePinned: services.cache.browserTabs.isEnginePinned(tab), alreadyReopened: services.cache.browserTabs.reopenedForProtectedMedia(tab),
-                         shown: services.cache.existingBrowser(key)?.state.chrome != nil)
-        },
-        reopen: { [weak self] page, url, background in
-            guard let self, let (key, pane) = home(of: page), let tab = services?.cache.tabModel(key) else { return }
-            reopenInWebKit(tab, pane: pane, url: url, background: background)
-        })
+    /// `browser.siteEngines` for the pages a Chromium tab reaches after it opens (Spotify typed on the New Tab page, #45018; a link into it).
+    private(set) lazy var siteEngines = drm.siteFollower()
 
-    /// `url` in a WebKit tab right after `tab` (its browser profile, the protected-media note), once per tab; `tab` then closes.
-    private func reopenInWebKit(_ tab: TabModel, pane: PaneModel, url: URL, background: Bool) {
-        guard let services, let controller = services.paneController(for: pane) else { return }
+    /// `url` in a WebKit tab right after tab `key` (its browser profile, `notice`), once per tab; the tab then closes.
+    func reopenInWebKit(_ key: String, url: URL, background: Bool, notice: String) {
+        guard let services, let (tab, pane) = services.locateTabOnAnyMachine(key), let controller = services.paneController(for: pane) else { return }
         services.cache.browserTabs.noteProtectedMediaReopen(tab)
-        let key = tab.id, machine = services.cache.browserTabs.daemon(for: tab).machineID
+        let machine = services.cache.browserTabs.daemon(for: tab).machineID
         controller.newBrowserTab(url: url, engine: BrowserEngineTag.webkit.rawValue, background: background, profile: services.browserProfiles.profileID(ofTab: tab),
-                                 notice: BrowserProtectedMedia.reopenedNotice, opener: tab.surface) { [weak services] _ in
+                                 notice: notice, opener: tab.surface) { [weak services] _ in
             services?.registry.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: key), origin: .script).onMachine(machine)) // replaced: never asks
         }
     }
