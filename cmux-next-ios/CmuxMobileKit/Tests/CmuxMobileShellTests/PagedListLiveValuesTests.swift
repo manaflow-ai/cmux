@@ -143,9 +143,10 @@ import UIKit
         let lifted = host.height(43)
         #expect(host.controller.applies == applies + 24)
         #expect(host.controller.inPlaceApplies == inPlace + 24, "every value-only update drew in place")
-        #expect(tall > short + 8, "row 43's new value showed in place (\(tall) pt, \(short) pt before; "
+        let detail = "row 43's new value showed in place (\(tall) pt, \(short) pt before; "
             + "cell fits \(String(describing: fits)), current \(String(describing: current)), "
-            + "after the finger lifts \(String(describing: lifted)), measures \(host.controller.rowMeasures))")
+            + "after the finger lifts \(String(describing: lifted)), measures \(host.controller.rowMeasures))"
+        #expect(tall > short + 8, "\(detail)")
     }
 
     /// The row the top edge cuts grows and shrinks at rest: the rows below it, the ones read, stay put.
@@ -273,12 +274,13 @@ import UIKit
         RunLoop.main.run(until: Date().addingTimeInterval(0.35))
         steps.append("rested: top \(host.top(40) ?? -1) offset \(host.list.contentOffset.y) applies \(host.controller.applies) restores \(host.controller.restores)")
         host.settle()
-        steps.append("settled: top \(host.top(40) ?? -1) offset \(host.list.contentOffset.y) row 5 \(host.top(5) ?? -1) row 41 \(host.top(41) ?? -1) reading \(String(describing: host.controller.readingID))")
+        steps.append("settled: top \(host.top(40) ?? -1) offset \(host.list.contentOffset.y) row 5 \(host.top(5) ?? -1) row 41 \(host.top(41) ?? -1)")
         #expect(host.controller.restedReorders == 1)
         #expect(host.rows(inSection: "b").first == 5, "the reorder landed at rest")
         let after = try #require(host.top(40))
-        #expect(abs(after - atRest) <= 0.5, "the row being read moved \(after - atRest) pt as the held reorder landed "
-            + "(\(steps.joined(separator: "; ")))")
+        let moved = "the row being read moved \(after - atRest) pt as the held reorder landed "
+            + "(\(steps.joined(separator: "; ")))"
+        #expect(abs(after - atRest) <= 0.5, "\(moved)")
     }
 }
 #endif
