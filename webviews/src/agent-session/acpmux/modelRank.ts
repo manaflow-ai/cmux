@@ -70,24 +70,45 @@ export function compareVersions(a: VersionKey, b: VersionKey): number {
 /// else 3 (it matched the id or the harness name).
 export function matchStrength(name: string, queryWords: readonly string[]): number {
   if (queryWords.length === 0) return 0;
-  const nameWords = words(name);
-  const flatName = nameWords.join("");
+  const { text, nameWords, flatName, numbered } = nameParts(name);
   const flatQuery = queryWords.flatMap(words).join("");
   // A name with no version that the query spells names its line ("fable"), not one model: its
   // numbered models stay ahead of it.
-  if (flatQuery !== "" && flatQuery === flatName && versionKey(name).version.length > 0) return 0;
-  const text = name.toLowerCase();
+  if (flatQuery !== "" && flatQuery === flatName && numbered) return 0;
   const starts = (word: string) => {
     const flat = words(word).join("");
     if (flat === "") return false;
     for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + 1))
       if (at === 0 || !/[\p{L}\p{N}]/u.test(text[at - 1]!)) return true;
     // "opus55" starts "Opus 5.5": the word's letters and digits start a run of the name's words.
-    return nameWords.some((_, index) => nameWords.slice(index).join("").startsWith(flat));
+    let tail = flatName;
+    for (const part of nameWords) {
+      if (tail.startsWith(flat)) return true;
+      tail = tail.slice(part.length);
+    }
+    return false;
   };
   if (queryWords.every(starts)) return 1;
   const inside = (word: string) => text.includes(word) || flatName.includes(words(word).join("") || "\u0000");
   return queryWords.every(inside) ? 2 : 3;
+}
+
+/// A name lowercased, its words, those joined, and whether it states a version: once per name.
+type NameParts = { text: string; nameWords: string[]; flatName: string; numbered: boolean };
+const partsKept = new Map<string, NameParts>();
+function nameParts(name: string): NameParts {
+  let parts = partsKept.get(name);
+  if (parts) return parts;
+  const nameWords = words(name);
+  parts = {
+    text: name.toLowerCase(),
+    nameWords,
+    flatName: nameWords.join(""),
+    numbered: versionKey(name).version.length > 0,
+  };
+  if (partsKept.size >= KEYS_KEPT) partsKept.clear();
+  partsKept.set(name, parts);
+  return parts;
 }
 
 /// The line a model belongs to: its own, or for a name with no version the longest numbered line
