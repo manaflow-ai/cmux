@@ -185,7 +185,7 @@ public final class EmulatorGRPCChannel: Sendable {
                 try Task.checkCancellation()
                 switch frame {
                 case .headers(let headers):
-                    try trailers.absorb(headers.headers)
+                    try trailers.absorb(headers.headers, endStream: headers.endStream)
                     if headers.endStream { break frames }
                 case .data(let data):
                     if case .byteBuffer(let buffer) = data.data {
@@ -230,13 +230,17 @@ struct GRPCTrailers {
     private(set) var grpcStatus: Int?
     private(set) var grpcMessage: String?
 
-    mutating func absorb(_ headers: HPACKHeaders) throws {
+    /// Status counts only in the headers that end the stream (trailers, or a trailers-only
+    /// response): a `grpc-status` in the initial headers must not vouch for a body that ends
+    /// without trailers.
+    mutating func absorb(_ headers: HPACKHeaders, endStream: Bool) throws {
         if let status = headers.first(name: ":status") {
             httpStatus = status
             if status != "200" {
                 throw EmulatorGRPCError(code: EmulatorGRPCError.unavailable, message: "HTTP status \(status)")
             }
         }
+        guard endStream else { return }
         if let status = headers.first(name: "grpc-status") {
             grpcStatus = Int(status)
         }

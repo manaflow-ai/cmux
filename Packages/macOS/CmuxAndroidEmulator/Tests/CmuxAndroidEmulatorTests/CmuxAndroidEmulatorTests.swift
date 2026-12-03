@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import NIOCore
+import NIOHPACK
 import SwiftProtobuf
 import Testing
 @testable import CmuxAndroidEmulator
@@ -432,6 +433,20 @@ actor FrameCounter {
             environment: env, homeDirectory: home,
             fileExists: { $0 == "/sdk/emulator/emulator" || $0 == "/sdk/platform-tools/adb" }
         ) != nil)
+    }
+}
+
+@Suite struct GRPCTrailersTests {
+    @Test func statusInInitialHeadersDoesNotCountAsTrailers() throws {
+        var trailers = GRPCTrailers()
+        try trailers.absorb(HPACKHeaders([(":status", "200"), ("grpc-status", "0")]), endStream: false)
+        #expect(throws: EmulatorGRPCError.self) { try trailers.check(method: "m") }
+    }
+
+    @Test func acceptsTrailersOnlyError() throws {
+        var trailers = GRPCTrailers()
+        try trailers.absorb(HPACKHeaders([(":status", "200"), ("grpc-status", "5"), ("grpc-message", "nope")]), endStream: true)
+        #expect(throws: EmulatorGRPCError(code: 5, message: "nope")) { try trailers.check(method: "m") }
     }
 }
 
