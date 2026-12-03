@@ -584,6 +584,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// PagedList has applied a first update (`willApply` ran): from then on an update made off
     /// screen is held (before it, the first update always applies).
     private var pagedApplied = false
+    /// A jump that could not show the newest turns (a reconnect gap filling holds the window): the
+    /// scroll it ends with goes to the bottom of what shows instead of asking again, every frame.
+    private var newestHeld = false
     /// The layout pass's hook for the host (the chat's dock, the subagent host).
     var didLayout: (() -> Void)?
     /// The rows by id and their environment, for the cells.
@@ -799,7 +802,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // The newer page is PagedList's to ask for (`newerEdge`, `loadNewer`), as the older one is.
         if let newer = source.newer { keepSubagentWindow(newer); return }
         guard source.pagesHistory, loaded, !surface.holdsTranscript, collectionView.bounds.height > 0 else { return }
-        guard !surface.following || !store.showsNewest else { return }
+        guard !surface.following || !store.showsNewest else { store.newestSeen(); return }
         let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
         guard let reading = layout.firstRow(below: top).flatMap({ rows[$0.id]?.turnID }) else { return }
         // Every turn within the read-ahead stays (and a screen more): a trim never takes a turn the
@@ -858,6 +861,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// older spill), then `done` scrolls there. Nil when nothing hides the newest turn.
     func showNewest(then done: @escaping @MainActor () -> Void) -> Bool {
         guard source.pagesHistory, !store.showsNewest else { return false }
+        if newestHeld { newestHeld = false; return false }
         Task { @MainActor [weak self] in
             guard let self else { return }
             // An older page on its way first (the shown turns can't go above it yet).
@@ -869,6 +873,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     withObservationTracking { _ = store.isLoadingEarlier } onChange: { landed.resume() }
                 }
             }
+            self.newestHeld = !self.store.showsNewest
             self.reload()
             done()
         }
@@ -1383,6 +1388,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // or changed height above them (its anchor, taken before the layout takes `items`).
         layout.staged = items
         // Turns that landed behind a reader's window never reach the list: the store counts them.
+        // Turns that arrived behind a reader's window stay unseen until the reader follows the newest.
+        if surface.following, store.showsNewest { store.newestSeen() }
         paged.beyondWindow = source.pagesHistory ? store.arrivedBehindWindow : 0
         paged.update(items: ids.map { ChatTranscriptRowItem(id: $0, stamp: stamps[$0] ?? 0) }, edge: olderEdge, newerEdge: newerEdge)
         // A held update keeps its items staged for the apply on return (`willApply`): the layout

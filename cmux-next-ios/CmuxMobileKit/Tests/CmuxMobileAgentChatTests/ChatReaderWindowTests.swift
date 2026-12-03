@@ -184,6 +184,98 @@ import UIKit
         #expect(Set(seen) == Set(0..<800) && seen.count == 800, "a turn went missing or came back twice")
     }
 
+    /// Scrolls up from the newest turn until the reader reads about turn `turn`.
+    static func scrollUp(_ store: AgentChatStore, to turn: Int) async {
+        while (store.shownTurns.first.map(index) ?? 0) > turn, store.turnsOnDisk > 0 {
+            let reading = store.shownTurns[0].id
+            await store.loadEarlierFromDisk()
+            store.keepWindow(around: reading)
+        }
+    }
+
+    /// Every turn, read from the top: the older disk paged back above what is in memory.
+    static func readAll(_ store: AgentChatStore) async -> [Int] {
+        var seen = store.turns.map(index)
+        while store.turnsOnDisk > 0 {
+            let first = index(store.turns[0])
+            await store.loadEarlierFromDisk()
+            seen = store.turns.map(index).filter { $0 < first } + seen
+            store.keepWindow(around: store.turns[0].id)
+        }
+        return seen
+    }
+
+    @Test func jumpToLatestDuringANewerPageLoadReadsEveryTurnOnce() async {
+        // Review of #73491: a newer page on its way and the jump's move both popped the newer disk,
+        // so a page went to memory below the window after the jump, or twice.
+        let store = Self.longChat(1_000)
+        await Self.scrollUp(store, to: 300)
+        #expect(store.turnsOnDiskNewer > 100)
+        store.loadNewer()
+        await store.showNewestNow()
+        #expect(store.showsNewest)
+        #expect(store.turnsOnDiskNewer == 0)
+        Self.expectInOrder(store, "after the jump")
+        let seen = await Self.readAll(store)
+        #expect(seen == Array(0..<1_000), "a turn went missing, came back twice or out of order")
+    }
+
+    @Test func turnsArrivingBehindAWindowPastTheKeepGoToDiskInOrder() async {
+        // Review of #73491: a queue that runs while the reader reads history grew the newest turns
+        // behind the window without bound.
+        let store = Self.longChat(600)
+        await Self.scrollUp(store, to: 200)
+        #expect(!store.showsNewest)
+        var held = store.turns.count
+        for first in stride(from: 600, to: 1_600, by: 10) {
+            AgentChatSpillTests.fill(store, count: 10, from: first)
+            held = max(held, store.turns.count)
+        }
+        #expect(held <= AgentChatStore.turnsCap, "turns held \(held) > cap while turns arrived behind the window")
+        #expect(store.turns.last?.id == "t1599")
+        #expect(store.arrivedBehindWindow == 1_000)
+        Self.expectInOrder(store, "after the arrivals")
+        // Scrolling down reads every turn below the window once, in order.
+        var read = store.shownTurns.map(Self.index)
+        while !store.showsNewest {
+            let reading = store.shownTurns[store.shownTurns.count - 1].id
+            await store.loadNewerNow()
+            let last = read.last ?? 0
+            read += store.shownTurns.map(Self.index).filter { $0 > last }
+            store.keepWindow(around: reading)
+            held = max(held, store.turns.count)
+        }
+        #expect(held <= AgentChatStore.turnsCap, "turns held \(held) > cap scrolling down")
+        let first = read.first ?? 0
+        #expect(read == Array(first..<1_600), "scrolling down read the turns out of order or lost one")
+        // Unseen until the reader is on the newest turn.
+        #expect(store.arrivedBehindWindow == 1_000, "the turns read back are not seen until the reader follows")
+        store.newestSeen()
+        #expect(store.arrivedBehindWindow == 0)
+        // And the jump after more arrivals still reads every turn once.
+        await Self.scrollUp(store, to: 900)
+        AgentChatSpillTests.fill(store, count: 300, from: 1_600)
+        await store.showNewestNow()
+        let seen = await Self.readAll(store)
+        #expect(seen == Array(0..<1_900), "a turn went missing, came back twice or out of order after the jump")
+    }
+
+    @Test func anEditAfterTheWindowForksAfterTheTurnOnTheNewerDisk() async throws {
+        // Review of #73491: the turn right after the gap took the window's last shown turn as its
+        // predecessor, though the turns between went to the newer disk.
+        let store = Self.longChat(600)
+        await Self.scrollUp(store, to: 200)
+        let gapLast = try #require(store.shownTurns.last)
+        let after = try #require(store.turns.first { Self.index($0) > Self.index(gapLast) })
+        #expect(Self.index(after) > Self.index(gapLast) + 1, "turns between the window and the newest went to disk")
+        let at = try #require(store.turns.firstIndex { $0.id == after.id })
+        let predecessor = "t\(Self.index(after) - 1)"
+        #expect(store.turnBefore(at)?.id == predecessor, "the edit forks after \(predecessor), not \(gapLast.id)")
+        // During the jump's move the newest turns' first one follows the newest on the newer disk too.
+        let shownBefore = try #require(store.turnBefore(try #require(store.turns.firstIndex { $0.id == gapLast.id })))
+        #expect(shownBefore.id == "t\(Self.index(gapLast) - 1)")
+    }
+
     // MARK: The list
 
     @MainActor struct Transcript {
