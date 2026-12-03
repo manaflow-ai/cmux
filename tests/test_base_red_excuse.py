@@ -3039,6 +3039,8 @@ class FreshRunGitHub(FakeGitHub):
             for page in found:
                 for run in page.get("workflow_runs") or []:
                     run["event"] = self.events.get(run["id"], "pull_request")
+        elif re.search(r"/actions/runs/\d+$", route) and isinstance(found, dict):
+            found = {**found, "event": self.events.get(int(route.rsplit("/", 1)[1]), "pull_request")}
         return found
 
 

@@ -5771,6 +5771,11 @@ def fresh_run_green(repo: str, sha: str, job: dict, github, seen: dict) -> dict 
     pull_request(_target) event, at SHA (FRESH_RUN_EVENTS above), with its job id and run; None when there is none or
     any part cannot be read (fail closed: the failure is judged as before). The head's run list (head_runs, one read
     per head) is asked first; the head's check runs only when it lists such a newer run."""
+    # The job's own run record first (read for every red run already, and kept between judgements): only a
+    # pull_request(_target) run asks for the head's run list, so a retried judgement of any other run reads nothing new.
+    own = rest_run(repo, job["run_id"], github, seen)
+    if not isinstance(own, dict) or own.get("event") not in FRESH_RUN_EVENTS:
+        return None
     runs = head_runs(repo, sha, github, seen)
     mine = runs.get(job.get("run_id"))
     if (not isinstance(mine, dict) or mine.get("event") not in FRESH_RUN_EVENTS
