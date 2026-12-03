@@ -317,6 +317,10 @@
       "param:bundle#op",
       "service:bundle"
     ],
+    "catch-up-window-v1": [
+      "field:catch-up#workspace_keys",
+      "param:catch-up#workspaces.window"
+    ],
     "classes": [
       "control:liveness/class=3",
       "control:liveness/screen=4",

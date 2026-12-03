@@ -6550,6 +6550,13 @@ public protocol PhoneCatchUpProtocol: AnyObject, Sendable {
     func backgroundRequest(ask: CatchUpAsk, pushChat: String?)  -> String
     
     /**
+     * What to do after an attempt that sent `args_json` (the open args, as sent) to `mac_id`
+     * ended with `outcome`. A `bad_request` of a request with window keys marks this Mac refused
+     * and says to ask again without them; the retry carries none, so it is never retried.
+     */
+    func decide(macId: String, argsJson: String, outcome: CatchUpOutcome)  -> CatchUpNext
+    
+    /**
      * The bytes to keep.
      */
     func encode()  -> Data
@@ -6558,6 +6565,11 @@ public protocol PhoneCatchUpProtocol: AnyObject, Sendable {
      * The `catch-up` channel's open args (a JSON object) for a foreground wake.
      */
     func foregroundRequest(ask: CatchUpAsk)  -> String
+    
+    /**
+     * The Mac's hostd capabilities were read again (its `version` reply): a window refusal ends.
+     */
+    func hostCapabilitiesRead() 
     
     /**
      * The person opened a chat: it ranks first among the recent ones.
@@ -6588,6 +6600,17 @@ public protocol PhoneCatchUpProtocol: AnyObject, Sendable {
      * Reads back the relay positions [`PhoneCatchUp::relay_encode`] kept.
      */
     func relayRestore(kept: Data) 
+    
+    /**
+     * Whether a catch-up to this Mac may carry window keys now, given the capabilities its
+     * hostd listed: it lists `catch-up-window-v1` and has not refused them since they were read.
+     */
+    func windowKeysAllowed(hostCapabilities: [String])  -> Bool
+    
+    /**
+     * Window refusals this Mac gave, for telemetry.
+     */
+    func windowRefusals()  -> UInt64
     
 }
 /**
@@ -6687,6 +6710,22 @@ open func backgroundRequest(ask: CatchUpAsk, pushChat: String?) -> String  {
 }
     
     /**
+     * What to do after an attempt that sent `args_json` (the open args, as sent) to `mac_id`
+     * ended with `outcome`. A `bad_request` of a request with window keys marks this Mac refused
+     * and says to ask again without them; the retry carries none, so it is never retried.
+     */
+open func decide(macId: String, argsJson: String, outcome: CatchUpOutcome) -> CatchUpNext  {
+    return try!  FfiConverterTypeCatchUpNext_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_phonecatchup_decide(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(macId),
+        FfiConverterString.lower(argsJson),
+        FfiConverterTypeCatchUpOutcome_lower(outcome),$0
+    )
+})
+}
+    
+    /**
      * The bytes to keep.
      */
 open func encode() -> Data  {
@@ -6707,6 +6746,16 @@ open func foregroundRequest(ask: CatchUpAsk) -> String  {
         FfiConverterTypeCatchUpAsk_lower(ask),$0
     )
 })
+}
+    
+    /**
+     * The Mac's hostd capabilities were read again (its `version` reply): a window refusal ends.
+     */
+open func hostCapabilitiesRead()  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_phonecatchup_host_capabilities_read(
+            self.uniffiCloneHandle(),$0
+    )
+}
 }
     
     /**
@@ -6778,6 +6827,30 @@ open func relayRestore(kept: Data)  {try! rustCall() {
         FfiConverterData.lower(kept),$0
     )
 }
+}
+    
+    /**
+     * Whether a catch-up to this Mac may carry window keys now, given the capabilities its
+     * hostd listed: it lists `catch-up-window-v1` and has not refused them since they were read.
+     */
+open func windowKeysAllowed(hostCapabilities: [String]) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_phonecatchup_window_keys_allowed(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceString.lower(hostCapabilities),$0
+    )
+})
+}
+    
+    /**
+     * Window refusals this Mac gave, for telemetry.
+     */
+open func windowRefusals() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_phonecatchup_window_refusals(
+            self.uniffiCloneHandle(),$0
+    )
+})
 }
     
 
@@ -10017,18 +10090,28 @@ public struct CatchUpAnswer: Equatable, Hashable {
     public var chatListJson: String?
     public var chats: [CatchUpChatPage]
     public var cut: [CatchUpCut]
+    /**
+     * The `workspaces` keys the Mac's hostd forwarded to its daemon (`catch-up-window-v1`); nil
+     * from a hostd that does not say.
+     */
+    public var workspaceKeys: [String]?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(tree: CatchUpTree?, workspacesJson: String?, 
         /**
          * The `_acpmux/watch` result as JSON.
-         */chatListJson: String?, chats: [CatchUpChatPage], cut: [CatchUpCut]) {
+         */chatListJson: String?, chats: [CatchUpChatPage], cut: [CatchUpCut], 
+        /**
+         * The `workspaces` keys the Mac's hostd forwarded to its daemon (`catch-up-window-v1`); nil
+         * from a hostd that does not say.
+         */workspaceKeys: [String]?) {
         self.tree = tree
         self.workspacesJson = workspacesJson
         self.chatListJson = chatListJson
         self.chats = chats
         self.cut = cut
+        self.workspaceKeys = workspaceKeys
     }
 
     
@@ -10051,7 +10134,8 @@ public struct FfiConverterTypeCatchUpAnswer: FfiConverterRustBuffer {
                 workspacesJson: FfiConverterOptionString.read(from: &buf), 
                 chatListJson: FfiConverterOptionString.read(from: &buf), 
                 chats: FfiConverterSequenceTypeCatchUpChatPage.read(from: &buf), 
-                cut: FfiConverterSequenceTypeCatchUpCut.read(from: &buf)
+                cut: FfiConverterSequenceTypeCatchUpCut.read(from: &buf), 
+                workspaceKeys: FfiConverterOptionSequenceString.read(from: &buf)
         )
     }
 
@@ -10061,6 +10145,7 @@ public struct FfiConverterTypeCatchUpAnswer: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.chatListJson, into: &buf)
         FfiConverterSequenceTypeCatchUpChatPage.write(value.chats, into: &buf)
         FfiConverterSequenceTypeCatchUpCut.write(value.cut, into: &buf)
+        FfiConverterOptionSequenceString.write(value.workspaceKeys, into: &buf)
     }
 }
 
@@ -10104,6 +10189,15 @@ public struct CatchUpAsk: Equatable, Hashable {
      * Bytes the chats may answer with; 0 for the default (64 KiB).
      */
     public var budgetBytes: UInt64
+    /**
+     * The paged Workspaces window (JSON object) to send as `workspaces.window`; nil sends none.
+     * It goes only when the gate allows it for `host_capabilities`.
+     */
+    public var windowJson: String?
+    /**
+     * The capabilities the Mac's hostd listed in its last `version` reply.
+     */
+    public var hostCapabilities: [String]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -10122,12 +10216,21 @@ public struct CatchUpAsk: Equatable, Hashable {
          */chats: [CatchUpChatAsk], 
         /**
          * Bytes the chats may answer with; 0 for the default (64 KiB).
-         */budgetBytes: UInt64) {
+         */budgetBytes: UInt64, 
+        /**
+         * The paged Workspaces window (JSON object) to send as `workspaces.window`; nil sends none.
+         * It goes only when the gate allows it for `host_capabilities`.
+         */windowJson: String?, 
+        /**
+         * The capabilities the Mac's hostd listed in its last `version` reply.
+         */hostCapabilities: [String]) {
         self.onScreenChat = onScreenChat
         self.knownJson = knownJson
         self.capabilities = capabilities
         self.chats = chats
         self.budgetBytes = budgetBytes
+        self.windowJson = windowJson
+        self.hostCapabilities = hostCapabilities
     }
 
     
@@ -10150,7 +10253,9 @@ public struct FfiConverterTypeCatchUpAsk: FfiConverterRustBuffer {
                 knownJson: FfiConverterOptionString.read(from: &buf), 
                 capabilities: FfiConverterSequenceString.read(from: &buf), 
                 chats: FfiConverterSequenceTypeCatchUpChatAsk.read(from: &buf), 
-                budgetBytes: FfiConverterUInt64.read(from: &buf)
+                budgetBytes: FfiConverterUInt64.read(from: &buf), 
+                windowJson: FfiConverterOptionString.read(from: &buf), 
+                hostCapabilities: FfiConverterSequenceString.read(from: &buf)
         )
     }
 
@@ -10160,6 +10265,8 @@ public struct FfiConverterTypeCatchUpAsk: FfiConverterRustBuffer {
         FfiConverterSequenceString.write(value.capabilities, into: &buf)
         FfiConverterSequenceTypeCatchUpChatAsk.write(value.chats, into: &buf)
         FfiConverterUInt64.write(value.budgetBytes, into: &buf)
+        FfiConverterOptionString.write(value.windowJson, into: &buf)
+        FfiConverterSequenceString.write(value.hostCapabilities, into: &buf)
     }
 }
 
@@ -17068,6 +17175,194 @@ public func FfiConverterTypeCatchUpError_lift(_ buf: RustBuffer) throws -> Catch
 public func FfiConverterTypeCatchUpError_lower(_ value: CatchUpError) -> RustBuffer {
     return FfiConverterTypeCatchUpError.lower(value)
 }
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * What to do after an attempt.
+ */
+
+public enum CatchUpNext: Equatable, Hashable {
+    
+    /**
+     * Apply the frame ([`PhoneCatchUp::apply`]).
+     */
+    case apply
+    /**
+     * The Mac refused the window keys: log `log`, count it, and ask again at once with a request
+     * built the same way (it now carries no window keys, so it is never asked a third time).
+     */
+    case retryWithoutWindowKeys(log: String, refusals: UInt64
+    )
+    /**
+     * The Mac has no `catch-up`: list as today.
+     */
+    case listAsToday
+    /**
+     * Today's error path.
+     */
+    case fail(code: String, reason: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CatchUpNext: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCatchUpNext: FfiConverterRustBuffer {
+    typealias SwiftType = CatchUpNext
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CatchUpNext {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .apply
+        
+        case 2: return .retryWithoutWindowKeys(log: try FfiConverterString.read(from: &buf), refusals: try FfiConverterUInt64.read(from: &buf)
+        )
+        
+        case 3: return .listAsToday
+        
+        case 4: return .fail(code: try FfiConverterString.read(from: &buf), reason: try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CatchUpNext, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .apply:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .retryWithoutWindowKeys(log,refusals):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(log, into: &buf)
+            FfiConverterUInt64.write(refusals, into: &buf)
+            
+        
+        case .listAsToday:
+            writeInt(&buf, Int32(3))
+        
+        
+        case let .fail(code,reason):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(code, into: &buf)
+            FfiConverterString.write(reason, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCatchUpNext_lift(_ buf: RustBuffer) throws -> CatchUpNext {
+    return try FfiConverterTypeCatchUpNext.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCatchUpNext_lower(_ value: CatchUpNext) -> RustBuffer {
+    return FfiConverterTypeCatchUpNext.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * How one `catch-up` attempt ended.
+ */
+
+public enum CatchUpOutcome: Equatable, Hashable {
+    
+    /**
+     * The channel answered this frame.
+     */
+    case reply(bytes: Data
+    )
+    /**
+     * No frame: the open was refused, or the channel closed or failed, with `code`.
+     */
+    case closed(code: String, reason: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CatchUpOutcome: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCatchUpOutcome: FfiConverterRustBuffer {
+    typealias SwiftType = CatchUpOutcome
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CatchUpOutcome {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .reply(bytes: try FfiConverterData.read(from: &buf)
+        )
+        
+        case 2: return .closed(code: try FfiConverterString.read(from: &buf), reason: try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CatchUpOutcome, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .reply(bytes):
+            writeInt(&buf, Int32(1))
+            FfiConverterData.write(bytes, into: &buf)
+            
+        
+        case let .closed(code,reason):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(code, into: &buf)
+            FfiConverterString.write(reason, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCatchUpOutcome_lift(_ buf: RustBuffer) throws -> CatchUpOutcome {
+    return try FfiConverterTypeCatchUpOutcome.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCatchUpOutcome_lower(_ value: CatchUpOutcome) -> RustBuffer {
+    return FfiConverterTypeCatchUpOutcome.lower(value)
+}
+
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
@@ -27070,10 +27365,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_phonecatchup_background_request() != 4735) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_phonecatchup_decide() != 27655) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_phonecatchup_encode() != 59540) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_phonecatchup_foreground_request() != 11595) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_phonecatchup_host_capabilities_read() != 45576) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_phonecatchup_opened_chat() != 40317) {
@@ -27089,6 +27390,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_phonecatchup_relay_restore() != 22105) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_phonecatchup_window_keys_allowed() != 40166) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_phonecatchup_window_refusals() != 33831) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_relayviewerkey_public_key() != 2092) {
