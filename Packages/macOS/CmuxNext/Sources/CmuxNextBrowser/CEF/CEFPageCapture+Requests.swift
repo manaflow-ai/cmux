@@ -68,7 +68,8 @@ extension CEFPageCapture {
         Task { await probe() }
     }
 
-    /// Chromium ended the request (the page went away or navigated): its question leaves the bar.
+    /// Chromium ended the request (the page went away or navigated, its renderer crashed, the tab closed; the shim's
+    /// `DropDisplayCaptures`): its question leaves the bar.
     func forget(token: Int32) {
         guard let request = requests[token] else { return }
         settle(request, granted: false)
@@ -78,9 +79,10 @@ extension CEFPageCapture {
         guard !request.isFinished else { return }
         guard await startWorker(), let granted = await screenRecordingGranted() else { return refuse(request) }
         if granted { return await offerSources(request, justGranted: false) }
-        // The bar asks first: macOS's own prompt for the helper comes only after the person's Continue, so a reflexive
-        // Don't Allow in it never costs a trip to System Settings.
-        wait(request, stage: .ask)
+        // Before macOS ever asked for the helper, the bar asks first: macOS's own prompt comes only after the person's
+        // Continue, so a reflexive Don't Allow in it never costs a trip to System Settings. Once macOS asked (it never
+        // asks again), the grant is off by the person's choice: the bar gives the steps.
+        wait(request, stage: askedMacOS ? .needed : .ask)
     }
 
     /// The picker: the person's pick is the grant (the shim mints its consent and continues Chromium's request).
@@ -124,9 +126,8 @@ extension CEFPageCapture {
                 // task-owner: macOS's prompt for the helper, then the steps; ends with the worker's answer
                 Task { await self.askMacOS(request) }
             case (_, .accept):
-                // Open System Settings: the request stays held, under the same notice, until the person comes back.
-                if let url = BrowserSystemCapture.screenRecording.settingsURL { _ = NSWorkspace.shared.openInForeground(url) }
-                wait(request, stage: stage)
+                // task-owner: the helper asks macOS, then System Settings opens; ends with the worker's answer
+                Task { await self.openSettings(request, stage: stage) }
             default:
                 settle(request, granted: false)
             }
@@ -138,6 +139,7 @@ extension CEFPageCapture {
 
     private func askMacOS(_ request: ScreenShareRequest) async {
         let granted = await screenRecordingGranted(request: true)
+        if granted != nil { askedMacOS = true }
         guard !request.isFinished else { return }
         if granted == true {
             stopWaiting(request)
@@ -145,6 +147,24 @@ extension CEFPageCapture {
         } else {
             wait(request, stage: .needed)
         }
+    }
+
+    /// The steps' Open System Settings. The helper asks macOS first: that costs nothing when macOS already decided, and
+    /// when its answer was reset (or a rebuilt DEV helper is new to it) it shows macOS's prompt and lists the helper in
+    /// System Settings, so the steps never point at a list without it. The request stays held, under the same notice,
+    /// until the person comes back. A worker that ended meanwhile (the helper was quit and reopened from System
+    /// Settings) is started again first, so the ask is never skipped.
+    private func openSettings(_ request: ScreenShareRequest, stage: BrowserHelperGrantStage) async {
+        var granted: Bool?
+        if await startWorker() { granted = await screenRecordingGranted(request: true) }
+        if granted != nil { askedMacOS = true }
+        guard !request.isFinished else { return }
+        if granted == true {
+            stopWaiting(request)
+            return await offerSources(request, justGranted: true)
+        }
+        if let url = BrowserSystemCapture.screenRecording.settingsURL { _ = NSWorkspace.shared.openInForeground(url) }
+        wait(request, stage: stage)
     }
 
     /// Refuses the page and says the helper did not start.
@@ -181,6 +201,17 @@ extension CEFPageCapture {
     }
 
     // MARK: - The probe
+
+    /// Whether the helper asked macOS for its Screen Recording, by this app (set once the worker answered the ask):
+    /// macOS shows its prompt only the first time, and reads a refusal the same as never asked, so the app remembers it
+    /// (per app, as the helper is). Never cleared: when macOS would ask again after all, the steps' Open System Settings
+    /// asks it first (``openSettings(_:stage:)``).
+    var askedMacOS: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.askedMacOSKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.askedMacOSKey) }
+    }
+
+    private static let askedMacOSKey = "browser.screenShare.helperScreenRecordingAsked"
 
     private var waitingOnGrant: [ScreenShareRequest] {
         requests.values.filter { $0.stage != nil }

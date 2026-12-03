@@ -432,6 +432,7 @@ class Client : public CefClient,
     // A crash cancels dialogs without OnResetDialogState: the question goes too.
     if (DropBeforeUnload(id)) Emit(CMUX_SHIM_BEFORE_UNLOAD_DISMISSED, id);
     CancelFileDialogs(id);
+    DropDisplayCaptures(id);
     Emit(CMUX_SHIM_RENDER_TERMINATED, id, 0, status, error_code, error_string.ToString());
   }
 
@@ -620,6 +621,7 @@ class Client : public CefClient,
     TakeUnresponsiveCallback(id);
     DropBeforeUnload(id);
     CancelFileDialogs(id);
+    DropDisplayCaptures(id);
     ForgetFileDialogRoute(id);
     TakeHostClose(id);
     ForgetNavigationGuard(id);
@@ -630,6 +632,7 @@ class Client : public CefClient,
     ForgetOwnBackground(id);
     ForgetDevTools(id);
     ForgetPopups(id);
+    ForgetPageLocation(id);
     Emit(CMUX_SHIM_BEFORE_CLOSE, id);
   }
 
@@ -637,6 +640,8 @@ class Client : public CefClient,
 
   void OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const CefString& url) override {
     if (frame->IsMain()) {
+      // A site's location session lasts while a tab shows it, as Chromium's one-time grant does.
+      PageLocationNavigated(browser->GetIdentifier(), url.ToString());
       Emit(CMUX_SHIM_ADDRESS, browser->GetIdentifier(), 0, 0, 0, DisplayAddress(browser, url.ToString()));
     }
   }
@@ -692,6 +697,8 @@ class Client : public CefClient,
   void OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, TransitionType) override {
     if (frame->IsMain()) {
       ForgetCertificateState(browser->GetIdentifier());
+      // A screen share the old page asked for (and may still wait on the helper's grant) goes with it.
+      DropDisplayCaptures(browser->GetIdentifier());
       // a = 1 when the committed entry came from a POST (a form; a 303 after
       // it is a GET entry): such a page never hibernates (BR-R1).
       CefRefPtr<CefNavigationEntry> entry = browser->GetHost()->GetVisibleNavigationEntry();
