@@ -304,7 +304,8 @@ fn cmux_next_move_copy_a_bundle_of_many_files_copies_them_at_once_whole_and_in_o
     let mut source = Daemon::connect(&args.from).unwrap();
     let mut target = Daemon::connect(&args.to).unwrap();
     let (started, mut pages) = (Instant::now(), 0);
-    let bytes = copy_files(&args, &mut source, &mut target, ("t", "r"), listed, &mut pages).unwrap();
+    let bytes = copy_files(&args, &mut source, &mut target, ("t", "r"), listed, &mut pages)
+        .unwrap_or_else(|f| panic!("{}: {}", f.code, f.error));
     let took = started.elapsed();
     assert_eq!(bytes, total);
     assert_eq!(pages, 8 + 3);
@@ -340,6 +341,7 @@ fn cmux_next_move_copy_a_lane_that_cannot_connect_leaves_its_files_to_the_others
     // Every other lane's target pid check fails: the first lane copies everything.
     args.to_pid = Some(u32::MAX);
     let listed: Vec<(String, u64)> = files.iter().map(|(p, b)| (p.clone(), b.len() as u64)).collect();
-    copy_files(&args, &mut source, &mut target, ("t", "r"), listed, &mut 0).unwrap();
+    copy_files(&args, &mut source, &mut target, ("t", "r"), listed, &mut 0)
+        .unwrap_or_else(|f| panic!("{}: {}", f.code, f.error));
     assert_eq!(*written.lock().unwrap(), files);
 }

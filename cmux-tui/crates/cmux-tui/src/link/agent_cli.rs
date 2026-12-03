@@ -1316,7 +1316,7 @@ fn copy_files(
 ) -> Result<u64, Failed> {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    files.sort_by(|a, b| b.1.cmp(&a.1));
+    files.sort_by_key(|f| std::cmp::Reverse(f.1));
     let lanes = COPY_LANES.min(files.len());
     if lanes <= 1 {
         let mut bytes = 0;
