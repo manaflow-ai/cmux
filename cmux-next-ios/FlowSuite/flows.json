@@ -499,18 +499,19 @@
       "id": "workspaces-reader-under-load",
       "title": "Under a busy Mac (rows arriving above, Needs You entries, title churn), the Workspaces row being read never moves in a frame the person does not move the list, at every direction and scroll speed",
       "source": ["aziz:infinite-lists-gap-audit-A#SH-6"],
-      "kit": ["CmuxMobileShellTests/ListReaderWatchTests", "CmuxMobileWorkspacesTests/WorkspacesApplyPerFrameTests", "CmuxMobileWorkspacesTests/WorkspacesArrivalsUnderFingerTests"],
+      "kit": ["CmuxMobileShellTests/ListReaderWatchTests", "CmuxMobileShellTests/PagedListHoldTests", "CmuxMobileWorkspacesTests/WorkspacesPagedReaderTests", "CmuxMobileWorkspacesTests/WorkspacesPagedListTests"],
       "ui": ["WorkspacesStressUITests"],
       "paths": [
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesPagedList.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/PagedList/PagedListController.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceInbox.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ListReaderWatch.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ListStressRig.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveFloodRig.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ListStressSettings.swift",
         "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileShellTests/ListReaderWatchTests.swift",
-        "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/WorkspacesArrivalsUnderFingerTests.swift",
+        "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/WorkspacesPagedReaderTests.swift",
         "cmux-next-ios/UITests/WorkspacesStressUITests.swift"
       ]
     },
