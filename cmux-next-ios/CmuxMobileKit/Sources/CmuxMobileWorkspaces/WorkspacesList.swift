@@ -1339,6 +1339,21 @@ struct WorkspaceListRow: View, Equatable {
     let model: WorkspaceRowModel
     let host: WorkspacesList
 
+    /// What changes in place on a row the person watches: its status and its title lines.
+    struct ContentKey: Equatable {
+        let status: WorkspaceStatus
+        let title: String
+        let directory: String?
+        let branch: String?
+
+        init(_ model: WorkspaceRowModel) {
+            status = model.status
+            title = model.workspace.title
+            directory = model.workspace.directory
+            branch = model.workspace.branch
+        }
+    }
+
     nonisolated static func == (a: Self, b: Self) -> Bool { a.model == b.model }
 
     var body: some View {
@@ -1352,6 +1367,12 @@ struct WorkspaceListRow: View, Equatable {
         } label: {
             WorkspaceRow(workspace: ws, status: model.status, macName: model.macName, offlineMacName: model.offlineMacName,
                          compact: model.compact)
+                // A status or title that changes in place crossfades on the list's spring, not a snap
+                // (I26). Keyed by the row's workspace, so a cell reused for another row never fades
+                // one workspace into another; none with Reduce Motion.
+                .contentTransition(.opacity)
+                .animation(theme.motion.smooth.animation.unlessReduceMotion, value: ContentKey(model))
+                .id(ws.id)
                 .background {
                     // A fade, not motion: kept under Reduce Motion too. On at once, off with the fade.
                     Rectangle()
