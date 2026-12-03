@@ -257,7 +257,13 @@ test("Rust's parsed move: a refused agent profile reads Not moved, red, with no 
   const state = machineChipState(place);
   expect(state).toBe("notMoved");
   expect(machineChipDot(state)).toBe("error");
-  const rows = machineMenuRows({ onCloud: false, move: place?.move, canMoveToCloud: true, canBringBack: false, devices: 0 });
+  const rows = machineMenuRows({
+    onCloud: false,
+    move: place?.move,
+    canMoveToCloud: true,
+    canBringBack: false,
+    devices: 0,
+  });
   expect(rows.failed).toBe(true);
   expect(rows.retry).toBe(false);
   const move = place?.move;
@@ -275,7 +281,13 @@ test("Rust's parsed move: a refused agent profile reads Not moved, red, with no 
 });
 
 test("another refusal says the far side's own words; an older app's bare reason is shown as before", () => {
-  const refused = { ...MOVE, state: "failed" as const, from: "", reason: "x", failure: { cause: "refused" as const, said: "the chat is mid-turn" } };
+  const refused = {
+    ...MOVE,
+    state: "failed" as const,
+    from: "",
+    reason: "x",
+    failure: { cause: "refused" as const, said: "the chat is mid-turn" },
+  };
   expect(failedLines(refused, { thisMac: "Studio", cloud: "Cloud" }).detail).toEqual({
     key: "machineChip.notMoved.said",
     params: { said: "the chat is mid-turn", from: "Studio" },

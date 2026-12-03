@@ -391,6 +391,7 @@
     "setting.agents.defaults.claude.model": "",
     "setting.agents.defaults.codex.effort": "auto",
     "setting.agents.defaults.codex.model": "",
+    "setting.agents.desktopSessions.enabled": true,
     "setting.agents.env": {},
     "setting.agents.envExclude": [],
     "setting.agents.guidance.claude": true,

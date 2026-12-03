@@ -126,7 +126,8 @@ pub const AGENT_SESSION_START_CREDENTIALS_CAPABILITY: &str = "agent-session-star
 pub const AGENT_SESSION_START_CODEX_CREDENTIALS_CAPABILITY: &str =
     "agent-session-start-codex-credentials-v1";
 
-/// Historical capability for the Revision 3 endpoint launch credential.
+/// A launch credential with a provider `endpoint` (base URL, models) and its key: advertised where
+/// the owner-Cloud start is (#69330); the app sends one only to a daemon that lists this.
 pub const AGENT_SESSION_START_ENDPOINT_CREDENTIALS_CAPABILITY: &str =
     "agent-session-start-endpoint-credentials-v1";
 

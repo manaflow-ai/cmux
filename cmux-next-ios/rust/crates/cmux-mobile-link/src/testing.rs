@@ -2,10 +2,15 @@
 //! tests: same routes, same JSON, same admission rule (a signal reaches a
 //! device of the sender's own user, or answers an existing session), and
 //! the same refusal of an older peer's binary relay frames
-//! (`relay_retired`). The bearer token is `user:<userId>`.
+//! (`relay_retired`). The bearer token is `user:<userId>`. It also serves
+//! the link's WebSocket relay (`GET /v1/relay/<session>?deviceId=`, the
+//! Worker's `LinkRelay`): only the two devices of a session join, and a
+//! frame goes to the other with its peer id set to the sender's device.
 //!
 //! [`TestTurn`] is a TURN server on loopback, over UDP and over TLS (a
-//! self-signed certificate the dial options trust).
+//! self-signed certificate the dial options trust, or one a [`TestCa`]
+//! issued). [`TestProxy`] (HTTP `CONNECT`) and [`TestSocks5`] are the proxies
+//! of a network whose only way out is its proxy.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -31,6 +36,11 @@ pub struct FakeOptions {
     pub strip_wg_version: bool,
     /// What `GET /v1/ice` returns besides Cloudflare STUN (a [`TestTurn`]).
     pub ice_servers: Vec<crate::api::IceServer>,
+    /// Refuse every relay join with `503 relay_off` (the Worker's kill switch).
+    pub relay_off: bool,
+    /// A relay join's upgrade is answered this much later (a slow network or
+    /// a far Worker), so a join can race a path that starts working.
+    pub relay_join_delay: std::time::Duration,
 }
 
 /// How often the backend answers an older peer's relay frames for one
@@ -48,6 +58,18 @@ struct State {
     /// sessionId → the two devices in it.
     sessions: HashMap<String, (String, String)>,
     refused_binary_frames: u64,
+    /// `POST /v1/devices`: device id → the user who registered it first (the real service
+    /// answers `403 not_owner` to anyone else).
+    owners: HashMap<String, String>,
+    /// The relay's joined sockets: sessionId → device → its socket.
+    relays: HashMap<String, HashMap<String, mpsc::UnboundedSender<Message>>>,
+    /// Each device's relay ticket per session, stamped on the `wg-*` signals
+    /// sent to it (team-hub.ts `relayTicket`): (sessionId, device) → ticket.
+    tickets: HashMap<(String, String), String>,
+    relay_joins: u64,
+    /// Each device's relay joins, in order: device → when.
+    relay_joined: Vec<(String, std::time::Instant)>,
+    relay_frames: u64,
 }
 
 pub struct FakeSignaling {
@@ -81,6 +103,32 @@ impl FakeSignaling {
             }
         });
         Self { base_url, state, task }
+    }
+
+    /// Relay joins admitted so far.
+    pub fn relay_joins(&self) -> u64 {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).relay_joins
+    }
+
+    /// When `device` joined the relay, each time it did.
+    pub fn relay_joins_of(&self, device: &str) -> Vec<std::time::Instant> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.relay_joined.iter().filter(|(who, _)| who == device).map(|(_, at)| *at).collect()
+    }
+
+    /// Relay frames forwarded so far.
+    pub fn relay_frames(&self) -> u64 {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).relay_frames
+    }
+
+    /// Close every relay socket of `device` (a proxy that resets it).
+    pub fn kick_relay(&self, device: &str) {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        for sockets in state.relays.values() {
+            if let Some(out) = sockets.get(device) {
+                let _ = out.send(Message::Close(None));
+            }
+        }
     }
 
     /// Binary frames (an older peer's relay frames) refused so far.
@@ -123,7 +171,11 @@ async fn serve(stream: tokio::net::TcpStream, state: Arc<Mutex<State>>, options:
     let mut stream = stream;
     match peek_head(&stream).await {
         Some(head) if !head.to_ascii_lowercase().contains("upgrade: websocket") => {
-            answer_http(&mut stream, &head, &ice).await;
+            answer_http(&mut stream, &head, &ice, &state).await;
+            return;
+        }
+        Some(head) if head.starts_with("GET /v1/relay/") => {
+            serve_relay(stream, &head, state, &options).await;
             return;
         }
         Some(_) => {}
@@ -239,8 +291,21 @@ async fn serve(stream: tokio::net::TcpStream, state: Arc<Mutex<State>>, options:
                 let target = state.devices.get(&to).map(|d| d.out.clone());
                 match (admitted, target) {
                     (true, Some(target)) => {
+                        let kind = value["payload"]["kind"].as_str().unwrap_or_default().to_owned();
                         if existing.is_none() {
-                            state.sessions.insert(session, (device.clone(), to));
+                            state.sessions.insert(session.clone(), (device.clone(), to.clone()));
+                        }
+                        // The recipient's own relay ticket, never a client's value.
+                        if let Some(object) = value.as_object_mut() {
+                            object.remove("relayTicket");
+                        }
+                        if kind.starts_with("wg-") {
+                            let ticket = state
+                                .tickets
+                                .entry((session, to))
+                                .or_insert_with(|| uuid::Uuid::new_v4().simple().to_string())
+                                .clone();
+                            value["relayTicket"] = Value::String(ticket);
                         }
                         let _ = target.send(Message::Text(value.to_string().into()));
                     }
@@ -291,6 +356,154 @@ async fn serve(stream: tokio::net::TcpStream, state: Arc<Mutex<State>>, options:
     forget(&state, &device, &out_tx);
 }
 
+/// One relay socket: admitted only for a device of the session (the fake's
+/// session table, bound by the first signal), by the session's user.
+#[allow(clippy::result_large_err)] // tungstenite's handshake callback signature
+async fn serve_relay(
+    stream: tokio::net::TcpStream,
+    head: &str,
+    state: Arc<Mutex<State>>,
+    options: &FakeOptions,
+) {
+    let target = head.lines().next().and_then(|line| line.split(' ').nth(1)).unwrap_or_default();
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let session = path.trim_start_matches("/v1/relay/").to_owned();
+    let device = query.split('&').find_map(|kv| kv.strip_prefix("deviceId=")).unwrap_or_default().to_owned();
+    let user = head.lines().find_map(|line| {
+        let lower = line.to_ascii_lowercase();
+        lower
+            .starts_with("authorization: bearer user:")
+            .then(|| line["authorization: bearer user:".len()..].trim().to_owned())
+    });
+    let presented = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.trim().eq_ignore_ascii_case(crate::dial::relay::TICKET_HEADER).then(|| value.trim().to_owned())
+    });
+    let offered = head.lines().any(|line| {
+        let lower = line.to_ascii_lowercase();
+        lower.starts_with("sec-websocket-protocol:") && lower.contains(crate::dial::relay::SUBPROTOCOL)
+    });
+    let peer = {
+        let state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.sessions.get(&session).and_then(|(a, b)| {
+            let other = if *a == device {
+                b
+            } else if *b == device {
+                a
+            } else {
+                return None;
+            };
+            let same_user = state.devices.get(&device).is_none_or(|d| Some(&d.user) == user.as_ref());
+            // The joining device's own ticket, as the Worker requires.
+            let ticket_ok = state
+                .tickets
+                .get(&(session.clone(), device.clone()))
+                .is_some_and(|ticket| presented.as_deref() == Some(ticket.as_str()));
+            (same_user && ticket_ok).then(|| other.clone())
+        })
+    };
+    use tokio_tungstenite::tungstenite::http::StatusCode;
+    let refusal = if user.is_none() {
+        Some((StatusCode::UNAUTHORIZED, "unauthorized"))
+    } else if options.relay_off {
+        Some((StatusCode::SERVICE_UNAVAILABLE, "relay_off"))
+    } else if peer.is_none() {
+        Some((StatusCode::FORBIDDEN, "not_in_session"))
+    } else {
+        None
+    };
+    tokio::time::sleep(options.relay_join_delay).await;
+    let callback = |_: &Request, mut response: Response| -> Result<Response, ErrorResponse> {
+        if let Some((status, code)) = refusal {
+            let body = json!({"error": {"code": code, "message": code}}).to_string();
+            let mut refused = ErrorResponse::new(Some(body));
+            *refused.status_mut() = status;
+            return Err(refused);
+        }
+        if offered {
+            response
+                .headers_mut()
+                .insert("sec-websocket-protocol", crate::dial::relay::SUBPROTOCOL.parse().expect("header"));
+        }
+        Ok(response)
+    };
+    let Ok(socket) = tokio_tungstenite::accept_hdr_async(stream, callback).await else { return };
+    let Some(peer) = peer else { return };
+    let Ok(device_bytes) = uuid::Uuid::parse_str(&device).map(|id| *id.as_bytes()) else { return };
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Message>();
+    let peer_out = {
+        let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.relay_joins += 1;
+        state.relay_joined.push((device.clone(), std::time::Instant::now()));
+        let sockets = state.relays.entry(session.clone()).or_default();
+        if let Some(old) = sockets.insert(device.clone(), out_tx.clone()) {
+            let _ = old.send(Message::Close(Some(CloseFrame {
+                code: CloseCode::Library(4000),
+                reason: "replaced".into(),
+            })));
+        }
+        sockets.get(&peer).cloned()
+    };
+    let _ =
+        out_tx.send(Message::Text(json!({"type":"joined","peer": peer_out.is_some()}).to_string().into()));
+    if let Some(peer_out) = &peer_out {
+        let _ = peer_out.send(Message::Text(json!({"type":"peer","online": true}).to_string().into()));
+    }
+    let (mut sink, mut source) = socket.split();
+    tokio::spawn(async move {
+        while let Some(message) = out_rx.recv().await {
+            let close = matches!(message, Message::Close(_));
+            if sink.send(message).await.is_err() || close {
+                break;
+            }
+        }
+        let _ = sink.close().await;
+    });
+    let peer_socket = |state: &Arc<Mutex<State>>| {
+        let state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.relays.get(&session).and_then(|sockets| sockets.get(&peer).cloned())
+    };
+    while let Some(Ok(message)) = source.next().await {
+        match message {
+            Message::Binary(bytes) => {
+                use cmux_transport::relay_frame::{FrameKind, PeerId, RelayFrame};
+                let Ok(mut frame) = RelayFrame::decode(&bytes) else { continue };
+                if frame.kind != FrameKind::Datagrams {
+                    continue;
+                }
+                frame.peer = PeerId(device_bytes);
+                let Ok(encoded) = frame.encode() else { continue };
+                match peer_socket(&state) {
+                    Some(target) => {
+                        tracing::trace!(%session, from = %device, to = %peer, "fake relay forwards a frame");
+                        state.lock().unwrap_or_else(PoisonError::into_inner).relay_frames += 1;
+                        let _ = target.send(Message::Binary(encoded.into()));
+                    }
+                    None => {
+                        tracing::debug!(%session, from = %device, to = %peer, "fake relay: the peer has not joined");
+                        let _ = out_tx
+                            .send(Message::Text(json!({"type":"peer","online": false}).to_string().into()));
+                    }
+                }
+            }
+            Message::Text(text) if text.as_str() == "ping" => {
+                let _ = out_tx.send(Message::Text("pong".into()));
+            }
+            Message::Close(_) => break,
+            _ => {}
+        }
+    }
+    let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(sockets) = state.relays.get_mut(&session)
+        && sockets.get(&device).is_some_and(|out| out.same_channel(&out_tx))
+    {
+        sockets.remove(&device);
+        if let Some(peer_out) = sockets.get(&peer) {
+            let _ = peer_out.send(Message::Text(json!({"type":"peer","online": false}).to_string().into()));
+        }
+    }
+}
+
 /// Drop `device`'s registration if it is still this socket's.
 fn forget(state: &Mutex<State>, device: &str, out_tx: &mpsc::UnboundedSender<Message>) {
     let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -319,7 +532,12 @@ async fn peek_head(stream: &tokio::net::TcpStream) -> Option<String> {
     None
 }
 
-async fn answer_http(stream: &mut tokio::net::TcpStream, head: &str, ice: &[crate::api::IceServer]) {
+async fn answer_http(
+    stream: &mut tokio::net::TcpStream,
+    head: &str,
+    ice: &[crate::api::IceServer],
+    state: &Mutex<State>,
+) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let length = head
         .lines()
@@ -334,7 +552,13 @@ async fn answer_http(stream: &mut tokio::net::TcpStream, head: &str, ice: &[crat
     }
     let body: Value = serde_json::from_slice(&request[head.len()..]).unwrap_or(Value::Null);
     let line = head.lines().next().unwrap_or_default();
-    let authorized = head.lines().any(|l| l.to_ascii_lowercase().starts_with("authorization: bearer user:"));
+    let user = head.lines().find_map(|l| {
+        let (name, value) = l.split_once(':')?;
+        name.eq_ignore_ascii_case("authorization")
+            .then(|| value.trim().strip_prefix("Bearer user:"))?
+            .map(str::to_owned)
+    });
+    let authorized = user.is_some();
     let (status, reply) = if line.starts_with("GET /v1/health") {
         ("200 OK", json!({"ok": true, "version": "fake"}))
     } else if !authorized {
@@ -346,7 +570,20 @@ async fn answer_http(stream: &mut tokio::net::TcpStream, head: &str, ice: &[crat
         }));
         ("200 OK", json!({"iceServers": servers, "ttl": 3600, "turn": !ice.is_empty()}))
     } else if line.starts_with("POST /v1/devices") {
-        ("200 OK", json!({"device": body}))
+        // A device id belongs to the user who registered it first (PROTOCOL.md `POST /v1/devices`).
+        let id = body.get("deviceId").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let user = user.unwrap_or_default();
+        let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        match state.owners.get(&id) {
+            Some(owner) if *owner != user => (
+                "403 Forbidden",
+                json!({"error": {"code": "not_owner", "message": "this deviceId belongs to another user"}}),
+            ),
+            _ => {
+                state.owners.insert(id, user);
+                ("200 OK", json!({"device": body}))
+            }
+        }
     } else {
         ("404 Not Found", json!({"error": "not_found"}))
     };
@@ -506,6 +743,9 @@ pub struct TestTurn {
     /// Relayed addresses this server allocated (also in [`RELAYED`] until
     /// the server drops).
     allocated: Arc<Mutex<Vec<std::net::SocketAddr>>>,
+    /// How long a new stream connection (TLS or TCP) waits before the
+    /// server takes it, in milliseconds ([`Self::delay_streams`]).
+    stream_delay: Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// The TURN server's UDP socket, which drops everything while `blocked`.
@@ -562,7 +802,20 @@ impl webrtc::util::Conn for BlockableUdp {
 }
 
 impl TestTurn {
+    /// A TURN server whose TLS certificate is self-signed ([`Self::roots`]
+    /// trusts it).
     pub async fn start() -> Self {
+        Self::start_with(None).await
+    }
+
+    /// A TURN server whose TLS certificate `ca` issued, as a company network
+    /// that inspects TLS re-signs every server with its own root. Its
+    /// [`Self::roots`] is empty: trust `ca`, or nothing does.
+    pub async fn start_signed_by(ca: &TestCa) -> Self {
+        Self::start_with(Some(ca)).await
+    }
+
+    async fn start_with(ca: Option<&TestCa>) -> Self {
         let slot = NEXT_RELAY_PORTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 45;
         let first = TEST_RELAY_PORTS_START + slot * 100;
         let relay_ports = first..=first + 99;
@@ -577,34 +830,45 @@ impl TestTurn {
         let server = Self::server(Arc::new(udp), relay_ports.clone(), Arc::clone(&allocated)).await;
         servers.lock().unwrap_or_else(PoisonError::into_inner).push(server);
 
-        let certified =
-            rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).expect("certificate");
-        let mut roots = rustls::RootCertStore::empty();
-        roots.add(certified.cert.der().clone()).expect("root");
-        let key = rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(
-            certified.key_pair.serialize_der(),
-        ));
+        let (chain, key, roots) = match ca {
+            Some(ca) => {
+                let (chain, key) = ca.issue("127.0.0.1");
+                (chain, key, Arc::new(rustls::RootCertStore::empty()))
+            }
+            None => {
+                let certified =
+                    rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).expect("certificate");
+                let mut roots = rustls::RootCertStore::empty();
+                roots.add(certified.cert.der().clone()).expect("root");
+                let key = rustls::pki_types::PrivateKeyDer::Pkcs8(
+                    rustls::pki_types::PrivatePkcs8KeyDer::from(certified.key_pair.serialize_der()),
+                );
+                (vec![certified.cert.der().clone()], key, Arc::new(roots))
+            }
+        };
         let tls =
             rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
                 .with_safe_default_protocol_versions()
                 .expect("TLS versions")
                 .with_no_client_auth()
-                .with_single_cert(vec![certified.cert.der().clone()], key)
+                .with_single_cert(chain, key)
                 .expect("TLS server config");
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
         let streams = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let stream_delay = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let mut tasks = Vec::new();
         let mut stream_port = |secure: bool| {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind TURN TCP");
             listener.set_nonblocking(true).expect("nonblocking");
             let port = listener.local_addr().expect("addr").port();
             let listener = TcpListener::from_std(listener).expect("listener");
-            let (acceptor, servers, ports, streams, allocated) = (
+            let (acceptor, servers, ports, streams, allocated, delay) = (
                 acceptor.clone(),
                 Arc::clone(&servers),
                 relay_ports.clone(),
                 Arc::clone(&streams),
                 Arc::clone(&allocated),
+                Arc::clone(&stream_delay),
             );
             tasks.push(tokio::spawn(async move {
                 while let Ok((tcp, client)) = listener.accept().await {
@@ -615,7 +879,11 @@ impl TestTurn {
                         Arc::clone(&streams),
                         Arc::clone(&allocated),
                     );
+                    let delay = delay.load(std::sync::atomic::Ordering::Relaxed);
                     tokio::spawn(async move {
+                        if delay > 0 {
+                            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                        }
                         let _ = tcp.set_nodelay(true);
                         let Ok(local) = tcp.local_addr() else { return };
                         let conn: Arc<dyn webrtc::util::Conn + Send + Sync> = if secure {
@@ -643,7 +911,7 @@ impl TestTurn {
             username: Some("cmuxMobile".into()),
             credential: Some("secret".into()),
         };
-        Self { ice, roots: Arc::new(roots), relay_ports, servers, tasks, streams, udp_blocked, allocated }
+        Self { ice, roots, relay_ports, servers, tasks, streams, udp_blocked, allocated, stream_delay }
     }
 
     async fn server(
@@ -685,6 +953,26 @@ impl TestTurn {
         self.udp_blocked.store(blocked, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// Hold each new stream connection (TLS or TCP) this long before the
+    /// server takes it, as a slow path to the TURN host over TLS: an
+    /// allocation over a stream then takes about this long.
+    pub fn delay_streams(&self, delay: std::time::Duration) {
+        let millis = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX);
+        self.stream_delay.store(millis, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// A STUN URL on the server's UDP port (TURN servers answer Binding
+    /// requests too), so a test network can show UDP answering STUN.
+    pub fn stun(&self) -> crate::api::IceServer {
+        let udp = self.ice.urls[0].trim_start_matches("turn:").trim_end_matches("?transport=udp");
+        crate::api::IceServer { urls: vec![format!("stun:{udp}")], username: None, credential: None }
+    }
+
+    /// The `host:port` of the server's TLS port.
+    pub fn tls_address(&self) -> String {
+        self.ice.urls[1].trim_start_matches("turns:").trim_end_matches("?transport=tcp").to_owned()
+    }
+
     /// Stream connections (TLS or TCP) the server accepted so far.
     pub fn stream_connections(&self) -> usize {
         self.streams.load(std::sync::atomic::Ordering::Relaxed)
@@ -693,6 +981,291 @@ impl TestTurn {
     /// Whether `addr` is one of this server's relayed addresses.
     pub fn is_relayed(&self, addr: &std::net::SocketAddr) -> bool {
         self.allocated.lock().unwrap_or_else(PoisonError::into_inner).contains(addr)
+    }
+}
+
+/// A certificate authority for tests: a company's TLS-inspection root, as
+/// an MDM profile would install it on a phone.
+pub struct TestCa {
+    certificate: rcgen::Certificate,
+    key: rcgen::KeyPair,
+}
+
+impl Default for TestCa {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TestCa {
+    pub fn new() -> Self {
+        let key = rcgen::KeyPair::generate().expect("CA key");
+        let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).expect("CA params");
+        params.distinguished_name.push(rcgen::DnType::CommonName, "Example Corp TLS Inspection Root");
+        params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        params.key_usages = vec![
+            rcgen::KeyUsagePurpose::KeyCertSign,
+            rcgen::KeyUsagePurpose::CrlSign,
+            rcgen::KeyUsagePurpose::DigitalSignature,
+        ];
+        let certificate = params.self_signed(&key).expect("CA certificate");
+        Self { certificate, key }
+    }
+
+    /// The root, as the OS trust store would hold it.
+    pub fn roots(&self) -> Arc<[rustls::pki_types::CertificateDer<'static>]> {
+        Arc::from(vec![self.certificate.der().clone()])
+    }
+
+    /// A server certificate for `name` (a host name or an IP address) and its
+    /// key, as the inspecting proxy would present it.
+    pub fn issue(
+        &self,
+        name: &str,
+    ) -> (Vec<rustls::pki_types::CertificateDer<'static>>, rustls::pki_types::PrivateKeyDer<'static>) {
+        let key = rcgen::KeyPair::generate().expect("server key");
+        let mut params = rcgen::CertificateParams::new(vec![name.to_owned()]).expect("server params");
+        params.distinguished_name.push(rcgen::DnType::CommonName, name);
+        params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
+        params.use_authority_key_identifier_extension = true;
+        let certificate = params.signed_by(&key, &self.certificate, &self.key).expect("server certificate");
+        let der = rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(
+            key.serialize_der(),
+        ));
+        (vec![certificate.der().clone(), self.certificate.der().clone()], der)
+    }
+}
+
+/// What a [`TestProxy`] asks of a client before it opens a tunnel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProxyAuth {
+    None,
+    /// HTTP Basic with this user name and password.
+    Basic(String, String),
+    /// NTLM or Kerberos only (`Proxy-Authenticate: Negotiate` and `NTLM`),
+    /// as many company proxies on Windows networks: never satisfied here.
+    NtlmOrNegotiate,
+}
+
+/// An HTTP proxy on loopback that only tunnels (`CONNECT host:port`), as a
+/// company network's only way out. It records every tunnel it opened.
+pub struct TestProxy {
+    pub port: u16,
+    auth: ProxyAuth,
+    tunnels: Arc<Mutex<Vec<String>>>,
+    refused: Arc<std::sync::atomic::AtomicUsize>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl TestProxy {
+    pub async fn start(auth: ProxyAuth) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind proxy");
+        let port = listener.local_addr().expect("addr").port();
+        let tunnels = Arc::new(Mutex::new(Vec::new()));
+        let refused = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let task = {
+            let (auth, tunnels, refused) = (auth.clone(), Arc::clone(&tunnels), Arc::clone(&refused));
+            tokio::spawn(async move {
+                while let Ok((client, _)) = listener.accept().await {
+                    let (auth, tunnels, refused) = (auth.clone(), Arc::clone(&tunnels), Arc::clone(&refused));
+                    tokio::spawn(async move {
+                        let _ = Self::serve(client, &auth, &tunnels, &refused).await;
+                    });
+                }
+            })
+        };
+        Self { port, auth, tunnels, refused, task }
+    }
+
+    async fn serve(
+        mut client: tokio::net::TcpStream,
+        auth: &ProxyAuth,
+        tunnels: &Mutex<Vec<String>>,
+        refused: &std::sync::atomic::AtomicUsize,
+    ) -> std::io::Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            if client.read(&mut byte).await? == 0 {
+                return Ok(());
+            }
+            head.push(byte[0]);
+        }
+        let head = String::from_utf8_lossy(&head).into_owned();
+        let mut words = head.lines().next().unwrap_or("").split_whitespace();
+        let (method, target) = (words.next().unwrap_or(""), words.next().unwrap_or("").to_owned());
+        if method != "CONNECT" {
+            client.write_all(b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n").await?;
+            return Ok(());
+        }
+        let given = head.lines().find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.trim().eq_ignore_ascii_case("proxy-authorization").then(|| value.trim().to_owned())
+        });
+        let challenge = match auth {
+            ProxyAuth::None => None,
+            ProxyAuth::Basic(user, password) => {
+                use base64::Engine;
+                let expected = format!(
+                    "Basic {}",
+                    base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}"))
+                );
+                (given.as_deref() != Some(expected.as_str()))
+                    .then_some("Proxy-Authenticate: Basic realm=\"corp\"\r\n")
+            }
+            ProxyAuth::NtlmOrNegotiate => {
+                Some("Proxy-Authenticate: Negotiate\r\nProxy-Authenticate: NTLM\r\n")
+            }
+        };
+        if let Some(challenge) = challenge {
+            refused.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let answer =
+                format!("HTTP/1.1 407 Proxy Authentication Required\r\n{challenge}Content-Length: 0\r\n\r\n");
+            client.write_all(answer.as_bytes()).await?;
+            return Ok(());
+        }
+        let Ok(mut upstream) = tokio::net::TcpStream::connect(target.as_str()).await else {
+            client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n").await?;
+            return Ok(());
+        };
+        tunnels.lock().unwrap_or_else(PoisonError::into_inner).push(target);
+        client.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").await?;
+        let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+        Ok(())
+    }
+
+    /// This proxy as the system's settings would name it, with no
+    /// credentials (add them with [`crate::egress::ProxyServer::with_credentials`]).
+    pub fn server(&self) -> crate::egress::ProxyServer {
+        crate::egress::ProxyServer::new("127.0.0.1", self.port)
+    }
+
+    /// Every hop through this proxy only (`ProxyConfig::Fixed`), with the
+    /// credentials it asks for when it asks for Basic.
+    pub fn config(&self) -> crate::egress::ProxyConfig {
+        let server = match &self.auth {
+            ProxyAuth::Basic(user, password) => self.server().with_credentials(user, password),
+            _ => self.server(),
+        };
+        crate::egress::ProxyConfig::Fixed(vec![crate::egress::Hop::Http(server)])
+    }
+
+    /// The `host:port` of every tunnel opened so far, in order.
+    pub fn tunnels(&self) -> Vec<String> {
+        self.tunnels.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Tunnel requests refused for missing or wrong sign-in.
+    pub fn refused(&self) -> usize {
+        self.refused.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl Drop for TestProxy {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// A SOCKS5 proxy on loopback (RFC 1928, and RFC 1929 when it has a user
+/// name and password), recording every connection it made.
+pub struct TestSocks5 {
+    pub port: u16,
+    tunnels: Arc<Mutex<Vec<String>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl TestSocks5 {
+    pub async fn start(credentials: Option<(&str, &str)>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind SOCKS");
+        let port = listener.local_addr().expect("addr").port();
+        let tunnels = Arc::new(Mutex::new(Vec::new()));
+        let credentials = credentials.map(|(user, password)| (user.to_owned(), password.to_owned()));
+        let task = {
+            let tunnels = Arc::clone(&tunnels);
+            tokio::spawn(async move {
+                while let Ok((client, _)) = listener.accept().await {
+                    let (tunnels, credentials) = (Arc::clone(&tunnels), credentials.clone());
+                    tokio::spawn(async move {
+                        let _ = Self::serve(client, credentials, &tunnels).await;
+                    });
+                }
+            })
+        };
+        Self { port, tunnels, task }
+    }
+
+    async fn serve(
+        mut client: tokio::net::TcpStream,
+        credentials: Option<(String, String)>,
+        tunnels: &Mutex<Vec<String>>,
+    ) -> std::io::Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut hello = [0u8; 2];
+        client.read_exact(&mut hello).await?;
+        let mut methods = vec![0u8; usize::from(hello[1])];
+        client.read_exact(&mut methods).await?;
+        let wanted = if credentials.is_some() { 0x02 } else { 0x00 };
+        if !methods.contains(&wanted) {
+            client.write_all(&[0x05, 0xFF]).await?;
+            return Ok(());
+        }
+        client.write_all(&[0x05, wanted]).await?;
+        if let Some((user, password)) = credentials {
+            let mut version_len = [0u8; 2];
+            client.read_exact(&mut version_len).await?;
+            let mut given_user = vec![0u8; usize::from(version_len[1])];
+            client.read_exact(&mut given_user).await?;
+            let mut len = [0u8; 1];
+            client.read_exact(&mut len).await?;
+            let mut given_password = vec![0u8; usize::from(len[0])];
+            client.read_exact(&mut given_password).await?;
+            let ok = given_user == user.as_bytes() && given_password == password.as_bytes();
+            client.write_all(&[0x01, if ok { 0x00 } else { 0x01 }]).await?;
+            if !ok {
+                return Ok(());
+            }
+        }
+        let mut request = [0u8; 4];
+        client.read_exact(&mut request).await?;
+        let host = match request[3] {
+            0x01 => {
+                let mut ip = [0u8; 4];
+                client.read_exact(&mut ip).await?;
+                std::net::Ipv4Addr::from(ip).to_string()
+            }
+            0x03 => {
+                let mut len = [0u8; 1];
+                client.read_exact(&mut len).await?;
+                let mut name = vec![0u8; usize::from(len[0])];
+                client.read_exact(&mut name).await?;
+                String::from_utf8_lossy(&name).into_owned()
+            }
+            _ => return Ok(()),
+        };
+        let mut port = [0u8; 2];
+        client.read_exact(&mut port).await?;
+        let target = format!("{host}:{}", u16::from_be_bytes(port));
+        let Ok(mut upstream) = tokio::net::TcpStream::connect(target.as_str()).await else {
+            client.write_all(&[0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0]).await?;
+            return Ok(());
+        };
+        tunnels.lock().unwrap_or_else(PoisonError::into_inner).push(target);
+        client.write_all(&[0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0]).await?;
+        let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+        Ok(())
+    }
+
+    /// The `host:port` of every connection made so far.
+    pub fn tunnels(&self) -> Vec<String> {
+        self.tunnels.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+impl Drop for TestSocks5 {
+    fn drop(&mut self) {
+        self.task.abort();
     }
 }
 
