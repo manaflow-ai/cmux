@@ -246,6 +246,12 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_noclobber_sweep.py
 
+      # No here-string (<<<) in scripts/: bash 5.1+ writes one into a pipe it reads itself, and a 513-byte one blocks
+      # for good on macOS 27, where a pipe can hold 512 bytes (check-no-godfiles.sh hung gates on 2026-12-02).
+      - name: Validate no here-strings in scripts
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_shell_no_here_strings.py
+
       - name: Validate the local and fast guard runner
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
