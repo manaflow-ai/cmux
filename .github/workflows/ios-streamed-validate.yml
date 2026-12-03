@@ -113,11 +113,11 @@ jobs:
               { mkdir -p /usr/local/bin && ln -sf "$COMP" /usr/local/bin/idb_companion; } || true
           fi
           echo "idb_companion: ${COMP:-<not found>} ; /usr/local/bin symlink: $(ls -l /usr/local/bin/idb_companion 2>/dev/null || echo none)"
-          # fb-idb (the `idb` CLI, requires-python >=3.10) goes into a dedicated venv on the fleet's
-          # pinned Python (3.15: cmuxterm-hq scripts/lib/pinned-python, ~/.local/bin/python3.15), and
-          # that venv's bin goes on PATH for later steps, so `idb` resolves the same on every host.
-          IDB_PY="$HOME/.local/bin/python3.15"
-          [ -x "$IDB_PY" ] || IDB_PY="$(command -v python3.15 || true)"
+          # fb-idb (the `idb` CLI, requires-python >=3.10) goes into a dedicated venv on a Python 3.15 picked
+          # at run time: the first python3.15 on PATH, else uv's (`uv python find` also finds one uv installed
+          # earlier), else Homebrew's. No home folder's interpreter path is named (tests/test_hook_python.py).
+          # That venv's bin goes on PATH for later steps, so `idb` resolves the same on every host.
+          IDB_PY="$(command -v python3.15 || true)"
           if [ -z "$IDB_PY" ] && command -v uv >/dev/null 2>&1; then
             uv python install 3.15 >/dev/null 2>&1 || true
             IDB_PY="$(uv python find 3.15 2>/dev/null || true)"

@@ -15,7 +15,10 @@ extension WorkspaceRowView {
         return NSValue(point: NSPoint(x: title.frame.minX, y: title.frame.minY + (title.font.ascender * scale).rounded() / scale))
     }
     override var titleInk: NSColor? { title.textColor }
-    override var titleEditMaxX: CGFloat { title.frame.width > 0 ? min(bounds.width - Metrics.space3, title.frame.maxX) : bounds.width - Metrics.space3 }
+    /// The editor runs to the trailing column's end, where a title with no trailing mark ends: while it is open the
+    /// row clears every trailing mark and control (`clearTrailingForRename`), so nothing draws under the typed name
+    /// (Lucas 2026-12-02: a working row's spinner drew over the end of the name).
+    override var titleEditMaxX: CGFloat { SidebarStyle.columns(rowWidth: layoutBounds.width, depth: treeDepth).trailingEdge }
     override func setTitleHidden(_ hidden: Bool) {
         (renaming, title.isHidden, needsLayout, needsDisplay) = (hidden, hidden, true, true)
         if hidden { title.stopMarquee() }
@@ -54,6 +57,25 @@ extension WorkspaceRowView {
         // before the commit that shows the hover. The hover turn itself lays nothing out (contract item 3 of
         // hover-preload-DESIGN.md; a sweep across rows paid one synchronous layout per row it crossed).
         marqueeOnLayout = true
+    }
+
+    /// An inline rename owns the title line to the trailing column's end (`titleEditMaxX`): every trailing mark and
+    /// control clears while the editor is open, and the next layout after it ends shows them again by their own rules
+    /// (the drive button, which no other rule clears, here). Marks before the title (a leading status, an agent mark
+    /// beside the title) keep their place.
+    private func clearTrailingForRename(markReplacesStatus: Bool) {
+        fadeOpacity(driveIndicator, to: renaming ? 0 : 1, fades: false)
+        guard renaming else { return }
+        // The leading status mark (`statusPlacement` `leading`) stands in the icon's slot, before the title.
+        let leading = leadingStatusMark
+        let marks: [NSView?] = [activity, agentMarkVariant == .replacesStatus ? agentMark : nil, rowBadge, badge, keycap,
+                                pullRequests, rollUp, pinMark, mutedMark, audioSlot.made, presenceDots, tabCount, prBadge,
+                                timeLabel, agentPillView]
+        for mark in marks.compactMap(\.self) where mark !== leading { fadeOpacity(mark, to: 0, fades: false) }
+        // Controls clear as a hover end clears them, so VoiceOver and clicks drop them too.
+        for control in [treeFoldSlot.made, closeSlot.made, moreSlot.made, pinSlot.made].compactMap(\.self) {
+            setHoverPainted(control, false, fades: false)
+        }
     }
 
     /// The end of `layout()`: the marquee a hover asked for starts on the title just laid out.
@@ -351,6 +373,7 @@ extension WorkspaceRowView {
                                        presenceDots, tabCount, prBadge, timeLabel],
                                fades: fades)
         if showsNeedsYouGlow { hideMarksForNeedsYouGlow() } else { marksHiddenForGlow = false } // the mark pass showed them
+        clearTrailingForRename(markReplacesStatus: markReplacesStatus)
         layoutStatus(x: textX, width: max(0, b.width - Metrics.space3 - textX), head: b.maxY, bottom: full.maxY)
         if titleArrivalPending && !titleArrivalScheduled {
             titleArrivalScheduled = true

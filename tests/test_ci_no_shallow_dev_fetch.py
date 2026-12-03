@@ -113,6 +113,8 @@ OWN_REPOSITORY = {
     "scripts/ios-live/host.sh":
         "measure-start fetches only into $base_root/hostsh.git, the `git init --bare` scratch repository "
         "scripts/ios-live/ios-live's host_boot made for host.sh itself, never a person's clone",
+    "scripts/measure/base_red_no_push_red.py":
+        "runs no fetch itself (it only reads `git log`): line 19 is its docstring's usage example for a lane-gh fetch into a separate directory D",
 }
 
 
@@ -120,6 +122,8 @@ OWN_REPOSITORY = {
 TESTS_NOT_IN_THE_CHECKOUT = {
     "tests/test_ci_test_execution_registry.py": "the depth fetch is workflow text it asserts on, never run",
     "tests/test_cmux_next_fast_gates.py": "its depth fetches and clones run in its own fixture repositories",
+    "tests/test_fetch_no_recurse_submodules.py":
+        "the depth fetch is an ALLOWED key, a workflow line's text it matches, never run (#73166)",
 }
 # Git run in the repository root: `-C ROOT`, `cwd=ROOT`, `-C "$ROOT"` and the like.
 IN_ROOT = re.compile(r"""-C["']?,?\s*(str\()?\s*["']?\$?\{?(ROOT|REPO_ROOT|repo_root)\b|cwd=(str\()?(ROOT|REPO_ROOT)\b""")
