@@ -111,7 +111,8 @@ import Testing
 
     /// A document with groups, as a live Mac answers it: groups at their own place in the machine
     /// section (one with `itm_g_` before its id), with the look the Mac draws.
-    private static let groupedDocument: [String: Any] = ["ok": true, "result": ["revision": 9, "items": [
+    /// Computed: a stored `[String: Any]` static is not concurrency-safe under Swift 6.
+    private static var groupedDocument: [String: Any] { ["ok": true, "result": ["revision": 9, "items": [
         ["id": "itm_w_reg_ws_a", "section": "sec_m_reg", "order": "a",
          "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_a"]]],
         ["id": "grp_1", "section": "sec_m_reg", "order": "b",
@@ -125,7 +126,7 @@ import Testing
          "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_d"]]],
         ["id": "itm_w_reg_ws_e", "section": "sec_m_reg", "order": "e",
          "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_e"]]],
-    ]]]
+    ]]] }
 
     @Test func parsesTheDocumentsGroups() throws {
         let doc = try #require(SidebarArrangement.document(Self.groupedDocument))
