@@ -27,8 +27,8 @@ From an agent's shell only its own chat moves: off the Mac while the AutoCloud s
 and back to local, also from the Cloud machine it runs on (it arrives as auto; local again there
 keeps it on the Mac only). Otherwise the answer is needs_person and the person runs this command.
 
-With AutoCloud on, a move to cloud or auto with no Cloud machine yet has one first, as
-`cmux setup cloud-machine` does: the person allows it in cmux (it costs money while it runs).
+With AutoCloud on, a move to cloud or auto with no Cloud machine yet has one made first, by the
+daemon: the person allows it in cmux (it costs money while it runs).
 
   cmux chat move --on cloud          # from an agent: its own chat
   cmux chat move s-1 --on cloud
@@ -117,7 +117,6 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             ));
         }
     };
-    let to_cloud = goes_off_the_mac(&on);
     let mut words = vec!["session".to_owned(), "place".to_owned(), session, "--on".to_owned(), on];
     if let Some(reason) = reason {
         words.extend(["--reason".to_owned(), reason]);
@@ -141,75 +140,13 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         let command = joined::acp_command(command, &refs, socket.as_deref());
         joined::run_acp(command, &refs, None, MOVE_DEADLINE)
     };
-    let mut result = place();
-    // A move to Cloud with no Cloud machine (`auto.no_machine`): with AutoCloud on, have one the
-    // way `cmux setup cloud-machine` does (the person allows it on a card in cmux; it costs
-    // money), then move again. Leo, ask-9337ad71cb: "this is ceratinly something we want users
-    // and agents to be able to do".
-    let missing = matches!(&result, Err(error) if no_machine(error));
-    if to_cloud && missing && acpmux::placement::auto_cloud_on() {
-        let first = result.as_ref().err().cloned().unwrap_or_default();
-        result = match super::setup::cloud_machine_report(&global) {
-            Ok(report) if machine_ready(&report) => {
-                let mut again = place();
-                for _ in 1..MACHINE_TRIES {
-                    if !matches!(&again, Err(error) if no_machine(error)) {
-                        break;
-                    }
-                    // The store looks for a new machine at most every 10 s (`LOOK_MIN_MS`).
-                    std::thread::sleep(MACHINE_LOOK);
-                    again = place();
-                }
-                again
-            }
-            Ok(report) => Err(needs_machine(&first, report)),
-            Err(message) => {
-                Err(needs_machine(&first, serde_json::json!({"state":"failed","message":message})))
-            }
-        };
-    }
+    // A move to Cloud with no Cloud machine is the daemon's to fix: acpmux makes the machine
+    // (laptop/new_machine.rs) and moves on, so there is one create path.
+    let result = place();
     match result {
         Ok(value) => Some(wire::print_local_success(&value, global.output)),
         Err(error) => Some(wire::print_local_error(&error, global.output, 1)),
     }
-}
-
-/// How many times a move runs once a Cloud machine is there, and the wait between them.
-const MACHINE_TRIES: usize = 4;
-const MACHINE_LOOK: Duration = Duration::from_secs(11);
-
-/// Whether `on` takes the chat off the Mac (cloud or auto), where it needs a Cloud machine.
-fn goes_off_the_mac(on: &str) -> bool {
-    matches!(
-        on.to_ascii_lowercase().as_str(),
-        "cloud" | "auto" | "autocloud" | "auto-cloud" | "auto_cloud"
-    )
-}
-
-/// Whether the move failed because the person has no Cloud machine (the store's
-/// `auto.no_machine`, in the error's data or in acpmux's message that carries it).
-fn no_machine(error: &serde_json::Value) -> bool {
-    error.to_string().contains("auto.no_machine")
-}
-
-/// Whether `cmux setup cloud-machine` left a machine to move to.
-fn machine_ready(report: &serde_json::Value) -> bool {
-    matches!(report["state"].as_str(), Some("ok" | "changed"))
-}
-
-/// The answer when there is still no machine: what the person must do, from setup's report.
-fn needs_machine(first: &serde_json::Value, setup: serde_json::Value) -> serde_json::Value {
-    let step = setup["user_action"]["text"]
-        .as_str()
-        .or_else(|| setup["message"].as_str())
-        .unwrap_or("run `cmux setup cloud-machine`");
-    serde_json::json!({
-        "code": "chat_move.no_machine",
-        "message": format!("There is no Cloud machine to move this chat to yet: {step}. Then run the move again."),
-        "details": {"needs_person": true, "reason": "auto.no_machine", "fix": "cmux setup cloud-machine",
-                    "setup": setup, "move_error": first},
-        "retryable": true,
-    })
 }
 
 #[cfg(test)]
