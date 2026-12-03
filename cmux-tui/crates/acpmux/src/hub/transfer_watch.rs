@@ -385,7 +385,9 @@ impl Hub {
     /// than after a lease the chat spends frozen (RFD 0063, "Nothing lives only on the VM"). A
     /// move a client was midway through copying is kept for its lease: a take-over
     /// (`acpmux daemon run --take-over`) leaves that client reading, and its copy goes on from
-    /// the offset it reached against the new daemon. A move read to its end waits for its lease.
+    /// the offset it reached against the new daemon. A move read to its end asks its target
+    /// once nothing has read from it for [`CLIENT_GONE_ASK_GRACE`], as one whose client hung
+    /// up does, and waits for its lease only when the target cannot say.
     pub(super) fn watch_transfer_after_restart(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -404,6 +406,21 @@ impl Hub {
                 && hub.end_stalled_move(&session, &watch.transfer_id, &dir).await
             {
                 return;
+            }
+            // A move read to its end whose daemon restarted has no client here any more: the
+            // connection that began it died with the old daemon, so nothing would commit or
+            // abort it before its lease. Its target may have taken the chat in the moment the
+            // daemon died (a restart 300 ms into a move left the chat frozen here and live
+            // there for the whole lease, 2026-12-03): it is treated as a move whose client
+            // hung up at the restart, so the target is asked once nothing has read from it
+            // for the grace. A client of a take-over that reads on keeps it going.
+            if dir.is_dir() && fully_read(&dir) == Some(true) {
+                let gone_at = std::time::SystemTime::now();
+                while let Some(wait) =
+                    hub.end_move_of_gone_client(&session, &watch.transfer_id, gone_at).await
+                {
+                    tokio::time::sleep(wait).await;
+                }
             }
             hub.transfer_watch(&session, &watch.transfer_id).await;
         });
