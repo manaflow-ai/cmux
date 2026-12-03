@@ -166,14 +166,15 @@ import UIKit
         _ = before
     }
 
-    /// Rows that arrive while the person scrolls apply at once (only reorders wait).
+    /// A row that arrives below the reader while the person scrolls applies at once (a reorder, and a
+    /// row arriving above the reader, wait: PagedListMembershipTests).
     @Test func anArrivalWhileScrollingAppliesAtOnce() throws {
         let host = Host { $0.holdsReorders = true }
         host.show(Host.rows(0 ..< 20), Host.rows(20 ..< 80))
         host.settle()
         try host.scroll(toRow: 40)
         host.list.tracksInTests = true
-        host.show(Host.rows(0 ..< 20) + [Row(id: 1_000)], Host.rows(20 ..< 80))
+        host.show(Host.rows(0 ..< 20), Host.rows(20 ..< 80) + [Row(id: 1_000)])
         host.settle()
         host.list.tracksInTests = false
         #expect(host.controller.heldReorders == 0)
