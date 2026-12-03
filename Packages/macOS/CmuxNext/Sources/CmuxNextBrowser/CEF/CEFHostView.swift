@@ -188,15 +188,6 @@ final class CEFHostView: NSView {
         return clipShape().bezier
     }
 
-    /// Read by the fork (`-cmuxHoldsPageWindow`) on every update of its page window's window path: while this view's
-    /// in-tree hosting owns the page window (``CEFInTreeHosting/holdsPageWindow``) the fork never orders that window
-    /// in over this view. Chromium shows a new page window inside its creation, and the in-tree request runs only at
-    /// the end of that turn, so an empty page window showed for a frame at each page creation, and again when in-tree
-    /// hosting ended. An engine without the fork change never asks.
-    @objc func cmuxHoldsPageWindow() -> Bool {
-        inTree.holdsPageWindow
-    }
-
     /// The pane's rounded clip, the column strip's clip and the window's corners, in this view.
     var pageClip: CGPath? { clipShape().path }
 

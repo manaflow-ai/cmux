@@ -371,6 +371,11 @@ final class CEFInTreeHosting {
 }
 
 extension CEFHostView {
+    /// Read by the fork (`-cmuxHoldsPageWindow`, cef#82) on each window-path update: never order the page window in
+    /// while in-tree hosting holds it (an empty page window showed for a frame at each page creation, as the request
+    /// runs at the end of that turn, and when in-tree hosting ended). An engine without cef#82 never asks.
+    @objc func cmuxHoldsPageWindow() -> Bool { inTree.holdsPageWindow }
+
     /// A new page window over this view (a pane's Chromium window, a docked DevTools): in the tree when in-tree pages
     /// are on and the engine has the calls (no layer hosting, detached hosting or resize sync for it), else hosted in
     /// the window's layers as before. A page the fork refuses twice goes back to layer hosting.
