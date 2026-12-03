@@ -554,7 +554,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                         creatingChief: sources.creatingChief, offCard: sources.offCard,
                         cloudStatus: sources.cloudStatus, cloudAction: HomeHeaderInput.action(sources.cloudAction),
                         changeError: sources.changeError, otherChiefs: sources.cloudChiefs.count > 1,
-                        isChanging: sources.isChanging, primaryName: primaryName)
+                        isChanging: sources.isChanging, primaryName: primaryName, bannerHeight: bannerHeight)
     }
 
     /// The pinned grid, then the one status card under it (creating, off, the Cloud status or a
@@ -1094,6 +1094,8 @@ struct HomeHeaderInput: Hashable {
     var otherChiefs: Bool
     var isChanging: Bool
     var primaryName: String
+    /// The connection toast's room at the header's top.
+    var bannerHeight: CGFloat = 0
 
     static func action(_ action: ChiefSources.CloudAction?) -> Action? {
         switch action {
