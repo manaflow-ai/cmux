@@ -879,7 +879,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
         let rowCell = UICollectionView.CellRegistration<PagedListCell, Item.ID> { [weak self] cell, _, id in
             guard let self else { return }
+            let t = CACurrentMediaTime()
             self.timed("row.configure") { self.configure(cell, id) }
+            self.probeConfigs += 1
+            self.probeConfigMs += (CACurrentMediaTime() - t) * 1000
         }
         let groupedCell = UICollectionView.CellRegistration<PagedListGroupedCell, Item.ID> { [weak self] cell, _, id in
             self?.configure(cell, id)
@@ -1418,6 +1421,17 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var probeCounts: [String: Int] = [:]
     private var probeMs: [String: Double] = [:]
     private var probeLast = CACurrentMediaTime()
+    /// Row cells configured (cell provider and redraws) and their time, and the update's tag for
+    /// its phases (`e`/`f` for edit/full, `M`/`R` for moving/at rest) and its edit size.
+    private var probeConfigs = 0
+    private var probeConfigMs: Double = 0
+    private var probeTag = "fR"
+    private var probeK = 0
+    private var probeMaxConfigs: [String: Int] = [:]
+    private func probeAdd(_ key: String, _ count: Int, _ ms: Double) {
+        probeCounts[key, default: 0] += count
+        probeMs[key, default: 0] += ms
+    }
 
     func update(sections given: [PagedListSection<Item>], edge newEdge: PagedListEdge, newerEdge newNewerEdge: PagedListEdge = .end) {
         let probeT0 = CACurrentMediaTime()
@@ -1426,6 +1440,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let probeSame = probeCount == order.count
         let (a0, i0, h0, m0, r0, me0) = (applies, inPlaceApplies, heldReorders, membershipApplies, restores, rowMeasures)
         let ha0 = heldArrivalsAbove
+        let (c0, cms0) = (probeConfigs, probeConfigMs)
+        probeTag = "f" + (probeMoving ? "M" : "R")
+        probeK = 0
         defer {
             let kind: String
             probeCounts["n.restores", default: 0] += restores - r0
@@ -1439,6 +1456,19 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             } else { kind = "none" }
             probeCounts[kind, default: 0] += 1
             probeMs[kind, default: 0] += (CACurrentMediaTime() - probeT0) * 1000
+            // Cells configured in this update against the rows it moved (k) and the cells on screen.
+            if kind.hasPrefix("edit") || kind.hasPrefix("snap") {
+                let configs = probeConfigs - c0
+                probeAdd("cfg.\(kind)", configs, probeConfigMs - cms0)
+                // Updates that configured more cells than the rows they moved plus a screen of cells.
+                let visible = collectionView.visibleCells.count
+                if configs > probeK + visible { probeAdd("cfgOver.\(kind)", 1, Double(configs - probeK - visible)) }
+                probeMaxConfigs[kind] = max(probeMaxConfigs[kind] ?? 0, configs)
+                probeAdd("cfgMax.\(kind)", 0, 0)
+                probeCounts["cfgMax.\(kind)"] = probeMaxConfigs[kind]
+                probeAdd("rowsK.\(kind)", probeK, 0)
+                probeAdd("visible.\(kind)", collectionView.visibleCells.count, 0)
+            }
             let now = CACurrentMediaTime()
             if now - probeLast > 2 {
                 probeLast = now
@@ -1599,8 +1629,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let phMeasures = rowMeasures
         func phase(_ name: String) {
             let now = CACurrentMediaTime()
-            probeMs["ph.\(name)", default: 0] += (now - phT) * 1000
-            probeCounts["ph.\(name)", default: 0] += 1
+            probeMs["ph.\(probeTag).\(name)", default: 0] += (now - phT) * 1000
+            probeCounts["ph.\(probeTag).\(name)", default: 0] += 1
             phT = now
         }
 
@@ -1807,6 +1837,15 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             shape.lazy.map(\.key).filter { $0 != .edge && $0 != .newerEdge }
         }
         func no(_ why: String) -> Bool { probeCounts["no.\(why)", default: 0] += 1; probeMs["no.\(why)", default: 0] += 0; return false }
+        // The edit's phases (`ph.eM.*` moving, `ph.eR.*` at rest), committed once it is an edit.
+        let eTag = "e" + (isMoving ? "M" : "R")
+        var eT = CACurrentMediaTime()
+        var ePhases: [(String, Double)] = []
+        func ePhase(_ name: String) {
+            let now = CACurrentMediaTime()
+            ePhases.append((name, (now - eT) * 1000))
+            eT = now
+        }
         guard seek == nil, !spring.isRunning, !scrollingToTop, !(direction == .up && followsNewest) else { return no("state") }
         guard rowKeys(newShape) == rowKeys(shape) else { return no("sections") }
         let removed = order.filter { next[$0] == nil }
@@ -1826,8 +1865,16 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         guard arrivals == 0 || !followsNewest else { return no("follows") }
         probeWhy = ""
+        ePhase("check")
         guard let plan = membershipPlan(newSections: newSections, removed: removed, inserted: inserted, next: next, edges: edges) else { return no("plan.\(probeWhy)") }
+        ePhase("plan")
+        probeK = count
         let editMeasures = rowMeasures
+        let eConfigs = probeConfigs
+        let eConfigMs = probeConfigMs
+        func eConfigured(_ name: String) {
+            probeAdd("ph.\(eTag).cfg.\(name)", probeConfigs - eConfigs, probeConfigMs - eConfigMs)
+        }
 
         items = next
         order = newOrder
@@ -1853,16 +1900,23 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // are all above it or below the viewport). UIKit does not ask the layout's target offset for a
         // snapshot applied without animation (kit units at 44d6b2a6: every such update missed).
         let readOffset = plan.readOffset
+        ePhase("state")
         dataSource.apply(plan.snapshot, animatingDifferences: false)
+        ePhase("apply")
+        eConfigured("apply")
         querying += 1
         let placed = layout.layoutAttributesForItem(at: plan.readAfter)?.frame.minY
         querying -= 1
         if let placed, abs(placed - readOffset - collectionView.contentOffset.y) > 0.01 {
             collectionView.contentOffset.y = placed - readOffset
         }
+        ePhase("place")
         if !changedHeads.isEmpty { redrawHeads(Set(changedHeads)) }
         redrawStaleCells()
+        ePhase("redraw")
         collectionView.layoutIfNeeded()
+        ePhase("layout")
+        eConfigured("total")
         // A row sized in the pass: put the row back, and count it (a restore).
         querying += 1
         let miss = dataSource.indexPath(for: plan.reading.id)
@@ -1880,9 +1934,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         sampleShift(from: "update")
         probeCounts["e.measures", default: 0] += rowMeasures - editMeasures
         probeMs["e.measures", default: 0] += 0
+        ePhase("restore")
         if arrivals > 0 { newest.arrived += arrivals }
         reportShift(plan.reading)
         queueReadAhead()
+        ePhase("tail")
+        for (name, ms) in ePhases { probeAdd("ph.\(eTag).\(name)", 1, ms) }
         return true
     }
 
