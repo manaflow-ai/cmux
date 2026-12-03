@@ -522,7 +522,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // interactive dismissal drags the content away mid-gesture, then
             // it settles back).
             if !scrollView.isTracking, !scrollView.isDecelerating, positionedInitially, abs(distanceFromBottom) < 2,
-               surface.find?.currentMatch == nil {
+               surface.find?.currentMatch == nil, list.showsNewest {
                 surface.following = true
             }
             scrollView.contentInset = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
@@ -619,7 +619,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // put it: an open pushed the newest row down, or one streamed in meanwhile, and the jump
         // button shows (as the Mac transcript does, foldAnchor.ts). Snapping back here would
         // move the line the reader just opened.
-        if abs(distanceFromBottom) < 2 {
+        if abs(distanceFromBottom) < 2, list.showsNewest {
             surface.following = true
         }
     }
@@ -849,9 +849,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         let away = scrolledDistanceFromBottom > 80
         // A disclosure's glide is not the reader's scroll: following is settled when it ends.
         if foldHolding, !scrollView.isTracking { return }
+        // The bottom of a reader's window is history, not the newest turn (`AgentChatStore.shownTurns`).
         if scrollView.isTracking || scrollView.isDecelerating {
-            surface.following = !away
-        } else if !away, surface.find?.currentMatch == nil {
+            surface.following = !away && list.showsNewest
+        } else if !away, surface.find?.currentMatch == nil, list.showsNewest {
             // A Find jump that lands near the bottom keeps the reader on its match: only the
             // person's own scroll resumes following while a match is shown.
             surface.following = true
@@ -878,6 +879,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     func scrollTranscript(toTop: Bool, animated: Bool) {
         // A jump ends the reader's own drag and fling first, before its layout pass.
         scrollView.haltScrollMomentum()
+        // Jump to latest over a reader's window: the newest turns come in first.
+        if !toTop, list.showNewest(then: { [weak self] in self?.scrollTranscript(toTop: false, animated: animated) }) {
+            return
+        }
         endFoldHold(force: true)
         surface.following = !toTop
         view.layoutIfNeeded()
