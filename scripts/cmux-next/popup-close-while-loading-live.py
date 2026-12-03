@@ -266,6 +266,7 @@ class CloseShots:
 
     def __init__(self, folder, seconds, area):
         self.folder, self.seconds, self.area, self.rows = folder, seconds, area, []
+        self.stop_at = None  # set at Cmd-W: the shots go on until 3 s after it
         os.makedirs(folder, exist_ok=True)
         self.thread = threading.Thread(target=self.run, daemon=True)
 
@@ -276,7 +277,7 @@ class CloseShots:
 
     def run(self):
         index = 0
-        while time.monotonic() - self.began < self.seconds:
+        while time.monotonic() < (self.stop_at or self.began + self.seconds):
             path = os.path.join(self.folder, f"shot-{index:03d}.png")
             begun = time.monotonic()
             ok, _ = desktop_shot(path)
@@ -285,7 +286,7 @@ class CloseShots:
             index += 1
 
     def check(self, close_sent):
-        self.thread.join(timeout=self.seconds + 15)
+        self.thread.join(timeout=max(0.0, (self.stop_at or self.began + self.seconds) - time.monotonic()) + 15)
         lines, late = [], []
         for begun, ended, path in self.rows:
             page, rgb = frame_page(path, self.area)
@@ -387,7 +388,7 @@ try:
         count = len(tabs())
         area = page_area(tab_a)
         # Shots from just before the click to 3 s after Cmd-W: what the pane shows while B opens, and after the close.
-        shots = CloseShots(os.path.join(opts.out, f"round{index + 1}-shots"), delay + 3.5, area) if opts.record and area else None
+        shots = CloseShots(os.path.join(opts.out, f"round{index + 1}-shots"), 30.0, area) if opts.record and area else None
         if shots:
             shots.start()
         # The click's point comes from the page's own screen place, which can lag a window move: up to 3 clicks.
@@ -410,6 +411,8 @@ try:
             continue  # no Cmd-W: it would close page A itself
         until(lambda: time.monotonic() - clicked >= delay and "due", delay + 1)
         close_sent = time.monotonic()
+        if shots:
+            shots.stop_at = close_sent + 3.0
         key("w", ["command"])
         check(bool(until(lambda: title() == "page-a", 20)), f"{what}: page A shows again")
         until(lambda: None, 3.0)  # a reload would land in this time
