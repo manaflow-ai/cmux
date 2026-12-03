@@ -11,6 +11,27 @@ export type PlaceMode = "local" | "cloud" | "auto";
 export type PlaceAt = "local" | "cloud";
 export type MoveDirection = "toCloud" | "toLocal";
 export type MoveStateName = "moving" | "live" | "failed" | "cancelled";
+export type MoveChipState =
+  | "settingUp"
+  | "copying"
+  | "switching"
+  | "capturing"
+  | "restoring"
+  | "partial"
+  | "failed"
+  | "notMoved";
+/// Why a move stopped (Rust `moves::place::failure::Cause`).
+export type MoveFailureCause = "agentNotOnTarget" | "refused" | "timedOut" | "other";
+/// A stopped move's cause as Rust read it from the reason (`moves::place::failure::Failure`).
+export interface MoveFailure {
+  readonly cause: MoveFailureCause;
+  /// The refusal's code (`transfer.harness`): the tooltip's, never shown alone.
+  readonly code?: string;
+  /// The agent profile the destination lacks.
+  readonly agent?: string;
+  /// The destination's own words after its code.
+  readonly said?: string;
+}
 export const MOVE_STEPS = ["preflight", "machine", "sync", "freeze", "carry", "commit", "attach", "release"] as const;
 export type MoveStep = (typeof MOVE_STEPS)[number];
 export type AutoReason = "sleep" | "lowBattery" | "memory" | "disk" | "away" | "longTurn";
@@ -32,6 +53,8 @@ export interface MoveView {
   readonly from: string;
   readonly to: string;
   readonly state: MoveStateName;
+  /// Rust's chip state key (`moves::place::ChipState`), when sent by the app.
+  readonly chipState?: MoveChipState;
   readonly step: MoveStep;
   readonly stepIndex: number;
   readonly stepCount: number;
@@ -45,6 +68,8 @@ export interface MoveView {
   readonly carries: readonly MoveCarry[];
   readonly interruptsTurn: boolean;
   readonly reason?: string;
+  /// Why it stopped, from Rust; absent from an older app.
+  readonly failure?: MoveFailure;
   readonly canRetry: boolean;
 }
 
@@ -114,6 +139,26 @@ const AUTO_REASONS: readonly AutoReason[] = ["sleep", "lowBattery", "memory", "d
 const CARRY_KINDS: readonly CarryKind[] = ["history", "turn", "queue", "draft", "branch", "changes"];
 const CARRY_HOWS: readonly CarryHow[] = ["carried", "continues", "interrupted"];
 const STATES: readonly MoveStateName[] = ["moving", "live", "failed", "cancelled"];
+const CHIP_STATES: readonly MoveChipState[] = [
+  "settingUp",
+  "copying",
+  "switching",
+  "capturing",
+  "restoring",
+  "partial",
+  "failed",
+  "notMoved",
+];
+const FAILURE_CAUSES: readonly MoveFailureCause[] = ["agentNotOnTarget", "refused", "timedOut", "other"];
+
+/// Rust's `failure`, or none when it is not one this page knows.
+function moveFailureOf(value: unknown): MoveFailure | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  if (!(FAILURE_CAUSES as readonly unknown[]).includes(raw.cause)) return undefined;
+  const word = (key: string) => (typeof raw[key] === "string" && (raw[key] as string).trim() ? { [key]: raw[key] as string } : {});
+  return { cause: raw.cause as MoveFailureCause, ...word("code"), ...word("agent"), ...word("said") };
+}
 
 const num = (value: unknown, fallback: number): number =>
   typeof value === "number" && Number.isFinite(value) ? value : fallback;
@@ -152,7 +197,11 @@ export function moveOf(value: unknown): MoveView | undefined {
   const state = (STATES as readonly unknown[]).includes(raw.state) ? (raw.state as MoveStateName) : undefined;
   if (!step || !state) return undefined;
   const direction: MoveDirection = raw.direction === "toLocal" ? "toLocal" : "toCloud";
+  const chipState = (CHIP_STATES as readonly unknown[]).includes(raw.chipState)
+    ? (raw.chipState as MoveChipState)
+    : undefined;
   const carries = carriesOf(raw.carries);
+  const failure = moveFailureOf(raw.failure);
   return {
     session: text(raw.session),
     direction,
@@ -160,6 +209,7 @@ export function moveOf(value: unknown): MoveView | undefined {
     from: text(raw.from),
     to: text(raw.to),
     state,
+    ...(chipState ? { chipState } : {}),
     step,
     stepIndex: num(raw.stepIndex, MOVE_STEPS.indexOf(step)),
     stepCount: num(raw.stepCount, MOVE_STEPS.length),
@@ -175,6 +225,7 @@ export function moveOf(value: unknown): MoveView | undefined {
     carries,
     interruptsTurn: raw.interruptsTurn === true || carries.some((carry) => carry.how === "interrupted"),
     ...(typeof raw.reason === "string" && raw.reason ? { reason: raw.reason } : {}),
+    ...(failure ? { failure } : {}),
     canRetry: raw.canRetry === true,
   };
 }

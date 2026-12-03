@@ -67,6 +67,7 @@ import {
   type MachineChipState,
   type MachineChipWhere,
   otherMoveTargets,
+  failedLines,
 } from "./machineChipModel";
 import { machineChipActions } from "./machineChipActions";
 import "./machineChip.css";
@@ -210,9 +211,10 @@ export function MachineChipView({
       ? { to: "", direction: place.status.move?.direction === "to_mac" ? ("toLocal" as const) : ("toCloud" as const) }
       : undefined);
   const label = word ? t("machineChip.labelState", { name, state: word }) : t("machineChip.label", { name });
-  const failedLine = move?.reason
-    ? t("machineChip.lastFailed", { reason: move.reason })
-    : t("machineChip.lastFailedPlain");
+  // What happened, in plain words (Rust's cause, machineChipModel.ts failedLines), and its detail under it.
+  const failed = move && failedLines(move, { thisMac, cloud: t("place.cloud") });
+  const failedLine = failed ? t(failed.headline.key, failed.headline.params) : t("machineChip.lastFailedPlain");
+  const failedDetail = failed?.detail ? t(failed.detail.key, failed.detail.params) : undefined;
   const title = id ? `${label}\n${id}` : label;
   const modes = choices ? machinePlaceModes(choices.modes) : [];
   const gate = choices ? machinePlaceGate(choices.blocked) : undefined;
@@ -338,14 +340,15 @@ export function MachineChipView({
         )}
         {rows.nowhere && <p className="acpmux-machine-menu-note">{t("machineChip.nowhere")}</p>}
         {rows.failed && (
-          // One line, cut with an ellipsis (machineChip.css); the whole reason is its tooltip and, for
-          // VoiceOver, its text (linked to Retry via aria-describedby). Shown only while the tab's last
-          // move is the failed one, so the next move that goes through clears it.
-          <Tooltip label={failedLine} side="top">
-            <p id={failedId} className="acpmux-machine-menu-failed">
+          // The whole reason, wrapped (machineChip.css), and its detail under it: never cut mid-word.
+          // Shown only while the tab's last move is the failed one, so the next move that goes through clears it.
+          // Its headline is linked to Retry for VoiceOver (aria-describedby).
+          <div className="acpmux-machine-menu-failed" data-cause={move?.failure?.cause}>
+            <p id={failedId} className="acpmux-machine-menu-failed-head">
               {failedLine}
             </p>
-          </Tooltip>
+            {failedDetail && <p className="acpmux-machine-menu-failed-detail">{failedDetail}</p>}
+          </div>
         )}
         {rows.retry && (
           <MenuItem
