@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::process::Command;
 use std::time::Instant;
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"])
         .args(args)
@@ -24,7 +24,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 
 /// The chat's folder: a clone of a local bare origin on branch `work`, with three uncommitted
 /// changes (one tracked edit, two untracked files).
-fn repo(scratch: &Path, cwd: &Path) {
+pub(super) fn repo(scratch: &Path, cwd: &Path) {
     let origin = scratch.join("origin.git");
     git(scratch, &["init", "--bare", origin.to_str().unwrap()]);
     git(scratch, &["clone", origin.to_str().unwrap(), cwd.to_str().unwrap()]);
@@ -42,9 +42,9 @@ fn repo(scratch: &Path, cwd: &Path) {
     std::fs::write(cwd.join("new-b.txt"), "untracked b\n").unwrap();
 }
 
-const GITHUB: &str = "https://github.com/duress/project.git";
+pub(super) const GITHUB: &str = "https://github.com/duress/project.git";
 
-fn dirty(cwd: &Path) -> Vec<String> {
+pub(super) fn dirty(cwd: &Path) -> Vec<String> {
     git(cwd, &["status", "--porcelain"]).lines().map(str::to_owned).collect()
 }
 
@@ -84,7 +84,7 @@ os.execvp('bash', ['bash', '-c', cmd])
 /// The stand-in `cmux`: `vm new --wait` answers m-fake after `vm_delay` s; `move` by `mode`:
 /// `ok`, `delay:N` (N s, then the move), `netfail:N` (N s, then the error a dropped network
 /// gives); `cloud pause-machine` ok. Each call is a line of calls.log: [unix_ms, args].
-fn fake_cmux(dir: &Path, arrive: &Path, shim: &Path, vm_delay: f64, mode: &str) -> PathBuf {
+pub(super) fn fake_cmux(dir: &Path, arrive: &Path, shim: &Path, vm_delay: f64, mode: &str) -> PathBuf {
     let script = format!(
         r#"#!/usr/bin/env python3
 import json, os, subprocess, sys, time
@@ -135,7 +135,7 @@ sys.exit(2)
 
 /// The fake's calls, the daemon's `--json auth token` reads aside (`hosted_mcp.rs` asks for a
 /// token on its own schedule; it is not a step of the move).
-fn calls(dir: &Path) -> Vec<(u64, Vec<String>)> {
+pub(super) fn calls(dir: &Path) -> Vec<(u64, Vec<String>)> {
     std::fs::read_to_string(dir.join("calls.log"))
         .unwrap_or_default()
         .lines()
@@ -144,7 +144,7 @@ fn calls(dir: &Path) -> Vec<(u64, Vec<String>)> {
         .collect()
 }
 
-fn verbs(dir: &Path) -> Vec<String> {
+pub(super) fn verbs(dir: &Path) -> Vec<String> {
     calls(dir).into_iter().map(|(_, a)| a[..2.min(a.len())].join(" ")).collect()
 }
 
@@ -199,7 +199,7 @@ fn signal(pids: &[u32], sig: &str) {
 
 /// The source machine dies: its daemon and everything under it, SIGKILL; then it starts again
 /// on the same home (the machine back, the app relaunched).
-async fn die_and_restart(d: &mut Daemon, vars: &[(&str, &str)]) -> Vec<u32> {
+pub(super) async fn die_and_restart(d: &mut Daemon, vars: &[(&str, &str)]) -> Vec<u32> {
     let pids = tree(d.child.id());
     signal(&pids, "KILL");
     let _ = d.child.wait();
@@ -227,7 +227,7 @@ async fn die_and_restart(d: &mut Daemon, vars: &[(&str, &str)]) -> Vec<u32> {
 }
 
 /// The chat's records by dir/kind, the move lines aside.
-async fn tally(rpc: &mut Rpc, id: &str) -> BTreeMap<String, usize> {
+pub(super) async fn tally(rpc: &mut Rpc, id: &str) -> BTreeMap<String, usize> {
     let mut out = BTreeMap::new();
     for e in super::session_move_live::events(rpc, id).await {
         if e["kind"] == "moved" {
@@ -240,11 +240,11 @@ async fn tally(rpc: &mut Rpc, id: &str) -> BTreeMap<String, usize> {
     out
 }
 
-fn total(t: &BTreeMap<String, usize>) -> usize {
+pub(super) fn total(t: &BTreeMap<String, usize>) -> usize {
     t.values().sum()
 }
 
-async fn moved_lines(rpc: &mut Rpc, id: &str) -> Vec<Value> {
+pub(super) async fn moved_lines(rpc: &mut Rpc, id: &str) -> Vec<Value> {
     super::session_move_live::events(rpc, id)
         .await
         .into_iter()
@@ -253,7 +253,7 @@ async fn moved_lines(rpc: &mut Rpc, id: &str) -> Vec<Value> {
         .collect()
 }
 
-async fn wait_closed(rpc: &mut Rpc, id: &str, limit: Duration) -> Option<Value> {
+pub(super) async fn wait_closed(rpc: &mut Rpc, id: &str, limit: Duration) -> Option<Value> {
     let deadline = tokio::time::Instant::now() + limit;
     loop {
         let info = rpc.call("_acpmux/info", json!({"sessionId": id})).await;
