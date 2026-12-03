@@ -25,13 +25,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
     }
 
     public func agentChats(on macID: String, cursor: String?) async throws -> AgentChatPage {
-        let acpmux: AcpmuxHub
-        do {
-            acpmux = try await readyAcpmux(macID)
-        } catch let error as WorkspaceCreationError where error.isForPerson {
-            // The channel is coming back: the list says it is reconnecting and asks again.
-            throw ConnectionInterrupted()
-        }
+        let acpmux = try await chatsAcpmux(macID)
         // acpmux drops side chats and sessions another chat's agent started (`topLevelOnly`)
         // before it pages; `listing` drops a peer's chats.
         var params: [String: JSONValue] = ["topLevelOnly": .bool(true), "limit": .number(Double(Self.chatPageSize))]
@@ -87,8 +81,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         guard let id = value["sessionId"]?.stringValue, !id.isEmpty,
               let harness = value["harness"]?.stringValue, !harness.isEmpty else { return nil }
         if let peer = value["peer"]?.stringValue, !peer.isEmpty { return nil }
-        let tags = value["tags"]
-        let archived = tags?["archived"] != nil || value["archived"] == .bool(true)
+        let archived = AcpmuxSession.isArchived(value, now: Date())
         let title = value["title"]?.stringValue ?? value["lastPrompt"]?.stringValue
         return AgentChatListing(
             id: id, title: title.map { String($0.prefix(200)) }, harness: harness,
@@ -252,7 +245,19 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
 
     /// This Mac's acpmux once it is ready: a channel coming back (a reconnect) is waited for,
     /// bounded, rather than refused at once.
-    private func readyAcpmux(_ macID: String) async throws -> AcpmuxHub {
+    /// This Mac's acpmux for a read of its chats (the list's pages, a search's): a link that is down
+    /// (the Mac asleep, a redial) or a channel coming back is ``ConnectionInterrupted``, so the
+    /// list says it is reconnecting and asks again, never a "Not connected" alert over its rows.
+    func chatsAcpmux(_ macID: String) async throws -> AcpmuxHub {
+        guard canManage(on: macID) else { throw ConnectionInterrupted() }
+        do {
+            return try await readyAcpmux(macID)
+        } catch let error as WorkspaceCreationError where error.isForPerson {
+            throw ConnectionInterrupted()
+        }
+    }
+
+    func readyAcpmux(_ macID: String) async throws -> AcpmuxHub {
         guard canManage(on: macID) else { throw WorkspaceCreationError("Not connected") }
         guard let acpmux else {
             throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true)

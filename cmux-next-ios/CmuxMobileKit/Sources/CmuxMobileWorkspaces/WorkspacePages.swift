@@ -26,6 +26,23 @@ struct WorkspacePages: ViewModifier {
                     .onDisappear { source.paletteDismissed() }
             }
             .background { PaletteKeys(source: source) }
+            #if DEBUG
+            // Test-only (compiled out of Release): `CMUX_MOBILE_AGENT_CHATS_QUERY` opens Search Agent Chats
+            // once the Mac can list them, for fleet rigs that cannot tap a simulator (AgentChatsScreen). It
+            // looks every 250 ms: the live backend attaches after a cold launch's first frame, and
+            // `canListAgentChats` reads state SwiftUI does not observe, so a `.task(id:)` never saw it flip.
+            .task {
+                guard AgentChatsDebugLaunch.current != nil else { return }
+                while !Task.isCancelled, !AgentChatsDebugLaunch.opened {
+                    if source.canListAgentChats {
+                        AgentChatsDebugLaunch.opened = true
+                        source.showsAgentChats = true
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+            }
+            #endif
             .confirmationDialog("Fork Conversation", isPresented: Binding(
                 get: { source.forkingTab != nil },
                 set: { shown in if !shown { source.forkingTab = nil } }
