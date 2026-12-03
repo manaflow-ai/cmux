@@ -238,7 +238,7 @@ measured at: a text size change and back measures nothing again. The three sizes
 A row the list stops showing keeps its height, so a search or filter that is cleared measures no row
 again. Such a row's entry keeps the value it was measured for, so rows the list no longer holds are
 capped separately at `absentHeightCap(rows:)` (as many as it holds, at least 250) per size: a windowed
-model's spilled values are not kept in memory here beyond that. Each size's table as a whole is bounded
+model's spilled values are not kept in memory here beyond that. Each size has a full-width table and an edit-mode one, each bounded
 by `heightCap(rows:)` (four times the rows held, at least 1000); the heights used longest ago go first.
 A row showing its delete control (edit mode) is narrower: its height is kept apart from the full-width
 one, and entering or leaving edit mode sizes rows again with the reader kept in place.
