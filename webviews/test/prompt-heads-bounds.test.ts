@@ -3,7 +3,7 @@
 // window, and the lookups the rail makes per hover stay flat from 1k to 10k turns. Operation counts, not wall
 // times, so a loaded runner cannot flake them.
 import { expect, test } from "bun:test";
-import { PromptHeads, promptHeadsStats, type PromptHead } from "../src/agent-session/acpmux/promptHeads";
+import { PART_PROMPTS, PromptHeads, promptHeadsStats, type PromptHead } from "../src/agent-session/acpmux/promptHeads";
 import { indexedTurn, turnRows } from "../src/agent-session/acpmux/threadMinimap/railRows";
 
 const heads = (count: number, withReply = true): PromptHead[] =>
@@ -115,6 +115,52 @@ test("a spliced merge equals the merge rebuilt from heads", () => {
     expect(merged.length).toBe(rebuilt.length);
     for (let at = 0; at < merged.length; at += 1)
       expect(PromptHeads.head(merged, at)).toEqual(PromptHeads.head(rebuilt, at));
-    expect(structuredClone(merged).texts).toBe(rebuilt.texts);
+    const cloned = structuredClone(merged);
+    for (let at = 0; at < merged.length; at += 1) expect(PromptHeads.head(cloned, at)).toEqual(PromptHeads.head(rebuilt, at));
   }
+});
+
+// chats-flat-at-any-length: a chat growing live sheds its window's top again and again. Each shed copied every prompt
+// shed before it into one joined column (chat-100k-flat grown_x5: 86 of 306 MB live at 60 s in `splicedColumn`).
+// An append now rebuilds at most the newest part: the characters it copies stay flat from 1k to 20k prompts.
+test("an append copies at most one part of text, at 1k and 20k shed prompts", () => {
+  const copiedAppending = (count: number) => {
+    const all = heads(count + 30);
+    let shed = PromptHeads.EMPTY;
+    for (let from = 0; from < count; from += 30) shed = PromptHeads.merged(shed, all.slice(from, Math.min(from + 30, count)));
+    const before = promptHeadsStats.copiedChars;
+    const grown = PromptHeads.merged(shed, all.slice(count, count + 30));
+    expect(grown.length).toBe(count + 30);
+    expect(PromptHeads.head(grown, count + 7)).toEqual(all[count + 7]!);
+    expect(PromptHeads.head(grown, 3)).toEqual(all[3]!);
+    return promptHeadsStats.copiedChars - before;
+  };
+  const one = (heads(1)[0]!.text.length + heads(1)[0]!.reply!.length + 8) * (PART_PROMPTS + 30);
+  expect(copiedAppending(1_000)).toBeLessThan(one);
+  expect(copiedAppending(20_000)).toBeLessThan(one);
+});
+
+test("concatAfter shares both's parts and reads as the merge", () => {
+  const all = heads(5_000);
+  const index = PromptHeads.of(all.slice(0, 3_000).map(({ reply: _, ...head }) => head));
+  const shed = PromptHeads.of(all.slice(3_000));
+  const joinedHeads = PromptHeads.concatAfter(index, shed)!;
+  expect(joinedHeads.parts[0]).toBe(index.parts[0]);
+  expect(joinedHeads.parts.at(-1)).toBe(shed.parts.at(-1));
+  const merged = PromptHeads.merged(index, PromptHeads.heads(shed));
+  expect(joinedHeads.length).toBe(merged.length);
+  for (const at of [0, 1_023, 1_024, 2_999, 3_000, 4_999])
+    expect(PromptHeads.head(joinedHeads, at)).toEqual(PromptHeads.head(merged, at));
+  // An overlap is the merge's to do.
+  expect(PromptHeads.concatAfter(shed, index)).toBeUndefined();
+});
+
+test("a promptId repeated in a later part keys only its first prompt", () => {
+  const all = heads(2_100, false).map((head, index) => (index === 2_050 ? { ...head, promptId: "p-5" } : head));
+  const columns = PromptHeads.of(all);
+  expect(columns.parts.length).toBe(3);
+  expect(PromptHeads.indexOfPromptId(columns, "p-5")).toBe(5);
+  expect(PromptHeads.promptId(columns, 5)).toBe("p-5");
+  expect(PromptHeads.promptId(columns, 2_050)).toBeUndefined();
+  expect(PromptHeads.head(columns, 2_050).promptId).toBeUndefined();
 });

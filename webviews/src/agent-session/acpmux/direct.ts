@@ -16972,7 +16972,10 @@ export class AcpmuxDirectClient {
         ? PromptHeads.before(heads, before)
         : heads.length === 0
           ? PromptHeads.before(this.shedPrompts, before)
-          : PromptHeads.merged(heads, PromptHeads.heads(this.shedPrompts), -Infinity, before);
+          : // The window sheds newer prompts than the index names: put its parts after the index's, shared, not every
+            // shed prompt made a head again a shed (promptHeads.ts `concatAfter`); an overlap merges.
+            (PromptHeads.concatAfter(PromptHeads.before(heads, before), PromptHeads.before(this.shedPrompts, before)) ??
+            PromptHeads.merged(heads, PromptHeads.heads(this.shedPrompts), -Infinity, before));
     this.earlierShown = { heads, before, list, shed: this.shedPromptsVersion };
     return list;
   }
