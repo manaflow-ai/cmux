@@ -56,6 +56,8 @@ required-features = ["fake-backend"]
 
 [dev-dependencies]
 cmux-mobile-link = { workspace = true, features = ["testing"] }
+# Seeded-secret tests (tests/seeded_secret.rs): gated clients send to a local capture server.
+cmux-egress = { workspace = true, features = ["capture"] }
 cmux-rd-core.workspace = true
 cmux-rd-engine.workspace = true
 tempfile = "3"

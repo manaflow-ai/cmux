@@ -50,5 +50,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 cmux-mobile-link = { path = ".", features = ["testing"] }
+# Seeded-secret tests (tests/seeded_secret.rs): gated clients send to a local capture server.
+cmux-egress = { workspace = true, features = ["capture"] }
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber.workspace = true
