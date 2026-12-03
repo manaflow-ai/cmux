@@ -53,6 +53,9 @@ public struct TeamRow: View {
     let transparent: Bool
     let dots: [Bool]?
     let overflow: Int
+    /// How many of the team's Macs are online, the ones past the dots included. Nil: counted
+    /// from the dots.
+    let onlineCount: Int?
     let isSelected: Bool
 
     /// The gap from the avatar column to the name.
@@ -67,6 +70,7 @@ public struct TeamRow: View {
         transparent: Bool = false,
         dots: [Bool],
         overflow: Int = 0,
+        onlineCount: Int? = nil,
         isSelected: Bool
     ) {
         self.name = name
@@ -75,6 +79,30 @@ public struct TeamRow: View {
         self.transparent = transparent
         self.dots = dots
         self.overflow = overflow
+        self.onlineCount = onlineCount
+        self.isSelected = isSelected
+    }
+
+    /// A team with all of its Macs, one entry each, true when online: up to five dots, the online
+    /// Macs first, then "+N", and VoiceOver counts every Mac. Nil: the Macs are not known here,
+    /// and the row has no presence line.
+    public init(
+        name: String,
+        colorHex: String?,
+        glyph: String? = nil,
+        transparent: Bool = false,
+        macsOnline: [Bool]?,
+        isSelected: Bool
+    ) {
+        self.name = name
+        self.colorHex = colorHex
+        self.glyph = glyph
+        self.transparent = transparent
+        dots = macsOnline.map { macs in
+            Array((macs.filter { $0 } + macs.filter { !$0 }).prefix(Sizing.macDotLimit))
+        }
+        overflow = max(0, (macsOnline?.count ?? 0) - Sizing.macDotLimit)
+        onlineCount = macsOnline?.count(where: { $0 })
         self.isSelected = isSelected
     }
 
@@ -86,14 +114,16 @@ public struct TeamRow: View {
         self.transparent = transparent
         dots = nil
         overflow = 0
+        onlineCount = nil
         self.isSelected = isSelected
     }
 
     /// What VoiceOver reads after the name: the Macs' presence, or nothing when it is not known.
-    public nonisolated static func presenceWords(dots: [Bool]?, overflow: Int) -> String {
+    /// `online` is how many Macs are online, the ones past the dots included; nil counts the dots.
+    public nonisolated static func presenceWords(dots: [Bool]?, overflow: Int, online: Int? = nil) -> String {
         guard let dots else { return "" }
         if dots.isEmpty { return "No Macs" }
-        return "\(dots.filter { $0 }.count) of \(dots.count + overflow) Macs online"
+        return "\(online ?? dots.filter { $0 }.count) of \(dots.count + overflow) Macs online"
     }
 
     public var body: some View {
@@ -118,7 +148,7 @@ public struct TeamRow: View {
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(name)
-        .accessibilityValue(Self.presenceWords(dots: dots, overflow: overflow))
+        .accessibilityValue(Self.presenceWords(dots: dots, overflow: overflow, online: onlineCount))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }

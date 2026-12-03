@@ -62,6 +62,14 @@ public struct WorkspaceScreen<Content: TabContentProvider>: View {
             }
             .onChange(of: scenePhase) { _, phase in source.sceneActiveChanged(phase != .background) }
             .onDisappear { source.screenDisappeared() }
+            #if DEBUG
+            .task {
+                // A screenshot's own wait, not a sync: the grid opens once the page has drawn.
+                guard let delay = WorkspaceLaunch.gridDelay else { return }
+                try? await Task.sleep(for: delay)
+                if !Task.isCancelled { showsGrid = true }
+            }
+            #endif
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("workspace.\(source.workspace.id)")
             .navigationDestination(item: Binding(get: { source.groupRoute }, set: { source.groupRoute = $0 })) { group in
@@ -129,4 +137,14 @@ enum WorkspaceLaunch {
         false
         #endif
     }
+
+    #if DEBUG
+    /// `-cmux-grid-after SECONDS` opens the grid that long after the workspace's page appeared, so
+    /// a screenshot shows the cards of tabs whose pages have drawn (a terminal's card is the frame
+    /// its page last drew).
+    static var gridDelay: Duration? {
+        let seconds = UserDefaults.standard.double(forKey: "cmux-grid-after")
+        return seconds > 0 ? .seconds(seconds) : nil
+    }
+    #endif
 }

@@ -198,6 +198,9 @@ public struct SettingsIcon: View {
         Image(systemName: symbol)
             .font(.system(size: min(size, Sizing.settingsSymbolMax)))
             .frame(width: ListColumn.grouped(dynamicTypeSize).mark)
+            // Decoration: the row's title says what the row is. Left readable, VoiceOver says
+            // the symbol's name ("gearshape") before the title.
+            .accessibilityHidden(true)
     }
 }
 

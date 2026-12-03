@@ -45,13 +45,18 @@ public struct TeamDrawer: View {
         self.notify = notify
     }
 
-    private var invites: (any TeamInvites)? { session as? any TeamInvites }
-    private var membership: (any TeamMembership)? { session as? any TeamMembership }
+    private var canInvite: Bool { session.teamCapabilities.contains(.invite) }
+    private var canAddTeams: Bool { session.teamCapabilities.contains(.membership) }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            TeamDrawerHeader(showsAdd: membership != nil, create: { creatingTeam = true }, join: { joiningTeam = true })
-            list
+            TeamDrawerHeader(showsAdd: canAddTeams, create: { creatingTeam = true }, join: { joiningTeam = true })
+            if session.teams.isEmpty {
+                // 16 pt under the header, where the first row would start.
+                emptyState.padding(.top, Spacing.l)
+            } else {
+                list
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Palette.bg.color.ignoresSafeArea())
@@ -86,6 +91,12 @@ public struct TeamDrawer: View {
         }
     }
 
+    private var emptyState: TeamDrawerEmptyState {
+        var create: (@MainActor () -> Void)?
+        if canAddTeams { create = { creatingTeam = true } }
+        return TeamDrawerEmptyState(phase: session.teamsPhase, create: create)
+    }
+
     private var list: some View {
         let active = session.activeTeamID
         let items = session.teams.map {
@@ -105,14 +116,14 @@ public struct TeamDrawer: View {
     private func row(_ item: TeamDrawerItem) -> TeamDrawerRow {
         var invite: (@MainActor () -> Void)?
         // The personal space is just you: nobody to invite.
-        if invites != nil, !item.team.isPersonal {
+        if canInvite, !item.team.isPersonal {
             invite = { inviting = item.team }
         }
         return TeamDrawerRow(item: item, invite: invite, select: { select(item) })
     }
 
     @ViewBuilder private var inviteBar: some View {
-        if invites != nil, let team = session.activeTeam, !team.isPersonal {
+        if canInvite, let team = session.activeTeam, !team.isPersonal {
             HStack {
                 Spacer(minLength: 0)
                 TeamInviteButton(teamName: team.name, isBusy: isSendingInvite) { inviting = team }
@@ -122,10 +133,10 @@ public struct TeamDrawer: View {
         }
     }
 
-    /// A team's Macs, online or not: what the session knows of each team, else the Mac directory
+    /// A team's Macs, online or not: what the session knows of the team, else the Mac directory
     /// for the active team (it lists the active team's Macs).
     private func macsOnline(in team: Team) -> [Bool]? {
-        if let known = (session as? any TeamMacPresence)?.macPresence(of: team.id) { return known }
+        if let known = team.macsOnline { return known }
         guard team.id == session.activeTeamID, macs.phase == .loaded else { return nil }
         return macs.macs.map(\.link.isOnline)
     }
@@ -154,10 +165,10 @@ public struct TeamDrawer: View {
     private func createTeam() {
         let name = newTeamName.trimmingCharacters(in: .whitespacesAndNewlines)
         newTeamName = ""
-        guard let membership, !name.isEmpty else { return }
+        guard canAddTeams, !name.isEmpty else { return }
         Task {
             do throws(UserFacingError) {
-                let team = try await membership.createTeam(named: name)
+                let team = try await session.createTeam(named: name)
                 Haptics.success()
                 switchTeam(to: team.id)
             } catch {
@@ -169,10 +180,10 @@ public struct TeamDrawer: View {
     private func joinTeam() {
         let link = inviteLink
         inviteLink = ""
-        guard let membership else { return }
+        guard canAddTeams else { return }
         Task {
             do throws(UserFacingError) {
-                try await membership.joinTeam(inviteLink: link)
+                try await session.joinTeam(inviteLink: link)
                 notify(Toast("Joined the team", symbol: "checkmark"))
                 Haptics.success()
             } catch {
@@ -184,12 +195,12 @@ public struct TeamDrawer: View {
     private func sendInvite() {
         let address = inviteEmail.trimmingCharacters(in: .whitespacesAndNewlines)
         inviteEmail = ""
-        guard let invites, let team = inviting, !address.isEmpty, !isSendingInvite else { return }
+        guard canInvite, let team = inviting, !address.isEmpty, !isSendingInvite else { return }
         isSendingInvite = true
         Task {
             defer { isSendingInvite = false }
             do throws(UserFacingError) {
-                try await invites.invite(email: address, to: team.id)
+                try await session.invite(email: address, to: team.id)
                 notify(Toast("Invitation sent to \(address)", symbol: "envelope"))
                 Haptics.success()
             } catch {

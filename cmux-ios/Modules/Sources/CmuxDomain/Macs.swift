@@ -55,9 +55,9 @@ public protocol MacDirectory: AnyObject, Observable {
     /// Whether the person can choose the focused Mac. False: the Chiefs bar shows no Mac button.
     /// Default: false.
     var offersFocus: Bool { get }
-    /// Remembers `id` as the active team's Mac and, when the Mac is online, links it and makes it
-    /// the focused one (its Chiefs show). Default: does nothing (never called while `offersFocus`
-    /// is false).
+    /// Makes `id` the focused Mac when it is online: the phone links it and its Chiefs show. An
+    /// offline Mac cannot be followed, and the focus stays where it is (the shell remembers the
+    /// choice per team). Default: does nothing (never called while `offersFocus` is false).
     func focus(_ id: Mac.ID) async
 }
 

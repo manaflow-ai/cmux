@@ -42,6 +42,8 @@ flowchart TD
     Page --> Session
     Page --> Macs
     Page -- "willSwitch, close, notify" --> Tabs
+    Tabs -- "Chiefs root" --> MacMenu["ChiefsMacMenu<br/>(CmuxChiefsFeature)"] --> Macs
+    Tabs --> Choice["SharedMacChoice<br/>one Mac choice per team"] --> Macs
 ```
 
 ## How it behaves
@@ -74,36 +76,41 @@ again on every update.
 - **Invite.** A glass capsule at the bottom trailing edge, for the active team, never for the
   personal space. It asks for an email. At accessibility text sizes it is the glyph alone.
 
-A control whose data is not behind a port is left out, not drawn dead. Today that is the `+`
-menu, Invite, and the presence dots of every team but the active one (the active team's come from
-`MacDirectory`, which lists the active team's Macs). A team whose Macs are unknown draws the
-Teams page's row: the name alone.
+With no team to list, the page says which it is: "Loading teams…" under a spinner while the
+first read runs (`SessionService.teamsPhase`), or "No teams yet. Create one to share Macs and
+workspaces." with a Create team button once it has come back empty. A failed read says neither.
 
-## Waiting on the ports
+A control is drawn only when the session can do what it promises
+(`SessionService.teamCapabilities`): without `.invite` there is no Invite, without `.membership`
+no `+` menu and no Create team button. A team whose Macs the session does not know
+(`Team.macsOnline` is nil) takes the Mac directory's list when it is the active team, and
+otherwise draws its name alone: never "No Macs" about Macs nobody counted.
 
-The drawer and the Chiefs bar's Mac button are built against small stand-in protocols
-(`CmuxSettingsFeature/TeamDrawer/TeamDrawerPorts.swift`, `CmuxChiefsFeature/ChiefsMacMenu.swift`).
-They go when these lines are in `CmuxDomain`:
+Not here yet: Change color and icon in a row's menu (it needs the team appearance editor and a
+port to save with).
 
-| Port | Line | Lights up |
-| --- | --- | --- |
-| `Team` | `macsOnline: [Bool]?`, one entry per Mac, nil when unknown | Presence dots on every team's row |
-| `SessionService` | `teamsPhase: LoadPhase` | "Loading teams…" and the "No teams yet" state with Create team |
-| `SessionService` | `invite(email:to:)` | Invite, and Invite to team in a row's menu |
-| `SessionService` | `createTeam(named:)`, `joinTeam(inviteLink:)` | The `+` menu |
-| `MacDirectory` | `focusedMacID`, `offersFocus`, `focus(_:)` | The Mac button on the Chiefs tab |
+## The Mac button and the shared Mac choice
 
-Also not here yet: Change color and icon in a row's menu (it needs the team appearance editor and
-a port to save with).
+The Chiefs tab's bar has a Mac button when the directory lets the person choose whose Chiefs show
+(`MacDirectory.offersFocus`) and lists more than one Mac. It is `ChiefsMacMenu`
+(`CmuxChiefsFeature`), added by the shell before the screen's own compose button: a menu of the
+Macs, online first, each with its presence in `MacPresenceWords` (`CmuxFeatureKit`), the focused
+one checked. Picking one focuses it (`MacDirectory.focus`).
+
+The Mac picked there and the Mac the Workspaces filter shows are one choice, remembered per
+team. `SharedMacChoice` (the shell) keeps it: it copies the Workspaces filter's value per team,
+puts the active team's copy back when the team changes, and focuses a Mac the filter picks.
 
 ## Try it
 
 | Launch argument | Effect |
 | --- | --- |
 | `-cmux-drawer YES` | DEBUG. Opens the team drawer at launch. |
+| `-cmux-teams 1` | DEBUG, sample data. Keeps the first N sample teams: `1` for one team, `0` for the "No teams yet" state. `-cmux-teams loading` shows the teams still loading. |
 
-With `-cmux-fixture populated` the active team shows five dots (four online); with
-`-cmux-fixture empty` it shows "No Macs".
+On sample data the three teams show every presence case: five Macs with four online, seven Macs
+(five dots and "+2"), and "No Macs". Invite, Create team and Join work in memory: an address
+without an `@` and a link without a scheme are refused, so the failures can be seen too.
 
 ## Where it came from
 
@@ -115,4 +122,6 @@ With `-cmux-fixture populated` the active team shows five dots (four online); wi
 | `CmuxAppShell/TeamDrawer/TeamDrawerTouches.swift` | The same file's `EdgeSwipePriority`, `TouchDownProbe`, `ScrimView`; `CmuxMobileDesign/RowSwipeActions.swift` (`hasOpenListRow`) |
 | `CmuxAppShell/TeamDrawer/TeamDrawerHost.swift` | `SidebarContainer` (the representable); `CmuxMobileShell/Screens.swift` (`SidebarToolbarItem`) |
 | `CmuxSettingsFeature/TeamDrawer/TeamDrawer.swift`, `TeamDrawerParts.swift` | `CmuxMobileShell/TeamSidebar.swift`; the invite question in `CmuxMobileShell/RootView.swift`; `ShellModel.switchTeam` |
-| `CmuxChiefsFeature/ChiefsMacMenu.swift` | `CmuxMobileChief/ConversationsHome.swift` (`macMenu`) |
+| `CmuxChiefsFeature/ChiefsMacMenu.swift` | `CmuxMobileChief/ConversationsHome.swift` (`macMenu`, `selectHome`) |
+| `CmuxAppShell/SharedMacChoice.swift` | `CmuxMobileModel/MacScope.swift` (`MacFilter`: one choice per team, the same key) |
+| `CmuxFeatureKit/MacPresenceWords.swift` | `CmuxMobileModel/RelativeStamp.swift` (`presence(isOnline:lastSeenAt:)`) |

@@ -5,27 +5,20 @@ import UIKit
 
 // The team drawer's pieces: a team's row, the "Teams" header with its add menu, and Invite.
 
-/// One row of the drawer's list: the team, whether it is the active one, and its Macs when they
-/// are known, so a switch or a Mac coming online redraws exactly the rows it changes.
+/// One row of the drawer's list: the team (its Macs with it, when they are known) and whether it
+/// is the active one, so a switch or a Mac coming online redraws exactly the rows it changes.
 struct TeamDrawerItem: Identifiable, Equatable, Sendable {
     let team: Team
     let isSelected: Bool
-    /// One entry per Mac, true when online. Nil: this team's Macs are not known.
+    /// One entry per Mac, true when online. Nil: this team's Macs are not known, and the row has
+    /// no presence line.
     let macsOnline: [Bool]?
 
     var id: Team.ID { team.id }
-
-    /// Up to five dots, online Macs first, and how many more Macs there are.
-    var dots: (shown: [Bool], overflow: Int)? {
-        guard let macsOnline else { return nil }
-        let ordered = macsOnline.filter { $0 } + macsOnline.filter { !$0 }
-        return (Array(ordered.prefix(Sizing.macDotLimit)), max(0, ordered.count - Sizing.macDotLimit))
-    }
 }
 
-/// A team's row in the drawer: a tap switches to it, a long press opens its menu. With the team's
-/// Macs known it is the design system's row (the name over the presence dots); without, the
-/// Teams page's row (the name alone), so no row ever says "No Macs" about Macs nobody counted.
+/// A team's row in the drawer: the design system's team row (the avatar, the name, the Macs'
+/// presence dots). A tap switches to the team, a long press opens its menu.
 struct TeamDrawerRow: View {
     let item: TeamDrawerItem
     /// Invite to this team, when the session can invite and the team takes members.
@@ -34,17 +27,11 @@ struct TeamDrawerRow: View {
 
     var body: some View {
         Button(action: select) {
-            Group {
-                if let dots = item.dots {
-                    CmuxDesignSystem.TeamRow(
-                        name: item.team.name, colorHex: item.team.colorHex, glyph: item.team.glyph,
-                        dots: dots.shown, overflow: dots.overflow, isSelected: item.isSelected
-                    )
-                } else {
-                    TeamRow(team: item.team, isSelected: item.isSelected)
-                }
-            }
-            .motion(Motion.snap, value: item.isSelected)
+            TeamRow(
+                name: item.team.name, colorHex: item.team.colorHex, glyph: item.team.glyph,
+                macsOnline: item.macsOnline, isSelected: item.isSelected
+            )
+            .animation(Motion.snap.animation.unlessReduceMotion, value: item.isSelected)
         }
         .buttonStyle(PressFillStyle(cornerRadius: Radius.selectedRow))
         .padding(.horizontal, Sizing.selectedRowInset)
@@ -58,6 +45,43 @@ struct TeamDrawerRow: View {
             }
         }
         .accessibilityIdentifier("sidebar.team.\(item.team.id)")
+    }
+}
+
+/// What the drawer shows in place of the list while the account has no team to list: the teams
+/// still loading, or none at all. Never "No teams" while they load.
+struct TeamDrawerEmptyState: View {
+    let phase: LoadPhase
+    /// Create team, when the session can create one.
+    let create: (@MainActor () -> Void)?
+
+    var body: some View {
+        Group {
+            switch phase {
+            case .loading:
+                VStack(spacing: Spacing.s) {
+                    Spinner().accessibilityHidden(true)
+                    Text("Loading teams…").foregroundStyle(Palette.label2)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("sidebar.teams.loading")
+            case .loaded:
+                VStack(alignment: .leading, spacing: Spacing.m) {
+                    Text(create == nil ? "No teams yet." : "No teams yet. Create one to share Macs and workspaces.")
+                        .font(Typeface.rowSubtitle)
+                        .foregroundStyle(Palette.label2)
+                    if let create {
+                        CapsuleButton("Create team", symbol: "plus", size: .inline, action: create)
+                    }
+                }
+                .accessibilityIdentifier("sidebar.teams.empty")
+            case .failed:
+                // The read failed: neither "loading" nor "none" would be true, so neither is said.
+                EmptyView()
+            }
+        }
+        .padding(.horizontal, Spacing.xl)
+        .padding(.vertical, Spacing.s)
     }
 }
 

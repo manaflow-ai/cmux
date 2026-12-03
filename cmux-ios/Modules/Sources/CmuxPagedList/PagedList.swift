@@ -8,7 +8,9 @@ import UIKit
 /// (`PagedListController`), which reads ahead of the reader, never moves what they read when a page
 /// or a live row lands, keeps an `.up` list on its newest row through the keyboard and new rows,
 /// and draws the first page's loading, failure and empty states (a failed first page is read again
-/// on its own, ``AutoRetry``) and the edge's spinner, Try Again and end.
+/// on its own, ``AutoRetry``, and offers Retry) and the edge's spinner, Try Again and end. A screen
+/// can draw the loading and failure states itself (``pagedLoadingState(_:)``,
+/// ``pagedFailedState(_:)``).
 ///
 /// Drive it from a ``PagedListModel``, or from a screen's own model (items, phase, edge, and the
 /// two actions). Options: a bottom accessory pinned to the keyboard (any view), how the rows answer
@@ -39,6 +41,8 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     // placeholder-ok: the first page of a list with nothing kept to draw (a screen with kept rows passes `.loaded`).
     var loadingLabel: LocalizedStringKey = "Loading…"
     var failureTitle: LocalizedStringKey = "Couldn't load"
+    var loadingView: (() -> AnyView)?
+    var failedView: ((PagedListFailure) -> AnyView)?
     var identifier = "pagedList"
     var probe: PagedListProbe?
     var cachesHeights = true
@@ -56,9 +60,11 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     var animatesNewest = true
     var prefetch: (([Item]) -> Void)?
     var cancelPrefetch: (([Item]) -> Void)?
-    /// Reads a first page that failed again on its own (``AutoRetry``): a list never asks Try Again
-    /// for a read whose only answer is yes.
+    /// Reads a first page that failed again on its own (``AutoRetry``), and at once when the person
+    /// taps the failure's Retry.
     @State private var autoRetry = AutoRetry()
+    /// Why the first page last failed: the failure stays on screen while it is read again.
+    @State private var lastFailure: String?
 
     public init(
         direction: PagedListDirection,
@@ -102,6 +108,15 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     public var body: some View {
         content
             .autoRetry(autoRetry, failing: firstPageFailed) { await retry() }
+            .onChange(of: phase, initial: true) { _, phase in
+                if case .failed(let message) = phase { lastFailure = message }
+            }
+    }
+
+    /// What the list draws for its first page (``PagedListFirstPage``).
+    private var firstPage: PagedListFirstPage {
+        .resolve(phase: phase, isEmpty: isEmpty, atEnd: edge == .end, failureShows: autoRetry.isQuietLineShown,
+                 lastFailure: lastFailure)
     }
 
     /// The first page failed with nothing kept to draw (the state ``failedState(_:)`` shows).
@@ -141,42 +156,54 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
 
     /// The first page's state, over the rows of a list with an accessory (nil: the rows show).
     private var overlay: AnyView? {
-        switch phase {
-        case .loading where isEmpty: AnyView(loadingState)
-        case .failed(let message) where isEmpty: AnyView(failedState(message))
-        default: isEmpty && edge == .end ? AnyView(emptyState) : nil
+        switch firstPage {
+        case .loading: AnyView(loadingState)
+        case .failed(let message): AnyView(failedState(message))
+        case .empty: AnyView(emptyState)
+        case .rows: nil
         }
     }
 
-    private var loadingState: some View {
-        // placeholder-ok: the first page of a list with nothing kept to draw (a screen with kept rows passes `.loaded`).
-        VStack(spacing: Spacing.s) {
-            Spinner().accessibilityHidden(true)
-            Text(loadingLabel)
-                .font(Typeface.body)
-                .foregroundStyle(Palette.label2)
-        }
-        .accessibilityElement(children: .combine)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("\(identifier).loading")
-    }
-
-    /// Nothing to decide: `autoRetry` reads the first page again on its own (#50367). The spinner
-    /// stays through a short failure; past the quiet bound the state says why, with no button.
-    @ViewBuilder private func failedState(_ message: String) -> some View {
-        if autoRetry.isQuietLineShown {
-            VStack(spacing: 0) {
-                PagedListFailureState(title: failureTitle, message: message)
-                AutoRetryQuietLine(autoRetry)
-                    .padding(.top, Spacing.m)
+    /// The screen's own (``pagedLoadingState(_:)``), else a spinner over the loading label,
+    /// centered. The screen's view gets the list's whole room, from its top.
+    @ViewBuilder private var loadingState: some View {
+        Group {
+            if let loadingView {
+                loadingView().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            } else {
+                // placeholder-ok: the first page of a list with nothing kept to draw (a screen with kept rows passes `.loaded`).
+                VStack(spacing: Spacing.s) {
+                    Spinner().accessibilityHidden(true)
+                    Text(loadingLabel)
+                        .font(Typeface.body)
+                        .foregroundStyle(Palette.label2)
+                }
+                .accessibilityElement(children: .combine)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("\(identifier).failed")
-        } else {
-            loadingState
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("\(identifier).loading")
+    }
+
+    /// The first page failed and the quiet bound has passed (a shorter failure keeps the loading
+    /// state while `autoRetry` reads again): why, and Retry. The list keeps reading on its own
+    /// too; the state stays, its Retry spinning, while a read runs. The screen's own
+    /// (``pagedFailedState(_:)``), else a glyph, the title, the message and a Retry capsule,
+    /// centered.
+    @ViewBuilder private func failedState(_ message: String) -> some View {
+        let autoRetry = autoRetry
+        let failure = PagedListFailure(message: message, isRetrying: autoRetry.isRetryingNow) { autoRetry.retryNow() }
+        Group {
+            if let failedView {
+                failedView(failure).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            } else {
+                PagedListFailureState(title: failureTitle, failure: failure)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("\(identifier).failed")
     }
 
     private var config: PagedListConfig<Item, Row> {
@@ -191,26 +218,24 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     }
 
     @ViewBuilder private var plain: some View {
-        switch phase {
-        case .loading where isEmpty:
+        switch firstPage {
+        case .loading:
             loadingState
-        case .failed(let message) where isEmpty:
+        case .failed(let message):
             failedState(message)
-        default:
-            if isEmpty, edge == .end {
-                if let refresh {
-                    // An empty list still refreshes: a row that appears later (a chat archived on
-                    // the Mac) is one pull away, as it was with the old List's `.refreshable`.
-                    ScrollView {
-                        emptyState.containerRelativeFrame([.horizontal, .vertical])
-                    }
-                    .refreshable { await refresh() }
-                } else {
-                    emptyState
+        case .empty:
+            if let refresh {
+                // An empty list still refreshes: a row that appears later (a chat archived on
+                // the Mac) is one pull away, as it was with the old List's `.refreshable`.
+                ScrollView {
+                    emptyState.containerRelativeFrame([.horizontal, .vertical])
                 }
+                .refreshable { await refresh() }
             } else {
-                PagedListRepresentable(config: config)
+                emptyState
             }
+        case .rows:
+            PagedListRepresentable(config: config)
         }
     }
 
@@ -312,6 +337,27 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
         var copy = self
         copy.loadingLabel = loading
         copy.failureTitle = failure
+        return copy
+    }
+
+    /// The first page's loading state, drawn by the screen in place of the list's centered spinner
+    /// and label (docs/paged-list.md, "The first page's states"). The view gets the list's whole
+    /// room and is laid out from its top: a line at the top of the list stays there, a view that
+    /// centers itself takes the room (`.frame(maxHeight: .infinity)`).
+    public func pagedLoadingState(@ViewBuilder _ view: @escaping () -> some View) -> Self {
+        var copy = self
+        copy.loadingView = { AnyView(view()) }
+        return copy
+    }
+
+    /// The first page's failure state, drawn by the screen in place of the list's glyph, title,
+    /// message and Retry. It shows when the list's own would (past the quiet bound, through the
+    /// reads that follow) and gets the message, whether the person's Retry runs, and Retry
+    /// itself (``PagedListFailure``): a failure state always offers it. Laid out as
+    /// ``pagedLoadingState(_:)``'s view.
+    public func pagedFailedState(@ViewBuilder _ view: @escaping (PagedListFailure) -> some View) -> Self {
+        var copy = self
+        copy.failedView = { AnyView(view($0)) }
         return copy
     }
 

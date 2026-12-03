@@ -26,27 +26,27 @@ struct AutoRetryBackoff: Sendable, Equatable {
     }
 }
 
-/// Retries a failed load on its own, so a screen never asks "Try Again" for a
-/// fetch, a reconnect or a list reload whose only answer is yes.
-///
-/// Leo, 2026-11-22: "vacuous decisions like that should be just done and the
-/// underlying problems should be done better at the root".
+/// Retries a failed load on its own, so a fetch, a reconnect or a list reload comes back
+/// without the person asking. The failure it shows after the quiet bound still offers Retry
+/// (``retryNow()``): a person who knows the network is back does not wait for the backoff.
 ///
 /// - While the screen is visible and the app is in the foreground, a failure is
 ///   retried with ``AutoRetryBackoff`` (1 s, 2 s, 4 s ... 30 s, jittered).
 /// - Coming back to the foreground (or the screen appearing again) retries once
 ///   at once.
 /// - Nothing shows at first. Once the failure has lasted ``QuietStatusGate/threshold``
-///   (the shared quiet bound), ``isQuietLineShown`` turns on for one quiet line; it
-///   never offers a button.
+///   (the shared quiet bound), ``isQuietLineShown`` turns on: the screen shows the failure
+///   and its Retry. It stays on through the attempts that follow, until one succeeds.
 ///
 /// `perform` must return when its attempt has answered (succeeded or failed):
 /// the failure in between (a "loading" phase) does not count as recovered.
 @MainActor
 @Observable
 final class AutoRetry {
-    /// The failure has lasted past the quiet bound: show one quiet line, no button.
+    /// The failure has lasted past the quiet bound: show it, with its Retry.
     var isQuietLineShown: Bool { gate.isShown }
+    /// The person's Retry (``retryNow()``) has not answered yet: its button spins.
+    private(set) var isRetryingNow = false
     /// Attempts made since the last success (tests and diagnostics).
     private(set) var attempts = 0
 
@@ -62,6 +62,13 @@ final class AutoRetry {
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var attemptTask: Task<Void, Never>?
     @ObservationIgnored private var attemptGeneration = 0
+    @ObservationIgnored private var verdict: Task<Void, Never>?
+
+    /// How long after an attempt returns the screen may still say it failed. A screen tells of
+    /// the answer on its next update, a moment after the attempt's call returns; taking the
+    /// loading phase in between for a success restarted the quiet bound on every attempt, so a
+    /// failure showed only once the backoff had grown past the bound, and blinked out again.
+    nonisolated static let answerGrace: Duration = .milliseconds(250)
 
     init(backoff: AutoRetryBackoff = .standard,
                 quiet: Duration = QuietStatusGate.threshold,
@@ -80,11 +87,15 @@ final class AutoRetry {
 
     /// The screen's load failed (true) or is fine or loading (false).
     func update(failing: Bool) {
+        let was = self.failing
         self.failing = failing
         if failing {
+            verdict?.cancel()
+            verdict = nil
             gate.update(down: true)
             schedule(immediately: false)
-        } else if !inFlight {
+        } else if !inFlight, was || verdict == nil {
+            // The screen says so itself: fine or loading, with no attempt of this object running.
             recovered()
         }
     }
@@ -105,6 +116,16 @@ final class AutoRetry {
 
     /// An attempt is running now (a return to the screen meanwhile starts none of its own).
     var isAttemptInFlight: Bool { inFlight }
+
+    /// The person's Retry: one attempt now, whatever the backoff says. ``isRetryingNow`` is on
+    /// until it answers. The attempt is this object's own, so the loading phase in between does
+    /// not count as recovered and the failure on screen stays (its button spins).
+    func retryNow() {
+        guard failing, visible, foreground, !isRetryingNow else { return }
+        isRetryingNow = true
+        // An attempt already running is the one the person waits for.
+        if !inFlight { schedule(immediately: true) }
+    }
 
     private var canRun: Bool { failing && visible && foreground && !inFlight }
 
@@ -137,9 +158,23 @@ final class AutoRetry {
         await task.value
         guard generation == attemptGeneration else { return }
         inFlight = false
+        isRetryingNow = false
         attemptTask = nil
         loop = nil
-        if failing { schedule(immediately: false) } else { recovered() }
+        if failing { schedule(immediately: false) } else { awaitVerdict() }
+    }
+
+    /// The attempt returned while the screen still reads "loading": recovered, unless the screen
+    /// says within ``answerGrace`` that it failed.
+    private func awaitVerdict() {
+        verdict?.cancel()
+        let clock = clock
+        verdict = Task { [weak self] in
+            do { try await clock.sleep(for: Self.answerGrace) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.verdict = nil
+            if !self.failing, !self.inFlight { self.recovered() }
+        }
     }
 
     private func stopLoop(cancelAttempt: Bool = false) {
@@ -150,11 +185,15 @@ final class AutoRetry {
         attemptTask?.cancel()
         attemptTask = nil
         inFlight = false
+        isRetryingNow = false
     }
 
     private func recovered() {
         stopLoop()
+        verdict?.cancel()
+        verdict = nil
         attempts = 0
+        isRetryingNow = false
         gate.update(down: false)
     }
 }
@@ -183,42 +222,10 @@ private struct AutoRetryModifier: ViewModifier {
 }
 
 extension View {
-    /// Retries `perform` on its own while `failing` (see ``AutoRetry``). Show
-    /// ``AutoRetryQuietLine`` (or read ``AutoRetry/isQuietLineShown``) where the
-    /// screen says so after the quiet bound; never a Try Again button.
+    /// Retries `perform` on its own while `failing` (see ``AutoRetry``). Read
+    /// ``AutoRetry/isQuietLineShown`` to show the failure after the quiet bound, with a Retry
+    /// that calls ``AutoRetry/retryNow()``.
     func autoRetry(_ retry: AutoRetry, failing: Bool, perform: @escaping @MainActor () async -> Void) -> some View {
         modifier(AutoRetryModifier(retry: retry, failing: failing, perform: perform))
-    }
-}
-
-/// The one quiet line a failing ``AutoRetry`` shows past the quiet bound: no
-/// button, nothing before the bound.
-struct AutoRetryQuietLine: View {
-    let retry: AutoRetry
-    let text: Text
-
-    init(_ retry: AutoRetry, _ text: Text) {
-        self.retry = retry
-        self.text = text
-    }
-
-    /// The default line.
-    static var defaultText: String {
-        String(localized: "Still trying…")
-    }
-
-    init(_ retry: AutoRetry) {
-        self.init(retry, Text(verbatim: Self.defaultText))
-    }
-
-    var body: some View {
-        if retry.isQuietLineShown {
-            text
-                .font(Typeface.meta)
-                .foregroundStyle(Palette.label2)
-                .multilineTextAlignment(.center)
-                .transition(.opacity)
-                .accessibilityIdentifier("autoRetry.quietLine")
-        }
     }
 }

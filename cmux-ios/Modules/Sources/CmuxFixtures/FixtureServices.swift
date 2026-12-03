@@ -2,7 +2,8 @@ import CmuxDomain
 import Foundation
 import Observation
 
-/// An in-memory session. Signing in with any method works after `latency`.
+/// An in-memory session. Signing in with any method works after `latency`, and so do inviting,
+/// creating a team and joining one.
 @MainActor
 @Observable
 public final class FixtureSession: SessionService {
@@ -10,26 +11,37 @@ public final class FixtureSession: SessionService {
     public let methods: [SignInMethod]
     public private(set) var teams: [Team]
     public private(set) var activeTeamID: Team.ID?
+    public private(set) var teamsPhase: LoadPhase
+    public let teamCapabilities: TeamCapabilities = [.invite, .membership]
+    /// Every invitation sent, for tests.
+    public private(set) var invitations: [(email: String, team: Team.ID)] = []
     @ObservationIgnored public var latency: Duration
     @ObservationIgnored public var signInFailure: UserFacingError?
     @ObservationIgnored private var pendingEmail: String?
 
     nonisolated public static let account = Account(id: "fixture-user", displayName: "Ada Lovelace", email: "ada@example.com")
+    /// The personal space with the sample Mac directory's five Macs (four online), a team with
+    /// seven Macs (five dots and "+2") and a team with none ("No Macs").
     nonisolated public static let sampleTeams = [
-        Team(id: "personal-fixture-user", name: "Personal", isPersonal: true),
-        Team(id: "team-engine", name: "Analytical Engine", colorHex: "#5E5CE6"),
-        Team(id: "team-looms", name: "Looms", colorHex: "#FF9F0A", glyph: "🧵"),
+        Team(id: "personal-fixture-user", name: "Personal", isPersonal: true, macsOnline: [true, true, true, true, false]),
+        Team(
+            id: "team-engine", name: "Analytical Engine", colorHex: "#5E5CE6",
+            macsOnline: [true, true, true, false, false, false, false]
+        ),
+        Team(id: "team-looms", name: "Looms", colorHex: "#FF9F0A", glyph: "🧵", macsOnline: []),
     ]
 
     public init(
         state: SessionState = .signedIn(FixtureSession.account),
         methods: [SignInMethod] = SignInMethod.allCases,
         teams: [Team] = FixtureSession.sampleTeams,
+        teamsPhase: LoadPhase = .loaded,
         latency: Duration = .zero
     ) {
         self.state = state
         self.methods = methods
         self.teams = teams
+        self.teamsPhase = teamsPhase
         activeTeamID = teams.first?.id
         self.latency = latency
     }
@@ -67,6 +79,38 @@ public final class FixtureSession: SessionService {
         state = .signedOut
     }
 
+    /// Any address with an `@` is invited; anything else is refused, so the failure can be shown.
+    public func invite(email: String, to team: Team.ID) async throws(UserFacingError) {
+        await pause()
+        guard email.contains("@"), teams.contains(where: { $0.id == team }) else {
+            throw UserFacingError(title: "Couldn't send the invitation", message: "Check the email address and try again.")
+        }
+        invitations.append((email, team))
+    }
+
+    /// A new team with no Macs, added after the others.
+    public func createTeam(named name: String) async throws(UserFacingError) -> Team {
+        await pause()
+        guard (1...120).contains(name.count) else {
+            throw UserFacingError(title: "Team names are 1 to 120 characters", isRetryable: false)
+        }
+        let team = Team(id: "team-\(UUID().uuidString.prefix(8).lowercased())", name: name, macsOnline: [])
+        teams.append(team)
+        teamsPhase = .loaded
+        return team
+    }
+
+    /// Any link with a scheme (`https://…`) joins a made-up team; anything else is refused.
+    public func joinTeam(inviteLink: String) async throws(UserFacingError) {
+        await pause()
+        guard URL(string: inviteLink.trimmingCharacters(in: .whitespacesAndNewlines))?.scheme != nil else {
+            throw UserFacingError(title: "That invite link didn't work", isRetryable: false)
+        }
+        let joined = teams.count(where: { $0.id.hasPrefix("team-joined-") })
+        teams.append(Team(id: "team-joined-\(joined + 1)", name: "Difference Engine", colorHex: "#30D158", macsOnline: [true, false]))
+        teamsPhase = .loaded
+    }
+
     private func pause() async {
         if latency > .zero { try? await Task.sleep(for: latency) }
     }
@@ -77,6 +121,9 @@ public final class FixtureSession: SessionService {
 public final class FixtureMacDirectory: MacDirectory {
     public private(set) var macs: [Mac]
     public private(set) var phase: LoadPhase
+    /// The Mac whose Chiefs show: the first connected Mac until the person picks another.
+    public private(set) var focusedMacID: Mac.ID?
+    public let offersFocus = true
     @ObservationIgnored public var latency: Duration
 
     nonisolated public static let sample = [
@@ -91,6 +138,7 @@ public final class FixtureMacDirectory: MacDirectory {
         self.macs = macs
         self.phase = phase
         self.latency = latency
+        focusedMacID = Self.firstToFocus(macs)
     }
 
     public func refresh() async {
@@ -99,6 +147,18 @@ public final class FixtureMacDirectory: MacDirectory {
 
     public func remove(_ id: Mac.ID) async throws(UserFacingError) {
         macs.removeAll { $0.id == id }
+        if focusedMacID == id { focusedMacID = Self.firstToFocus(macs) }
+    }
+
+    /// An online Mac becomes the focused one at once. An offline Mac cannot be followed: the
+    /// focus stays where it is.
+    public func focus(_ id: Mac.ID) async {
+        guard let mac = mac(id), mac.link.isOnline else { return }
+        focusedMacID = id
+    }
+
+    private static func firstToFocus(_ macs: [Mac]) -> Mac.ID? {
+        (macs.first(where: \.link.isConnected) ?? macs.first(where: \.link.isOnline))?.id
     }
 }
 
@@ -196,6 +256,8 @@ public final class FixtureWorkspaceRepository: WorkspaceRepository {
     private var lists: [WeakList] = []
     private var groups: [Mac.ID: [WorkspaceGroup]] = [:]
     private var openTabs: [Workspace.ID: FixtureWorkspaceTabs] = [:]
+    /// New Task on sample data (`FixtureNewTask.swift`). Nil: no New Task button.
+    public var newTaskSource: FixtureNewTask?
 
     private struct WeakList {
         weak var list: FixtureWorkspaceList?

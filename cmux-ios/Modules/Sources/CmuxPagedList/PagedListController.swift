@@ -689,13 +689,17 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private func configure(_ cell: any UICollectionViewCell & PagedListSizingView, _ id: Item.ID) {
         guard let item = items[id] else { return }
         let row = row
+        // The row can draw what only the list's first row has (`pagedListRowIsFirst`).
+        let isFirst = order.first == id
         if appearance == .insetGrouped {
             // The system's row: its margins and minimum height, as a SwiftUI `Form` row has them, on
             // the grouped cell background (with its tap highlight).
-            cell.contentConfiguration = UIHostingConfiguration { row(item) }.minSize(width: nil, height: minRowHeight)
+            cell.contentConfiguration = UIHostingConfiguration { row(item).environment(\.pagedListRowIsFirst, isFirst) }
+                .minSize(width: nil, height: minRowHeight)
             cell.backgroundConfiguration = .listCell()
         } else {
-            cell.contentConfiguration = UIHostingConfiguration { row(item) }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { row(item).environment(\.pagedListRowIsFirst, isFirst) }
+                .margins(.all, 0)
             // Clear, and the pressed fill while a selectable row is pressed.
             cell.configurationUpdateHandler = { cell, state in
                 var background = UIBackgroundConfiguration.clear()
@@ -947,6 +951,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let edgeResized = (edgeChanged && showsEdge && newShowsEdge) || (newerEdgeChanged && showsNewerEdge && newShowsNewerEdge)
         let anchor = (rowsChanged || !changed.isEmpty || !changedHeads.isEmpty || edgeResized) && loaded && (!follows || slidesDown || holdsForSlide)
             ? captureAnchor(fromBottom: direction == .up && followsNewest) : nil
+        let oldFirst = order.first
         items = next
         order = newOrder
         shape = newShape
@@ -967,6 +972,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         let present = Set(dataSource.snapshot().itemIdentifiers)
         var reconfigure = changed.filter { present.contains($0) }
+        // A row knows whether it is the list's first (`pagedListRowIsFirst`): the row that was the
+        // first and the one that is now are drawn again, so neither keeps the other's look.
+        for id in PagedListFirstRow.redrawn(oldFirst: oldFirst, newFirst: newOrder.first)
+            where next[id] != nil && present.contains(.row(id)) && !reconfigure.contains(.row(id)) {
+            reconfigure.append(.row(id))
+        }
         if edgeChanged, present.contains(.edge), newShowsEdge { reconfigure.append(.edge) }
         if newerEdgeChanged, present.contains(.newerEdge), newShowsNewerEdge { reconfigure.append(.newerEdge) }
         snapshot.reconfigureItems(reconfigure)

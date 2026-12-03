@@ -93,4 +93,56 @@ import Testing
         #expect(await until { calls == 2 }, "the return starts a fresh attempt")
         retry.update(failing: false)
     }
+
+    /// A screen tells of an attempt's answer on its next update, a moment after the attempt's
+    /// call returns. The loading phase in between is not a success: the quiet bound keeps running
+    /// and the failure shows, instead of starting over on every attempt.
+    @Test func anAnswerThatArrivesAfterTheAttemptReturnsKeepsTheBound() async {
+        let retry = fast(quiet: .milliseconds(120))
+        retry.setAttempt {
+            // Loading while the attempt runs; the screen says "failed" a few milliseconds later.
+            retry.update(failing: false)
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(3))
+                retry.update(failing: true)
+            }
+        }
+        retry.update(failing: true)
+        #expect(await until { retry.isQuietLineShown }, "attempts every 20 ms or less do not restart a 120 ms bound")
+        // Shown, it stays through the attempts that follow.
+        for _ in 0 ..< 20 {
+            try? await Task.sleep(for: .milliseconds(5))
+            #expect(retry.isQuietLineShown)
+        }
+        retry.setAttempt { retry.update(failing: false) }
+        #expect(await until { !retry.isQuietLineShown }, "a success ends it")
+    }
+
+    /// The failure's Retry: an attempt at once, whatever the backoff says; the failure stays on
+    /// screen while it runs, and after it when it fails again.
+    @Test func thePersonsRetryRunsAtOnceAndKeepsTheFailureShown() async {
+        let retry = AutoRetry(backoff: AutoRetryBackoff(first: .seconds(60), cap: .seconds(60)), quiet: .zero, draw: { 1 })
+        var calls = 0
+        var release: CheckedContinuation<Void, Never>?
+        retry.setAttempt {
+            calls += 1
+            retry.update(failing: false)
+            await withCheckedContinuation { release = $0 }
+            retry.update(failing: true)
+        }
+        retry.update(failing: true)
+        #expect(retry.isQuietLineShown)
+        #expect(!retry.isRetryingNow)
+
+        retry.retryNow()
+        #expect(retry.isRetryingNow)
+        #expect(await until { calls == 1 }, "no wait for the 60 s backoff")
+        retry.retryNow()
+        #expect(retry.isQuietLineShown, "the failure stays while the read runs")
+        release?.resume()
+        #expect(await until { !retry.isRetryingNow })
+        #expect(calls == 1, "a second tap while it runs starts nothing")
+        #expect(retry.isQuietLineShown, "and it stays when the read fails again")
+        retry.update(failing: false)
+    }
 }

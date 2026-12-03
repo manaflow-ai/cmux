@@ -1,0 +1,34 @@
+# The parity harness: one UI-test bundle that walks BOTH iPhone apps (the current app, bundle
+# dev.cmux.mobile.ref, and the rebuilt app, bundle dev.cmux.mobile.parity) into the same named
+# states and writes a screenshot and the frames of every visible element for each.
+#
+# It is its own project on purpose: it is not part of the app's CmuxApp scheme, it links nothing
+# from the app, and it drives whichever app is installed by bundle identifier. It is run only by
+# ~/.cache/ios-v2-rig/verify/run.sh on the fleet Mac (never on a person's Mac).
+name: ParityHarness
+options:
+  bundleIdPrefix: dev.cmux.parity
+  deploymentTarget:
+    iOS: "26.0"
+targets:
+  ParityHarnessUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - Tests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.cmux.parity.harness
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+schemes:
+  ParityHarness:
+    build:
+      targets:
+        ParityHarnessUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - ParityHarnessUITests

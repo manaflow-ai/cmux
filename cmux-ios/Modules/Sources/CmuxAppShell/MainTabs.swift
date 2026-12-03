@@ -57,6 +57,7 @@ struct MainTabs: View {
         .toast($toast)
         // A rightward pan opens the drawer only on a tab's root; on a pushed page it is Back.
         .onChange(of: isAtRoot, initial: true) { _, atRoot in drawer.allowsInteractiveOpen = atRoot }
+        .modifier(SharedMacChoice(session: session, macs: scope.macs))
         #if DEBUG
         // `-cmux-drawer YES` opens the team drawer at launch, for a UI test or a screenshot.
         .task {
@@ -74,10 +75,10 @@ struct MainTabs: View {
         }
     }
 
-    /// The directory's answer to "which Mac's Chiefs show", when it has one and there is a choice
-    /// to make (more than one Mac). Without it the Chiefs bar has no Mac button.
-    private var macFocus: (any ChiefsMacFocus)? {
-        scope.macs.macs.count > 1 ? scope.macs as? any ChiefsMacFocus : nil
+    /// Whether the Chiefs bar has the Mac button: the directory lets the person choose whose
+    /// Chiefs show, and there is a choice to make (more than one Mac).
+    private var showsMacButton: Bool {
+        scope.macs.offersFocus && scope.macs.macs.count > 1
     }
 
     private var tabs: some View {
@@ -88,9 +89,10 @@ struct MainTabs: View {
                         // The menu button, and the Mac button before the screen's own compose.
                         .barItemsBefore {
                             TeamsBarItem(drawer: drawer)
-                            if let macFocus {
+                            if showsMacButton {
                                 ToolbarItem(placement: .topBarTrailing) {
-                                    ChiefsMacMenu(macs: scope.macs, focus: macFocus)
+                                    // The Mac it picks is the Workspaces filter's Mac too.
+                                    ChiefsMacMenu(macs: scope.macs) { MacChoice.choose($0) }
                                 }
                             }
                         }

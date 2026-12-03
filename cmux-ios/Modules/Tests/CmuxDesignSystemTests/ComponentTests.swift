@@ -122,6 +122,13 @@ import UIKit
         #expect(TeamRow.presenceWords(dots: [true, false], overflow: 1) == "1 of 3 Macs online")
     }
 
+    /// VoiceOver counts every online Mac, the ones past the five dots too.
+    @Test func teamRowCountsOnlineMacsPastTheDots() {
+        let five = [true, true, true, true, true]
+        #expect(TeamRow.presenceWords(dots: five, overflow: 2, online: 6) == "6 of 7 Macs online")
+        #expect(TeamRow.presenceWords(dots: five, overflow: 2) == "5 of 7 Macs online")
+    }
+
     /// A row given the list's kind has the same gutter as one given that kind's column.
     @MainActor @Test func gutterRowFollowsItsListKind() {
         let column = ListColumn.grouped(.large)

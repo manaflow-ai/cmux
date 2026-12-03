@@ -17,8 +17,8 @@ It depends only on `CmuxDesignSystem`. Tests are in `Modules/Tests/CmuxPagedList
 | No blank edge on a fling | The next page is asked for 2 screens before the edge. |
 | An `.up` list opens on, and stays on, its newest row | Every layout pass of a list at its newest end pins it there: keyboard, rotation, a row that grew. |
 | New rows at the newest end slide in | A critically damped spring (`Motion.smooth`) on the display link. Reduce Motion jumps instead. A reader who is away is not moved; the indicator counts the rows. |
-| Every state is drawn | First page: loading, failed, empty. Edge: spinner, failure with Try Again, end label. |
-| A failed first page is read again on its own | Backoff of 1, 2, 4 ... 30 s while the screen is visible. After 10 s the list says why. It never shows a button for the first page. |
+| Every state is drawn | First page: loading, failed (with Retry), empty. Edge: spinner, failure with Try Again, end label. A screen can draw the first page's loading and failed states itself. |
+| A failed first page is read again on its own | Backoff of 1, 2, 4 ... 30 s while the screen is visible. After 10 s the list says why and offers Retry, which reads at once. The failure stays on screen through the reads that follow, until one succeeds. |
 | Heights are not measured twice | A row's height is cached for its value and width. |
 
 ## How a screen uses it
@@ -83,8 +83,8 @@ The pieces a screen calls:
 - Modifiers: `.pagedRefresh`, `.pagedOnSelect`, `.pagedSwipeActions`, `.pagedAppearance`,
   `.pagedHeader`, `.pagedFooter`, `.pagedSectionHeader`, `.pagedSectionFooter`,
   `.pagedSectionSpacing`, `.pagedBottomAccessory`, `.pagedBottomPinning`, `.pagedNewestIndicator`,
-  `.pagedOnAwayChange`, `.pagedEndLabel`, `.pagedLabels`, `.pagedIdentifier`, `.pagedPrefetch`,
-  `.pagedAnimatesNewest`, `.pagedCachesHeights`, `.pagedProbe`.
+  `.pagedOnAwayChange`, `.pagedEndLabel`, `.pagedLabels`, `.pagedLoadingState`, `.pagedFailedState`,
+  `.pagedIdentifier`, `.pagedPrefetch`, `.pagedAnimatesNewest`, `.pagedCachesHeights`, `.pagedProbe`.
 
 Things to know:
 
@@ -95,6 +95,43 @@ Things to know:
 - A row's id is unique across sections.
 - A live source reports changes by id: `.newest`, `.insert(after:)`, `.update`, `.remove`, `.move`.
 - `PagedListSpill` and its budget are internal. A screen only picks `PagedListMemory`.
+
+### The first page's states
+
+Without rows (and without a header or footer) the list draws one of three states instead of
+rows: loading, failed, empty. The empty state is the screen's (`empty:`). The other two have a
+default, and a screen can draw its own:
+
+```swift
+PagedList(model) { ... } empty: { ... }
+    .pagedLoadingState { LoadingLine("Loading conversations…") }      // default: a centered spinner and label
+    .pagedFailedState { failure in                                    // default: glyph, title, message, Retry
+        EmptyStateView(symbol: "wifi.slash", title: "Couldn't load", message: failure.message,
+                       primary: StateAction("Retry", isLoading: failure.isRetrying, action: failure.retry))
+    }
+```
+
+- The view gets the list's whole room and is laid out from its top. A view that centers itself
+  takes the room (`.frame(maxHeight: .infinity)`).
+- When each state shows is the list's rule, the same for the default and the screen's view
+  (`PagedListFirstPage.resolve`): a failure shorter than 10 s keeps the loading state; once shown,
+  the failure stays while the page is read again (by the list or by Retry), so it does not blink
+  to the spinner; a page still loading never shows the empty state.
+- A failure state always offers Retry: `failure.retry` reads now, `failure.isRetrying` is on until
+  that read answers. Never draw a failure that only says it keeps trying.
+
+### The first row
+
+A row can read whether it is the list's first row, top to bottom across the sections:
+
+```swift
+@Environment(\.pagedListRowIsFirst) private var isFirst
+```
+
+Use it for what only the first row has, for example a plain list's separator above its first
+row, drawn inside the row (an overlay at its top) so the rows start at the list's top. The list
+draws a row again when it becomes the first or stops being it, so the value is never stale. It is
+false in a header, a footer and an edge.
 
 ## Parts and data flow
 
@@ -168,6 +205,9 @@ public API. Differences:
   `.text`.
 - A pressed selectable row draws `Palette.fillPressed`.
 - `AutoRetry`, `QuietStatusGate` and `ListPullToRefresh` came along as internal helpers.
+- The first page's failure offers Retry (the old one said "Still trying…" with no button), and a
+  screen can draw the loading and failed states itself (`.pagedLoadingState`, `.pagedFailedState`).
+- A row can tell it is the first (`pagedListRowIsFirst`).
 
 ## Testing a list
 

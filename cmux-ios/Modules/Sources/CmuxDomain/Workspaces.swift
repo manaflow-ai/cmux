@@ -223,10 +223,15 @@ public protocol WorkspaceRepository: AnyObject {
     /// each time, so an open screen and a reopened one share selection and pending changes.
     /// Nil when this source cannot show a workspace's tabs yet; the default.
     func tabs(of workspace: Workspace) -> (any WorkspaceTabs)?
+    /// What the account's Macs offer for a new task, and the way to start one (`NewTask.swift`).
+    /// The same object each time. Nil when this source cannot start a task; the default: the
+    /// Workspaces tab then shows no New Task button.
+    func newTask() -> (any NewTaskSource)?
 }
 
 extension WorkspaceRepository {
     public func tabs(of workspace: Workspace) -> (any WorkspaceTabs)? { nil }
+    public func newTask() -> (any NewTaskSource)? { nil }
 }
 
 /// A paged, live list of workspaces. A name for the constrained port, not a protocol of its own:

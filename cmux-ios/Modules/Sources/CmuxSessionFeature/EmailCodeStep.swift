@@ -83,7 +83,7 @@ struct EmailCodeStep: View {
             }
             .disabled(remaining > 0)
             .opacity(remaining > 0 ? Dimming.disabled : 1)
-                .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity)
         }
     }
 

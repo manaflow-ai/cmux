@@ -75,6 +75,10 @@ The project is generated: `xcodegen generate` in this directory, then scheme `Cm
 | Launch argument | Effect |
 | --- | --- |
 | `-cmux-fixture populated` | The whole app on sample data. Also `empty`, `failing`, `slow`, `signedOut`, `large` (10,000 rows per list). |
+| `-cmux-fixture-pins NO` | DEBUG, with `-cmux-fixture`: no Chief is pinned (the Chiefs list starts with a row, no tiles). |
+| `-cmux-fixture-macs 1` | DEBUG, with `-cmux-fixture`: only the first N sample Macs (`1`: the connected one alone; `0`: none). |
+| `-cmux-fixture-workspaces NO` | DEBUG, with `-cmux-fixture`: the Macs have no workspaces (with `-cmux-fixture-macs 1`: one Mac, no workspaces). |
+| `-cmux-search-shown YES` | DEBUG. The lists' search field stays open at rest (it is tucked under the bar otherwise). |
 | `-cmux-tab workspaces` | Opens on that tab (`chiefs`, `workspaces`, `settings`). |
 | `-cmux-open chief` | DEBUG. Pushes a page at launch: `chief`, `workspace`, `macs`, `catalog`. |
 | `-cmux-workspace ws-1` | DEBUG, with `-cmux-open workspace`: which workspace. |
