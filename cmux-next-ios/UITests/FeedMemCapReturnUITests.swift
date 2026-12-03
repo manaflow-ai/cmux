@@ -22,13 +22,13 @@ final class FeedMemCapReturnUITests: XCTestCase {
         print("MEMCAP-TOP chipsY=\(f(topFrame.minY)) first=\(firstRow(app, below: topFrame.maxY).map { "\($0.id)@\(f($0.y))" } ?? "none")")
         var reached = 0
         for round in 0..<2 {
-            deep(app, all, round: round)
+            deep(app, round: round)
             attach(app, "round\(round)-deep-before-statusbar")
             let path = tapStatusBar(app)
             reached += measure(app, all, top: topFrame, label: "round=\(round) via=statusbar-\(path)") ? 1 : 0
             attach(app, "round\(round)-after-statusbar")
 
-            deep(app, all, round: round)
+            deep(app, round: round)
             let pill = app.buttons["feed.newPill"]
             if pill.waitForExistence(timeout: 30) {
                 attach(app, "round\(round)-deep-before-pill")
@@ -56,7 +56,7 @@ final class FeedMemCapReturnUITests: XCTestCase {
 
     /// Far past the window (the head reads it back from disk past `memoryCap`, 1,000 events): swipes
     /// until a visible event is #1,100 or older, at most 200 swipes. Prints the depth reached.
-    @MainActor private func deep(_ app: XCUIApplication, _ all: XCUIElement, round: Int) {
+    @MainActor private func deep(_ app: XCUIApplication, round: Int) {
         let t0 = Date()
         var swipes = 0, depth = 0
         while swipes < 200 {
@@ -107,7 +107,9 @@ final class FeedMemCapReturnUITests: XCTestCase {
         let cell = app.cells[still.id]
         let t0 = Date()
         while Date().timeIntervalSince(t0) < 2 {
-            if !cell.exists || abs(cell.frame.minY - still.y) > 2 { return true }
+            // A real scroll toward the top: the row leaves or goes down by a screen's worth (a live
+            // row's height change above it moves it a little, and is no answer to the tap).
+            if !cell.exists || cell.frame.minY - still.y > 300 { return true }
             usleep(100_000)
         }
         return false
@@ -115,11 +117,25 @@ final class FeedMemCapReturnUITests: XCTestCase {
 
     /// The event rows on screen whose bottom is below `top`, top first: identifier and top.
     @MainActor private func eventRows(_ app: XCUIApplication, below top: CGFloat) -> [(id: String, y: CGFloat)] {
-        app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'feed.row.'")).allElementsBoundByIndex.prefix(10)
-            .map { ($0.identifier, $0.frame) }
-            .filter { $0.1.maxY > top + 1 && $0.1.height > 1 }
-            .sorted { $0.1.minY < $1.1.minY }
-            .map { (id: $0.0, y: $0.1.minY) }
+        read(app).rows.filter { $0.bottom > top + 1 }.map { (id: $0.id, y: $0.y) }
+    }
+
+    /// One snapshot of the list (one accessibility query, not one per cell): the "All" chip's top
+    /// and the event rows on screen, top first.
+    @MainActor private func read(_ app: XCUIApplication) -> (chipsY: CGFloat?, rows: [(id: String, y: CGFloat, bottom: CGFloat)]) {
+        guard let snap = try? app.tables["feed.list"].snapshot() else { return (nil, []) }
+        var chips: CGFloat?
+        var rows: [(id: String, y: CGFloat, bottom: CGFloat)] = []
+        var stack: [XCUIElementSnapshot] = [snap]
+        while let node = stack.popLast() {
+            if node.elementType == .cell, node.identifier.hasPrefix("feed.row."), node.frame.height > 1 {
+                rows.append((id: node.identifier, y: node.frame.minY, bottom: node.frame.maxY))
+                continue
+            }
+            if chips == nil, node.elementType == .button, node.label == "All" { chips = node.frame.minY }
+            stack.append(contentsOf: node.children)
+        }
+        return (chips, rows.sorted { $0.y < $1.y })
     }
 
     /// The first event row under the chips (seeded or live): its id and top.
@@ -149,26 +165,36 @@ final class FeedMemCapReturnUITests: XCTestCase {
             return false
         }
         let landedRow = firstRow(app, below: top.maxY)
+        // A live event arriving at the top takes the first place (base and head alike): only a
+        // first row that is not a newer live arrival counts as the first place changing.
+        func liveTick(_ id: String) -> Int? { id.hasPrefix("stress-live-") ? Int(id.dropFirst("stress-live-".count)) : nil }
+        var newestLive = landedRow.flatMap { liveTick($0.id) } ?? -1
+        var lastFirst = landedRow?.id
+        var displaced = 0, arrivals = 0
         var samples: [String] = []
         var worst: CGFloat = 0
-        var rows: Set<String> = []
         let s0 = Date()
         while Date().timeIntervalSince(s0) < 3 {
             let at = String(format: "%.2f", Date().timeIntervalSince(s0))
-            if all.exists {
-                let dy = all.frame.minY - top.minY
+            let now = read(app)
+            if let chipsY = now.chipsY ?? (all.exists ? all.frame.minY : nil) {
+                let dy = chipsY - top.minY
                 worst = max(worst, abs(dy))
-                let row = firstRow(app, below: top.maxY)
-                if let row { rows.insert(row.id) }
-                samples.append("\(at):\(f(dy))/\(row.map { "\($0.id)@\(f($0.y))" } ?? "-")")
+                let row = now.rows.first { $0.bottom > top.maxY + 1 }
+                let id = row.map { String($0.id.dropFirst("feed.row.".count)) }
+                if let id, id != lastFirst {
+                    if let k = liveTick(id), k > newestLive { newestLive = k; arrivals += 1 } else { displaced += 1 }
+                    lastFirst = id
+                }
+                samples.append("\(at):\(f(dy))/\(id ?? "-")@\(row.map { f($0.y) } ?? "-")")
             } else {
                 worst = .infinity
                 samples.append("\(at):gone")
             }
-            usleep(100_000)
+            usleep(50_000)
         }
         let first = landedRow.map { "\($0.id)@\(f($0.y))" } ?? "none"
-        print("MEMCAP-SLIDE \(label) landed=\(String(format: "%.1f", landedAt))s maxSlide=\(worst.isFinite ? f(worst) : "gone")pt firstRow=\(first) firstRowChanged=\(rows.count > 1) n=\(samples.count) samples=[\(samples.joined(separator: " "))]")
+        print("MEMCAP-SLIDE \(label) landed=\(String(format: "%.1f", landedAt))s maxSlide=\(worst.isFinite ? f(worst) : "gone")pt firstRow=\(first) firstRowDisplaced=\(displaced) liveArrivals=\(arrivals) n=\(samples.count) samples=[\(samples.joined(separator: " "))]")
         return true
     }
 
