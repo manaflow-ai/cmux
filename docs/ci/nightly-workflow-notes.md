@@ -479,7 +479,10 @@ gcp-agent-lane-1 and the 24 GiB ovh-2-N/hetzner-2-N runners, never an elastic sl
 which keeps that label for the essential jobs' first attempts (the test_nightly_owned_minis_only.NIGHTLY_PINNED_JOBS
 route), for this advisory job only and on every attempt, since a rerun on `cmux-linux` can land on an elastic slot and die
 (test_nightly_owned_minis_only.RESERVED_MEMORY_JOBS). app-store-shelf.yml keeps `cmux-linux`. Undo it once elastic
-slots get 16 GiB or more.
+slots get about 24 GiB, as every green shelf had: the pool's job-start hook gives a slot one cargo job per 3 GiB
+(cmuxterm-hq linux-runner-pool pool.sh, `cmux-cargo-jobs:`), so a 16 GiB slot runs 5 rustcs at once, and in job
+143853692974 acpmux (12.9 GiB) and cmux-tui-core (7.9 GiB) were compiling together. 16 GiB holds only with
+`CARGO_BUILD_JOBS=1`.
 
 ## note-54
 

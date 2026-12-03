@@ -620,7 +620,8 @@ class NightlyTrustedRouting(unittest.TestCase):
     def test_every_linux_nightly_job_takes_one_of_our_runners(self):
         # Nightlies never use Blacksmith (Lawrence, 2026-10-30). Every job whose route can name Ubuntu (a
         # Linux control, or a fork's fallback) resolves, with no placement or pick, to the owned nightly slot,
-        # the nightly-only Mac pool, our Linux pool (cmux-linux) or (a secret job glaeda does not give the whole mini yet) the ephemeral JIT
+        # the nightly-only Mac pool, our Linux pool (cmux-linux), the reserved nightly Linux label (RESERVED_MEMORY_JOBS)
+        # or (a secret job glaeda does not give the whole mini yet) the ephemeral JIT
         # nightly label on every attempt, whatever LINUX_RUNNER or RUNNER_POOLS hold. Never GitHub-hosted Ubuntu:
         # it starts nothing in manaflow-ai.
         checked = 0
