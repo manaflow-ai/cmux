@@ -37,6 +37,12 @@ final class ListStressRig: NSObject {
     /// its bottom) is logged, and a pass ends after 90 s either way.
     private var placed: CGFloat?
     private var fights = 0
+    /// A down pass at the list's current end: the content height there, and frames waited for a
+    /// page to land (a paged list grows as the reader nears its end; the pass goes on when it does).
+    private var edgeHeight: CGFloat?
+    private var edgeFrames = 0
+    /// Frames a down pass waits at the end for the next page before it ends there.
+    private static let pageWaitFrames = 30
     /// `CMUX_MOBILE_LIST_PAN=1`: the passes pan sideways (the diff's unwrapped code).
     private var horizontal: Bool { settings.pans }
     private var live: Task<Void, Never>?
@@ -592,6 +598,8 @@ final class ListStressRig: NSObject {
         passStart = nil
         placed = nil
         fights = 0
+        edgeHeight = nil
+        edgeFrames = 0
         let link = CADisplayLink(target: self, selector: #selector(step(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
@@ -623,7 +631,23 @@ final class ListStressRig: NSObject {
         // disk back): the end of what is drawn is not the list's end while more is coming, so the
         // pass waits there for it, as base's pass scrolled every row of its whole list.
         if reachedEnd, !timedOut, settings.screen == "home", HomeListProbeHook.shared.hasMore?(direction > 0) == true { return }
-        guard reachedEnd || timedOut else { return }
+        var atEnd = reachedEnd
+        if reachedEnd, direction > 0, !horizontal, settings.screen == "workspaces" {
+            // The Workspaces list on PagedList reads its next page as the reader nears its end: the
+            // pass waits there a moment, goes on when the content grows, and ends when it does not.
+            // The old list (every row held) waits the same frames, once, so base and head match.
+            let height = scrollView.contentSize.height
+            if let edgeHeight, height > edgeHeight + 1 {
+                self.edgeHeight = height
+                edgeFrames = 0
+                atEnd = false
+            } else {
+                if edgeHeight == nil { edgeHeight = height }
+                edgeFrames += 1
+                atEnd = edgeFrames >= Self.pageWaitFrames
+            }
+        }
+        guard atEnd || timedOut else { return }
         link.invalidate()
         self.link = nil
         FrameIntervalLog.shared.end()
