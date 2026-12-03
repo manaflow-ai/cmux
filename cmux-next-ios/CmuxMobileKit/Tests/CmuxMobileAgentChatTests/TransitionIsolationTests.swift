@@ -12,31 +12,79 @@ import Testing
 /// The compiler can't catch this (`@preconcurrency` makes the off-actor call only a warning), so
 /// this scan of the sources does.
 @Suite struct TransitionIsolationTests {
-    /// Every custom `Transition` in the kit's sources declares its `body` `nonisolated`, so a new one
-    /// can't bring the crash back in another file.
+    /// Every custom `Transition` in the kit's sources (a `struct`, `enum`, `class` or `extension`
+    /// conformance, generic or not) has its `body(content:phase:)` somewhere in the sources, in any
+    /// file, and every such `body` is `nonisolated`.
     @Test func everyCustomTransitionBodyIsNonisolated() throws {
         let sources = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources")
-        let conformance = try Regex(#"(struct|enum|class)\s+\w+\s*:[^{]*\bTransition\b[^{]*\{"#)
-        var checked = 0
-        var offenders: [String] = []
-        let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)
+        let texts = try Self.swiftFiles(under: sources)
+        let scan = TransitionScan(files: texts)
+        #expect(!scan.conformers.isEmpty, "found no custom Transition under \(sources.path); the scan is broken")
+        #expect(scan.withoutBody.isEmpty, "a custom Transition whose body(content:phase:) the scan can't find: \(scan.withoutBody)")
+        #expect(scan.isolatedBodies.isEmpty, "a custom Transition's body must be nonisolated: \(scan.isolatedBodies)")
+    }
+
+    /// The scan itself: it sees extension and generic conformances, and a body declared in another
+    /// file than the conformance, and it flags a body that isn't nonisolated.
+    @Test func scanCoversEveryConformanceForm() {
+        let scan = TransitionScan(files: [
+            "A.swift": "struct Plain: Transition {\n    nonisolated func body(content: Content, phase: TransitionPhase) -> some View { content }\n}",
+            "B.swift": "struct Wrapped<T: Equatable>: Transition {\n    func body(content: Content, phase: TransitionPhase) -> some View { content }\n}",
+            "C.swift": "struct Split {}\nextension Split: Transition {}",
+            "D.swift": "extension Split {\n    func body(content: Content, phase: TransitionPhase) -> some View { content }\n}",
+            "E.swift": "struct Missing: View, Transition {}",
+        ])
+        #expect(scan.conformers == ["Missing", "Plain", "Split", "Wrapped"])
+        #expect(scan.withoutBody == ["Missing"])
+        #expect(scan.isolatedBodies == ["B.swift: Wrapped", "D.swift: Split"])
+    }
+
+    private static func swiftFiles(under root: URL) throws -> [String: String] {
+        var out: [String: String] = [:]
+        let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)
         while let file = files?.nextObject() as? URL {
             guard file.pathExtension == "swift" else { continue }
-            let text = try String(contentsOf: file, encoding: .utf8)
-            for match in text.matches(of: conformance) {
-                checked += 1
-                let rest = text[match.range.upperBound...]
-                guard let body = rest.range(of: "func body(content:") else { continue }
-                let line = rest[..<body.lowerBound].split(separator: "\n", omittingEmptySubsequences: false).last ?? ""
-                if !line.contains("nonisolated") {
-                    offenders.append("\(file.lastPathComponent): \(text[match.range].prefix(60))")
+            out[file.path] = try String(contentsOf: file, encoding: .utf8)
+        }
+        return out
+    }
+}
+
+/// A text scan of Swift sources for `Transition` conformances and their `body(content:phase:)`.
+struct TransitionScan {
+    /// Every type declared or extended with a `Transition` conformance.
+    private(set) var conformers: [String] = []
+    /// Conformers with no `body(content:phase:)` in any file.
+    private(set) var withoutBody: [String] = []
+    /// `file: Type` for each `body(content:phase:)` declared without `nonisolated`.
+    private(set) var isolatedBodies: [String] = []
+
+    init(files: [String: String]) {
+        // `struct Name<...>: A, Transition, B {` and `extension Name: Transition where ... {`.
+        let conformance = /(?:struct|enum|class|actor|extension)\s+([A-Za-z_][\w.]*)(?:<[^{]*?>)?\s*:[^{]*?\bTransition\b[^{]*\{/
+        // A declaration that opens a type's scope, for finding which type a body belongs to.
+        let scope = /(?:struct|enum|class|actor|extension)\s+([A-Za-z_][\w.]*)/
+        let body = /func\s+body\s*\(\s*content\s*:[^)]*\bphase\s*:\s*TransitionPhase/
+        var names = Set<String>()
+        var owners = Set<String>()
+        for (path, text) in files.sorted(by: { $0.key < $1.key }) {
+            for match in text.matches(of: conformance) { names.insert(String(match.output.1)) }
+            for match in text.matches(of: body) {
+                let before = text[..<match.range.lowerBound]
+                let owner = before.matches(of: scope).last.map { String($0.output.1) } ?? "?"
+                owners.insert(owner)
+                // The modifiers since the previous statement or brace.
+                let start = before.lastIndex(where: { "{};".contains($0) }).map { before.index(after: $0) } ?? before.startIndex
+                if !before[start...].contains("nonisolated") {
+                    isolatedBodies.append("\(URL(fileURLWithPath: path).lastPathComponent): \(owner)")
                 }
             }
         }
-        #expect(checked > 0, "found no custom Transition under \(sources.path); the scan is broken")
-        #expect(offenders.isEmpty, "a custom Transition's body must be nonisolated: \(offenders)")
+        conformers = names.sorted()
+        withoutBody = conformers.filter { !owners.contains($0) }
+        isolatedBodies.sort()
     }
 }
 #endif
