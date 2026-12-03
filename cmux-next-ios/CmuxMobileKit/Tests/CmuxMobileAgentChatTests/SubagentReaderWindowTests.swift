@@ -202,12 +202,15 @@ import UIKit
         for n in 1000..<2000 { store.apply(.subagentUpdate(subagentID: "s", SubagentWindowTests.item(n))) }
         #expect(store.subagent("s")?.items.contains { $0.id == "c-live" } == true, "the running call went to disk")
         store.apply(.subagentUpdate(subagentID: "s", .toolCallUpdate(ACPToolCallUpdate(toolCallId: "live", status: .completed))))
-        let calls = try #require(store.subagent("s")).items.filter { $0.id == "c-live" }
-        #expect(calls.count == 1, "the update found the call in memory")
-        if case .tool(let call) = calls.first { #expect(!call.isRunning, "the call took its update") }
         for n in 2000..<2100 { store.apply(.subagentUpdate(subagentID: "s", SubagentWindowTests.item(n))) }
         #expect(Self.held(store) <= AgentChatStore.subagentRowsCap, "held \(Self.held(store)) rows once the call ended")
         #expect(Self.total(store) == 2101)
+        // Wherever it went once done, the call took its update, once.
+        await store.showNewestSubagentItemsNow("s")
+        while store.subagentItemsOnDisk("s") > 0 { await store.loadEarlierSubagentItemsNow("s") }
+        let calls = try #require(store.subagent("s")).items.filter { $0.id == "c-live" }
+        #expect(calls.count == 1, "the call is in the subagent once")
+        if case .tool(let call) = calls.first { #expect(!call.isRunning, "the call took its update") }
     }
 
     @Test func aLiveItemBelowTheReaderStaysInMemoryAndTakesItsUpdate() async throws {
@@ -221,9 +224,13 @@ import UIKit
         let items = try #require(store.subagent("s")).items
         #expect(items.contains { $0.id == "c-live" }, "the running call went to disk")
         store.apply(.subagentUpdate(subagentID: "s", .toolCallUpdate(ACPToolCallUpdate(toolCallId: "live", status: .completed))))
-        let after = try #require(store.subagent("s")).items
-        #expect(after.filter { $0.id == "c-live" }.count == 1, "the update found the call in memory")
+        // Done, the call is no longer live: it may go to the newer disk with the rows around it.
         #expect(Self.total(store) == 1701)
+        await store.showNewestSubagentItemsNow("s")
+        while store.subagentItemsOnDisk("s") > 0 { await store.loadEarlierSubagentItemsNow("s") }
+        let calls = try #require(store.subagent("s")).items.filter { $0.id == "c-live" }
+        #expect(calls.count == 1, "the call is in the subagent once")
+        if case .tool(let call) = calls.first { #expect(!call.isRunning, "the update found the call in memory") }
     }
 
     @Test func aReplayOfItemsOnTheNewerDiskAddsNothing() async throws {

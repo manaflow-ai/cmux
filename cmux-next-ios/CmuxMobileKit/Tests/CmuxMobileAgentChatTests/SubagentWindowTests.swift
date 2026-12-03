@@ -175,6 +175,9 @@ import UIKit
         // Back at the end, the pages brought back go to disk again.
         host.jumpToEnd()
         for _ in 0..<20 { await ListWorkCountersTests.frame(window) }
+        // The newer disk moves under the older one a page at a time.
+        for _ in 0..<200 where store.subagentNewerItemsOnDisk("s") > 0 { await ListWorkCountersTests.frame(window) }
+        #expect(store.subagentNewerItemsOnDisk("s") == 0, "the newer disk moved under the older one")
         let after = try #require(store.subagent("s"))
         #expect(after.items.count <= SubagentWindow.limit, "back at the end, \(after.items.count) items stay in memory")
         #expect(store.subagentItemsOnDisk("s") + after.items.count == 2000)

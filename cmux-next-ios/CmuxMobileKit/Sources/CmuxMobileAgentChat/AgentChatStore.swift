@@ -1681,7 +1681,8 @@ public final class AgentChatStore {
 
     /// The reader nears the bottom of subagent `id`'s shown rows: its newer page comes back.
     func loadNewerSubagentItems(_ id: String) {
-        guard let window = subagentNewer[id], window.items > 0, !window.loading, !window.draining else { return }
+        // (Only below a window: once a jump clears it, the newer disk is the move's alone.)
+        guard let window = subagentNewer[id], window.gapAfter != nil, window.items > 0, !window.loading, !window.draining else { return }
         window.loading = true
         window.task = Task { @MainActor [weak self] in
             let page = await window.pop()
@@ -1706,7 +1707,9 @@ public final class AgentChatStore {
         defer { subagentWindowChanged() }
         guard let index = subagents.firstIndex(where: { $0.id == id }),
               let gap = subagentGapIndex(id, in: subagents[index].items) else {
-            if window.items == 0 { window.discard(); subagentNewer[id] = nil }
+            // A page with no window to land under would be lost: loads run only below a window.
+            assert(back.isEmpty, "a newer subagent page landed with no reader's window")
+            if window.items == 0, !window.draining { window.discard(); subagentNewer[id] = nil }
             return
         }
         let present = Set(subagents[index].items.map(\.id))
@@ -1740,7 +1743,9 @@ public final class AgentChatStore {
         // memory hides nothing: the window just ends.)
         if let gap = subagentGapIndex(id, in: items) { spillSubagentOlder(id, index, items, cut: gap + 1) }
         window.gapAfter = nil
-        subagentWindowChanged()
+        // The move is in place before anyone hears of the jump (an observer that asks for a newer
+        // page must find the newer disk taken).
+        defer { subagentWindowChanged() }
         guard window.items > 0 else {
             window.discard()
             subagentNewer[id] = nil
