@@ -184,16 +184,20 @@ import Testing
     }
 
     @Test func conEmuProgressReportSurvivesChunkSplits() {
-        let full = "L\(ESC)]9;4;1;42\(BEL)R"
-        let allBytes = Array(full.utf8)
-        for cut in 1..<allBytes.count {
-            var filter = RemoteTmuxNotificationOSCFilter()
-            var out = Data()
-            var notifications = 0
-            out.append(filter.filter(Data(allBytes[0..<cut])) { _, _ in notifications += 1 })
-            out.append(filter.filter(Data(allBytes[cut...])) { _, _ in notifications += 1 })
-            #expect(out == bytes(full), "split at \(cut)")
-            #expect(notifications == 0, "split at \(cut)")
+        for full in [
+            "L\(ESC)]9;4;1;42\(BEL)R",
+            "L\(ESC)]9;4;1;42\(ST)R",
+        ] {
+            let allBytes = Array(full.utf8)
+            for cut in 1..<allBytes.count {
+                var filter = RemoteTmuxNotificationOSCFilter()
+                var out = Data()
+                var notifications = 0
+                out.append(filter.filter(Data(allBytes[0..<cut])) { _, _ in notifications += 1 })
+                out.append(filter.filter(Data(allBytes[cut...])) { _, _ in notifications += 1 })
+                #expect(out == bytes(full), "split at \(cut)")
+                #expect(notifications == 0, "split at \(cut)")
+            }
         }
     }
 
