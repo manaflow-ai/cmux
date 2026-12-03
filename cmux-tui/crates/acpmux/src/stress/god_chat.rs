@@ -544,11 +544,16 @@ fn god_chat_alone() {
         !god.again_read.is_nan() && !small.again_read.is_nan(),
         "the store opened for the second restart"
     );
-    flat("restart bytes read", small.again_read, god.again_read, 1024.0 * 1024.0);
+    // Judged as one: the start's read and its background read. `rchar` is the whole process's, so
+    // whatever the hub's background tasks read while `Hub::new` runs lands in the start's share,
+    // and how much does is a race, not the history: the small chat's start read 6.6 MB under CPU
+    // load and 12.9 MB with the load lifted, the same night (run 47000246352, chat x1), while the
+    // 1 GB god chat read 10.1 MB both times; its sum held at 20.1 to 26.4 MB small, 22.1 MB god.
+    // Judged apart, the start's share failed every CPU-loaded lab night (ratio 1.53, 1.72).
     flat(
-        "restart background bytes read",
-        small.again_after_read,
-        god.again_after_read,
+        "restart bytes read, the start and its background",
+        small.again_read + small.again_after_read,
+        god.again_read + god.again_after_read,
         1024.0 * 1024.0,
     );
     // A first start (no restore point yet, no scan ever made a copy) reads each filled segment's
