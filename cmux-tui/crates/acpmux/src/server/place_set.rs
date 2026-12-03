@@ -173,6 +173,16 @@ fn refused(id: &str, mode: &PlaceMode, reason: impl Into<String>) -> Value {
     chat(id, State::Refused, mode, &[], Some(reason.into()))
 }
 
+/// `_acpmux/place_set`, `place_undo`, `place_get` and `place_cancel` (`requests.rs`).
+pub(super) async fn route(hub: &Arc<Hub>, method: &str, params: &Value) -> Result<Value, RpcError> {
+    match method {
+        "_acpmux/place_set" => set(hub, params).await,
+        "_acpmux/place_undo" => undo(hub, params).await,
+        "_acpmux/place_get" => get(hub, params).await,
+        _ => cancel(hub, params).await,
+    }
+}
+
 pub(super) async fn set(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
     let (ids, single) = ids_of(params)?;
     let place = params.get("place").ok_or_else(|| RpcError::invalid_params("place is required"))?;
@@ -440,9 +450,7 @@ pub(super) async fn cancel(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
             continue;
         };
         // Frozen for the move: it ends here unless the target may hold the chat already.
-        if session.moving().is_some()
-            && hub.cancel_unread_move(&session) == crate::hub::MoveCancel::PastCutOver
-        {
+        if session.moving().is_some() && hub.cancel_unread_move(&session) {
             chats.push(chat(&id, State::Moving, &mode, &[], Some(PAST_CUT_OVER.into())));
             continue;
         }
@@ -703,7 +711,7 @@ async fn output_until(
                 // Frozen since the Cancel was asked: given back here before the cut-over; past
                 // it the move runs out and the ask is not honoured.
                 if session.moving().is_some()
-                    && hub.cancel_unread_move(session) == crate::hub::MoveCancel::PastCutOver
+                    && hub.cancel_unread_move(session)
                 {
                     cancel.asked.store(false, std::sync::atomic::Ordering::SeqCst);
                     continue;
