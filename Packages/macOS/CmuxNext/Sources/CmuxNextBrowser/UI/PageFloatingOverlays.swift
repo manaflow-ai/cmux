@@ -38,6 +38,11 @@ final class PageFloatingOverlays {
         /// Its top left at `topLeft` in the page (points from the page's top left corner), kept
         /// inside the page's insets (the verification code suggestion under its field).
         case anchored(topLeft: CGPoint)
+        /// Centered on the page's top edge, `inset` plus its lift below it (the agent's badge and
+        /// Take over card, the Hand back pill: clear of the bottom cards).
+        case topCenter
+        /// The whole page area, edge to edge (the agent's border; it passes clicks through).
+        case fill
     }
 
     private struct Card {
@@ -276,12 +281,20 @@ final class PageFloatingOverlays {
         let size = if card.handle != nil, card.view.frame.width > 0 { card.view.frame.size } else { card.lastSize ?? card.view.fittingSize }
         let width = min(size.width, max(0, clip.width - inset * 2))
         let x = switch card.placement {
-        case .bottomCenter: clip.midX - width / 2
+        case .bottomCenter, .topCenter: clip.midX - width / 2
         case .bottomLeading: clip.minX + inset
         case .anchored(let topLeft): min(max(clip.minX + topLeft.x, clip.minX + inset), clip.maxX - inset - width)
+        case .fill: clip.minX
         }
-        if case .anchored(let topLeft) = card.placement {
+        switch card.placement {
+        case .anchored(let topLeft):
             return CGRect(x: x, y: clip.maxY - topLeft.y - size.height, width: width, height: size.height).intersection(clip)
+        case .topCenter:
+            return CGRect(x: x, y: clip.maxY - inset - card.lift - size.height, width: width, height: size.height).intersection(clip)
+        case .fill:
+            return clip
+        case .bottomCenter, .bottomLeading:
+            break
         }
         // A card taller than a short page shows cut by it, as before: only what of it the page holds counts.
         return CGRect(x: x, y: clip.minY + inset + card.lift, width: width, height: size.height).intersection(clip)
@@ -304,8 +317,11 @@ final class PageFloatingOverlays {
     func setLift(_ lift: CGFloat, for view: NSView) {
         guard let index = cards.firstIndex(where: { $0.view === view }), cards[index].lift != lift else { return }
         cards[index].lift = lift
-        if case .anchored = cards[index].placement { return }
-        cards[index].bottom?.constant = -BrowserMetrics.overlayInset - lift
+        switch cards[index].placement {
+        case .anchored, .fill: return
+        case .topCenter: cards[index].bottom?.constant = BrowserMetrics.overlayInset + lift
+        case .bottomCenter, .bottomLeading: cards[index].bottom?.constant = -BrowserMetrics.overlayInset - lift
+        }
         sync()
     }
 
@@ -326,10 +342,29 @@ final class PageFloatingOverlays {
             ])
             return top
         }
+        if case .fill = placement {
+            let top = view.topAnchor.constraint(equalTo: holder.topAnchor)
+            NSLayoutConstraint.activate([
+                top,
+                view.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
+                view.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
+                view.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
+            ])
+            return top
+        }
+        if case .topCenter = placement {
+            let top = view.topAnchor.constraint(equalTo: holder.topAnchor, constant: inset + lift)
+            NSLayoutConstraint.activate([
+                top,
+                view.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
+                view.leadingAnchor.constraint(greaterThanOrEqualTo: holder.leadingAnchor, constant: inset),
+                view.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor, constant: -inset),
+            ])
+            return top
+        }
         let horizontal = switch placement {
         case .bottomCenter: view.centerXAnchor.constraint(equalTo: holder.centerXAnchor)
-        case .bottomLeading: view.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: inset)
-        case .anchored: view.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: inset)
+        case .bottomLeading, .anchored, .topCenter, .fill: view.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: inset)
         }
         let bottom = view.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -inset - lift)
         NSLayoutConstraint.activate([

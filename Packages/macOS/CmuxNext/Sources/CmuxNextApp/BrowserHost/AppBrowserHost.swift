@@ -32,10 +32,13 @@ final class AppBrowserHost {
     private var agentCursorSettingObservation: Task<Void, Never>?
     /// The agent cursor of `cmux browser <tab>` page commands.
     let pageInputCursor: AppPageInputCursor
+    /// What each tab's lease shows on its page and tab, and the person's Take over and Hand back.
+    let leaseBoard: BrowserAgentLeaseBoard
 
     init(services: AppServices, installID: String = AppBrowserHost.installID()) {
         self.services = services
         pageInputCursor = AppPageInputCursor(services: services)
+        leaseBoard = .shared
         let tabs = AppBrowserHostTabs(services: services)
         let relay = AppDevToolsRelay(services: services, marking: tabs)
         relay.drivable = { [weak tabs] id in tabs?.isDrivable(id) ?? false }
@@ -78,11 +81,19 @@ final class AppBrowserHost {
                   let parent = services.locateTab(surface: opener) else { return }
             provider.reportTabCreated(targetID: tab.id, openerTargetID: parent.id)
         }
-        leaseObservation = provider.observeLeases { [cursorLeases, weak services] targetID, lease in
+        leaseObservation = provider.observeLeases { [cursorLeases, leaseBoard, weak services] targetID, lease in
             // A page an agent holds never freezes or hibernates (smarter hibernation, msg 9103).
             services?.cache.hibernation?.noteLease(targetID, held: lease != nil)
             AgentCursorPresenceColors.shared.leaseChanged(target: targetID, session: lease?.session, terminal: lease?.terminal)
             cursorLeases.leaseChanged(target: targetID, session: lease?.session, wireState: lease?.state)
+            leaseBoard.set(lease.map(Self.boardLease), for: targetID)
+        }
+        // The page's Take Over and Hand Back: the person's `lease.user` ops (origin user, host-applied).
+        leaseBoard.perform = { [weak provider] action, targetID in
+            provider?.requestLeaseAction(action == .takeOver ? .takeOver : .handBack, targetID: targetID)
+        }
+        leaseBoard.color = { [weak services] session in
+            NSColor(cgColor: AgentCursorPresenceColors.shared.color(for: session, store: services?.daemon.store)) ?? .controlAccentColor
         }
         inputObservation = provider.observeInputs { [inputBridge, weak services] event in
             // An agent's click, key or typing is a user gesture for the tab's
@@ -124,24 +135,17 @@ final class AppBrowserHost {
         }
     }
 
-    /// Starts the provider (it dials once the daemon gives credentials) and feeds it a person's key
-    /// downs and scroll starts: before dispatch, when focus already names the
-    /// page that gets them. A key down is reported before the key router
-    /// runs, so an app shortcut pressed on a leased page also pauses the
-    /// lease (accepted). A scroll counts only on the focused page. Clicks come
-    /// from the app's mouse-down observer, after dispatch (focus has moved
-    /// to the clicked page).
+    /// Starts the provider (it dials once the daemon gives credentials) and keeps a person's input off a
+    /// page an agent drives (``BrowserAgentLeaseBoard/blocksInput(_:keyWindow:)``): input never takes a tab
+    /// from its agent; the page's Take over does (Lawrence 2026-12-03).
     func start() {
         tabs.start()
         provider.start()
         // AppServices.settings follows from its didSet; a controller set before the host is followed here.
         if let settings = services?.settings { follow(settings) }
         watchDaemonConnection()
-        let application = NSApp as? CmuxApplication
-        let earlier = application?.inputObserver
-        application?.inputObserver = { [weak self] event in
-            earlier?(event)
-            if event.type == .keyDown || event.type == .scrollWheel { self?.noteInput(event) }
+        (NSApp as? CmuxApplication)?.pageInputGuard = { [leaseBoard] event, keyWindow in
+            leaseBoard.blocksInput(event, keyWindow: keyWindow)
         }
     }
 
@@ -161,19 +165,6 @@ final class AppBrowserHost {
         }
     }
 
-    /// A person's event reached a page: `user.input` when the page is leased.
-    /// Only events AppKit dispatches come here; the WebKit driver calls the
-    /// web view directly and CDP input stays inside Chromium, so agent input
-    /// never pauses a lease.
-    func noteInput(_ event: NSEvent) {
-        let synthetic = (NSApp as? CmuxApplication)?.currentEventIsSynthetic ?? false
-        guard ProviderUserInput.pausesLease(event, synthetic: synthetic),
-              let window = CmuxApplication.accessibilityWindow(for: event.window ?? NSApp.keyWindow),
-              let services, let controller = services.windows.controllers.first(where: { $0.window === window }),
-              case .browserPage(_, let tab) = controller.focus.state.resolved else { return }
-        provider.reportUserInput(event: event, synthetic: synthetic, targetID: tab)
-    }
-
     /// The content that shows or parks `workspaceID`: its window's shown content first.
     /// The window that shows `workspaceID`, else one that keeps it parked or lists it (a parked one
     /// released under memory pressure): its window-level cursor slot draws the workspace's agent cursors.
@@ -182,6 +173,14 @@ final class AppBrowserHost {
         if let shown = controllers.first(where: { $0.content?.workspace.id == workspaceID }) { return shown }
         return controllers.first { controller in controller.parked[workspaceID] != nil }
             ?? controllers.first { services.windows.registry.members(of: $0.state.id).contains(workspaceID) }
+    }
+
+    /// A lease frame as the page and tab show it: the agent's cursor-tag name, who holds the tab.
+    static func boardLease(_ lease: ProviderLease) -> BrowserAgentLeaseBoard.Lease {
+        BrowserAgentLeaseBoard.Lease(agent: AgentCursorSessionLabel(sessionID: lease.session, unnamed: AgentCursorTagLinks.unnamed).text,
+                                     session: lease.session,
+                                     agentDrives: BrowserAgentLeaseBoard.Lease.agentDrives(wireState: lease.state),
+                                     agentWaits: lease.waiting)
     }
 
     /// One provider per install: a random id kept in the app's defaults.

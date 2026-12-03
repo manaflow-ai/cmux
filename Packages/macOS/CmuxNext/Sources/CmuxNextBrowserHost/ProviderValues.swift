@@ -56,9 +56,12 @@ public nonisolated struct ProviderLease: Hashable, Sendable {
     /// The holder's cmux terminal (`term_…`) when its client named one, so the
     /// cursor takes that agent's presence color (cx-gg84). Display only.
     public var terminal: String?
+    /// The holder has a call waiting for the person to hand the tab back (`paused` or `user_driving`):
+    /// the hand-back pill shows the agent's request.
+    public var waiting: Bool
 
     public init(session: String, actor: String, onBehalfOf: String? = nil, origin: String, label: String, sinceMs: UInt64,
-                state: String? = nil, terminal: String? = nil) {
+                state: String? = nil, terminal: String? = nil, waiting: Bool = false) {
         self.session = session
         self.actor = actor
         self.onBehalfOf = onBehalfOf
@@ -67,5 +70,6 @@ public nonisolated struct ProviderLease: Hashable, Sendable {
         self.sinceMs = sinceMs
         self.state = state
         self.terminal = terminal
+        self.waiting = waiting
     }
 }

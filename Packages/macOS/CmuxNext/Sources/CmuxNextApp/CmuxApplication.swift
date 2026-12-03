@@ -68,6 +68,10 @@ final class CmuxApplication: NSApplication, CEFAppProtocol, ActivationRefusing {
     var leftButtonObserver: ((NSEvent) -> Void)?
     /// Set once by `AppServices`: a key-down, before anything handles it.
     var keyDownObserver: ((NSEvent) -> Void)?
+    /// Set once by `AppBrowserHost`: true when a person's event must not reach its page, because an
+    /// agent drives that page (`BrowserAgentLeaseBoard.blocksInput`). Asked after the key router, right
+    /// before AppKit delivers the event; the app's own synthetic input (an agent's page command) passes.
+    var pageInputGuard: ((NSEvent, NSWindow?) -> Bool)?
     /// Where the left mouse-down in dispatch went down (screen coordinates), taken before AppKit
     /// dispatched it: a titlebar press's window drag has moved the window by the time it returns.
     private(set) var mouseDownScreenLocation: NSPoint?
@@ -152,6 +156,8 @@ final class CmuxApplication: NSApplication, CEFAppProtocol, ActivationRefusing {
         if event.type == .keyDown, FindPillView.forwardArrowKeyDown(event, in: keyWindow ?? event.window) { return }
         if event.type == .keyUp || event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown, keyUpOrClickInterceptor?(event) == true { return }
         if fullScreenTitlebarPresses.take(event, in: event.window) { return }
+        // A page an agent drives takes none of the person's input; only its Take Over does (Lawrence 2026-12-03).
+        if !currentEventIsSynthetic, let pageInputGuard, pageInputGuard(event, keyWindow) { return }
         if event.type == .leftMouseDown || event.type == .leftMouseUp {
             BenchSpans.measure(event.type == .leftMouseDown ? "app.sendEvent.down" : "app.sendEvent.up") { super.sendEvent(event) }
         } else { super.sendEvent(event) }

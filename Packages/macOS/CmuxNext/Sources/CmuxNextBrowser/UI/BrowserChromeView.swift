@@ -112,6 +112,8 @@ public final class BrowserChromeView: NSView {
     private var promptObservation: ObservationLoop?
     /// Follows the tab's hovered link (`renderLinkStatus`).
     private var linkStatusObservation: ObservationLoop?
+    /// Follows the shown tab's automation lease (`renderAgentLease`).
+    var agentLeaseObservation: ObservationLoop?
     /// The address a page woken from hibernation slept on, shown until the
     /// woken page reports a real one (`holdAddress(whileWaking:)`).
     var wakingAddress: BrowserTabState?
@@ -390,6 +392,7 @@ public final class BrowserChromeView: NSView {
         observation?.cancel()
         promptObservation?.cancel()
         linkStatusObservation?.cancel()
+        agentLeaseObservation?.cancel()
         // Another page in this toolbar: the held address was the old page's (a tab switch put back its own).
         if let old, old !== tab, !parksLeavingPage { wakingAddress = nil }
         siteZoom.follow(tab)
@@ -421,6 +424,7 @@ public final class BrowserChromeView: NSView {
             self?.updateOcclusion()
         }
         linkStatusObservation = ObservationLoop { [weak self] in self?.renderLinkStatus() }
+        followAgentLease()
     }
 
     /// Permission prompts in the bar; JavaScript dialogs as cmux dialogs on this tab.

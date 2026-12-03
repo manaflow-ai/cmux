@@ -842,7 +842,6 @@ final class AppServices {
             self?.notifications.noteMouseDown(in: event.window, at: event.locationInWindow, left: event.type == .leftMouseDown,
                                               screen: event.type == .leftMouseDown ? app?.mouseDownScreenLocation : nil,
                                               synthetic: app?.currentEventIsSynthetic ?? false)
-            self?.browserHost?.noteInput(event)
             // A click anywhere ends link hints and a waiting chord (it may move the keyboard).
             self?.linkHints.cancel()
             self?.windowHints.cancel()
