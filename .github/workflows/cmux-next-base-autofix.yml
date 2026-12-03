@@ -121,6 +121,7 @@ on:
       - scripts/cmux-next/base-autofix-push.sh
       - scripts/cmux-next/base-autofix-compile-gate.sh
       - scripts/cmux-next/base-autofix-land.sh
+      - scripts/cmux-next/base-autofix-propose.sh
       - scripts/cmux-next/base-autofix-repair.sh
       - scripts/cmux-next/base-autofix-settings-exports.sh
       - scripts/cmux-next/base-autofix-action-exports.sh
@@ -292,7 +293,7 @@ jobs:
           out="$(bash scripts/cmux-next/base-autofix-push-preflight.sh "$GITHUB_REF_NAME")"
           echo "$out" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
           if grep -qx 'push=refused' <<<"$out"; then
-            echo "::error title=base autofix push refused::$(sed -n 's/^why=//p' <<<"$out"); this run repairs nothing."
+            echo "::warning title=base autofix push refused::$(sed -n 's/^why=//p' <<<"$out"); the repair waits for review in one pull request (base-autofix-propose.sh); the Mac exports and the graph/pin pushes are skipped."
           fi
 
   # Whether the Mac action-exports job runs: the paths changed since the last
@@ -1390,7 +1391,7 @@ jobs:
     # action exports job fails or is skipped.
     needs: [window, push-preflight, action-areas, webviews-fmt, clippy-fix, cargo-repairs, action-exports-linux, settings-exports-linux, action-exports, pushed-exports]
     if: >-
-      ${{ !cancelled() && needs.window.outputs.run == 'true' && needs.push-preflight.outputs.push != 'refused' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
+      ${{ !cancelled() && needs.window.outputs.run == 'true' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
     # A running repair finishes and lands on whatever feat-cmux-next is by then
     # (scripts/cmux-next/base-autofix-land.sh); a newer push replaces only a pending run.
     # The next run diffs from the last successful one. The run that carries Mac exports gets a
@@ -1798,6 +1799,7 @@ jobs:
           # fleet-compile-check.yml passes its candidate. Like TOKEN, only the push sees it.
           COMPILE_GATE_TOKEN: ${{ github.token }}
           ENABLED: ${{ vars.CMUX_NEXT_BASE_AUTOFIX == '1' }}
+          PUSH_REFUSED: ${{ needs.push-preflight.outputs.push }}
           HEAD_SHA: ${{ github.sha }}
           # A taken pack's exports are this commit's own (pushed-exports made_at is the run's commit).
           SETTINGS_MADE_AT: ${{ needs.pushed-exports.outputs.hit == 'true' && needs.pushed-exports.outputs.made_at || needs.settings-exports-linux.outputs.settings_made_at || needs.action-exports.outputs.settings_made_at }}
@@ -1826,6 +1828,14 @@ jobs:
           export CMUX_BASE_AUTOFIX_LEFT="$RUNNER_TEMP/base-autofix-left.txt"
           rm -f "$CMUX_BASE_AUTOFIX_LEFT"
           status=0
+          if [[ "$PUSH_REFUSED" == refused ]]; then
+            # The branch takes no direct push (a ruleset requires a pull request): the repair waits in the one open
+            # autofix pull request, and the run outputs left=true so the next run's "since" still covers it.
+            scripts/cmux-next/base-autofix-propose.sh "$remote" feat-cmux-next "$HEAD_SHA" 2>&1 \
+              | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+            echo "left=true" >> "$GITHUB_OUTPUT"
+            exit "$status"
+          fi
           scripts/cmux-next/base-autofix-land.sh "$remote" feat-cmux-next "$HEAD_SHA" "$SETTINGS_MADE_AT" "$ACTIONS_MADE_AT" 2>&1 \
             | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
           if [[ -s "$CMUX_BASE_AUTOFIX_LEFT" ]]; then echo "left=true" >> "$GITHUB_OUTPUT"; fi
