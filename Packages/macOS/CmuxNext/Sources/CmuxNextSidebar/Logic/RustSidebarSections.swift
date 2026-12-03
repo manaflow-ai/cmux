@@ -19,28 +19,23 @@ nonisolated struct RustSidebarSections: Encodable {
     /// The request for `op` over `old` and `new`; equal values get equal keys (a dictionary on `==`, no hash compare).
     init(old: [SidebarSection], new: [SidebarSection]) {
         var nodeKeys: [SidebarNode: Int] = [:], shellKeys: [SidebarSection: Int] = [:]
-        func nodeKey(_ node: SidebarNode) -> String {
-            if let key = nodeKeys[node] { return String(key) }
-            nodeKeys[node] = nodeKeys.count
-            return String(nodeKeys.count - 1)
+        func key<Value: Hashable>(_ value: Value, _ keys: inout [Value: Int]) -> String {
+            let key = keys[value] ?? keys.count
+            keys[value] = key
+            return String(key)
         }
         func skeleton(_ section: SidebarSection) -> Section {
             var shell = section
             shell.nodes = []
-            let key = shellKeys[shell] ?? shellKeys.count
-            shellKeys[shell] = key
-            return Section(id: "", key: String(key), nodes: section.nodes.map { node in
-                if case let .workspace(ws) = node { Node(workspace: .init(id: ws.id.rawValue, key: nodeKey(node))) }
-                else { Node(item: .init(id: "", key: nodeKey(node))) }
+            return Section(id: "", key: key(shell, &shellKeys), nodes: section.nodes.map { node in
+                if case let .workspace(ws) = node { Node(workspace: .init(id: ws.id.rawValue, key: key(node, &nodeKeys))) }
+                else { Node(item: .init(id: "", key: key(node, &nodeKeys))) }
             })
         }
         let stub = Section(id: "", key: "same")
-        (self.old, self.new) = ([], [])
-        for (before, after) in zip(old, new) {
-            let same = before == after
-            self.old.append(same ? stub : skeleton(before))
-            self.new.append(same ? stub : skeleton(after))
-        }
+        // Old before new per section, so equal values get equal keys in the order the rules read them.
+        let pairs = zip(old, new).map { $0 == $1 ? (stub, stub) : (skeleton($0), skeleton($1)) }
+        (self.old, self.new) = (pairs.map(\.0), pairs.map(\.1))
     }
 
     /// Replies (`Place`, `Edit`: generated from cmux-layout-reducer, swift_ffi/sidebar.json).
