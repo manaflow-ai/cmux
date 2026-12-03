@@ -167,7 +167,11 @@ public struct TerminalTabPage: View {
                                                theme: model.hostTheme ?? CmuxMobileTerminalThemes.shared.theme(for: model.hostMacID))
                             .ignoresSafeArea()
                             .padding(.bottom, insets.bottom)
-                            .transition(.identity)
+                            // A held frame goes in one frame (R3-4: never a fade over live rows at
+                            // other positions). The skeleton, which stands for no rows, fades out on
+                            // the app's 120 ms step as the live rows come (I24: the new terminal's
+                            // takeover read as a hard swap).
+                            .transition(Self.coverFades(heldFrame: model.coldFrame != nil) ? .opacity : .identity)
                             .placeholderBound("terminal.page.connecting", .milliseconds(2000))
                             .cmuxFrameProbeMarker("terminal.cover")
                         if stage == .stalled {
@@ -177,6 +181,7 @@ public struct TerminalTabPage: View {
                         }
                     }
                 }
+                .animation(Self.coverFades(heldFrame: model.coldFrame != nil) ? .easeOut(duration: 0.12) : nil, value: cover)
                 .allowsHitTesting(isInteractive)
                 .accessibilityHidden(!isInteractive)
                 // The cover's bound: past it, the page says so and tries the attach again by
@@ -231,6 +236,10 @@ extension TerminalTabPage {
     static func coverFrame(coldFrame: UIImage?, screenText: String?) -> UIImage? {
         coldFrame
     }
+
+    /// Whether the cover leaves with a fade: only the skeleton (no held frame). A held frame is
+    /// the page as it was, and its rows sit where the live rows will not: it goes in one frame.
+    static func coverFades(heldFrame: Bool) -> Bool { !heldFrame }
 
     static func showsCover(attached: Bool, keepsWarmFrame: Bool, heldFrame: Bool) -> Bool {
         if keepsWarmFrame { return heldFrame }

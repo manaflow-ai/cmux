@@ -34,6 +34,15 @@ extension TerminalModel {
             }
         }
         adoptAttachments(from: previous)
+        // The page shown keeps its focus: a placeholder replaced by its live session (a new tab
+        // the Mac took over) had the composer focused, and the new composer takes it as it reaches
+        // the window, in the same update the old one leaves, so the keyboard stays up instead of
+        // dropping and rising again (I24, Aziz 2026-12-03: "the transition feels hard to follow").
+        if previous.composerFocused || previous.composerFocusOnAppear { focusComposer() }
+        // Its rows are laid out over the keyboard that is up now: the connecting cover's rows
+        // (`TerminalTabPage.rowsLift`) start where the replaced page's were, not a keyboard's height
+        // lower until the new controller first reads the keyboard.
+        keyboardVisible = previous.keyboardVisible
     }
 
     /// A cold start (or a host built with nothing before it): the tab's draft from disk.
