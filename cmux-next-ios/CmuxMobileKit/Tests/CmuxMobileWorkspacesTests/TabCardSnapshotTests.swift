@@ -282,6 +282,25 @@ import UIKit
         #expect(next.entry(Self.key(evicted)).image != nil)
     }
 
+    /// A card built for a picture the cache let go (a memory warning, the oldest of many tabs) asks
+    /// the disk again when it reads its entry (`WorkspaceTabsSource.snapshotEntry`): its picture
+    /// comes back, never a blank card.
+    @Test func aCardBuiltForAnEvictedPictureReadsItAgain() async throws {
+        let snapshots = TabCardSnapshots(store: TabSnapshotStore(directory: Self.directory()),
+                                         memoryPressure: MemoryPressure(observesSystem: false))
+        snapshots.accountID = { "user-1" }
+        let source = WorkspaceTabsSource(store: AppStore.mock(tabMemory: .inMemory([:])), workspaceID: "ws-cmux")
+        source.snapshots = snapshots
+        let macID = try #require(source.listedWorkspace?.macID)
+        let key = TabSnapshotKey(accountID: "user-1", macID: macID, tabID: "web")
+        snapshots.put(Self.picture(.systemGreen), for: key)
+        try await Self.wait("the picture is written") { snapshots.saves == 1 }
+        snapshots.relieveMemoryPressure()
+        #expect(snapshots.entry(key).image == nil, "the memory warning let the picture go")
+        #expect(source.snapshotEntry("web") === snapshots.entry(key))
+        try await Self.wait("the card's read brings the picture back") { snapshots.entry(key).image != nil }
+    }
+
     @Test func aPagesSnapshotIsKeptAtTheCardsResolution() async throws {
         let snapshots = TabCardSnapshots(store: TabSnapshotStore(directory: Self.directory()),
                                          memoryPressure: MemoryPressure(observesSystem: false))
