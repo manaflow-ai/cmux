@@ -16,9 +16,13 @@
 //!   read from the registry entry the session wrote, never typed by a sender;
 //! - deliver a prompt into one (`hub/bridge.rs`): the watch then shows the turn it ran.
 //!
-//! Off unless `agents.desktopBridge.enabled` is true in the settings file, or the session itself
-//! asked for a name with `acpmux register NAME` (`hub/register.rs`): that one session is then
-//! bridged whatever the setting says.
+//! Listing is on unless `agents.desktopSessions.enabled` is false in the settings file (Leo,
+//! 2026-12-01: "acpmux/cmux should be able to see the desktop sessoins, at least the top visible
+//! ones/recent ones"): it reads the registry entry and the transcript, never a key or a token.
+//! Delivery into a Claude Code session is off unless the session itself asked for a name with
+//! `acpmux register NAME` (`hub/register.rs`: that one session is then bridged whatever the
+//! settings say), or `agents.desktopBridge.enabled` is true in the settings file (the peer key
+//! below). A listed session with neither is view only, and its row says so (`bridge.send`).
 //!
 //! Which token a delivery opens with. Claude Code documents the inbox for "a script or hook to
 //! post into a session" (code.claude.com/docs/en/cross-session-messaging, "The session's inbox
@@ -64,31 +68,79 @@ pub struct Peer {
     pub socket: Option<PathBuf>,
 }
 
+/// The settings key that lists the desktop apps' live sessions as chats (on by default).
+pub const SESSIONS_KEY: &str = "agents.desktopSessions.enabled";
+
+/// The tag a listed session's row carries while nothing acpmux may use reaches it.
+pub const SEND_TAG: &str = "bridge.send";
+/// [`SEND_TAG`]'s value: the row is read, never written to.
+pub const VIEW_ONLY: &str = "view-only";
+
 /// Turns the bridge on for this process's tests, which must not write the settings file.
 #[cfg(test)]
 pub static TEST_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Whether the bridge is on, read from the settings file at each use.
+/// Lets this process's tests list desktop sessions as a default install does. Unset, a test
+/// lists none unless it turns the bridge on: the person's own settings file never decides it.
+#[cfg(test)]
+pub static TEST_LISTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the bridge is on (delivery with the peer key included), read from the settings file
+/// at each use.
 pub fn enabled() -> bool {
+    bridge_on(&crate::user_settings::read())
+}
+
+/// Whether desktop sessions are listed as chats: the bridge is on, or [`SESSIONS_KEY`] is not
+/// turned off. One read of the settings file.
+pub fn listing_enabled() -> bool {
+    let settings = crate::user_settings::read();
+    bridge_on(&settings) || sessions_on(&settings)
+}
+
+fn bridge_on(settings: &crate::user_settings::Settings) -> bool {
     #[cfg(test)]
     if TEST_ENABLED.load(std::sync::atomic::Ordering::SeqCst) {
         return true;
     }
-    match crate::user_settings::read() {
+    match settings {
         crate::user_settings::Settings::Parsed(doc) => {
-            crate::user_settings::value(&doc, ENABLED_KEY).and_then(|v| v.as_bool()) == Some(true)
+            crate::user_settings::value(doc, ENABLED_KEY).and_then(|v| v.as_bool()) == Some(true)
         }
         _ => false,
     }
 }
 
-/// The entrypoints whose sessions are listed (`ENTRYPOINTS_KEY`, else the desktop app's).
+fn sessions_on(settings: &crate::user_settings::Settings) -> bool {
+    #[cfg(test)]
+    if !TEST_LISTED.load(std::sync::atomic::Ordering::SeqCst) {
+        return false;
+    }
+    sessions_listed(settings)
+}
+
+/// [`SESSIONS_KEY`] as `settings` holds it: on with no settings file and with a file that does
+/// not say false. A file that cannot be read may say false, so it lists nothing until it reads.
+fn sessions_listed(settings: &crate::user_settings::Settings) -> bool {
+    match settings {
+        crate::user_settings::Settings::Missing => true,
+        crate::user_settings::Settings::Parsed(doc) => {
+            crate::user_settings::value(doc, SESSIONS_KEY).and_then(|v| v.as_bool()) != Some(false)
+        }
+        crate::user_settings::Settings::Unreadable(_) => false,
+    }
+}
+
+/// The entrypoints whose sessions are listed: the two desktop apps' while [`SESSIONS_KEY`] is
+/// on, and the ones `ENTRYPOINTS_KEY` names (else the Claude desktop app's).
 pub fn listed_entrypoints() -> Vec<String> {
-    let doc = match crate::user_settings::read() {
+    let settings = crate::user_settings::read();
+    let sessions = sessions_on(&settings);
+    let doc = match settings {
         crate::user_settings::Settings::Parsed(doc) => doc,
         _ => Value::Null,
     };
-    with_test_listing(entrypoints_of(&doc))
+    with_test_listing(entrypoints_of(&doc, sessions))
 }
 
 #[cfg(not(test))]
@@ -99,19 +151,33 @@ fn with_test_listing(listed: Vec<String>) -> Vec<String> {
 /// The tests that turn the bridge on list the Codex desktop app's threads too.
 #[cfg(test)]
 fn with_test_listing(mut listed: Vec<String>) -> Vec<String> {
-    if TEST_ENABLED.load(std::sync::atomic::Ordering::SeqCst) {
-        listed.push(crate::codex_desktop::DESKTOP_ORIGINATOR.to_owned());
+    let codex = crate::codex_desktop::DESKTOP_ORIGINATOR;
+    if TEST_ENABLED.load(std::sync::atomic::Ordering::SeqCst) && !listed.iter().any(|l| l == codex)
+    {
+        listed.push(codex.to_owned());
     }
     listed
 }
 
-fn entrypoints_of(doc: &Value) -> Vec<String> {
-    let named: Vec<String> = crate::user_settings::value(doc, ENTRYPOINTS_KEY)
+/// What `doc` lists: its named entrypoints (else the Claude desktop app's), and with `sessions`
+/// (the desktop sessions setting on) both desktop apps' whatever it names.
+fn entrypoints_of(doc: &Value, sessions: bool) -> Vec<String> {
+    let mut listed: Vec<String> = crate::user_settings::value(doc, ENTRYPOINTS_KEY)
         .and_then(|v| {
             v.as_array().map(|a| a.iter().filter_map(|e| e.as_str().map(str::to_owned)).collect())
         })
         .unwrap_or_default();
-    if named.is_empty() { vec![DESKTOP_ENTRYPOINT.to_owned()] } else { named }
+    if listed.is_empty() {
+        listed.push(DESKTOP_ENTRYPOINT.to_owned());
+    }
+    if sessions {
+        for app in [DESKTOP_ENTRYPOINT, crate::codex_desktop::DESKTOP_ORIGINATOR] {
+            if !listed.iter().any(|l| l == app) {
+                listed.push(app.to_owned());
+            }
+        }
+    }
+    listed
 }
 
 /// The registry folder of the Claude store at `config` (a `CLAUDE_CONFIG_DIR`).

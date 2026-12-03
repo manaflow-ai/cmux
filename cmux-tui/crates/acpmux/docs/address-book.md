@@ -129,10 +129,16 @@ How it degrades:
 - The inbox is a symlink, or the connection fails: nothing is written, the outbox tries again.
 - The session holds or refuses inbound messages (`crossSessionInbound`): Claude Code applies its
   own rules; acpmux reports what it wrote, not what the model read.
+- A live Claude desktop session is listed with no setting (`agents.desktopSessions.enabled`, on
+  by default; Codex desktop threads too): a row of `acpmux ls` and the sidebar under the
+  session's own name, read from its registry entry and transcript. Until it registers it is
+  view only: its row carries `bridge.send=view-only`, and a send to it gets the read-only
+  refusal. Nothing is read to reach it. A Codex desktop thread takes a send through Codex's own
+  queue.
 - A chat only the bridge setting listed (`agents.desktopBridge.enabled`, no register) still uses
   the peer key Claude Code publishes beside its registry entry. That file is not documented, so
-  register is the supported path. Register itself refuses a shell without
-  `CLAUDE_CODE_MESSAGING_TOKEN` (`register.no_token`).
+  register is the supported path, and listing alone never opens it. Register itself refuses a
+  shell without `CLAUDE_CODE_MESSAGING_TOKEN` (`register.no_token`).
 
 ## Tests
 
