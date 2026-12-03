@@ -201,6 +201,10 @@ class IosLiveBrokerTransport(unittest.TestCase):
         self.assertEqual(out.read_bytes(), remote.read_bytes())
         self.assertGreaterEqual(len(self.sizes()), 4)  # the shot, then three parts of 450000 bytes
         self.assertFalse(Path(str(out) + ".part").exists())
+        # rsync's refusal is the expected first step on a lane VM; a shot that came back prints none of it
+        # (fs-agent-lane-61, 2026-12-01: "rsync printed 'connection unexpectedly closed (code 12)' first ... worth
+        # trimming").
+        self.assertNotIn("rsync", r.stderr)
 
     def test_failed_shot_says_why(self) -> None:
         # The host's shot failed and `ios-live shot` exited 1 with no word and no file (c-7ad32b0e51, 2026-12-01: "shot

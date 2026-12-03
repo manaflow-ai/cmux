@@ -245,10 +245,14 @@ BOOT
 # pull_file REMOTE OUT: a shot or a test's evidence.zip, by rsync, else over host_sh in 190000-byte parts (host.sh
 # pull-part). The lane-gh broker relay a lane VM reaches the slot Macs through carries no stdin, so `rsync -e reach` is
 # refused there ("the broker relay carries no stdin", c-7ad32b0e51), and it keeps 262144 bytes of stdout, so one part is
-# 190000 bytes (253336 in base64). A fleet origin's reach takes rsync and never gets to the parts.
+# 190000 bytes (253336 in base64). A fleet origin's reach takes rsync and never gets to the parts. rsync's stderr is
+# held back and printed only when the parts fail too: on a lane VM its refusal is the expected first step, not news.
 pull_file() {
-  rsync -q -e reach "$host:$1" "$2" 2> >(quiet) && [[ -s "$2" ]] && return 0
-  pull_parts "$1" "$2"
+  local err
+  err="$(rsync -q -e reach "$host:$1" "$2" 2>&1 >/dev/null)" && [[ -s "$2" ]] && return 0
+  pull_parts "$1" "$2" && return 0
+  [[ -n "$err" ]] && printf '%s\n' "$err" | quiet
+  return 1
 }
 pull_parts() {
   local remote="$1" out="$2" tmp="$2.part" off=0 size=-1 got part b64
