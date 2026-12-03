@@ -75,7 +75,7 @@ def verify_copy(copy_app, source, root, signature):
 
 
 @contextmanager
-def mounted_nightly(digest):
+def mounted_nightly(digest, smoke):
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         raise ValueError("--dmg takes sha256:<64 lowercase hex>")
     with tempfile.TemporaryDirectory(prefix="chat-placement-dmg-") as scratch:
@@ -84,12 +84,13 @@ def mounted_nightly(digest):
         subprocess.run(["/bin/bash", "-c", 'source "$1"; store_fetch "$2" "$3"',
                         "chat-placement-fetch", str(HERE / "launch-premain.sh"), digest.removeprefix("sha256:"), str(image)],
                        check=True, timeout=1500)
-        subprocess.run(["/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", str(mount),
-                        str(image)], check=True, timeout=120, stdout=subprocess.DEVNULL)
         try:
+            subprocess.run(["/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", str(mount),
+                            str(image)], check=True, timeout=120, stdout=subprocess.DEVNULL)
             yield mount / "cmux NIGHTLY.app"
         finally:
-            subprocess.run(["/usr/bin/hdiutil", "detach", str(mount)], check=True, timeout=120, stdout=subprocess.DEVNULL)
+            smoke.forget_apps(mount)
+            smoke.detach(mount)
 
 
 class RPCError(RuntimeError):
@@ -330,7 +331,7 @@ def nightly_app(app=None):
     raise RuntimeError("Nightly is not installed on this worker")
 
 
-def run(fleet, receipt, app=None):
+def run(fleet, smoke, receipt, app=None):
     app = nightly_app(app)
     signature = signed_nightly(app)
     with (app / "Contents/Info.plist").open("rb") as handle:
@@ -343,7 +344,6 @@ def run(fleet, receipt, app=None):
     if acpmux is None:
         raise RuntimeError("Nightly does not bundle acpmux")
     base = fleet.load("chat_disk_growth", HERE / "chat-disk-growth.py")
-    smoke = fleet.load("fresh_home_launch_smoke", ROOT / "scripts/ci/fresh_home_launch_smoke.py")
     if os.environ.get(smoke.ARM_ENV_VARIABLE):
         raise RuntimeError("refusing to read placement with launch overrides")
     if smoke.live_copies(info["CFBundleIdentifier"]):
@@ -403,10 +403,11 @@ def main(argv=None):
         refusal = fleet.fleet_refusal() if sys.platform == "darwin" else "requires a macOS fleet worker"
         if refusal:
             raise RuntimeError(refusal)
+        smoke = fleet.load("fresh_home_launch_smoke", ROOT / "scripts/ci/fresh_home_launch_smoke.py")
         if args.dmg is not None:
             receipt["dmg_digest"] = args.dmg
-        with mounted_nightly(args.dmg) if args.dmg is not None else nullcontext(args.app) as app:
-            run(fleet, receipt, app)
+        with mounted_nightly(args.dmg, smoke) if args.dmg is not None else nullcontext(args.app) as app:
+            run(fleet, smoke, receipt, app)
         no_load = [phase for phase in ("pair", "all_tabs")
                    if receipt.get(phase, {}).get("streams_advanced") is not True]
         if no_load:

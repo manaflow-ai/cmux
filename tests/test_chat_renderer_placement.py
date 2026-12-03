@@ -60,38 +60,53 @@ class SignedNightlyTests(unittest.TestCase):
             contents = app / "Contents"
             with patch.object(PROBE, "signed_nightly", side_effect=RuntimeError("invalid seal")) as verify:
                 with self.assertRaisesRegex(RuntimeError, "explicit Nightly candidate"):
-                    PROBE.run(Mock(), {}, app)
+                    PROBE.run(Mock(), Mock(), {}, app)
                 verify.assert_not_called()
                 contents.mkdir(parents=True)
                 (contents / "Info.plist").write_bytes(b"")
                 with self.assertRaisesRegex(RuntimeError, "invalid seal"):
-                    PROBE.run(Mock(), {}, app)
+                    PROBE.run(Mock(), Mock(), {}, app)
                 verify.assert_called_once_with(app)
 
     def test_digest_is_validated_and_mount_is_detached_when_probe_fails(self):
+        smoke = Mock()
         with patch.object(PROBE.subprocess, "run") as command:
             with self.assertRaisesRegex(ValueError, "64 lowercase hex"):
-                with PROBE.mounted_nightly("https://example.invalid/candidate.dmg"):
+                with PROBE.mounted_nightly("https://example.invalid/candidate.dmg", smoke):
                     self.fail("must not mount unpinned input")
             command.assert_not_called()
 
             digest = "a" * 64
             with self.assertRaisesRegex(RuntimeError, "probe failed"):
-                with PROBE.mounted_nightly("sha256:" + digest) as app:
+                with PROBE.mounted_nightly("sha256:" + digest, smoke) as app:
                     self.assertEqual(app.name, "cmux NIGHTLY.app")
                     self.assertEqual(app.parent.name, "mount")
                     raise RuntimeError("probe failed")
-            fetch, attach, detach = [call.args[0] for call in command.call_args_list]
+            fetch, attach = [call.args[0] for call in command.call_args_list]
             self.assertIn(digest, fetch)
             self.assertIn("-readonly", attach)
             self.assertIn("-noautoopen", attach)
-            self.assertEqual(detach, ["/usr/bin/hdiutil", "detach", attach[attach.index("-mountpoint") + 1]])
+            mount = Path(attach[attach.index("-mountpoint") + 1])
+            smoke.forget_apps.assert_called_once_with(mount)
+            smoke.detach.assert_called_once_with(mount)
+
+    def test_failed_attach_still_cleans_up_a_partial_mount(self):
+        smoke = Mock()
+        failure = subprocess.TimeoutExpired("hdiutil attach", 120)
+        with patch.object(PROBE.subprocess, "run", side_effect=[None, failure]) as command:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                with PROBE.mounted_nightly("sha256:" + "a" * 64, smoke):
+                    self.fail("must not open a candidate from a failed attach")
+        attach = command.call_args.args[0]
+        mount = Path(attach[attach.index("-mountpoint") + 1])
+        smoke.forget_apps.assert_called_once_with(mount)
+        smoke.detach.assert_called_once_with(mount)
 
     def test_failed_digest_fetch_never_mounts(self):
         failure = subprocess.CalledProcessError(1, "store_fetch")
         with patch.object(PROBE.subprocess, "run", side_effect=failure) as command:
             with self.assertRaises(subprocess.CalledProcessError):
-                with PROBE.mounted_nightly("sha256:" + "a" * 64):
+                with PROBE.mounted_nightly("sha256:" + "a" * 64, Mock()):
                     self.fail("must not mount an unverified image")
             command.assert_called_once()
 
@@ -158,7 +173,7 @@ class PlacementExitTests(unittest.TestCase):
             with self.subTest(phases=phases), patch.object(PROBE.sys, "platform", "darwin"), \
                     patch.object(PROBE.importlib.util, "module_from_spec") as loader, \
                     patch.object(PROBE.importlib.util, "spec_from_file_location"), \
-                    patch.object(PROBE, "run", side_effect=lambda _fleet, receipt, _app: receipt.update(phases)), \
+                    patch.object(PROBE, "run", side_effect=lambda _fleet, _smoke, receipt, _app: receipt.update(phases)), \
                     patch("sys.stdout", new_callable=io.StringIO) as stdout:
                 loader.return_value.fleet_refusal.return_value = None
                 self.assertEqual(PROBE.main([]), int(bool(error)))
