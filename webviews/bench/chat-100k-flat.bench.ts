@@ -473,8 +473,12 @@ try {
     });
     // A hidden chat stays hidden across a reload of its document (CEF keeps a hidden browser's state; the page's
     // own rebuild, hiddenRebuild.ts, reloads it hidden): the hide below marks the tab, and its next document starts
-    // hidden before any page script runs.
-    await context.addInitScript(() => {
+    // hidden before any page script runs. It starts unfocused too, as the hide's blur below leaves the first document:
+    // headless Chromium emulates focus on every page, so a reloaded hidden chat whose composer took focus blinked its
+    // caret, a main frame per blink (~2/s a page, 0 paints), and 19 rebuilt pages drew ~38 frames/s through the
+    // renderer's main and compositor threads in the idle windows (WAKES=1: page 0 at 2.0 main frames/s after its
+    // rebuild against 0.0 before). The app's hidden browser draws no frames, focused or not. HIDDEN_FOCUS=1 keeps focus.
+    await context.addInitScript((keepFocus) => {
       try {
         if (sessionStorage.getItem("bench.hidden") !== "1") return;
       } catch {
@@ -482,7 +486,15 @@ try {
       }
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
       Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
-    });
+      if (keepFocus) return;
+      document.addEventListener(
+        "focusin",
+        (event) => {
+          if (document.hidden) (event.target as HTMLElement | null)?.blur?.();
+        },
+        true,
+      );
+    }, HIDDEN_FOCUS);
     // The prompt rail's list marked kept (ThreadMinimap.tsx, off by default): BENCH_RAIL_KEPT=0 measures without it.
     if (process.env.BENCH_RAIL_KEPT !== "0")
       await context.addInitScript(() => {
@@ -546,6 +558,8 @@ try {
       const pages: { page: Page; cdp: CDPSession }[] = [];
       // Hidden pages that rebuilt their document (hiddenRebuild.ts), printed with the launch's numbers.
       let rebuilds = 0;
+      // Main-frame reloads of a launch's pages (only the rebuild reloads them).
+      let reloads = 0;
       // And the holds that kept a grown hidden page from it (hiddenRebuild.ts `cmux.hiddenRebuildHeld`), by reason.
       const held = new Map<string, number>();
       // The renderers' PSS (MB) and what the launch was doing, last read: a crashed renderer (Playwright's "Target
@@ -571,6 +585,8 @@ try {
         const said: string[] = [];
         page.on("console", (message) => {
           const text = message.text();
+          if (text.startsWith("cmux.hiddenRebuild"))
+            console.log(`PAGELOG ${Date.now()} page ${index}: ${text.slice(0, 200)}`);
           if (text.startsWith("cmux.hiddenRebuild ")) rebuilds++;
           if (text.startsWith("cmux.hiddenRebuildHeld ")) {
             const reason = text.split(" ")[1]!;
@@ -582,6 +598,15 @@ try {
           if (said.length > 40) said.shift();
         });
         page.on("pageerror", (error) => said.push(`pageerror: ${String(error).slice(0, 300)}`));
+        // A rebuild's own console line can go with the document it reloads (grown x5 at 46a3c364 read 0 rebuilds and
+        // no hold while its settle heap fell 1698 -> 222 MB): count each main-frame load past the first instead.
+        let loads = 0;
+        page.on("load", () => {
+          loads += 1;
+          if (loads > 1) reloads++;
+          if (loads > 1 || process.env.BENCH_LOG_ASKS)
+            console.log(`PAGELOAD ${Date.now()} page ${index} load ${loads} while ${doing}`);
+        });
         page.on("crash", () => {
           crashed.push(String(index));
           console.log(
@@ -748,7 +773,7 @@ try {
           lastPss = rendererPss();
           console.log(
             `  ${name}: grow ${doing}, turn ${grownTurns}/${grow} at ${((performance.now() - began) / 1000).toFixed(0)} s: ` +
-              `renderers' PSS ${lastPss.toFixed(0)} MB, ${rebuilds} hidden rebuilds, ${dropped} dropped`,
+              `renderers' PSS ${lastPss.toFixed(0)} MB, ${rebuilds} hidden rebuilds (${reloads} reloads), ${dropped} dropped`,
           );
         }, 30_000);
         doing = "growing";
@@ -1148,6 +1173,20 @@ try {
           const { page, cdp } = pages[index]!;
           const traced = await paintWindow(page, cdp, IDLE_S, sources);
           console.log(describePaintWindow(`${name} page ${index} idle`, traced));
+          // A hidden chat draws nothing (the app's hidden browser makes no frames): its main frames are the bench's own
+          // leak, as a reloaded hidden page's focused caret was. Its own row, never in ratio_max.
+          if (index < count - 1) {
+            perfRow({
+              name: `${ROW}.${name}.hidden_main_frames_per_s`,
+              p50: traced.mainFramesPerS,
+              p95: traced.mainFramesPerS,
+              unit: "count",
+            });
+            if (traced.mainFramesPerS > 0.5)
+              console.log(
+                `  ${name}: WARN hidden page ${index} draws ${traced.mainFramesPerS.toFixed(1)} main frames/s`,
+              );
+          }
         }
       }
       if (TRACE) {
@@ -1587,7 +1626,8 @@ try {
             `resize cpu ms ${resizeCpuMs.map((v) => v.toFixed(0)).join(", ")} (median ${median(resizeCpuMs).toFixed(0)})`,
         );
       }
-      if (rebuilds) console.log(`  ${name}: ${rebuilds} hidden page(s) rebuilt their document`);
+      if (rebuilds || reloads)
+        console.log(`  ${name}: ${rebuilds} hidden page(s) rebuilt their document; ${reloads} page reload(s)`);
       if (held.size)
         console.log(
           `  ${name}: hidden rebuild held: ${[...held].map(([reason, pages]) => `${reason} (${pages} page(s))`).join(", ")}`,
