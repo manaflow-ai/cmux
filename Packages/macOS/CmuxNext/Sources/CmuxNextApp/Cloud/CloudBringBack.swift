@@ -226,7 +226,7 @@ struct CloudBringBack {
             progress.enter(.copy, name: name)
             pulled = try await SeedProgress.feed({ [root = entry.localRoot, remote = entry.remoteFolder] in
                 try await cli.bringBackPull(socket: machineSocket, local: root, remote: remote, stderrLine: $0)
-            }, each: { progress.copied($0) })
+            }, each: { progress.copied($0); place.bridge(flow, "sync", $0) }) // the card's bridging steps under `sync`
         } catch {
             // Timed out or didn't launch: nothing moved, so Retry runs it again on this machine.
             throw Failure(message: CloudBringBackStrings.syncFailed(name, CloudStrings.errorText(error)), retry: again)
