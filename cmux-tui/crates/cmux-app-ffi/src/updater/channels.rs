@@ -597,7 +597,7 @@ pub fn page(input: &PageInput) -> Value {
         .collect();
     json!({
         "title": text("title"),
-        "installed": format(&text("installed"), &[input.installed_version.clone()]),
+        "installed": format(&text("installed"), std::slice::from_ref(&input.installed_version)),
         "switch": switch,
         "labels": labels,
         "tracks": tracks,
