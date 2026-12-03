@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -205,6 +206,42 @@ else:
             self.assertEqual(rc, 0)
             self.assertTrue(started.exists())
             self.assertFalse(finished.exists())
+
+    def test_guard_timeout_returns_while_detached_child_holds_output(self):
+        with tempfile.TemporaryDirectory() as root:
+            descendant = """
+from pathlib import Path
+import sys
+import time
+
+print('stdout captured', flush=True)
+print('stderr captured', file=sys.stderr, flush=True)
+release = Path('release')
+deadline = time.monotonic() + 8
+while not release.exists() and time.monotonic() < deadline:
+    time.sleep(0.02)
+Path('finished').touch()
+"""
+            guard = f"""
+import subprocess
+import sys
+
+subprocess.Popen([sys.executable, '-c', {descendant!r}], start_new_session=True).wait()
+"""
+            release = Path(root, "release")
+            finished = Path(root, "finished")
+            try:
+                with mock.patch.object(mod, "TIMEOUT_S", 2):
+                    result, output, _ = mod.run(["python3", "-c", guard], Path(root))
+                self.assertEqual(result, 124)
+                self.assertIn("stdout captured", output)
+                self.assertIn("stderr captured", output)
+                self.assertFalse(finished.exists())
+            finally:
+                release.touch()
+                deadline = time.monotonic() + 1
+                while not finished.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
 
 
 if __name__ == "__main__":
