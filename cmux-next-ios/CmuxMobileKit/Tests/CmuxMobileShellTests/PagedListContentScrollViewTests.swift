@@ -294,14 +294,18 @@ import UIKit
         root.view.addSubview(controller.collectionView)
         window.makeKeyAndVisible()
         let list = controller.collectionView
-        func sync() async {
-            await drain(model)
-            controller.update(items: model.items, edge: model.edge, newerEdge: model.newerEdge)
+        // RunLoop.run is unavailable from async code: the frames run in a sync helper.
+        func frames() {
             for _ in 0 ..< 3 {
                 list.layoutIfNeeded()
                 CATransaction.flush()
                 RunLoop.main.run(until: Date().addingTimeInterval(0.02))
             }
+        }
+        func sync() async {
+            await drain(model)
+            controller.update(items: model.items, edge: model.edge, newerEdge: model.newerEdge)
+            frames()
         }
         await sync()
         await sync()
