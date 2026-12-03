@@ -19,7 +19,7 @@
 // Session Info's machine row opens this same menu (`trigger="row"`, MachineRowMenu.tsx; Leo, 2026-12-01: "the device
 // name section can be like either context menu where it's like the bottom center composer thing"), with the chat's
 // place choices (Local, AutoCloud, Cloud) and the plan's gate at its foot.
-import { memo, useMemo, useEffect, useId, useRef } from "react";
+import { memo, useEffect, useId, useMemo, useRef } from "react";
 import {
   Menu,
   MenuButton,
@@ -49,7 +49,7 @@ import { useHeaderState, type HeaderMoveTarget } from "../header/headerState";
 import { useT, type Translate } from "../i18n";
 import type { MachineResources } from "../machineResources";
 import type { PlaceState } from "../place/placeModel";
-import { useCloudMachines, refreshCloudMachines } from "../cloudMachines";
+import { refreshCloudMachines, useCloudMachines } from "../cloudMachines";
 import { CHAT_COLUMN } from "../modelPickerLayout";
 import { peerCloudMachine } from "../peerCloudMachine";
 import type { PlaceClaims } from "../place/usePlace";
@@ -63,10 +63,10 @@ import {
   machineMenuRows,
   machineWhere,
   moveDestinationName,
+  otherMoveTargets,
   shownMachineName,
   type MachineChipState,
   type MachineChipWhere,
-  otherMoveTargets,
   failedLines,
 } from "./machineChipModel";
 import { machineChipActions } from "./machineChipActions";
