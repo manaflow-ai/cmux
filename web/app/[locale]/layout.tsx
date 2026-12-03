@@ -19,6 +19,7 @@ import { DevPanel } from "./components/spacing-control";
 import { ThemeBootstrapScript } from "./theme-bootstrap-script";
 import { darkThemeColor, siteThemeBootstrapScript } from "./theme-colors";
 import { sharedClientMessages } from "../../i18n/client-messages";
+import { ORGANIZATION_ID } from "../lib/site-identity";
 
 export async function generateMetadata({
   params,
@@ -67,35 +68,15 @@ export default async function LocaleLayout({
   const t = await getTranslations({ locale, namespace: "meta" });
   const { description: webSiteDescription } = homeSeoCopy(locale, t);
 
-  const organizationJsonLd = {
-    "@context": "https://schema.org",
-    "@type": "Organization",
-    name: "cmux",
-    url: "https://cmux.com",
-    logo: "https://cmux.com/logo.png",
-    sameAs: [
-      "https://github.com/manaflow-ai/cmux",
-      "https://twitter.com/manaflowai",
-    ],
-  };
   const webSiteJsonLd = {
     "@context": "https://schema.org",
     "@type": "WebSite",
     name: "cmux",
     url: "https://cmux.com",
     description: webSiteDescription,
-    publisher: {
-      "@type": "Organization",
-      name: "cmux",
-      url: "https://cmux.com",
-      logo: "https://cmux.com/logo.png",
-    },
+    publisher: { "@id": ORGANIZATION_ID },
     image: defaultOpenGraphImage.url,
   };
-  const organizationJsonLdScript = JSON.stringify(organizationJsonLd).replace(
-    /</g,
-    "\\u003c",
-  );
   const webSiteJsonLdScript = JSON.stringify(webSiteJsonLd).replace(
     /</g,
     "\\u003c",
@@ -104,7 +85,6 @@ export default async function LocaleLayout({
   return (
     <>
       <meta name="theme-color" content={darkThemeColor} />
-      <script type="application/ld+json">{organizationJsonLdScript}</script>
       <script type="application/ld+json">{webSiteJsonLdScript}</script>
       <ThemeBootstrapScript script={siteThemeBootstrapScript} />
       <NextIntlClientProvider messages={messages}>

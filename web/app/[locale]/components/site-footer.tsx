@@ -8,6 +8,7 @@ import type { Locale } from "../../../i18n/routing";
 import { LanguageSwitcher } from "./language-switcher";
 import { ContentLocaleLink } from "./content-locale-link";
 import { getCurrentYear } from "@/app/lib/current-year";
+import { officialProfiles } from "@/app/lib/site-identity";
 
 function isExternal(href: string) {
   return href.startsWith("http") || href.startsWith("mailto:");
@@ -72,9 +73,9 @@ export async function SiteFooter() {
     {
       heading: t("social"),
       links: [
-        { label: t("github"), href: "https://github.com/manaflow-ai/cmux" },
-        { label: t("twitter"), href: "https://twitter.com/manaflowai" },
-        { label: t("discord"), href: "https://discord.gg/xsgFEVrWCZ" },
+        { label: t("github"), href: officialProfiles.github },
+        { label: t("twitter"), href: officialProfiles.x },
+        { label: t("discord"), href: officialProfiles.discord },
         { label: t("contact"), href: "mailto:founders@cmux.com" },
       ] satisfies FooterLink[],
     },
