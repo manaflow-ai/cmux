@@ -4368,6 +4368,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         appIsActive: Bool,
         windowIsKey: Bool,
         alreadyFirstResponder: Bool,
+        findFieldHasFocus: Bool,
         visibleInUI: Bool,
         hasUsableGeometry: Bool,
         hiddenInHierarchy: Bool
@@ -10053,6 +10054,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
             appIsActive: NSApp.isActive,
             windowIsKey: window.isKeyWindow,
             alreadyFirstResponder: alreadyFirstResponder,
+            findFieldHasFocus: terminalSurface?.hostedView.findFieldIsFirstResponder(in: window) ?? false,
             visibleInUI: isVisibleInUI,
             hasUsableGeometry: hasUsableFocusGeometry,
             hiddenInHierarchy: isHiddenOrHasHiddenAncestor
@@ -13860,6 +13862,11 @@ final class GhosttySurfaceScrollView: NSView {
     private func isCurrentSurfaceSearchResponder(_ responder: NSResponder) -> Bool {
         guard let view = resolvedKeyboardFocusOwnerView(for: responder) else { return false }
         return view.isDescendant(of: self)
+    }
+
+    /// Whether this pane's find field is `window`'s first responder.
+    func findFieldIsFirstResponder(in window: NSWindow) -> Bool {
+        false
     }
 
     private func isCurrentSurfaceSearchFieldResponder(_ responder: NSResponder) -> Bool {
