@@ -1920,9 +1920,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             pushedAway = true
             // Frame after frame: a push more than a few frames after the last starts a new run.
             let now = CACurrentMediaTime()
-            awayPushes = now - lastAwayPush > Self.pushGap ? 1 : awayPushes + 1
+            awayPushes = now - lastAwayPush > pushGap ? 1 : awayPushes + 1
             lastAwayPush = now
-            if awayPushes >= Self.pushesThatStopTheSlide {
+            if awayPushes >= pushesThatStopTheSlide {
                 // Pushed away frame after frame (a rig's display link, an app's own auto-scroll): the
                 // slide gives way and the move is the reader's. One stray step (UIKit's own, mid-slide)
                 // is not.
@@ -1966,14 +1966,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// the content shrank happens inside a pass or an update.)
     private func isReadersMoveAtRest(_ delta: CGFloat) -> Bool {
         abs(delta) > 0.01 && loaded && collectionView.window != nil && !spring.isRunning && seek == nil
-            && querying == 0 && !scrollingToTop
+            && querying == 0 && !scrollingToTop && abs(ledger.pending) < 0.5
             && collectionView.bounds.size == geometryAtPass.size && collectionView.adjustedContentInset == geometryAtPass.insets
     }
     /// A move by no one in the list, while the newest-rows slide runs, that takes the offset further
     /// from where the slide is headed (with the geometry as the last pass left it).
     private func isPushAwayFromSlide(_ delta: CGFloat, to y: CGFloat) -> Bool {
         guard abs(delta) > 0.01, spring.isRunning, loaded, collectionView.window != nil, seek == nil,
-              querying == 0, !scrollingToTop, !collectionView.isTracking,
+              querying == 0, !scrollingToTop, !collectionView.isTracking, abs(ledger.pending) < 0.5,
               collectionView.bounds.size == geometryAtPass.size,
               collectionView.adjustedContentInset == geometryAtPass.insets else { return false }
         let goal = newestOffset
@@ -1982,9 +1982,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// Outside steps in a row that pushed the offset away from the running slide's goal.
     private var awayPushes = 0
     private var lastAwayPush: CFTimeInterval = 0
-    private static let pushesThatStopTheSlide = 3
-    /// Longer than a few display frames at 60 Hz.
-    private static let pushGap: CFTimeInterval = 0.05
+    private let pushesThatStopTheSlide = 3
+    /// Longer than a few display frames at 60 Hz (a test on a busy simulator may allow more).
+    var pushGap: CFTimeInterval = 0.05
     /// Ends the newest-rows slide where an outside move left it: rows it held count as new.
     private func stopSlideForOutsideMoves() {
         spring.stop()
@@ -2035,6 +2035,15 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
         pullToRefresh?.scrolled()
         didLayout()
+        // An inset change at rest may run no pass of the list's own after it (a host's keyboard inset,
+        // pull-to-refresh closing its slot): the geometry is taken on the next turn, after UIKit's
+        // follow-up move of the offset in this one, so a screen's scroll after it is still the reader's.
+        DispatchQueue.main.async { [weak self] in
+            // Only the insets: a size change still waits for the list's own pass.
+            guard let self, self.collectionView.laying == 0,
+                  self.collectionView.bounds.size == self.geometryAtPass.size else { return }
+            self.geometryAtPass = (self.collectionView.bounds.size, self.collectionView.adjustedContentInset)
+        }
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {

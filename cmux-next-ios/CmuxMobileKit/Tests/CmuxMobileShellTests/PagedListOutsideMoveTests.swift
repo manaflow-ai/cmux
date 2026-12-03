@@ -148,6 +148,8 @@ private let noSlide: @Sendable () async -> Bool = { await MainActor.run { UIAcce
         host.controller.animatesNewest = true
         host.controller.update(items: (-3 ..< 200).map { Row(id: $0) }, edge: .end)
         try #require(host.controller.isSliding, "the newest-rows slide did not start")
+        // A busy simulator may take longer than a display frame per turn.
+        host.controller.pushGap = 1
         for _ in 0 ..< 20 {
             host.list.contentOffset.y += 10
             RunLoop.main.run(until: Date().addingTimeInterval(0.016))
@@ -191,6 +193,22 @@ private let noSlide: @Sendable () async -> Bool = { await MainActor.run { UIAcce
         let after = try #require(host.top(10))
         #expect(abs(after - reader) <= 0.5, "an inset change and UIKit's move with it moved the row being read \(after - reader) pt")
         #expect(!host.controller.followsNewest)
+    }
+
+    /// An inset change at rest with no pass of the list's own after it (a host's keyboard inset): a
+    /// screen's scroll a turn later is the reader's, and the next pass keeps it (review r5 of #73462).
+    @Test func aMoveAfterAnInsetChangeWithNoPassIsTheReaders() {
+        let host = Host()
+        host.list.contentOffset.y = host.topEdge + 600
+        host.settle()
+        host.list.contentInset.bottom += 80
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let moved = host.list.contentOffset.y + 300
+        host.list.contentOffset.y = moved
+        host.list.setNeedsLayout()
+        host.settle()
+        #expect(abs(host.list.contentOffset.y - moved) <= 0.5,
+                "a pass put the list back \(moved - host.list.contentOffset.y) pt after an inset change")
     }
 
     @Test func aMoveAtRestBackToTheNewestRowFollowsItAgain() {
