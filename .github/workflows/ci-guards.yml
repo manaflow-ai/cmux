@@ -805,6 +805,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_log_per_account.sh
 
+      - name: Validate reload preserves foreign compatibility entries
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: ./tests/test_reload_compat_link.sh
+
       - name: Validate reload signs ad hoc unless CMUX_DEV_SIGN_IDENTITY names a present identity
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_dev_sign_identity.sh
