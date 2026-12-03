@@ -154,7 +154,8 @@ struct PagedListShiftLedgerTests {
         ledger.sized(item: 3, by: 20, aboveReader: true)
         ledger.closeCorrections()
         #expect(ledger.pending == 0)
-        #expect(!ledger.pays(20))
+        let paid = ledger.pays(20)
+        #expect(!paid)
         ledger.explainHeld()
         #expect(ledger.explained == 14)
     }
