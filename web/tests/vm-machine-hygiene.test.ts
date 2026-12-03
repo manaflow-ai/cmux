@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -42,10 +42,14 @@ const QUIET_GIT = {
 
 setDefaultTimeout(30_000);
 
+// Every machine lives in this file's own private (0700) directory, never directly in the shared temp
+// directory, where another job on a shared CI host could reach it.
+const PRIVATE_TMP = mkdtempSync(path.join(tmpdir(), "cmux-hygiene-tests-"));
 const fixtures: string[] = [];
 afterEach(() => {
   for (const root of fixtures.splice(0)) rmSync(root, { recursive: true, force: true });
 });
+afterAll(() => rmSync(PRIVATE_TMP, { recursive: true, force: true }));
 
 type Item = { category: string; path: string; kb: number; action: string; reason?: string };
 type Report = { version: number; mode: string; home: string; reclaimableKb: number; items: Item[] };
@@ -79,7 +83,7 @@ function age(target: string, days: number) {
 }
 
 function machine(): Machine {
-  const root = mkdtempSync(path.join(tmpdir(), "cmux-hygiene-"));
+  const root = mkdtempSync(path.join(PRIVATE_TMP, "m-"));
   fixtures.push(root);
   const home = path.join(root, "home");
   const tmp = path.join(root, "tmp");
@@ -389,6 +393,51 @@ describe("cmux-machine-hygiene", () => {
     }
   });
 
+  // A shared CI host has thousands of processes and tens of thousands of open files: one readlink per
+  // open file made a run take 15-20s there and tests time out. The scan reads only this user's processes,
+  // one readlink per process.
+  const linuxTest = existsSync("/proc/self/fd") ? test : test.skip;
+  linuxTest("reads open files with one readlink per own process, not per file", async () => {
+    const m = machine();
+    const app = project(m, "app", "node_modules", "package.json");
+    age(app, 30);
+    const held = path.join(app, "node_modules", "pkg", "index.js");
+    const FILES = 600;
+    // cwd outside the project: only the open files say the project is in use.
+    const holder = spawn(
+      process.execPath,
+      ["-e", `const fs = require("fs"); for (let i = 0; i < ${FILES}; i++) fs.openSync(${JSON.stringify(held)}, "r"); setInterval(() => {}, 1e6);`],
+      { cwd: m.root, stdio: "ignore" },
+    );
+    const realReadlink = (process.env.PATH ?? "/usr/bin:/bin").split(":").map((dir) => path.join(dir, "readlink")).find(existsSync);
+    expect(realReadlink).toBeDefined();
+    const calls = path.join(m.root, "readlink.calls");
+    writeFileSync(path.join(m.bin, "readlink"), ["#!/bin/sh", `echo x >> ${JSON.stringify(calls)}`, `exec ${JSON.stringify(realReadlink)} "$@"`, ""].join("\n"));
+    chmodSync(path.join(m.bin, "readlink"), 0o755);
+    const ownProcesses = () =>
+      readdirSync("/proc").filter((name) => /^\d+$/.test(name) && statSync(`/proc/${name}`, { throwIfNoEntry: false })?.uid === process.getuid?.()).length;
+    try {
+      const deadline = Date.now() + 10_000;
+      while ((readdirSync(`/proc/${holder.pid}/fd`, { withFileTypes: true }).length) < FILES && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      const before = ownProcesses();
+      const report = await run(m, ["--apply", "--only", "project-artifacts"]);
+      const after = ownProcesses();
+      expect(report.items).toContainEqual(
+        expect.objectContaining({ path: path.join(app, "node_modules"), action: "skipped", reason: "project-in-use" }),
+      );
+      const readlinks = readFileSync(calls, "utf8").split("\n").filter(Boolean).length;
+      // The probe, then at most one per own process (the run's own come and go): far below one per open file.
+      expect(readlinks).toBeLessThanOrEqual(Math.max(before, after) + 20);
+      expect(readlinks).toBeLessThan(FILES);
+    } finally {
+      const exited = new Promise((resolve) => holder.once("exit", resolve));
+      holder.kill();
+      await exited;
+    }
+  });
+
   test("finishes a removal an interrupted run left behind, but not one still running", async () => {
     const m = machine();
     const deadPid = 2_147_483_000;
@@ -451,6 +500,23 @@ describe("cmux-machine-hygiene", () => {
     });
     expect(nestedSandbox.status).toBe(3);
     expect(nestedSandbox.stderr).toContain("refusing unsafe sandbox");
+  });
+
+  test("a sandbox may sit in a private directory in a temp dir, never in a shared one", async () => {
+    const m = machine();
+    // Every machine here sits in PRIVATE_TMP: mode 0700, the user's own, directly in the temp dir.
+    expect(path.dirname(m.root)).toBe(PRIVATE_TMP);
+    expect(statSync(PRIVATE_TMP).mode & 0o777).toBe(0o700);
+    expect((await runRaw(m, ["--home", m.home, "--root", m.code, "--tmp-dir", m.tmp])).status).toBe(0);
+    // The same directory opened to others is shared: refused.
+    chmodSync(PRIVATE_TMP, 0o755);
+    try {
+      const shared = await runRaw(m, ["--home", m.home, "--root", m.code, "--tmp-dir", m.tmp]);
+      expect(shared.status).toBe(3);
+      expect(shared.stderr).toContain("refusing unsafe sandbox");
+    } finally {
+      chmodSync(PRIVATE_TMP, 0o700);
+    }
   });
 
   test("deletes nothing when rm cannot refuse to cross filesystems", async () => {
