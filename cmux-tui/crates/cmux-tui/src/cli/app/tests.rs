@@ -2066,25 +2066,37 @@ fn open_as_text_sends_as_text_with_the_files() {
 /// `ping` gets `PONG`, `slow.get` answers after `slow`, any other method at once (its result
 /// names the method). Returns the socket and a guard that keeps it.
 fn concurrent_fake_app(slow: Duration) -> (PathBuf, cmux_unix_socket::TestDir) {
+    hooked_fake_app(move || std::thread::sleep(slow), || {})
+}
+
+/// [`concurrent_fake_app`] with hooks: `hold_slow` runs before `slow.get` answers (it answers when
+/// the hook returns), `pinged` on each `ping` before its `PONG`.
+fn hooked_fake_app(
+    hold_slow: impl Fn() + Send + Sync + 'static,
+    pinged: impl Fn() + Send + Sync + 'static,
+) -> (PathBuf, cmux_unix_socket::TestDir) {
     use std::os::unix::net::UnixListener;
     let dir = cmux_unix_socket::short_test_dir("cmux-app-busy");
     let socket = dir.path().join("app.sock");
     let listener = UnixListener::bind(&socket).unwrap();
+    let hooks = std::sync::Arc::new((hold_slow, pinged));
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { return };
+            let hooks = hooks.clone();
             std::thread::spawn(move || {
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut writer = stream;
                 let mut line = String::new();
                 while reader.read_line(&mut line).unwrap_or(0) > 0 {
                     if line.trim() == "ping" {
+                        (hooks.1)();
                         let _ = writeln!(writer, "PONG");
                     } else {
                         let request: Value = serde_json::from_str(&line).unwrap();
                         let method = request["method"].as_str().unwrap_or_default().to_owned();
                         if method == "slow.get" {
-                            std::thread::sleep(slow);
+                            (hooks.0)();
                         }
                         let reply = json!({ "id": 1, "ok": true, "result": { "method": method } });
                         let _ = writeln!(writer, "{reply}");
@@ -2099,44 +2111,80 @@ fn concurrent_fake_app(slow: Duration) -> (PathBuf, cmux_unix_socket::TestDir) {
 
 /// #32724: a request the app answers after several read windows still gets its answer while
 /// the app is alive (it answers `ping`), and `identify` and the dialog list (`feed.list`) sent
-/// meanwhile complete at once instead of failing or waiting behind it.
+/// meanwhile complete instead of failing or waiting behind it. Each step waits for the event it
+/// needs (the app saw two pings; the test let `slow.get` answer), never for a time to pass: under
+/// load a 150 ms budget for `identify` failed ("did not answer within 0 s", rbx, 2026-12-03).
 #[test]
 fn a_slow_request_waits_for_a_live_app_while_identify_and_dialog_list_complete() {
-    const WINDOW: Duration = Duration::from_millis(150);
-    const SLOW: Duration = Duration::from_millis(1500);
-    let (socket, _dir) = concurrent_fake_app(SLOW);
+    // The slow request's read window, the product's liveness check: past each window with no
+    // answer it pings the app and reads on while the app answers.
+    const WINDOW: Duration = Duration::from_secs(1);
+    // Only how long a broken build may take to fail, never what a pass waits for.
+    const FAIL_AFTER: Duration = Duration::from_secs(60);
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let (pinged, pings) = std::sync::mpsc::channel::<()>();
+    let (released, pinged) = (std::sync::Mutex::new(released), std::sync::Mutex::new(pinged));
+    let (socket, _dir) = hooked_fake_app(
+        move || {
+            let _ = released.lock().unwrap().recv();
+        },
+        move || {
+            let _ = pinged.lock().unwrap().send(());
+        },
+    );
     let slow_socket = socket.clone();
-    let (done, finished) = std::sync::mpsc::channel();
     let slow = std::thread::spawn(move || {
         let mut stream = connect(&slow_socket).unwrap();
-        let answer = request(&mut stream, "slow.get", json!({}), WINDOW);
-        done.send("slow").unwrap();
-        answer
+        request(&mut stream, "slow.get", json!({}), WINDOW)
     });
-    // The slow request is on the wire before the quick ones.
-    std::thread::sleep(WINDOW);
+    // Two pings: the slow request read past two windows and found the app alive each time.
+    for ping in 1..=2 {
+        assert!(pings.recv_timeout(FAIL_AFTER).is_ok(), "no ping {ping}: the slow request stopped");
+    }
+    // `slow.get` answers only when released below, so these cannot be waiting behind it.
+    let bound = Some(Instant::now() + FAIL_AFTER);
     for method in ["system.identify", "feed.list"] {
         let mut stream = connect(&socket).unwrap();
-        let answer = request(&mut stream, method, json!({}), WINDOW).unwrap().unwrap();
-        assert_eq!(answer["method"], method);
-        done_before(&finished, method);
+        let answer = request_by(&mut stream, method, json!({}), READ_TIMEOUT, bound);
+        assert_eq!(answer.unwrap().unwrap()["method"], method);
     }
+    release.send(()).unwrap();
     let answer = slow.join().unwrap();
     assert_eq!(answer.unwrap().unwrap()["method"], "slow.get", "a live app's slow request failed");
 }
 
-fn done_before(finished: &std::sync::mpsc::Receiver<&str>, method: &str) {
-    assert!(finished.try_recv().is_err(), "{method} waited for the slow request");
-}
-
 /// #32724, under artificial CPU starvation (four spinning threads per core): a request whose
 /// answer comes long after its read window is answered, not failed, while the app answers `ping`.
+///
+/// The starvation is this test's alone: it runs again in a child process of its own
+/// ([`STARVED_CHILD`]), which on Linux keeps itself to two CPUs ([`starve_only_this_process`]) and
+/// spins four threads on each. It spun four threads per core of the host inside the shared test
+/// process until 2026-12-03, and on a 192-core runner its 768 spinners starved the tests that ran
+/// beside it: the CLI suites at 32 threads failed 11 times in 5 runs on 6 timing tests
+/// (`a_slow_live_app_still_names_the_chat_target` 4 of 5), each an app judged gone because its
+/// `PONG` came late.
 #[test]
 fn a_request_is_answered_not_failed_under_cpu_starvation() {
     use std::sync::atomic::{AtomicBool, Ordering};
+    if std::env::var_os(STARVED_CHILD).is_none() {
+        let path = module_path!().split_once("::").map_or(module_path!(), |(_, rest)| rest);
+        let name = format!("{path}::a_request_is_answered_not_failed_under_cpu_starvation");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name.as_str(), "--exact", "--nocapture", "--test-threads", "1"])
+            .env(STARVED_CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "the starved child did not pass its one test:\nstdout:\n{stdout}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let cores = starve_only_this_process();
     let (socket, _dir) = concurrent_fake_app(Duration::from_millis(1200));
     let stop = std::sync::Arc::new(AtomicBool::new(false));
-    let cores = std::thread::available_parallelism().map_or(4, |count| count.get());
     let spinners: Vec<_> = (0..cores * 4)
         .map(|_| {
             let stop = stop.clone();
@@ -2159,6 +2207,34 @@ fn a_request_is_answered_not_failed_under_cpu_starvation() {
 
     assert_eq!(slow.unwrap().unwrap()["method"], "slow.get");
     assert_eq!(identify.unwrap().unwrap()["method"], "system.identify");
+}
+
+/// Set in the child process [`a_request_is_answered_not_failed_under_cpu_starvation`] starves.
+const STARVED_CHILD: &str = "CMUX_CLI_STARVED_CHILD";
+
+/// The CPUs this thread, and every thread it starts after, may run on: two of the ones it has on
+/// Linux, so four spinners per CPU starve this process and not the host; every one elsewhere (no
+/// affinity call), which the child process still keeps away from the other tests' process.
+fn starve_only_this_process() -> usize {
+    #[cfg(target_os = "linux")]
+    // SAFETY: a zeroed cpu_set_t is an empty set; the calls read and write only `set`, for this thread (0).
+    unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        if libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &mut set) == 0 {
+            let allowed: Vec<usize> =
+                (0..libc::CPU_SETSIZE as usize).filter(|&cpu| libc::CPU_ISSET(cpu, &set)).collect();
+            if allowed.len() > 2 {
+                let mut two: libc::cpu_set_t = std::mem::zeroed();
+                for &cpu in &allowed[..2] {
+                    libc::CPU_SET(cpu, &mut two);
+                }
+                if libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &two) == 0 {
+                    return 2;
+                }
+            }
+        }
+    }
+    std::thread::available_parallelism().map_or(4, |count| count.get())
 }
 
 /// An app that does not answer `ping` either is gone or wedged: the read still ends at its window.

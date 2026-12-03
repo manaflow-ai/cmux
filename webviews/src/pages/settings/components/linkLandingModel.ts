@@ -21,7 +21,8 @@ export function useLinkLanding(target: string | null, required: boolean, scroll 
     setAbsent(false);
     if (!target || typeof document === "undefined") return;
     // The category page, not the search results that stay mounted, hidden, beside it (SettingsApp).
-    const root = document.querySelector(".content [data-category-page]") ?? document.querySelector(".content") ?? document;
+    const root =
+      document.querySelector(".content [data-category-page]") ?? document.querySelector(".content") ?? document;
     let cleared: ReturnType<typeof setTimeout> | undefined;
     let landed: HTMLElement | null = null;
     const land = (): boolean => {

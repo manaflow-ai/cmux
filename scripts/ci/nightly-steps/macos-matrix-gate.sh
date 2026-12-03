@@ -15,16 +15,18 @@
 # The VMs run on this nightly Mac (an owned mini; nightlies never use Blacksmith) from a Tart home
 # provisioned on it: NIGHTLY_MATRIX_TART_HOME (default /Users/Shared/cmux-macos-matrix/tart-home)
 # holding the images.json pins, and Tart from NIGHTLY_MATRIX_TART_BIN, PATH, or the newest
-# /Users/Shared/cmux-macos-matrix/tools/tart-*/. A major whose pinned image the host does not hold is
-# not checked (a warning names it); it never blocks.
+# /Users/Shared/cmux-macos-matrix/tools/tart-*/.
 #
-#   pass        exit 0: every checked major passed.
-#   fail        exit 1: a major failed a check or wrote a crash report, on both of two attempts. The job
-#               fails and publish-nightly publishes nothing of the build. A fail wins over any other
-#               major's cannot-run.
-#   cannot-run  exit 0 with a warning: no Tart, no image, a VM that did not boot, a harness error, the
-#               time bound. A smoke never holds a build the infrastructure could not check (Leo,
-#               2026-10-23).
+# A host that holds that Tart home is a gate host, and there the check blocks (Lawrence, 2026-12-03:
+# "a blocking check, not a warning"): anything but a pass of every pinned major fails the job, so
+# publish-nightly publishes nothing of the build. A host without the Tart home is not a gate host: it
+# warns and holds nothing, so no nightly stops on a Mac nobody provisioned.
+#
+#   pass        exit 0: every pinned major passed.
+#   fail        exit 1: a major failed a check or wrote a crash report, on both of two attempts. A fail
+#               wins over any other major's cannot-run.
+#   cannot-run  a gate host: exit 1 (a pinned image it does not hold, a VM that did not boot, a harness
+#               error, the time bound). Not a gate host: exit 0 with a warning (no Tart home, no Tart).
 #
 # The whole check is bounded by NIGHTLY_MATRIX_SECONDS (default 2400): the runs are stopped (their
 # process group: vm.sh, Tart, the harness and its ssh) and their VM clones deleted, so no process of
@@ -53,10 +55,16 @@ reap_vms() {
     TART_HOME="$home" bounded 60 "$tart" delete "$vm" >/dev/null 2>&1
   done
 }
+gate_host=""  # set once this host holds the Tart home: from then on a cannot-run holds the build
 cannot_run() {
   reap_vms
-  echo "::warning title=nightly-next macOS matrix::$1; the build is not held"
-  summary "### macOS matrix: cannot-run" "" "$1"
+  if [ -n "$gate_host" ]; then
+    echo "::error title=nightly-next macOS matrix::$1; this is a gate host ($home), so the build is not published"
+    summary "### macOS matrix: cannot-run (blocking: gate host)" "" "$1"
+    exit 1
+  fi
+  echo "::warning title=nightly-next macOS matrix::$1; this host holds no Tart home ($home), so the build is not held"
+  summary "### macOS matrix: cannot-run (not a gate host)" "" "$1"
   exit 0
 }
 # bounded SECONDS CMD...: CMD in a process group of its own; past SECONDS the group gets SIGTERM, then
@@ -69,11 +77,12 @@ bounded() {
     exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"
 }
 
+[ -d "$home" ] || cannot_run "no Tart home at $home on this host (see scripts/fuzz/macos-matrix/MATRIX.md)"
+gate_host=1
+tart="${NIGHTLY_MATRIX_TART_BIN:-$(command -v tart || ls -d "$root"/tools/tart-*/tart.app/Contents/MacOS/tart 2>/dev/null | sort -V | tail -1)}"
+[ -n "$tart" ] && [ -x "$tart" ] || { tart=""; cannot_run "no Tart on this gate host (provision $root, see scripts/fuzz/macos-matrix/MATRIX.md)"; }
 [ -f "$dmg" ] || cannot_run "no DMG at $dmg"
 [ -n "$runner" ] && [ -x "$runner/vm.sh" ] || cannot_run "the matrix tooling has no scripts/fuzz/macos-matrix/vm.sh"
-tart="${NIGHTLY_MATRIX_TART_BIN:-$(command -v tart || ls -d "$root"/tools/tart-*/tart.app/Contents/MacOS/tart 2>/dev/null | sort -V | tail -1)}"
-[ -n "$tart" ] && [ -x "$tart" ] || { tart=""; cannot_run "no Tart on this host (provision $root, see scripts/fuzz/macos-matrix/MATRIX.md)"; }
-[ -d "$home" ] || cannot_run "no Tart home at $home on this host (see scripts/fuzz/macos-matrix/MATRIX.md)"
 
 # Bundle code runs only in the guests, but the DMG is opened on this host: no signing keychain may be left.
 # shellcheck source=/dev/null
@@ -84,8 +93,7 @@ cmux_signing_runtime_guard || cannot_run "a signing keychain is still present in
 cached="$(TART_HOME="$home" bounded 60 "$tart" list --source oci --quiet 2>/dev/null)" || cannot_run "tart list failed"
 read -r majors skipped < <(python3 -I "$ci/macos_matrix_gate.py" majors --images "$runner/images.json" \
   --host-os "$(sw_vers -productVersion)" --cached-file <(printf '%s\n' "$cached")) || cannot_run "images.json could not be read"
-[ "$skipped" = - ] || echo "::warning title=nightly-next macOS matrix::not checked on this host (no cached image or the host is too old): macOS $skipped"
-[ "$majors" != - ] || cannot_run "this host holds none of the pinned images in $home"
+[ "$skipped" = - ] || cannot_run "this gate host cannot check macOS $skipped (no cached pinned image in $home, or the host is older than the guest; pull the pins as scripts/fuzz/macos-matrix/MATRIX.md says)"
 
 # The app is copied out of the DMG once: two lanes that each attach the same image race on its mount.
 zip="$dir/app.zip"
