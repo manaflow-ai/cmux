@@ -67,31 +67,35 @@ fi
 # linux_verdict LOG: feat-parity-check.sh head-check's verdict in LOG, from cmux-ci's last "the step restarted" line
 # on (a GitHub job log's timestamps stripped). Exit 10: red, finish's "feat-parity-check: RED (...)" with a source
 # error or a stale lock HEAD_COMPILE_LOCKS names. 11: no RED line. 12: a RED with neither. 13: a RED whose only
-# evidence is a stale lock outside HEAD_COMPILE_LOCKS, every other step of finish's summary passed; it prints those
-# locks. Any other exit (awk's own 2) is an unreadable log. POSIX awk only: this runs on macOS's awk in
+# evidence is a stale lock outside HEAD_COMPILE_LOCKS, with finish's summary saying cargo check passed and no other step
+# failed; it prints those locks. Any other exit (awk's own 2) is an unreadable log. POSIX awk only: this runs on macOS's awk in
 # compile-check-fleet, and ci/steps.d/head-compile-verdicts-macos.toml runs the tests there.
 # A source error is cargo --message-format=short's "path:line:col: error..." or a coded rustc error with no span
 # ("error[E0601]: ..."), but not the build legs' RUNNER_CODES (rustc's metadata errors, a broken warm target:
 # cmux_tui_linux_retry_plan.py). A stale lock is cargo-locks' own "stale: ...Cargo.lock: does not match its
 # manifests" line; its exit 1 alone is not, since an uncaught exception exits 1 too.
 linux_verdict() {
-  awk -v locks=" ${HEAD_COMPILE_LOCKS:-} " '{ sub(/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9:.]*Z /, "") }
-    /^cmux-ci: the step restarted; its log starts again$/ { red = source = stale = summary = failed = 0; elsewhere = "" }
+  awk -v locks=" ${HEAD_COMPILE_LOCKS:-} " 'BEGIN { gsub(/[[:space:]]+/, " ", locks) }
+    { sub(/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9:.]*Z /, "") }
+    /^cmux-ci: the step restarted; its log starts again$/ {
+      red = source = stale = summary = failed = checked = 0; elsewhere = ""
+    }
     /^feat-parity-check: RED / { red = 1 }
     /^=== feat-parity-check summary / { summary = 1 }
     summary && / FAIL \(exit [0-9]+\) +[0-9]+$/ && !/^every Cargo\.lock matches its manifests / { failed = 1 }
+    summary && /^cargo check .* pass +[0-9]+$/ { checked = 1 }
     /error\[E0(46[0-4]|514|519|523|786)\]/ { next }
     /^[^ :]+:[0-9]+:[0-9]+: error/ || /(^|[^A-Za-z0-9_])error\[E[0-9][0-9][0-9][0-9]\]/ { source = 1 }
     /^stale: ([^ ]*\/)?Cargo\.lock: does not match its manifests/ {
       lock = $2
       sub(/:$/, "", lock)
-      if (locks ~ /^ *$/ || index(locks, " " lock " ")) stale = 1
+      if (locks == " " || index(locks, " " lock " ")) stale = 1
       else elsewhere = elsewhere " " lock
     }
     END {
       if (!red) exit 11
       if (source || stale) exit 10
-      if (elsewhere != "" && !failed) { print substr(elsewhere, 2); exit 13 }
+      if (elsewhere != "" && checked && !failed) { print substr(elsewhere, 2); exit 13 }
       exit 12
     }' "$1"
 }
@@ -120,7 +124,7 @@ for i in "${!pids[@]}"; do
     # no timeout(1)).
     spill="$(grep -oE 'cmux-ci: step [^ ]+ failed on (pool|blacksmith)-step-overflow' "$log" | tail -n 1 | cut -d' ' -f3)"
     bound="${HEAD_COMPILE_SPILL_WAIT:-120}"
-    if [[ "$v" == 11 && -n "$spill" && "$bound" != 0 ]]; then
+    if [[ "$v" == 11 && -n "$spill" && ! "$bound" =~ ^0+$ ]]; then
       perl -e 'alarm shift; exec @ARGV' "$bound" "$client" wait "$spill" --full-log "$dir/$leg.spill.log" > /dev/null 2>&1 || true
       [[ -s "$dir/$leg.spill.log" ]] \
         || perl -e 'alarm shift; exec @ARGV' "$bound" "$client" log "$spill" > "$dir/$leg.spill.log" 2>&1 || true

@@ -14,6 +14,10 @@ inputs = [
   "scripts/ci/cmux-tui-compile-beside.sh",
   "tests/test_head_compile.py",
 ]
+# macOS's own awk and bash first on PATH (a Homebrew gawk or bash 5 ahead of them would test those), named in the log.
 run = '''
-python3 tests/test_head_compile.py
+py="$(command -v python3)"
+export PATH="/usr/bin:/bin:$PATH"
+echo "awk: $(command -v awk) ($(awk -version 2>&1 | head -n 1)); bash: $(command -v bash) ($(bash --version | head -n 1))"
+"$py" tests/test_head_compile.py
 '''

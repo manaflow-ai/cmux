@@ -22,10 +22,11 @@ base="${2:?usage: cmux-tui-compile-beside.sh SHA BASE}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 check="${HEAD_COMPILE:-$here/head-compile.sh}"
 log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cmux-tui-compile-beside.$$.log"
-# The Cargo.lock of every workspace cmux-tui-build-package.yml's build job builds with --locked: cmux-tui, the agent
-# screen detector and the cloud server (cmux-rd's own build is optional, its failure a warning).
-# tests/test_head_compile.py keeps this the build job's list.
-LEG_LOCKS="cmux-tui/Cargo.lock cmux-tui/bindings/examples/rust-agent-screen-detection/Cargo.lock first-party-apps/cloud/server/Cargo.lock"
+# The Cargo.lock of every workspace a Linux leg of cmux-tui-build-package.yml's build job builds with --locked:
+# cmux-tui and the agent screen detector. The cloud server, the browser host and the macOS plugin build only on the
+# macOS legs, which stop-linux-legs-on-compile-red never cancels; cmux-rd's own build is optional (a warning).
+# tests/test_head_compile.py keeps this the list of the build job's steps a Linux leg runs.
+LEG_LOCKS="cmux-tui/Cargo.lock cmux-tui/bindings/examples/rust-agent-screen-detection/Cargo.lock"
 started=$SECONDS
 status=0
 HEAD_COMPILE_QUEUE_TIMEOUT="${HEAD_COMPILE_QUEUE_TIMEOUT:-300}" HEAD_COMPILE_TIMEOUT="${HEAD_COMPILE_TIMEOUT:-900}" \
@@ -37,9 +38,13 @@ case "$status" in
   0) echo "::notice title=cmux-tui compiles::${sha:0:12} compiles on the warm target (${took} s, beside the build legs)" ;;
   1)
     red=true
-    # The first coded rustc error, else the first error line, else the stale lock: what the legs would have reported
-    # much later.
-    first="$(grep -m 1 -E 'error\[E[0-9]{4}\]' "$log" || grep -m 1 -E '^error' "$log" || grep -m 1 -E '^stale: ' "$log" \
+    # The first coded rustc error, else the stale lock a leg reads, else the first error line: what the legs would have
+    # reported much later. Not the first stale line: cargo-locks sorts them, and a lock no leg reads may come first.
+    stale=""
+    for lock in $LEG_LOCKS; do
+      stale="$(grep -m 1 -F "stale: $lock: " "$log")" && break
+    done
+    first="$(grep -m 1 -E 'error\[E[0-9]{4}\]' "$log" || { [[ -n "$stale" ]] && echo "$stale"; } || grep -m 1 -E '^error' "$log" \
       || echo 'a compile error (see the log above)')"
     where="$(grep -m 1 -E '^ *--> ' "$log" | sed 's/^ *--> //' || true)"
     echo "::error title=cmux-tui does not compile::${sha:0:12}: ${first}${where:+ at $where} (found in ${took} s; the Linux build legs of this run are cancelled, they build the same source)"

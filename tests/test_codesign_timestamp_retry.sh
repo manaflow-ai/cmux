@@ -65,8 +65,8 @@ for f in scripts/sign-cmux-bundle.sh scripts/sign-cmux-bundle-helpers.sh scripts
   fi
 done
 
-# 6. Every Developer ID signature that asks for a secure timestamp, in any script or workflow, goes through the
-#    wrapper. A list of scripts (5.) missed the DMG's signature in scripts/ci/notarize-nightly-dmg.sh: nightly-next
+# 6. Every Developer ID signature that asks for a secure timestamp, in scripts/ or .github/workflows/, goes through the
+#    wrapper (the iOS upload scripts under cmux-next-ios/ and ios/ are not read here). A list of scripts (5.) missed the DMG's signature in scripts/ci/notarize-nightly-dmg.sh: nightly-next
 #    run 46975378741 (2026-12-02) lost it to one failed timestamp after its app had been signed on the second try.
 # timestamp_outside_wrapper TREE: each line of TREE's scripts and workflows that asks for a timestamp outside the wrapper.
 # Two forms. On the command line, --timestamp is outside unless that line runs the wrapper. In a list (an assignment:
