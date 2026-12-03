@@ -85,6 +85,9 @@ pub const AGENT_SESSION_CONTENT_CAPABILITY: &str = "agent-session-content-v1";
 pub const CLOUD_MOBILE_CHAT_CAPABILITY: &str = "cloud-mobile-chat-v1";
 /// `agent-session-fork`: fork the attached chat through its latest completed turn.
 pub const AGENT_SESSION_FORK_CAPABILITY: &str = "agent-session-fork-v1";
+/// `agent-session-fork` takes `live: true` in place of `through_seq`: the attached chat as it is
+/// now, its running turn going on (Fork Conversation of a working chat).
+pub const AGENT_SESSION_FORK_LIVE_CAPABILITY: &str = "agent-session-fork-live-v1";
 /// `agent-session-side`: New side chat and `/side [prompt]` of the attached chat, on this machine
 /// (`agent_session_side.rs`).
 pub const AGENT_SESSION_SIDE_CAPABILITY: &str = "agent-session-side-v1";
@@ -632,7 +635,12 @@ struct SurfaceParams {
 #[derive(Deserialize)]
 struct ForkParams {
     surface: SurfaceId,
-    through_seq: u64,
+    /// The turn the fork goes through; absent with `live`.
+    #[serde(default)]
+    through_seq: Option<u64>,
+    /// The chat as it is now (`agent-session-fork-live-v1`), never with `through_seq`.
+    #[serde(default)]
+    live: bool,
     #[serde(default)]
     name: Option<String>,
 }

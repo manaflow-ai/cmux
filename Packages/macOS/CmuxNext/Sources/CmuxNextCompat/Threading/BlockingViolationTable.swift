@@ -46,6 +46,9 @@ final class BlockingViolationTable: Sendable {
     static let pendingLimit = 64
 
     let mode: BlockingMode
+    /// The slow main-thread bridge calls (``bridgeCall(_:_:)``, RFD 0226), kept with the blocking sites so the
+    /// process has one detector table and a test's ``scoped`` table scopes both.
+    let bridge = BridgeMainCallTable()
     let lockWaitLimitNanos: UInt64
     let uptimeNanos: @Sendable () -> UInt64
 

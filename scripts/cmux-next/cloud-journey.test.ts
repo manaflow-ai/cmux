@@ -811,6 +811,9 @@ describe("cloud journey: login preflight", () => {
     const none = async (command: string) => { seen3.push(command); return { code: OWNER_KIND_GATE_EXIT, stdout: "vm-kind=team\n", stderr: "" }; };
     await expect(startAfterOwnerKind(none, "START", 120_000, async () => { throw new Error("vm-kind reads team"); }, () => {})).rejects.toThrow(/vm-kind reads team/);
     expect(seen3).toHaveLength(1);
+    // A gated exec that throws (503 vm_unavailable) is an owner read with no answer: the wait runs and names it.
+    const gone = async () => { throw new Error("the machine did not take its first exec: vm_unavailable"); };
+    await expect(startAfterOwnerKind(gone, "START", 120_000, async () => { throw new Error("machine kind owner: vm_unavailable"); }, () => {})).rejects.toThrow(/machine kind owner/);
     // The gate itself, in a shell: a record that is not owner stops before the start.
     const dir = mkdtempSync(join(tmpdir(), "owner-gate-"));
     const program = (kind: string) => ownerKindGated(`echo STARTED`).replaceAll("/etc/cmux/vm-kind", join(dir, kind)).replaceAll("/usr/local/bin/cmux-vm-kind-sync", join(dir, "no-sync"));

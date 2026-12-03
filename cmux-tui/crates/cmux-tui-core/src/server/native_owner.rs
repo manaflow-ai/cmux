@@ -190,6 +190,7 @@ const CAPABILITIES: &[&str] = &[
     agent_session_attach::member::AGENT_SESSION_STEER_CAPABILITY,
     agent_session_attach::member::AGENT_SESSION_QUEUE_DECISION_CAPABILITY,
     AGENT_SESSION_FORK_CAPABILITY,
+    agent_session_attach::AGENT_SESSION_FORK_LIVE_CAPABILITY,
     agent_session_attach::AGENT_SESSION_SIDE_CAPABILITY,
     agent_transfer::AGENT_TRANSFER_CAPABILITY,
     agent_transfer::AGENT_TRANSFER_VM_KIND_CAPABILITY,

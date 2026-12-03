@@ -1264,9 +1264,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // This Mac's own name (`localMachineName`): `machineName` names a seeded chat's machine instead.
   const [localMachineName, setLocalMachineName] = useState<string | undefined>();
   const [cloudMachineID, setCloudMachineID] = useState<string | undefined>();
-  // Lets the host bridge read the current machine without re-registering native handlers.
-  const cloudMachineIDRef = useRef(cloudMachineID);
-  cloudMachineIDRef.current = cloudMachineID;
   const [cloudRepositoryAvailable, setCloudRepositoryAvailable] = useState(false);
   const [cloudChatIdentity, setCloudChatIdentity] = useState<CloudChatIdentity>();
   // A fresh composer can select a paused Cloud machine before it has a session. Keep only that explicit picker choice; never guess from account inventory. Null records a non-Cloud destination, suppressing the previous identity until the handshake catches up.
@@ -1826,7 +1823,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// turn (`forkSeq`, cmuxterm-hq#9655).
   const tabForkable = forkRefusal(snapshot) !== "unavailable" && (snapshot.isWorking || forkSeq !== undefined);
   const forkAny = forksAnyTurn(snapshot);
-  const tryAnotherApproachInFlight = useRef<Promise<void> | undefined>(undefined);
   // One machine rewind at a time: a second while one runs is refused, so its button says so.
   const rewindInFlight = useRef(false);
   // Prompts drawn with Back to before this turn, each with its rewind checkpoint row
@@ -1838,8 +1834,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Edit and resend (cx-ncc.60): rebuilt when editable prompts change, not per streamed row.
   // A running chat still allows editing an earlier completed prompt: editResend forks through its
   // preceding turn while this branch keeps running. Same served/connected gate as forks, but not
-  // `forkable`, which excludes a working chat (Leo, 2026-10-24).
-  const editsServed = snapshot.canFork && connected;
+  // `forkable`, which excludes a working chat (Leo, 2026-10-24). A chat on another machine forks
+  // only into its own tab (RemoteAcpmuxWire), never in this pane, so it edits nothing.
+  const editsServed = snapshot.canFork && connected && snapshot.origin !== "remote";
   const lastEditTurns = useRef<EditableTurns | undefined>(undefined);
   const rowsForEdits = editsServed ? snapshot.rows : NO_ROWS;
   // acpmux's answer for the chat (a Claude Code profile under any family name edits every turn).
@@ -4068,7 +4065,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         stablePromptSeqs,
         forkSeq,
         cloudMachineID,
-        tryAnotherApproachInFlight,
         cloudTurnRewind,
         rewindReady,
         rewindInFlight,
@@ -8493,7 +8489,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       setLocalMachineName,
       setCloudMachineID,
       setAutoCloudStartKey,
-      cloudMachineIDRef,
       setCloudRepositoryAvailable,
       setCloudChatIdentity,
       cloudIdentityBound,

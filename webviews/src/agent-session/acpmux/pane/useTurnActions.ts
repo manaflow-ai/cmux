@@ -130,7 +130,6 @@ export interface TurnActionsDeps {
   stablePromptSeqs: Map<string, number>;
   forkSeq: number | undefined;
   cloudMachineID: string | undefined;
-  tryAnotherApproachInFlight: RefObject<Promise<void> | undefined>;
   cloudTurnRewind: ChatMarks | undefined;
   rewindReady: ReadonlySet<string>;
   rewindInFlight: RefObject<boolean>;
@@ -415,7 +414,6 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     stablePromptSeqs,
     forkSeq,
     cloudMachineID,
-    tryAnotherApproachInFlight,
     cloudTurnRewind,
     rewindReady,
     rewindInFlight,
@@ -468,27 +466,8 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
       forkAny,
       promptTurns: stablePromptSeqs,
     }),
-    // Cloud's latest-turn action is available even without the ordinary transcript fork capability: ForkRuns supplies the machine copy, and the child acpmux bridge the transcript.
     forkSeq,
-    ...(cloudMachineID &&
-      forkSeq !== undefined && {
-        tryAnotherApproach: async (throughSeq: number) => {
-          if (tryAnotherApproachInFlight.current) return tryAnotherApproachInFlight.current;
-          // Straight to native: callNative would pick the page action of the same name.
-          const task = postNative("chat.tryAnotherApproach", { throughSeq });
-          const settled = task.then(
-            () => undefined,
-            () => undefined,
-          );
-          tryAnotherApproachInFlight.current = settled;
-          try {
-            await task;
-          } finally {
-            if (tryAnotherApproachInFlight.current === settled) tryAnotherApproachInFlight.current = undefined;
-          }
-        },
-      }),
-    // Back to before this turn: the host restores the Cloud machine to the checkpoint before the prompt's turn and answers how long it took. Straight to native, like Try another approach.
+    // Back to before this turn: the host restores the Cloud machine to the checkpoint before the prompt's turn and answers how long it took. Straight to native: callNative would pick a page action of the same name.
     ...(cloudMachineID &&
       cloudTurnRewind && {
         rewind: {

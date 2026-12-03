@@ -23,7 +23,9 @@ import os
 /// `agent-session-btw`, `agent-session-btw-v1`; the host already checked its gesture; never on an
 /// observation), and New side chat and `/side [prompt]` (`_acpmux/side_chat`, through the daemon's
 /// `agent-session-side`, `agent-session-side-v1`: the side chat runs on that machine, in the chat's
-/// folder there, and opens beside the chat as a local one does). Every other method, and any frame that names another session, is answered
+/// folder there, and opens beside the chat as a local one does), and Fork from here through a
+/// finished turn (`acp.session.fork`, through the daemon's `agent-session-fork`,
+/// `agent-session-fork-v1`: the fork stays on that machine and opens in its own tab). Every other method, and any frame that names another session, is answered
 /// `remote.unsupported`: nothing on the other machine reads a folder or spawns a process from here.
 ///
 /// A new chat's wire (``init(start:)``) has no session yet: its page's first `session/new` (the
@@ -143,6 +145,8 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     private let claudeSignedIn: (@Sendable () async -> Void)?
     /// A new chat's machine opens side chats (`agent-session-side-v1`, the host's own daemon read).
     private let servesSide: Bool
+    /// A new chat's machine forks chats through a turn (`agent-session-fork-v1`, the host's own daemon read).
+    private let servesFork: Bool
     private let cloudRepositoryRequest: CloudRepository?
     private let cloudRepositoryStart: CloudRepositoryStart?
     private let host: String?
@@ -171,6 +175,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         machineLogin = nil
         self.claudeSignedIn = claudeSignedIn
         servesSide = false
+        servesFork = false
         self.host = host
         self.linksAlias = linksAlias
         self.trust = trust
@@ -185,7 +190,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     public init(start: @escaping Start, host: String? = nil, linksAlias: String? = nil, trust: Trust? = nil,
                 ownerCloud: OwnerCloud? = nil, cloudRepository: CloudRepository? = nil,
                 cloudRepositoryStart: CloudRepositoryStart? = nil, servesLogin: Bool = false, servesSide: Bool = false,
-                machineSignIn: Bool = true, machineLogin: MachineLogin? = nil,
+                servesFork: Bool = false, machineSignIn: Bool = true, machineLogin: MachineLogin? = nil,
                 claudeSignedIn: (@Sendable () async -> Void)? = nil, milestone: Milestone? = nil,
                 chatNoted: ChatNoted? = nil, chatOwned: ChatOwned? = nil, hostCall: HostCall? = nil) {
         self.start = start
@@ -198,6 +203,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         self.claudeSignedIn = claudeSignedIn
         self.machineLogin = machineSignIn ? machineLogin : nil
         self.servesSide = servesSide
+        self.servesFork = servesFork
         self.host = host
         self.linksAlias = linksAlias
         self.trust = trust
@@ -232,12 +238,12 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
             // A new chat has no client yet: its machine's daemon read stands in (``servesLogin``).
             guard ownerCloud != nil || client != nil else {
                 return reply(id, Self.initialized(extensions: extensions, ownerCloud: false, login: servesLogin, side: servesSide,
-                                                  machineLogin: machineLogin != nil))
+                                                  fork: servesFork, machineLogin: machineLogin != nil))
             }
             // `agent_login_machine`: a chat with no session yet signs its agent in on its machine.
             let sessionless = client == nil && machineLogin != nil
             // task-owner: one owner-answer and sign-in read per initialize; its reply ends it
-            Task { [weak self, ownerCloud, servesLogin, servesSide, machineSignIn] in
+            Task { [weak self, ownerCloud, servesLogin, servesSide, servesFork, machineSignIn] in
                 let owned = await ownerCloud?() ?? false
                 // `agent_login`: the daemon relays the chat's own sign-in (the card's offer).
                 var login = servesLogin
@@ -245,8 +251,11 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
                 // `side_chat`: that machine opens the chat's side chats (New side chat, `/side`).
                 var side = servesSide
                 if let client { side = await client.servesSide() }
+                // `acp.session.fork`: that machine forks the chat through a turn (Fork from here).
+                var fork = servesFork
+                if let client { fork = await client.servesFork() }
                 self?.reply(id, Self.initialized(extensions: extensions, ownerCloud: owned, login: login, side: side,
-                                                 machineLogin: sessionless))
+                                                 fork: fork, machineLogin: sessionless))
             }
         case "_acpmux/status":
             reply(id, ["peers": [Any]()])
@@ -458,6 +467,8 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
             }
         case Self.sideChatMethod:
             sideChat(id, params)
+        case Self.forkMethod:
+            fork(id, params)
         case "_acpmux/permission_respond":
             guard !isReadOnly else { return refuseReadOnly(id, method) }
             guard names(params["sessionId"]), let permission = params["permissionId"] as? String,
@@ -522,7 +533,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
                 throw AgentSessionRemoteError(code: "agent_session.refused", message: "no side chat opened")
             }
             // The daemon's answer, never the page's: under the tab's host and the daemon's own.
-            await Self.noteSide(side, parent: parent, hosts: [linksHost] + (alias.map { [$0] } ?? []))
+            await Self.noteChild(side, parent: parent, hosts: [linksHost] + (alias.map { [$0] } ?? []))
             // `notSent`: acpmux did not take the prompt; the page opens the side chat and keeps it.
             var reply: [String: Any] = ["sessionId": side]
             if request.prompt != nil, object["prompted"] as? Bool != true {
@@ -532,10 +543,47 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         }
     }
 
-    /// Notes a side chat the daemon opened as `parent`'s child under each of `hosts` (two writes to
-    /// the links store, before the page asks the host to open it).
-    @MainActor private static func noteSide(_ side: String, parent: String, hosts: [String?]) {
-        for host in hosts { RemoteAgentSessionLinks.shared.noteFork(side, parent: parent, host: host) }
+    /// Fork from here and Fork Conversation (direct.ts `fork`): the page's `acp.session.fork` through
+    /// one finished turn or of the chat as it is now, served where the initialize answer listed it.
+    public static let forkMethod = "acp.session.fork"
+
+    /// The boundary of an `acp.session.fork` frame: a whole positive `throughSeq`, or `live: true`
+    /// (`throughSeq` nil, the chat as it is now), never both; nil for any other shape and for a fork
+    /// onto another harness or model, a subagent's or a before-prompt fork, which that machine's
+    /// daemon does not take from here.
+    static func forkBoundary(_ params: [String: Any]) -> (throughSeq: Int?, prompt: String?)? {
+        guard params["harness"] == nil, params["model"] == nil, params["subagentId"] == nil,
+              params["beforePromptId"] == nil, params["prompt"] == nil else { return nil }
+        // The side chat's boundary rule; a fork takes no prompt.
+        return sideChatRequest(params)
+    }
+
+    /// Forks the chat on that machine through `throughSeq` (nil: as it is now), then notes the fork as this chat's
+    /// child, so the host opens it in its own tab once the page asks (`chat.openTab`); only then it answers.
+    private func fork(_ id: String?, _ params: [String: Any]) {
+        guard !isReadOnly else { return refuseReadOnly(id, Self.forkMethod) }
+        guard names(params["sessionId"]), let boundary = Self.forkBoundary(params),
+              state.withLock({ $0.client != nil }) else { return refuse(id, Self.forkMethod) }
+        let throughSeq = boundary.throughSeq
+        // acpmux's id of the chat, as the page and the host name it (`tabSessionId`).
+        let parent = state.withLock { $0.resolved ?? $0.session } ?? ""
+        let linksHost = host, alias = linksAlias.flatMap { $0 != host ? $0 : nil }
+        run(id) { client in
+            let answer = try await client.fork(throughSeq: throughSeq)
+            guard let object = (try? JSONSerialization.jsonObject(with: answer)) as? [String: Any],
+                  let forked = object["sessionId"] as? String, !forked.isEmpty else {
+                throw AgentSessionRemoteError(code: "agent_session.refused", message: "no fork made")
+            }
+            // The daemon's answer, never the page's: under the tab's host and the daemon's own.
+            await Self.noteChild(forked, parent: parent, hosts: [linksHost] + (alias.map { [$0] } ?? []))
+            return Self.json(["sessionId": forked])
+        }
+    }
+
+    /// Notes a chat the daemon opened from this one (a side chat or a fork) as `parent`'s child under
+    /// each of `hosts` (two writes to the links store, before the page asks the host to open it).
+    @MainActor private static func noteChild(_ child: String, parent: String, hosts: [String?]) {
+        for host in hosts { RemoteAgentSessionLinks.shared.noteFork(child, parent: parent, host: host) }
     }
 
     public func cancel(code: Int, reason: String) {
@@ -990,9 +1038,11 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     /// the `agent_login` feature where that machine's daemon relays the chat's own sign-in, and
     /// `agent_login_machine` where a chat with no session yet signs its agent in on its machine.
     static func initialized(extensions: [String], ownerCloud: Bool, login: Bool = false, side: Bool = false,
-                            machineLogin: Bool = false) -> [String: Any] {
+                            fork: Bool = false, machineLogin: Bool = false) -> [String: Any] {
         var acpmux: [String: Any] = ["origin": "remote", "extensions": extensions]
         if ownerCloud { acpmux["ownerCloud"] = true }
+        // Fork from here: the page asks `acp.session.fork` only where it is listed (operations.ts).
+        if fork { acpmux["operations"] = [forkMethod] }
         // A feature, not `capabilities`: a remote chat names no acpmux capability list, and the page
         // reads an absent list as "try the method" (turnRetry.ts).
         // `btw_inline`: the page asks `/btw` here, inline (`_acpmux/btw`), not through the host.

@@ -160,8 +160,10 @@ public nonisolated struct DesignCore: Sendable {
     /// The reply's JSON bytes for `body` (a JSON object); `null` for an empty reply.
     static func raw(_ op: String, _ body: Data) throws -> Data {
         var out = CmuxDesignBytes(ptr: nil, len: 0)
-        let code: Int32 = body.withUnsafeBytes { bytes in
-            op.withCString { cmux_design_call($0, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &out) }
+        let code: Int32 = bridgeCall("design." + op) {
+            body.withUnsafeBytes { bytes in
+                op.withCString { cmux_design_call($0, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &out) }
+            }
         }
         defer { cmux_design_bytes_free(out) }
         BridgeByteMeter.record("design.\(op)", sent: body.count, received: out.len)

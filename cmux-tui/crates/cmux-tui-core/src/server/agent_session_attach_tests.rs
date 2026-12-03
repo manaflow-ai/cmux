@@ -2526,6 +2526,47 @@ fn a_side_chat_forks_the_pinned_session_tags_it_and_prompts_it() {
     fake.no_frame();
 }
 
+/// Fork of a Cloud chat (the turn footer's Fork, and Fork Conversation of a working chat):
+/// acpmux on the chat's machine forks the tab's own session through a turn, or as it is now with
+/// `live` (`agent-session-fork-live-v1`), and the fork stays an untagged chat of that machine.
+#[test]
+fn a_fork_goes_through_a_turn_or_live_on_the_pinned_session() {
+    let fake = FakeAcpmux::start("fork-live");
+    let mux = mux_with(&fake, "asa-fork-live");
+    let identity = run(&mux, json!({"cmd":"identify"}));
+    assert!(
+        identity["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value == agent_session_attach::AGENT_SESSION_FORK_LIVE_CAPABILITY)
+    );
+    let surface = agent_tab(&mux, Some(SESSION));
+    let mut client = Client::connect(&mux, "fork-live");
+    assert_eq!(attach(&mut client, surface)["ok"], json!(true));
+    let _ = fake.frame();
+    let reply =
+        client.request(json!({"cmd":"agent-session-fork","surface":surface,"through_seq":4}));
+    assert_eq!(reply["ok"], json!(true), "{reply}");
+    assert_eq!(reply["data"]["sessionId"], json!("acp_side_1"));
+    let fork = fake.frame();
+    assert_eq!(fork["method"], json!("acp.session.fork"));
+    assert_eq!(fork["params"], json!({"sessionId": SESSION, "throughSeq": 4}));
+    fake.no_frame();
+    let reply = client.request(json!({"cmd":"agent-session-fork","surface":surface,"live":true}));
+    assert_eq!(reply["ok"], json!(true), "{reply}");
+    assert_eq!(fake.frame()["params"], json!({"sessionId": SESSION, "live": true}));
+    fake.no_frame();
+    for bad in [
+        json!({"cmd":"agent-session-fork","surface":surface}),
+        json!({"cmd":"agent-session-fork","surface":surface,"through_seq":0}),
+        json!({"cmd":"agent-session-fork","surface":surface,"through_seq":4,"live":true}),
+    ] {
+        assert_code(&client.request(bad), "agent_session.bad_request");
+    }
+    fake.no_frame();
+}
+
 /// A phone on the Cloud carrier never gets a side chat with a looser asking policy than its chat:
 /// its channel reaches only hostd's adapter commands (`phone_carrier.rs`, cmux-next-ios/SECURITY.md),
 /// and `agent-session-side` is not one of them (a side chat is a fork, which that channel is
