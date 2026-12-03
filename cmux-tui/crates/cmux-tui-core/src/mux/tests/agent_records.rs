@@ -375,8 +375,7 @@ fn the_start_removes_the_old_agent_records_of_closed_terminals() {
     }
     let in_file = closed.iter().map(|id| stored(&mux, id)).collect::<Vec<_>>();
     assert_eq!(in_file, vec![(1, 1); OLD], "setup: the file has the old records and fences");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     for start in ["the first start", "the second start"] {
         let reopened = open_persistent_test_mux(session, &root);
@@ -400,8 +399,7 @@ fn the_start_removes_the_old_agent_records_of_closed_terminals() {
         assert_eq!(stored_in_all(&reopened), (2, 2), "{start}: all that the registry stores");
         let listed = resource(&reopened, "agent.list", json!({}));
         assert_eq!(agents_of(&listed, &closed), 0, "{start}: agent.list: {listed}");
-        reopened.shutdown();
-        drop(reopened);
+        stop_test_daemon(reopened);
     }
     let _ = std::fs::remove_dir_all(&root);
 }
