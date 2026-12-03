@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # scripts/ci/clippy-base-seed.sh against a fake r2-cache.sh and cargo-target-delta.sh in a scratch repo.
 set -uo pipefail
+# shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../cmux-next/tests/lib/git-fixture.sh"  # turns off git's background maintenance in temp repos
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/clippy-base-seed-test.XXXXXX")"
 fail=0
@@ -9,7 +11,7 @@ check() { if ! eval "$2"; then echo "FAIL: $1"; fail=1; else echo "ok: $1"; fi; 
 mkdir -p "$work/repo/scripts/ci" "$work/repo/cmux-tui" "$work/repo/.cargo"
 cp "$src/scripts/ci/clippy-base-seed.sh" "$work/repo/scripts/ci/"
 echo lock > "$work/repo/cmux-tui/Cargo.lock"; echo tc > "$work/repo/cmux-tui/rust-toolchain.toml"; echo c > "$work/repo/.cargo/config.toml"
-git -C "$work/repo" init -q && git -C "$work/repo" add -A
+git_fixture_init "$work/repo" && git -C "$work/repo" add -A
 log="$work/calls.log"
 cat > "$work/repo/scripts/ci/r2-cache.sh" <<F
 #!/usr/bin/env bash

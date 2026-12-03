@@ -16,6 +16,10 @@ unset IOS_LIVE_SLOT IOS_LIVE_PERSON IOS_LIVE_LOCKED
 # The warm keeper (warm_tick) would build a free slot for real; its off switch is checked at the end.
 export IOS_LIVE_WARM_SLOTS=0
 mkdir -p "$HOME" "$WORK/bin"
+# After HOME: the fixture's GIT_CONFIG_GLOBAL then holds only the opt-out (this HOME has no config). It keeps the
+# EXIT trap set above.
+# shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../scripts/cmux-next/tests/lib/git-fixture.sh"  # turns off git's background maintenance in temp repos
 : >"$FAKE_LOG"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -223,7 +227,7 @@ case "$1" in
 esac
 FAKE
 echo 'let a = 1' >"$src/cmux-next-ios/A.swift"
-git -C "$src" init -q && git -C "$src" add -A && git -C "$src" commit -qm base
+git_fixture_init "$src" && git -C "$src" add -A && git -C "$src" commit -qm base
 base="$(git -C "$src" rev-parse HEAD)"
 echo 'let a = 2' >"$src/cmux-next-ios/A.swift"
 mkdir -p "$aziz/live-patches"; git -C "$src" diff >"$aziz/live-patches/100.patch"

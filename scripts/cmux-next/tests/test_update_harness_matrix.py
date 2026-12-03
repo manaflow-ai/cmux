@@ -4,6 +4,7 @@
 import importlib.util
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 
@@ -66,9 +67,11 @@ class UpdateHarnessMatrixTests(unittest.TestCase):
     def test_every_case_has_a_unique_runner_tag_and_output(self):
         paths = []
         tags = []
-        for case in matrix.CASES:
-            paths.append(Path("/tmp/matrix") / case.name)
-            tags.append(matrix._slug(f"update-matrix-{case.name}"))
+        # The runner puts each case under its --out root (root / case.name); a private root stands in for it.
+        with tempfile.TemporaryDirectory() as root:
+            for case in matrix.CASES:
+                paths.append(Path(root) / case.name)
+                tags.append(matrix._slug(f"update-matrix-{case.name}"))
         self.assertEqual(len(paths), len(set(paths)))
         self.assertEqual(len(tags), len(set(tags)))
 

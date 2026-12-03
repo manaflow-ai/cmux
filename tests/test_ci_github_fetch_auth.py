@@ -13,6 +13,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+_git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
+git_fixture_env = importlib.util.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 
 def load(name: str, path: Path):
@@ -36,7 +40,7 @@ LEGACY = {"object": {"pins": [{"repositoryURL": "https://github.com/Apple/Swift-
 
 class FetchAuthTests(unittest.TestCase):
     def repo(self, scratch: Path) -> Path:
-        subprocess.run(["git", "init", "-q", str(scratch)], check=True)
+        git_fixture_env.init_repo(scratch)
         (scratch / "A").mkdir()
         (scratch / "A/Package.resolved").write_text(json.dumps(RESOLVED))
         (scratch / "B").mkdir()
@@ -96,9 +100,15 @@ URL = "https://github.com/stasel/WebRTC/releases/download/154.0.0/W.xcframework.
 
 
 class AuthenticatedDownloadTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # The recorder never writes the file; the destination is still a private folder, never a fixed /tmp name.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name) / "x"
+
     def test_release_asset_goes_through_the_api_with_the_token_on_stdin(self):
         run = Recorder()
-        PREFETCH.curl_download(URL, Path("/tmp/x"), {"GH_TOKEN": "secret"}, run)
+        PREFETCH.curl_download(URL, self.out, {"GH_TOKEN": "secret"}, run)
         self.assertEqual([argv[-1] for argv, _ in run.calls],
                          ["https://api.github.com/repos/stasel/WebRTC/releases/tags/154.0.0",
                           "https://api.github.com/a/1"])
@@ -108,13 +118,13 @@ class AuthenticatedDownloadTests(unittest.TestCase):
 
     def test_falls_back_to_the_anonymous_download(self):
         run = Recorder(asset_ok=False)
-        PREFETCH.curl_download(URL, Path("/tmp/x"), {"GH_TOKEN": "secret"}, run)
+        PREFETCH.curl_download(URL, self.out, {"GH_TOKEN": "secret"}, run)
         self.assertEqual(run.calls[-1][0][-1], URL)
         self.assertIsNone(run.calls[-1][1])
 
     def test_no_token_is_the_old_anonymous_download(self):
         run = Recorder()
-        PREFETCH.curl_download(URL, Path("/tmp/x"), {}, run)
+        PREFETCH.curl_download(URL, self.out, {}, run)
         self.assertEqual(len(run.calls), 1)
         self.assertEqual(run.calls[0][0][-1], URL)
 

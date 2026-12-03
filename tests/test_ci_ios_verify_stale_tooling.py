@@ -2,6 +2,7 @@
 """ios_verify refuses a --no-merge-base run whose head predates a base fix to the simulator tooling (cmux#62242 at
 964d43e3 lacked cmux#65147 and spent a 71 min Mac build before pair-e2e failed), and runs once the head has it."""
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -62,10 +63,6 @@ class StaleTooling(unittest.TestCase):
         self.assertLess(wf.index(branch), wf.index('[[ "$rc" -le 1 ]] ||'))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 LOOP = "scripts/ci/ios_verify.py"
 
 
@@ -73,11 +70,17 @@ class LoopToolingFromBase(unittest.TestCase):
     """cmux#54206 was refused eight times on 11-29 (runs 46250980788 ... 46274049238) for base changes to
     ios_verify.py and proof_record.py, which the automatic run executes from feat-cmux-next, not from the head."""
 
+    def setUp(self):
+        # A head checkout the loop runs from: only whether one is named matters, never what is in it.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.head = Path(tmp.name)
+
     def test_loop_files_do_not_count_when_the_loop_runs_from_base(self):
         git = fake_git({LOOP: "old"}, {LOOP: "new"}, [LOOP])
         with mock.patch.object(ios_verify, "git", git):
             self.assertEqual(ios_verify.stale_tooling("a" * 40, "origin/feat-cmux-next",
-                                                      ios_verify.tooling_for(Path("/tmp/head"))), [])
+                                                      ios_verify.tooling_for(self.head)), [])
 
     def test_loop_files_count_from_the_head_checkout(self):
         git = fake_git({LOOP: "old"}, {LOOP: "new"}, [LOOP])
@@ -88,7 +91,7 @@ class LoopToolingFromBase(unittest.TestCase):
     def test_step_files_count_either_way(self):
         git = fake_git({PAIR: "old"}, {PAIR: "new"}, [PAIR])
         with mock.patch.object(ios_verify, "git", git):
-            for at in (None, Path("/tmp/head")):
+            for at in (None, self.head):
                 self.assertEqual(ios_verify.stale_tooling("a" * 40, "origin/feat-cmux-next",
                                                           ios_verify.tooling_for(at)), [PAIR])
 
@@ -132,17 +135,26 @@ def fake_git3(head: dict, fork: dict, base: dict):
 class AutoRunsPastBaseOnlyHarnessChanges(unittest.TestCase):
     """#54206 at ae42bdcb: the base changed cmux-next-ios-sim.sh a minute after the head merged it (#67715)."""
 
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.scripts_at = Path(tmp.name)
+
     def test_base_only_change_runs_in_the_auto_path(self):
         git = fake_git3({SIM: "old"}, {SIM: "old"}, {SIM: "new"})
-        with mock.patch.object(ios_verify, "git", git), mock.patch.object(ios_verify, "SCRIPTS_AT", Path("/tmp/h")):
+        with mock.patch.object(ios_verify, "git", git), mock.patch.object(ios_verify, "SCRIPTS_AT", self.scripts_at):
             self.assertTrue(ios_verify.auto_tolerates("a" * 40, "origin/feat-cmux-next", [SIM]))
 
     def test_head_edit_of_a_base_changed_file_still_refuses(self):
         git = fake_git3({SIM: "mine"}, {SIM: "old"}, {SIM: "new"})
-        with mock.patch.object(ios_verify, "git", git), mock.patch.object(ios_verify, "SCRIPTS_AT", Path("/tmp/h")):
+        with mock.patch.object(ios_verify, "git", git), mock.patch.object(ios_verify, "SCRIPTS_AT", self.scripts_at):
             self.assertFalse(ios_verify.auto_tolerates("a" * 40, "origin/feat-cmux-next", [SIM]))
 
     def test_a_head_checkout_run_still_refuses(self):
         git = fake_git3({SIM: "old"}, {SIM: "old"}, {SIM: "new"})
         with mock.patch.object(ios_verify, "git", git), mock.patch.object(ios_verify, "SCRIPTS_AT", None):
             self.assertFalse(ios_verify.auto_tolerates("a" * 40, "origin/feat-cmux-next", [SIM]))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -119,7 +119,11 @@ fn identity_refuses_a_foreign_process_and_another_homes_acpmux() {
 
     // An executable named acpmux, running in another home.
     let fake = other.path().join("acpmux");
-    std::fs::copy(&sleep, &fake).unwrap();
+    // Copied by `cp`, never by this process: a test on another thread that starts a process
+    // copies every open descriptor into the child until its exec, and a write descriptor for
+    // `fake` held then made its exec here fail with ETXTBSY ("Text file busy").
+    let copied = std::process::Command::new("cp").arg(&sleep).arg(&fake).status();
+    assert!(copied.unwrap().success(), "cp {} {}", sleep.display(), fake.display());
     let mut elsewhere = Child(
         std::process::Command::new(&fake).arg("60").current_dir(other.path()).spawn().unwrap(),
     );

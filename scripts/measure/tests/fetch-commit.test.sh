@@ -3,14 +3,16 @@
 # shallow tree of one commit with no origin remote. The look of cmux#64687 died there with only "UPL cannot fetch
 # <sha>" (step 0a796e7a, 2026-11-29). Here the public repository is a local one (CMUX_MEASURE_FETCH_URL).
 set -uo pipefail
+# shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../cmux-next/tests/lib/git-fixture.sh"  # drops inherited GIT_DIR/GIT_CONFIG redirects; turns off background maintenance
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../fetch-commit.sh
 source "$here/../fetch-commit.sh"
-t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
+t="$(mktemp -d)"; git_fixture_trap_exit 'rm -rf "$t"'
 fail=0; check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 g() { git -c user.name=t -c user.email=t@t -c init.defaultBranch=main "$@"; }
 
-g init -q "$t/pub"
+git_fixture_init "$t/pub"
 for i in $(seq 1 30); do echo "$i" >"$t/pub/f"; g -C "$t/pub" add f; g -C "$t/pub" commit -qm "c$i"; done
 fork="$(git -C "$t/pub" rev-parse HEAD~20)"
 g -C "$t/pub" checkout -q -b nightly "$fork"
@@ -19,8 +21,9 @@ nightly="$(git -C "$t/pub" rev-parse HEAD)" head="$(git -C "$t/pub" rev-parse ma
 g -C "$t/pub" checkout -q main
 git -C "$t/pub" config uploadpack.allowAnySHA1InWant true
 
-# The step source: one commit deep, origin removed, and auto-gc as eager as it gets.
-git clone -q --depth=1 "file://$t/pub" "$t/step" 2>/dev/null
+# The step source: one commit deep, origin removed, and auto-gc as eager as its own config can ask (the fixture's
+# GIT_CONFIG pairs still turn it off for every git here, and measure_git_fetch turns it off per fetch itself).
+git_fixture_clone --depth=1 "file://$t/pub" "$t/step" 2>/dev/null
 git -C "$t/step" remote remove origin
 git -C "$t/step" config gc.auto 1
 export CMUX_MEASURE_FETCH_URL="file://$t/pub"
@@ -47,7 +50,7 @@ fi
 exec "$realgit" "\$@"
 SHIM
 chmod +x "$t/shim/git"
-git clone -q --depth=1 "file://$t/pub" "$t/broken" 2>/dev/null
+git_fixture_clone --depth=1 "file://$t/pub" "$t/broken" 2>/dev/null
 git -C "$t/broken" remote remove origin
 PATH="$t/shim:$PATH" measure_fetch_commit "$t/broken" "$nightly" 2>"$t/err"; rc=$?
 check "a broken partial clone fetches by --refetch" '(( rc == 0 )) && git -C "$t/broken" cat-file -e "$nightly^{commit}"'
@@ -57,9 +60,9 @@ PATH="$t/shim:$PATH" measure_fetch_commit "$t/broken" "$bad" 2>"$t/err"
 check "a refetch that fails is named in the refusal" 'grep -q "(refetch): .*\S" "$t/err"'
 # GitHub stalls (steps 89f83cfe, 61c58ce4, 2026-12-01: "curl 28 Operation too slow" deepening history): the public
 # repository fails and the controller's git proxy (CMUX_CI_GIT_PROXY, named by the fleet worker) serves the fetch.
-mkdir -p "$t/proxy/manaflow-ai"; git clone -q --bare "file://$t/pub" "$t/proxy/manaflow-ai/cmux.git"
+mkdir -p "$t/proxy/manaflow-ai"; git_fixture_clone --bare "file://$t/pub" "$t/proxy/manaflow-ai/cmux.git"
 git -C "$t/proxy/manaflow-ai/cmux.git" config uploadpack.allowAnySHA1InWant true
-git clone -q --depth=1 "file://$t/pub" "$t/stalled" 2>/dev/null
+git_fixture_clone --depth=1 "file://$t/pub" "$t/stalled" 2>/dev/null
 git -C "$t/stalled" remote remove origin
 base="$(CMUX_MEASURE_FETCH_URL="file://$t/gone" CMUX_CI_GIT_PROXY="file://$t/proxy/" measure_merge_base "$t/stalled" "$nightly" "$head" 2>"$t/err")"
 check "a dead public repository falls back to the controller's git proxy" '[[ "$base" == "$fork" ]]'

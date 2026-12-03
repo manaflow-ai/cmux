@@ -5,9 +5,11 @@
 # The step's own script is extracted from the workflow and run against a fake mirror and an origin
 # that refuses every request.
 set -euo pipefail
+# shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../scripts/cmux-next/tests/lib/git-fixture.sh"  # turns off git's background maintenance in temp repos
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+git_fixture_trap_exit 'rm -rf "$TMP"'
 
 python3 - "$ROOT/.github/workflows/nightly.yml" "$TMP/step.sh" "$ROOT/tests" <<'PY'
 import sys, yaml
@@ -22,13 +24,14 @@ for job in wf["jobs"].values():
 sys.exit("warm builder checkout step not found")
 PY
 
-git_q() { git -c user.email=t@t -c user.name=t -c commit.gpgsign=false "$@"; }
-git init -q "$TMP/src"
-echo one > "$TMP/src/a"; git_q -C "$TMP/src" add a; git_q -C "$TMP/src" commit -qm one
-echo two > "$TMP/src/a"; git_q -C "$TMP/src" commit -qam two
+# Not git_q: that name is the fixture's own (git_fixture_init and git_fixture_clone call it).
+git_t() { git -c user.email=t@t -c user.name=t -c commit.gpgsign=false "$@"; }
+git_fixture_init "$TMP/src"
+echo one > "$TMP/src/a"; git_t -C "$TMP/src" add a; git_t -C "$TMP/src" commit -qm one
+echo two > "$TMP/src/a"; git_t -C "$TMP/src" commit -qam two
 SHA="$(git -C "$TMP/src" rev-parse HEAD)"
 mkdir -p "$TMP/git"
-git clone -q --bare "$TMP/src" "$TMP/git/cmux.git"
+git_fixture_clone --bare "$TMP/src" "$TMP/git/cmux.git"
 touch "$TMP/git/cmux.git/glaeda-verified"
 
 # A curl that fails (no raw.githubusercontent.com download of git_fetch_retry.py).
@@ -52,7 +55,7 @@ if ! run_step "$TMP/ws1" "$SHA"; then cat "$TMP/out"; echo "FAIL: cold slot did 
 grep -q "is in the fleet mirror" "$TMP/out" || { cat "$TMP/out"; echo "FAIL: did not say it used the mirror"; exit 1; }
 
 # 2. Commit the mirror lacks: still asks origin (and fails here, since origin refuses).
-echo three > "$TMP/src/a"; git_q -C "$TMP/src" commit -qam three
+echo three > "$TMP/src/a"; git_t -C "$TMP/src" commit -qam three
 NEW="$(git -C "$TMP/src" rev-parse HEAD)"
 if run_step "$TMP/ws2" "$NEW"; then echo "FAIL: a commit missing from the mirror skipped origin"; exit 1; fi
 grep -q "is in the fleet mirror" "$TMP/out" && { echo "FAIL: claimed the mirror held a missing commit"; exit 1; }

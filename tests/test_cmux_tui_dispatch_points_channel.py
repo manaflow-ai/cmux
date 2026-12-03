@@ -7,14 +7,28 @@ Linux hosts sooner; point-feat-channel ran on pushes only. The point script (tes
 records GITHUB_SHA, the run's own commit, moves only forward and only to a daemon-tested tree.
 """
 
+import importlib.util
 import os
 import subprocess
+import sys
 import unittest
 
 import yaml
 
-from test_cmux_tui_tree_critical_path import evaluate
-from test_ci_reused_sparse_checkout import Fixture, git, git_fixture_env
+
+def _load_sibling(name: str) -> None:
+    """Load tests/NAME.py by path into sys.modules: `python3 -I` puts no script folder on sys.path."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                     f"{name}.py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+
+
+_load_sibling("test_cmux_tui_tree_critical_path")
+_load_sibling("test_ci_reused_sparse_checkout")
+from test_cmux_tui_tree_critical_path import evaluate  # noqa: E402  (loaded by path above)
+from test_ci_reused_sparse_checkout import Fixture, git, git_fixture_env  # noqa: E402  (loaded by path above)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "cmux-tui-artifacts.yml")
