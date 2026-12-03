@@ -760,8 +760,12 @@ private nonisolated struct DockPreviewCard: View, Equatable {
                     Image(systemName: "plus").font(.system(size: 34, weight: .regular)).foregroundStyle(colors.label)
                 }
             }
-            .id(entry)
-            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
+            // One live page at a time: a new tab swaps in place and pops (0.95 to 1) on a spring,
+            // instead of cross-fading two live pages (each tab change mounted a second page; the
+            // fleet's frame probe showed it, 2026-12-03).
+            .phaseAnimator(reduceMotion ? [1.0] : [0.95, 1.0], trigger: entry) { page, scale in
+                page.scaleEffect(scale)
+            } animation: { _ in .spring(response: 0.22, dampingFraction: 0.8) }
             HStack(spacing: 5) {
                 Image(systemName: symbol).font(.system(size: 12, weight: .semibold))
                 Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
@@ -810,7 +814,12 @@ private nonisolated struct DockPreviewPlacement: ViewModifier, Animatable {
         content
             .frame(width: r.width, height: r.height)
             .clipShape(RoundedRectangle(cornerRadius: 18 * (1 - t) + 2, style: .continuous))
-            .shadow(color: .black.opacity(0.28 * Double(1 - t)), radius: 18, y: 8)
+            // A hairline instead of a blurred shadow: the card moves every frame, and a shadow
+            // that moves is re-blurred every frame.
+            .overlay {
+                RoundedRectangle(cornerRadius: 18 * (1 - t) + 2, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.18 * Double(1 - t)), lineWidth: 1)
+            }
             .scaleEffect(0.86 + 0.14 * open, anchor: .top)
             .opacity(Double(open) * (reduceMotion ? Double(1 - land) : 1))
             .position(x: r.midX, y: r.midY)
