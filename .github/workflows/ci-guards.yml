@@ -793,6 +793,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_build_only_keeps_tagged_app.sh
 
+      - name: Validate reload's /tmp compat link never fails a built reload
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: ./tests/test_reload_tmp_compat_link_best_effort.sh
+
       - name: Validate reload refuses DEV tags a shipped build owns
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_refuses_shipped_tags.sh
@@ -2632,6 +2636,7 @@ jobs:
           python3 tests/test_swift_test_execution.py
           python3 tests/test_swift_package_execution.py
           python3 tests/test_swift_static_suites.py
+          python3 tests/test_cmux_next_gate_plan_webviews_bun.py
 
       - name: Validate xcodebuild noninteractive crash prompt guard
         if: ${{ !cancelled() && matrix.group == 'app-host-watchdog' }}
