@@ -37,7 +37,11 @@ public struct FeedStressConfig: Equatable, Sendable {
         settle = environment["CMUX_MOBILE_FEED_SETTLE"].flatMap(Double.init) ?? 4
         idleWindow = environment["CMUX_MOBILE_FEED_IDLE_WINDOW"].flatMap(Double.init)
         logsChurn = environment["CMUX_MOBILE_FEED_CHURN_LOG"] == "1"
+        plainSeed = environment["CMUX_MOBILE_FEED_STRESS_PLAIN"] == "1"
     }
+
+    /// `CMUX_MOBILE_FEED_STRESS_PLAIN=1`: the seed is answers and finished cards only (`stressItems`).
+    public var plainSeed = false
 
     /// `CMUX_MOBILE_FEED_CHURN_LOG=1`: log what each store write changed (`FeedStore.logChange`).
     /// Off by default: it reflects over every changed event on the main thread, which the
@@ -49,11 +53,13 @@ public struct FeedStressConfig: Equatable, Sendable {
 
 extension FeedStore {
     /// `count` varied events, newest first, deterministic for a given `now`.
-    public static func stressItems(count: Int, now: Date) -> [FeedItem] {
-        (0..<count).map { stressItem(index: $0, now: now.addingTimeInterval(-Double($0) * 37)) }
+    /// `plain`: answers and finished cards only (no asks, no failures), so the whole seed counts
+    /// against the window (`CMUX_MOBILE_FEED_STRESS_PLAIN=1`; the return probe's MEM-CAP rounds).
+    public static func stressItems(count: Int, now: Date, plain: Bool = false) -> [FeedItem] {
+        (0..<count).map { stressItem(index: $0, now: now.addingTimeInterval(-Double($0) * 37), plain: plain) }
     }
 
-    static func stressItem(index: Int, now: Date, revision: Int = 0) -> FeedItem {
+    static func stressItem(index: Int, now: Date, revision: Int = 0, plain: Bool = false) -> FeedItem {
         let bodies: [String] = [
             """
             Fixed the pricing table overflow (#\(index)). The grid now wraps:
@@ -114,7 +120,7 @@ extension FeedStore {
             .response, .finished, .permission(stressPermission(index: index, revision: revision)), .needsInput,
             .response, .failed, .question(stressQuestion(index: index)), .response,
         ]
-        let kind = kinds[index % kinds.count]
+        let kind = plain ? (index % 2 == 0 ? FeedItem.Kind.response : .finished) : kinds[index % kinds.count]
         let body: String
         switch kind {
         case .permission: body = "Codex wants to run a command in `~/Development/cmux` (#\(index))."
@@ -199,10 +205,15 @@ final class FeedStressRig {
         if let count = config.seedCount {
             // On live data the seed goes under the Mac's events (history merge) and live
             // mode keeps its own save; with mock content the rig saves as live mode does.
-            let seed = FeedStore.stressItems(count: count, now: Date())
+            let seed = FeedStore.stressItems(count: count, now: Date(), plain: config.plainSeed)
             guard DeveloperOptions.mockContentEnabled else {
                 // Live: after the coordinator loaded the account's Feed and the Mac's events.
                 return seedWhenLive(store: store, seed: seed)
+            }
+            // More events than the window holds go to disk as in live mode (`LiveCoordinator`
+            // gives the store this run's spill), so a stress Feed past the window reads them back.
+            if count > FeedStore.memoryLimit {
+                store.useSpill(.forThisRun("feed-stress", scope: UUID().uuidString))
             }
             store.replaceAll(seed)
             // As live mode: every change is saved (`LiveCoordinator.scheduleFeedSave`).
@@ -284,8 +295,10 @@ final class FeedStressRig {
             // The ledger re-read: an existing event's text changes in place.
             let index = (tick * 7) % count
             guard let existing = store.items[stress: index] else { return }
+            // A plain seed stays plain: a re-merge with the default kinds would turn 3 rows in 8 into open
+            // asks, which stay in memory whatever the window (`keepsOutsideWindow`).
             var item = FeedStore.stressItem(index: Int(existing.id.split(separator: "-").last ?? "") ?? index, now: existing.createdAt,
-                                            revision: tick)
+                                            revision: tick, plain: config.plainSeed)
             item.id = existing.id
             store.mergeHistory([item])
         case 2:
