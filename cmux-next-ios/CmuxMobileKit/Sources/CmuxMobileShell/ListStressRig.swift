@@ -715,6 +715,7 @@ final class HomeStressHUD {
         probe.slid = { [hud] frames in hud.slid(frames) }
         probe.held = { [hud] rows in hud.hold(rows) }
         probe.applied = { [hud] timing in hud.applied(timing) }
+        probe.cost = { [hud] kind, ms in hud.cost(kind, ms) }
         HomeListProbeHook.shared.probe = probe
         label.isAccessibilityElement = true
         label.accessibilityIdentifier = "lab.hud"
