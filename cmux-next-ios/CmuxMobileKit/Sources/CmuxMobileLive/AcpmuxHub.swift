@@ -306,6 +306,8 @@ public final class AcpmuxHub {
         listWhole = false
         listCurrent = false
         readingRest = false
+        // Reads by id under way belong to the old connection: this one reads its pins again.
+        if !resolvingIDs.isEmpty { resolvingIDs = [] }
         deltas = AcpmuxDeltas()
         if let old = connection { Task { await old.close() } }
         connection = nil

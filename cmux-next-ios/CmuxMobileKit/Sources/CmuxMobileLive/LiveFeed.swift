@@ -218,16 +218,23 @@ public final class LiveFeed: FeedActions {
         if let followed = try await hub.followList(timeout: .seconds(20)) {
             // The changed chats, and any waiting chat whose ask this Feed does not hold (a card
             // answered from a notification, or an ask missed): the pending set, no list read.
-            let waiting = try await hub.pendingChats(timeout: .seconds(20))
+            // The follow already moved the hub's cursor, so a pending read that fails must not
+            // lose its changes: the held rows stand in for the pending set then.
+            let askedBefore = Set(openAsks.keys)
+            let waiting = (try? await hub.pendingChats(timeout: .seconds(20))) ?? nil
             byID = hub.sessions
             for session in waiting ?? [] { byID[session.id] = session }
             sessions = Array(followed.changed.values) + (waiting ?? Array(hub.sessions.values)).filter {
                 $0.pendingPermissions > 0 && openAsks[$0.id] == nil && followed.changed[$0.id] == nil
             }
             if let waiting {
-                // The pending set is whole: a chat outside it waits on no ask, held or not.
+                // The pending set is whole: a chat outside it waits on no ask, held or not. Only an
+                // ask the Feed held before the read, and that the hub does not hold as waiting
+                // now: an ask that arrived while the read was out is newer than its answer.
                 let open = Set(waiting.map(\.id))
-                for id in openAsks.keys where !open.contains(id) { byID[id]?.pendingPermissions = 0 }
+                for id in askedBefore where !open.contains(id) && (hub.sessions[id]?.pendingPermissions ?? 0) == 0 {
+                    byID[id]?.pendingPermissions = 0
+                }
             }
         } else if let waiting = try await hub.pendingChats(timeout: .seconds(20)) {
             let newest = try await hub.newestChats(timeout: .seconds(20))

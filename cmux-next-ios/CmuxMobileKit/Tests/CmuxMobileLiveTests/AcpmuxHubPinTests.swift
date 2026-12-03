@@ -113,6 +113,22 @@ import Testing
                                                     missing: hub.isMissing("gone")))
     }
 
+    /// A read by id that fails leaves the chat neither held, missing nor loading; the screen asking
+    /// again (a second tap pins the same id) reads it again. It used to wait for the pins to change.
+    @Test func aFailedReadByIDIsReadAgainWhenAsked() async throws {
+        let mac = Mac(count: 10_000, capabilities: Self.capped)
+        let hub = AcpmuxHub()
+        await AcpmuxHubMemCapTests.load(hub, mac)
+        mac.failIDReads = 1
+        hub.pin(["s7777"], for: .openedChat)
+        await AcpmuxDeltaTests.waitUntil { !hub.isResolving("s7777") }
+        #expect(hub.sessions["s7777"] == nil && !hub.isMissing("s7777"))
+        hub.pin(["s7777"], for: .openedChat)
+        await AcpmuxDeltaTests.waitUntil { hub.sessions["s7777"] != nil }
+        #expect(hub.sessions["s7777"]?.title == "Chat 7777")
+        #expect(mac.calls("_acpmux/sessions").filter { $0["ids"] != nil }.count == 2)
+    }
+
     /// An acpmux without `{ids}` would answer its whole list to it: the hub never sends it there,
     /// and reads a pinned chat by `_acpmux/info` instead.
     @Test func anOlderMacIsNeverSentIDs() async throws {

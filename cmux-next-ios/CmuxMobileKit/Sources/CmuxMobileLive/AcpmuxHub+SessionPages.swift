@@ -143,8 +143,8 @@ extension AcpmuxHub {
             if !unlisted.isEmpty {
                 resolvingIDs.formUnion(unlisted)
                 let rows = await readByID(unlisted.sorted(), on: connection, timeout: timeout)
-                resolvingIDs.subtract(unlisted)
                 guard !Task.isCancelled, self.connection === connection else { return }
+                resolvingIDs.subtract(unlisted)
                 listed.formUnion(rows.map(\.id))
             }
         } else if !droppedSinceWatch {

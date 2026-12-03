@@ -126,10 +126,14 @@ extension AcpmuxHub {
     /// Keeps `ids` in the hub for `holder` (its last ids let go): they are never let go for the
     /// cap, and the ones the hub does not hold are read by id once it is ready (``isResolving(_:)``
     /// while they are). An id the Mac has no chat for is ``isMissing(_:)``.
+    /// Pinning the same ids again reads the ones still unread: a read by id that failed (a
+    /// timeout) is tried again when the screen asks again (a second tap), not only when the pins
+    /// change.
     public func pin(_ ids: [String], for holder: PinHolder) {
-        guard pins.set(ids, for: holder.name) else { return }
-        let kept = kept
-        if !missingIDs.isSubset(of: kept) { missingIDs.formIntersection(kept) }
+        if pins.set(ids, for: holder.name) {
+            let kept = kept
+            if !missingIDs.isSubset(of: kept) { missingIDs.formIntersection(kept) }
+        }
         resolvePins()
     }
 
@@ -202,6 +206,8 @@ extension AcpmuxHub {
         Task { [weak self] in
             guard let self else { return }
             let read = await self.readByID(wanted.sorted(), on: connection, timeout: .seconds(20))
+            // A newer connection cleared these and reads them itself (``bind``).
+            guard self.connection === connection else { return }
             self.resolvingIDs.subtract(wanted)
             if !read.isEmpty { self.onWatchEvent?(.sessionsRead(read)) }
         }

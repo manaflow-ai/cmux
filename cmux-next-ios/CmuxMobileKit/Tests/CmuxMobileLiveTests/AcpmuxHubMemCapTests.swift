@@ -28,6 +28,8 @@ import Testing
         private let continuation: AsyncStream<Data>.Continuation
         private var iterator: AsyncStream<Data>.AsyncIterator
         private var calls: [(String, [String: Any])] = []
+        /// `{ids}` reads still to refuse (a timeout on the link, as the phone sees it).
+        var failIDReads = 0
 
         init(count: Int, pendingEvery: Int = 1000, capabilities: [String] = []) {
             self.count = count
@@ -84,6 +86,12 @@ import Testing
             case "_acpmux/sessions" where params["pendingOnly"] as? Bool == true:
                 let rows = (0..<count).filter(isPending).map { Self.row($0, pending: true) }.joined(separator: ",")
                 answer = reply(#"{"sessions":[\#(rows)]}"#)
+            case "_acpmux/sessions" where params["ids"] != nil && lock.withLock({
+                guard failIDReads > 0 else { return false }
+                failIDReads -= 1
+                return true
+            }):
+                answer = Data(#"{"jsonrpc":"2.0","id":\#(rid),"error":{"code":-32603,"message":"busy"}}"#.utf8)
             case "_acpmux/sessions" where params["ids"] != nil:
                 let ids = params["ids"] as? [String] ?? []
                 let found = ids.compactMap(index).sorted()
