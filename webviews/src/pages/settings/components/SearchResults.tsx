@@ -1,4 +1,4 @@
-import { memo, useMemo, lazy, Suspense } from "react";
+import { memo, useEffect, useMemo, lazy, Suspense } from "react";
 import { categoryById, shownCategories, sidebarSections, type CategoryGroup } from "../categories";
 import { shallowEqual, useSettingsSelector, useStore, useSettingsRouter } from "../context";
 import type { SettingsState } from "../store";
@@ -28,8 +28,26 @@ const searchInputs = (state: SettingsState) => ({
   join: state.host?.devices_join ?? null,
 });
 
-// The Chief Pet card (and its characters' art) loads when a search first shows its rows, not with the page.
-const ChiefPetCard = lazy(() => import("./ChiefPetCard").then(({ ChiefPetCard }) => ({ default: ChiefPetCard })));
+// The Chief Pet card (and its characters' art) loads when a search first matches its rows, not with
+// the page; its Chief category may draw later (near the viewport, or as Up or Down steps onto its
+// box), and then draws the loaded card in that frame, so the focus finds the card's stops.
+let petCardModule: typeof import("./ChiefPetCard") | null = null;
+let petCardLoad: Promise<void> | null = null;
+const loadPetCard = () =>
+  (petCardLoad ??= import("./ChiefPetCard").then((module) => {
+    petCardModule = module;
+  }));
+const LazyChiefPetCard = lazy(() => loadPetCard().then(() => ({ default: petCardModule!.ChiefPetCard })));
+function ChiefPetCard({ visibleRows }: { visibleRows: ReadonlySet<string> }) {
+  const Loaded = petCardModule?.ChiefPetCard;
+  return Loaded ? (
+    <Loaded visibleRows={visibleRows} />
+  ) : (
+    <Suspense fallback={null}>
+      <LazyChiefPetCard visibleRows={visibleRows} />
+    </Suspense>
+  );
+}
 // Settings > Devices' join consent switches, likewise, when a search first matches one.
 const JoinGroup = lazy(() => import("./DevicesCard").then(({ JoinGroup }) => ({ default: JoinGroup })));
 
@@ -92,6 +110,11 @@ const Results = memo(function Results({ query, rows, revision, devBuild, join }:
     [devBuild, query, rows, revision],
   );
   const shown = useMemo(() => new Set(matches.flatMap((match) => match.rows.map((row) => row.key))), [matches]);
+  // A search that matches the Chief Pet card's rows asks for its code (ChiefPetCard above).
+  const petMatched = useMemo(() => [...CHIEF_PET_ROWS].some((key) => shown.has(key)), [shown]);
+  useEffect(() => {
+    if (petMatched) void loadPetCard();
+  }, [petMatched]);
   const places = useMemo(() => filterPlaces(query, joinConsentPlaces(join)), [join, query]);
   const shownPlaces = useMemo(() => new Set(places.map((place) => place.key)), [places]);
   // Pages the words name (their title, or the words of cards that draw no schema rows, such as
@@ -112,8 +135,9 @@ const Results = memo(function Results({ query, rows, revision, devBuild, join }:
     for (const category of categories)
       for (const group of category.groups)
         for (const row of group.rows) {
-          // The Chief Pet card draws its own rows (ChiefPetCard), never as slots.
-          if (!shown.has(row.key) || (category.id === "chief" && CHIEF_PET_ROWS.has(row.key))) continue;
+          // The Chief Pet card's rows count too: a Chief category whose Pet rows are among the first
+          // matches, or hold the last one, draws at once with its card (End reaches it).
+          if (!shown.has(row.key)) continue;
           if (first.size < FIRST_FRAME_ROWS) first.add(row.key);
           last = row.key;
         }
@@ -186,18 +210,18 @@ const Results = memo(function Results({ query, rows, revision, devBuild, join }:
               )
             : null;
           const groups = pet ? withoutPetRows(category.groups) : category.groups;
-          // A category holding one of the first rows, the last match, a join place or Pet rows draws
-          // at once; any other is one box until it comes near the viewport (SearchCategory).
-          const now =
-            joinShown ||
-            (petRows !== null && petRows.size > 0) ||
-            groups.some((group) => group.rows.some((row) => eager.has(row.key)));
+          // A category holding one of the first rows, the last match or a join place draws at once;
+          // any other is one box until it comes near the viewport (SearchCategory), the Chief one
+          // and its Pet card too: the card's row keys hold most letters, and its 18 mascot images
+          // drew on nearly every first letter, wherever the category sat.
+          const now = joinShown || category.groups.some((group) => group.rows.some((row) => eager.has(row.key)));
           return (
             <SearchCategory
               key={category.id}
               id={category.id}
               eager={now}
-              groups={groups}
+              // The box counts the Pet card's rows as rows.
+              groups={category.groups}
               shown={shown}
               title={
                 <h2 className="result-section-title">
@@ -215,11 +239,7 @@ const Results = memo(function Results({ query, rows, revision, devBuild, join }:
             >
               {() => (
                 <>
-                  {petRows && petRows.size > 0 && (
-                    <Suspense fallback={null}>
-                      <ChiefPetCard visibleRows={petRows} />
-                    </Suspense>
-                  )}
+                  {petRows && petRows.size > 0 && <ChiefPetCard visibleRows={petRows} />}
                   {joinShown && join && (
                     <Suspense fallback={null}>
                       <JoinGroup join={join} only={shownPlaces} />
