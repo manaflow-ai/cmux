@@ -1045,10 +1045,16 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let probeMoving = isMoving
         let probeCount = given.reduce(0) { $0 + $1.items.count }
         let probeSame = probeCount == order.count
-        let (a0, i0, h0) = (applies, inPlaceApplies, heldReorders)
+        let (a0, i0, h0, m0, r0, me0) = (applies, inPlaceApplies, heldReorders, membershipApplies, restores, rowMeasures)
         defer {
             let kind: String
-            if heldReorders > h0 { kind = "held" } else if inPlaceApplies > i0 { kind = "inplace" } else if applies > a0 {
+            probeCounts["n.restores", default: 0] += restores - r0
+            probeMs["n.restores", default: 0] += 0
+            probeCounts["n.measures", default: 0] += rowMeasures - me0
+            probeMs["n.measures", default: 0] += 0
+            if heldReorders > h0 { kind = "held" } else if inPlaceApplies > i0 { kind = "inplace" } else if membershipApplies > m0 {
+                kind = "edit" + (probeMoving ? "Moving" : "Rest")
+            } else if applies > a0 {
                 kind = (probeSame ? "snapSame" : "snapMembership") + (probeMoving ? "Moving" : "Rest")
             } else { kind = "none" }
             probeCounts[kind, default: 0] += 1
@@ -1057,7 +1063,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             if now - probeLast > 2 {
                 probeLast = now
                 let line = probeCounts.keys.sorted().map { "\($0)=\(probeCounts[$0]!)/\(String(format: "%.1f", probeMs[$0]!))ms" }.joined(separator: " ")
-                let text = "FRAMELOG PLPROBE rows=\(order.count) rested=\(restedReorders) \(line)"
+                let text = "FRAMELOG PLPROBE rows=\(order.count) rested=\(restedReorders) full=\(fullApplies) edits=\(membershipApplies) restores=\(restores) \(line)"
                 os.Logger(subsystem: "dev.cmux.mobile", category: "frames").log("\(text, privacy: .public)")
                 collectionView.accessibilityValue = text
             }
