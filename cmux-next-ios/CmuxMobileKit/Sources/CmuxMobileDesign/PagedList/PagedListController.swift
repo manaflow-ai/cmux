@@ -171,6 +171,11 @@ public final class PagedListProbe {
     /// the anchor before UIKit's snapshot apply, the apply, the layout pass after it, and the
     /// restore of the reader with the rest of the update (the bench's window-move measure, I9-4).
     public var applied: ((_ timing: PagedListApplyTiming) -> Void)?
+    /// Main-thread time (ms) of the list's hosting and sizing work, by kind: `chrome.redraw` (the
+    /// list header and footer drawn again), `chrome.measure` (their SwiftUI sizing pass),
+    /// `row.configure` (a row hosted in a cell), `row.measure` (a row's SwiftUI sizing pass, no
+    /// height known); prefixed `u.` inside an update (its apply and layout pass). I9-4.
+    public var cost: ((_ kind: String, _ ms: Double) -> Void)?
 
     public init() {}
 }
@@ -315,6 +320,8 @@ struct PagedListSizing {
     /// Every size the view gives the layout, with the attributes the layout had for it: UIKit may
     /// move the offset for it outside a layout pass (a cell it prepares ahead of the scroll).
     var sized: ((UICollectionViewLayoutAttributes, CGFloat) -> Void)?
+    /// The time (ms) a measure took, when the list's probe listens (``PagedListProbe/cost``).
+    var timed: ((Double) -> Void)?
 
     func fit(_ attributes: UICollectionViewLayoutAttributes, textSize: UIContentSizeCategory,
              measure: (UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
@@ -325,7 +332,9 @@ struct PagedListSizing {
             sized?(attributes, height)
             return fitted
         }
+        let start = timed == nil ? 0 : CACurrentMediaTime()
         let fitted = measure(attributes)
+        if let timed { timed((CACurrentMediaTime() - start) * 1000) }
         measured?(width, fitted.size.height, textSize)
         sized?(attributes, fitted.size.height)
         return fitted
@@ -762,7 +771,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         collectionView.scrollsToTop = direction == .down
 
         let rowCell = UICollectionView.CellRegistration<PagedListCell, Item.ID> { [weak self] cell, _, id in
-            self?.configure(cell, id)
+            guard let self else { return }
+            self.timed("row.configure") { self.configure(cell, id) }
         }
         let groupedCell = UICollectionView.CellRegistration<PagedListGroupedCell, Item.ID> { [weak self] cell, _, id in
             self?.configure(cell, id)
@@ -775,7 +785,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             cell.backgroundConfiguration = .clear()
         }
         let chromeCell = UICollectionView.CellRegistration<PagedListCell, CellID> { [weak self] cell, _, id in
-            self?.configureChrome(cell, id)
+            guard let self else { return }
+            self.timed("chrome.redraw") { self.configureChrome(cell, id) }
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { [weak self] view, indexPath, id -> UICollectionViewCell? in
             switch id {
@@ -850,6 +861,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         var sizing = PagedListSizing()
         sizing.sized = { [weak self] attributes, height in self?.rowSized(attributes, height) }
+        if probe?.cost != nil { sizing.timed = { [weak self] ms in self?.cost("row.measure", ms) } }
         if cachesHeights {
             sizing.knownHeight = { [weak self] width, size in
                 guard let self else { return nil }
@@ -891,7 +903,21 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         cell.backgroundConfiguration = .clear()
         var sizing = PagedListSizing()
         sizing.sized = { [weak self] attributes, height in self?.rowSized(attributes, height) }
+        if probe?.cost != nil { sizing.timed = { [weak self] ms in self?.cost("chrome.measure", ms) } }
         cell.sizing = sizing
+    }
+
+    /// Reports `ms` of `kind` to the probe (``PagedListProbe/cost``), marked `u.` inside an update.
+    private func cost(_ kind: String, _ ms: Double) {
+        probe?.cost?(updating ? "u.\(kind)" : kind, ms)
+    }
+
+    /// Runs `work`, timed as `kind` when a probe listens.
+    private func timed(_ kind: String, _ work: () -> Void) {
+        guard probe?.cost != nil else { return work() }
+        let start = CACurrentMediaTime()
+        work()
+        cost(kind, (CACurrentMediaTime() - start) * 1000)
     }
 
     /// Draws the list's header or footer again (the screen drew new values into it): it resizes
@@ -900,7 +926,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         for id in [CellID.listHeader, .listFooter] {
             guard let indexPath = dataSource.indexPath(for: id),
                   let cell = collectionView.cellForItem(at: indexPath) as? PagedListCell else { continue }
-            configureChrome(cell, id)
+            timed("chrome.redraw") { configureChrome(cell, id) }
         }
     }
 
