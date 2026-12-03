@@ -330,6 +330,15 @@ pub(super) fn fresh_vm_name() -> String {
     format!("vm-{}", id.chars().take(12).collect::<String>())
 }
 
+/// The name a keyed create gives its machine when none was asked for: the same key, the same
+/// name, so a create asked again under its key is the same request ([`run_if_requested`]).
+pub(super) fn keyed_vm_name(key: &str) -> String {
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(key.as_bytes());
+    let hex: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
+    format!("vm-{hex}")
+}
+
 /// Prints `result`: with `--json` the object, else one line a person reads; an error as the app's verbs print one.
 /// `timings`: the answer's `stages` as a table on stderr too (start_stages.rs).
 pub(super) fn print(global: &GlobalArgs, result: Result<Value, Value>, timings: bool) -> i32 {
@@ -377,8 +386,13 @@ pub(super) fn print(global: &GlobalArgs, result: Result<Value, Value>, timings: 
 /// `cmux vm new … --wait` with the app: `Some(exit code)`; `None` when `tail` has no `--wait`. `timings`: `--timings`
 /// was given (taken out of `tail`).
 pub(super) fn run_if_requested(global: &GlobalArgs, tail: &[String], timings: bool) -> Option<i32> {
-    let request = match parse(tail, fresh_vm_name)? {
-        Ok(request) => NewWait { key: global.idempotency_key.clone(), ..request },
+    let key = global.idempotency_key.clone();
+    // Keyed, the name comes from the key: the same `vm new --wait` asked again is the same
+    // request to the app (its `action.run` replays or joins a key only for the same words; a
+    // fresh random name each time was a different request, refused as an idempotency conflict).
+    let fresh = || key.as_deref().map_or_else(fresh_vm_name, keyed_vm_name);
+    let request = match parse(tail, fresh)? {
+        Ok(request) => NewWait { key: key.clone(), ..request },
         Err(message) => {
             return Some(super::app::failure(
                 "usage.invalid",

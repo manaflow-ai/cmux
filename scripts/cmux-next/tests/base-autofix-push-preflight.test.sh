@@ -23,8 +23,8 @@ unset BASE_AUTOFIX_PUSH_PREFLIGHT STUB_RULES_FAIL STUB_RULE_IDS
 
 expect() { # expect PUSH WHY_SUBSTRING
   local out; : > "$tmp/gh.log"; out="$(bash "$script" feat-cmux-next)"
-  grep -qx "push=$1" <<<"$out" || fail "want push=$1 ($2): $out"
-  grep -q "^why=.*$2" <<<"$out" || fail "want why naming '$2': $out"
+  grep -qx "push=$1" < <(printf '%s\n' "$out") || fail "want push=$1 ($2): $out"
+  grep -q "^why=.*$2" < <(printf '%s\n' "$out") || fail "want why naming '$2': $out"
 }
 
 # 1. No pull_request rule: the push lands.

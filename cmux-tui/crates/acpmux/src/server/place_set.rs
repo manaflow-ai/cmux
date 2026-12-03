@@ -413,7 +413,7 @@ async fn run_move(
 /// for a move whose create was cut (this daemon killed while the machine was made) finds the
 /// machine that create made, never a second one.
 async fn create(p: &Pending) -> Result<String, String> {
-    let answer = cmux(&pm::cloud_new_words(&pm::create_key(&p.move_id)), MOVE_LIMIT).await?;
+    let answer = cmux(&pm::cloud_new_words(&p.move_id), MOVE_LIMIT).await?;
     pm::machine_of(&answer).map_err(|e| format!("its Cloud machine did not start: {e}"))
 }
 
@@ -432,7 +432,17 @@ async fn adopt(p: &mut Pending) -> Result<(), String> {
         if attempt > 0 {
             tokio::time::sleep(ADOPT_GAP).await;
         }
-        match create(p).await {
+        // Listed under the move's name first: an app that restarted meanwhile no longer knows
+        // the create's key, and asking again would make a second machine beside the first.
+        let listed = match cmux(&pm::cloud_list_words(), MOVE_LIMIT).await {
+            Ok(list) => pm::machine_named(&list, &pm::machine_name(&p.move_id)),
+            Err(_) => None,
+        };
+        let found = match listed {
+            Some(machine) => Ok(machine),
+            None => create(p).await,
+        };
+        match found {
             Ok(machine) => {
                 tracing::info!(session = %p.session_id, %machine, "place_set: a cut create's machine found by its key");
                 p.machine = Some(machine);
@@ -442,7 +452,9 @@ async fn adopt(p: &mut Pending) -> Result<(), String> {
             Err(e) => last = e,
         }
     }
-    Err(format!("this machine stopped while its Cloud machine started, and that machine was not found: {last}"))
+    Err(format!(
+        "this machine stopped while its Cloud machine started, and that machine was not found: {last}"
+    ))
 }
 
 /// `_acpmux/place_cancel {sessionId}`: stops the chat's move in flight. Honoured while nothing

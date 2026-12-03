@@ -374,6 +374,7 @@ fn an_asked_pass_names_a_refused_folder() {
 fn local_reload_stress_one_save_among_many_apps() {
     let bundle = "x".repeat(256 * 1024);
     let mut rows = Vec::new();
+    let mut one_app_save = None;
     for apps in [1usize, 50, 200] {
         let f = fixture();
         let local = f.state.join("apps/local");
@@ -398,8 +399,20 @@ fn local_reload_stress_one_save_among_many_apps() {
         for save in 0..30 {
             save_version(&local.join("s0"), &format!("1.0.{}", save + 1));
             let start = Instant::now();
-            prints = f.supervisor.reload_local_apps_saved(&prints, [local.join("s0")]);
+            let (next, work) = super::super::catalog::work::of(|| {
+                f.supervisor.reload_local_apps_saved(&prints, [local.join("s0")])
+            });
             samples.push(start.elapsed());
+            prints = next;
+            // The pass a save makes fingerprints the saved folder only, and validates as many
+            // packages with 200 apps as with 1: counted, not timed, so a loaded machine cannot
+            // fail it.
+            assert_eq!(
+                work.folders_fingerprinted, 1,
+                "{apps} apps: save {save} fingerprinted {work:?}"
+            );
+            let first = *one_app_save.get_or_insert(work);
+            assert_eq!(work, first, "{apps} apps: save {save} did more than a save with 1 app");
         }
         // A pass over every folder (`cmux ext reload`, a lost event), for the table.
         let start = Instant::now();
@@ -427,15 +440,9 @@ fn local_reload_stress_one_save_among_many_apps() {
         );
         rows.push((apps, p50, warns));
     }
-    let (_, one, _) = rows[0];
-    for (apps, p50, warns) in &rows {
+    for (apps, _, warns) in &rows {
         // A malformed folder is said once, not again on every other app's save.
         assert!(*warns <= 10, "{apps} apps: {warns} warn lines for 5 malformed folders");
-        // One save costs about what it costs with one app; 3x room for noise.
-        assert!(
-            *p50 <= one * 3 + Duration::from_millis(2),
-            "{apps} apps: one save took {p50:?} vs {one:?} with one app"
-        );
     }
 }
 

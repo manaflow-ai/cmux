@@ -10,7 +10,8 @@ public enum MarkdownRenameError: Error, Sendable {
 }
 
 /// Validates and performs an in-folder rename for a local markdown document off the main actor.
-public enum MarkdownFileRenamer {
+public struct MarkdownFileRenamer {
+    public init() {}
     public static func resolveDestination(for source: URL, requestedName: String) throws(MarkdownRenameError) -> URL {
         let rawName = requestedName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawName.isEmpty,

@@ -519,7 +519,7 @@ if [[ "$mode" == test && $# -gt 1 ]]; then
   for sel in "${@:2}"; do
     case "$sel" in
       only=?*)
-        IFS=',' read -r -a items <<< "${sel#only=}"
+        IFS=',' read -r -a items < <(printf '%s\n' "${sel#only=}")
         for item in "${items[@]}"; do
           [[ "$item" =~ ^[A-Za-z0-9_]+(/[A-Za-z0-9_]+){0,2}$ ]] ||
             { echo "cmux-next-ios-sim.sh: only= wants TARGET/SUITE names, got '$item'" >&2; exit 2; }
@@ -532,7 +532,7 @@ if [[ "$mode" == test && $# -gt 1 ]]; then
           [[ "$item" == */Resume*BenchTests* ]] && kit_env+=(TEST_RUNNER_CMUX_RESUME_LIVE_BENCH=1)
         done ;;
       ui=?*)
-        IFS=',' read -r -a items <<< "${sel#ui=}"
+        IFS=',' read -r -a items < <(printf '%s\n' "${sel#ui=}")
         for item in "${items[@]}"; do
           item="${item#CmuxMobileAppUITests/}"
           [[ "$item" =~ ^[A-Za-z0-9_]+(/[A-Za-z0-9_]+)?$ ]] ||
@@ -645,7 +645,7 @@ if [[ "$mode" == listperf ]]; then
         listperf_reps="${sel#reps=}"
         [[ "$listperf_reps" =~ ^[1-5]$ ]] || { echo "cmux-next-ios-sim.sh: reps= wants 1 to 5, got '$listperf_reps'" >&2; exit 2; } ;;
       cases=?*)
-        IFS=',' read -r -a listperf_cases <<< "${sel#cases=}"
+        IFS=',' read -r -a listperf_cases < <(printf '%s\n' "${sel#cases=}")
         for item in "${listperf_cases[@]}"; do
           printf '%s\n' "${listperf_table[@]}" | awk '{ print $1 }' | grep -qxF -- "$item" ||
             { echo "cmux-next-ios-sim.sh: no listperf case '$item'" >&2; exit 2; }
@@ -694,7 +694,7 @@ if [[ "$mode" == energy ]]; then
         [[ "$energy_seconds" =~ ^[0-9]+$ && "$energy_seconds" -ge 10 && "$energy_seconds" -le 1800 ]] ||
           { echo "cmux-next-ios-sim.sh: seconds= wants 10 to 1800, got '$energy_seconds'" >&2; exit 2; } ;;
       cases=?*)
-        IFS=',' read -r -a energy_cases <<< "${sel#cases=}"
+        IFS=',' read -r -a energy_cases < <(printf '%s\n' "${sel#cases=}")
         for item in "${energy_cases[@]}"; do
           printf '%s\n' "${energy_table[@]}" | awk '{ print $1 }' | grep -qxF -- "$item" ||
             { echo "cmux-next-ios-sim.sh: no energy case '$item'" >&2; exit 2; }
@@ -712,7 +712,7 @@ if [[ "$mode" == clips ]]; then
         clip_id="${sel#id=}"
         [[ "$clip_id" =~ ^[a-z0-9][a-z0-9-]{0,79}$ ]] || { echo "cmux-next-ios-sim.sh: id= wants a highlight id, got '$clip_id'" >&2; exit 2; } ;;
       roles=after|roles=before|roles=after,before)
-        IFS=',' read -r -a clip_roles <<< "${sel#roles=}" ;;
+        IFS=',' read -r -a clip_roles < <(printf '%s\n' "${sel#roles=}") ;;
       base=*)
         listperf_base="${sel#base=}"
         [[ "$listperf_base" =~ ^[0-9a-f]{40}$ ]] || { echo "cmux-next-ios-sim.sh: base= wants a 40-character commit SHA, got '$listperf_base'" >&2; exit 2; } ;;
@@ -1011,7 +1011,7 @@ if [[ "$mode" != release-build && "$mode" != try && "$mode" != ui-build ]]; then
   if [[ "$appstore" == 1 ]]; then phone_class=(--phone-class appstore-6.9); fi
   sim_choice="$(xcrun simctl list -j runtimes devicetypes |
     python3 -I scripts/ci/ios_sim_runtime.py --with-name ${phone_class[@]+"${phone_class[@]}"} ${sim_device:+--device "$sim_device"})" || exit 3
-  read -r runtime device_type device_name <<< "$sim_choice"
+  read -r runtime device_type device_name < <(printf '%s\n' "$sim_choice")
   echo "cmux-next-ios-sim.sh: simulator device type: $device_name ($device_type)${sim_device:+, from device=$sim_device}"
   # App Review's 13-inch iPad (device= above): the iPhone-only app, as ios-review-gate.yml builds it.
   case "$device_name" in
@@ -1047,7 +1047,7 @@ sim_display() {  # UDID [SET]
     if err="$(xcrun simctl ${2:+--set "$2"} io "$1" screenshot "$probe.png" 2>&1 >/dev/null)"; then
       : >"$cache"
     else
-      display="$(sed -n 's/^ *--display=\([0-9][0-9]*\) .*(primary).*/\1/p' <<<"$err" | head -n 1)"
+      display="$(sed -n 's/^ *--display=\([0-9][0-9]*\) .*(primary).*/\1/p' < <(printf '%s\n' "$err") | head -n 1)"
       [[ -z "$display" ]] || printf -- '--display=%s' "$display" >"$cache"
     fi
     rm -f "$probe" "$probe.png"
@@ -1451,6 +1451,12 @@ build_base_app() {
     git cat-file -e "$listperf_base:$f" 2>/dev/null ||
       { echo "error: base $listperf_base has no $f (graft the rig onto the base first)" >&2; exit 2; }
   done
+  # A step killed before its EXIT trap ran (a cancel's SIGKILL) leaves base-src registered after the next
+  # checkout cleared its folder, and every later `worktree add` here fails "is a missing but already
+  # registered worktree" (aws-m4pro-9 step-warm/slot-2, steps 8998954a then ad817338, 2026-12-03). Drop that
+  # registration, and anything left at the path, before adding it again.
+  git worktree remove --force "$base_src" >/dev/null 2>&1 || rm -rf "$base_src" || true
+  git worktree prune >/dev/null 2>&1 || true
   git worktree add --quiet --detach "$base_src" "$listperf_base" || exit 1
   base_ffi="$("${ffi_cache[@]}" key "$base_src" "$work/ffi-inputs-base.json" 2>>"$ffi_log")" || base_ffi=""
   if [[ -n "$ffi_key" && "$base_ffi" == "$ffi_key" ]]; then
@@ -2447,7 +2453,7 @@ if [[ "$mode" == shots ]]; then
   for scene in "${scenes[@]}"; do
     name="${scene%%=*}"
     [[ "$name" =~ ^[A-Za-z0-9._-]+$ && "$scene" == *=?* ]] || { note "- skipped scene '$scene': want name=WORD,WORD,..."; continue; }
-    IFS=',' read -r -a words <<< "${scene#*=}"
+    IFS=',' read -r -a words < <(printf '%s\n' "${scene#*=}")
     envs=(SIMCTL_CHILD_CMUX_MOBILE_MOCK_AUTH=1)
     args=()
     wait_s="${CMUX_NEXT_IOS_SHOT_WAIT:-5}"
@@ -2582,7 +2588,7 @@ if [[ "$mode" == listperf ]]; then
   for rep in $(seq 1 "$listperf_reps"); do
     for case_name in "${listperf_cases[@]}"; do
       line="$(printf '%s\n' "${listperf_table[@]}" | awk -v c="$case_name" '$1 == c')"
-      read -r _label screen settings <<< "$line"
+      read -r _label screen settings < <(printf '%s\n' "$line")
       for side in "${sides[@]}"; do
         run="$side-$case_name-r$rep"
         side_app="$app"
@@ -2726,7 +2732,7 @@ if [[ "$mode" == energy ]]; then
   for rep in $(seq 1 "$energy_reps"); do
     for case_name in "${energy_cases[@]}"; do
       line="$(printf '%s\n' "${energy_table[@]}" | awk -v c="$case_name" '$1 == c')"
-      read -r _label screen phase case_seconds settings <<< "$line"
+      read -r _label screen phase case_seconds settings < <(printf '%s\n' "$line")
       [[ "$case_seconds" != "-" ]] || case_seconds="$energy_seconds"
       # The rig's frames log says when its screen is ready: `holding SCREEN` once a still
       # (LIST_PASSES=0: idle, stream, background) has opened and settled, `list-stress SCREEN scroll=`

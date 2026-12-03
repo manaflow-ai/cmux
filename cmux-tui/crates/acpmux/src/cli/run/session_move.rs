@@ -1248,12 +1248,16 @@ struct RemoteDaemon {
 }
 
 impl RemoteDaemon {
-    /// Why this target cannot run a chat of `harness`: it listed its harnesses and that one is
-    /// not among them. A target that listed none (an older build, no answer) is not refused
-    /// here; its `transfer_receive` still is.
+    /// Why this target cannot run a chat of `harness`: it listed its harnesses and neither that
+    /// one nor one named for its agent (`claude-router` -> `claude`) is among them; the chat lands on
+    /// the target's profile for the same agent (`hub/transfer_in.rs` `received_harness`). A
+    /// target that listed none (an older build, no answer) is not refused here; its
+    /// `transfer_receive` still is.
     fn lacks(&self, harness: &str) -> Option<String> {
         let listed = self.harnesses.as_ref()?;
-        (!harness.is_empty() && !listed.iter().any(|h| h == harness)).then(|| {
+        let agent = crate::config::name_agent(harness);
+        let runs = |h: &String| h == harness || crate::config::name_agent(h) == agent;
+        (!harness.is_empty() && !listed.iter().any(runs)).then(|| {
             format!("agent {harness:?} is not configured there (`acpmux harness list` there)")
         })
     }

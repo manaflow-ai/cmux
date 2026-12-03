@@ -1,0 +1,114 @@
+ci-step local-cosmic-gray-29938389-1-c22ba2a57512: scripts/ci/package-test-lane.sh suite Packages/macOS/CmuxNext CmuxNextAppTests.CloudPlaceFlowsTests,CmuxNextAppTests.CloudMoveTests,CmuxNextAppTests.CloudMoveStateDebugTests,CmuxNextAppTests.CloudErrorTextTests at 91951f368733a1d4ca3e7f32a07e3b6676c6e3e0: exit 1
+==> same-tree cmux-tui: source=local-set fallback_seconds=1583 total_seconds=1584
+[0;36m447 |[0;0m     private func recordFailure(_ key: WorkspaceKey, _ error: Error) {
+[0;36m461 |[0;0m     private func finishPopulating(_ key: WorkspaceKey, succeeded: Bool, error: Error? = nil) {
+[0;36m520 |[0;0m     static func failurePlan(_ step: FailedStep, _ error: Error) -> FailurePlan {
+[0;36m447 |[0;0m     private func recordFailure(_ key: WorkspaceKey, _ error: Error) {
+[0;36m461 |[0;0m     private func finishPopulating(_ key: WorkspaceKey, succeeded: Bool, error: Error? = nil) {
+[0;36m520 |[0;0m     static func failurePlan(_ step: FailedStep, _ error: Error) -> FailurePlan {
+[0;36m145 |[0;0m     static func interrupted(_ error: Error) -> Bool {
+[0;36m145 |[0;0m     static func interrupted(_ error: Error) -> Bool {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+ [0;36m35 |[0;0m     static func newWorkspaceFailed(_ name: String, _ error: Error) -> String {
+[0;36m120 |[0;0m private nonisolated func controlError(_ error: Error) -> ControlError {
+[0;36m323 |[0;0m     nonisolated static func message(for error: Error) -> String {
+ [0;36m35 |[0;0m     static func newWorkspaceFailed(_ name: String, _ error: Error) -> String {
+[0;36m120 |[0;0m private nonisolated func controlError(_ error: Error) -> ControlError {
+[0;36m323 |[0;0m     nonisolated static func message(for error: Error) -> String {
+[0;36m82 |[0;0m     private static func reason(_ error: any Error) -> String {
+✔ Test run with 23 tests in 1 suite passed after 1.054 seconds.
+✘ Test aCLIMoveOfALiveChatEndsWithTheTabAttachedToTheMachineChat() recorded an issue at CloudMoveTests.swift:36:59: Issue recorded
+✘ Test aCLIMoveOfALiveChatEndsWithTheTabAttachedToTheMachineChat() recorded an issue at CloudMoveTests.swift:40:13: Expectation failed: moved.calls.first == ["link", "seed", "push", "--socket", move.vmSocket, move.project.path, synced]
+✘ Test aCLIMoveOfALiveChatEndsWithTheTabAttachedToTheMachineChat() recorded an issue at CloudMoveTests.swift:41:13: Expectation failed: moved.calls.dropFirst().first == ["link", "agent", "move", "--from-socket", moved.macSocket, "--surface", String(moved.surface),
+✘ Test aCLIMoveOfALiveChatEndsWithTheTabAttachedToTheMachineChat() recorded an issue at CloudMoveTests.swift:46:13: Expectation failed: moved.calls.count == 2
+✘ Test aCLIMoveOfALiveChatEndsWithTheTabAttachedToTheMachineChat() recorded an issue at CloudMoveTests.swift:48:27: Expectation failed: moved.machineTab
+✘ Test aCLIMoveOfALiveChatEndsWithTheTabAttachedToTheMachineChat() failed after 65.953 seconds with 5 issues.
+✘ Test theMovedChatsCloudWorkspaceGoesRightBelowTheSelectedOne() recorded an issue at CloudMoveTests.swift:87:59: Issue recorded
+✘ Test theMovedChatsCloudWorkspaceGoesRightBelowTheSelectedOne() recorded an issue at CloudMoveTests.swift:89:27: Expectation failed: moved.machineTab
+✘ Test theMovedChatsCloudWorkspaceGoesRightBelowTheSelectedOne() failed after 61.642 seconds with 2 issues.
+✘ Test aCLIMoveOfTheChatAWindowShowsKeepsItOnScreenForBringBack() recorded an issue at CloudMoveTests.swift:110:59: Issue recorded
+✘ Test aCLIMoveOfTheChatAWindowShowsKeepsItOnScreenForBringBack() recorded an issue at CloudMoveTests.swift:112:27: Expectation failed: moved.machineTab
+✘ Test aCLIMoveOfTheChatAWindowShowsKeepsItOnScreenForBringBack() failed after 61.690 seconds with 2 issues.
+✘ Test aCLIMoveOfAChatTheWindowRemembersButHidesChangesNothingOnScreen(_:) recorded an issue with 1 argument hidden → .topPage at CloudMoveTests.swift:145:59: Issue recorded
+✘ Test aCLIMoveOfAChatTheWindowRemembersButHidesChangesNothingOnScreen(_:) recorded an issue with 1 argument hidden → .topPage at CloudMoveTests.swift:147:13: Expectation failed: moved.machineTab != nil
+✘ Test aCLIMoveOfAChatTheWindowRemembersButHidesChangesNothingOnScreen(_:) recorded an issue with 1 argument hidden → .inactiveScreen at CloudMoveTests.swift:145:59: Issue recorded
+✘ Test aCLIMoveOfAChatTheWindowRemembersButHidesChangesNothingOnScreen(_:) recorded an issue with 1 argument hidden → .inactiveScreen at CloudMoveTests.swift:147:13: Expectation failed: moved.machineTab != nil
+✘ Test aCLIMoveOfAChatTheWindowRemembersButHidesChangesNothingOnScreen(_:) recorded an issue with 1 argument hidden → .otherWorkspace at CloudMoveTests.swift:145:59: Issue recorded
+✘ Test aCLIMoveOfAChatTheWindowRemembersButHidesChangesNothingOnScreen(_:) recorded an issue with 1 argument hidden → .otherWorkspace at CloudMoveTests.swift:147:13: Expectation failed: moved.machineTab != nil
+✘ Test aCLIMoveOfAChatTheWindowRemembersButHidesChangesNothingOnScreen(_:) with 3 test cases failed after 186.643 seconds with 6 issues.
+✘ Test aMoveThatStopsKeepsTheTabAndRetriesOnlyWhatIsLeft(_:) recorded an issue with 1 argument stop → .unresolved at CloudMoveTests.swift:238:13: Expectation failed: calls.count == 2
+✘ Test aMoveThatStopsKeepsTheTabAndRetriesOnlyWhatIsLeft(_:) recorded an issue with 1 argument stop → .unresolved at CloudMoveTests.swift:246:17: Expectation failed: retry == .move(machineID: "vm-move")
+✘ Test aMoveThatStopsKeepsTheTabAndRetriesOnlyWhatIsLeft(_:) recorded an issue with 1 argument stop → .inProgress at CloudMoveTests.swift:238:13: Expectation failed: calls.count == 2
+✘ Test aMoveThatStopsKeepsTheTabAndRetriesOnlyWhatIsLeft(_:) recorded an issue with 1 argument stop → .inProgress at CloudMoveTests.swift:246:17: Expectation failed: retry == .move(machineID: "vm-move")
+✘ Test aMoveThatStopsKeepsTheTabAndRetriesOnlyWhatIsLeft(_:) recorded an issue with 1 argument stop → .badAnswer at CloudMoveTests.swift:238:13: Expectation failed: calls.count == 2
+✘ Test aMoveThatStopsKeepsTheTabAndRetriesOnlyWhatIsLeft(_:) recorded an issue with 1 argument stop → .badAnswer at CloudMoveTests.swift:246:17: Expectation failed: retry == .move(machineID: "vm-move")
+✘ Test aMoveThatStopsKeepsTheTabAndRetriesOnlyWhatIsLeft(_:) recorded an issue with 1 argument stop → .timeout at CloudMoveTests.swift:238:13: Expectation failed: calls.count == 2
+✘ Test aMoveThatStopsKeepsTheTabAndRetriesOnlyWhatIsLeft(_:) recorded an issue with 1 argument stop → .timeout at CloudMoveTests.swift:246:17: Expectation failed: retry == .move(machineID: "vm-move")
+✘ Test aMoveThatStopsKeepsTheTabAndRetriesOnlyWhatIsLeft(_:) recorded an issue with 1 argument stop → .tabFailed at CloudMoveTests.swift:238:13: Expectation failed: calls.count == 2
+✘ Test aMoveThatStopsKeepsTheTabAndRetriesOnlyWhatIsLeft(_:) recorded an issue with 1 argument stop → .tabFailed at CloudMoveTests.swift:249:33: Issue recorded
+✘ Test aMoveThatStopsKeepsTheTabAndRetriesOnlyWhatIsLeft(_:) recorded an issue with 1 argument stop → .teamMachine at CloudMoveTests.swift:238:13: Expectation failed: calls.count == 2
+✘ Test aMoveThatStopsKeepsTheTabAndRetriesOnlyWhatIsLeft(_:) recorded an issue with 1 argument stop → .unavailable at CloudMoveTests.swift:238:13: Expectation failed: calls.count == 2
+✘ Test aMoveThatStopsKeepsTheTabAndRetriesOnlyWhatIsLeft(_:) recorded an issue with 1 argument stop → .unavailable at CloudMoveTests.swift:246:17: Expectation failed: retry == .move(machineID: "vm-move")
+✘ Test aMoveThatStopsKeepsTheTabAndRetriesOnlyWhatIsLeft(_:) with 7 test cases failed after 9.782 seconds with 13 issues.
+✘ Test waitedMoveReturnsTheLateTransferRefusal() recorded an issue at CloudMoveTests.swift:276:13: Expectation failed: refusal.message.contains("transfer refused by test destination")
+✘ Test waitedMoveReturnsTheLateTransferRefusal() failed after 1.263 seconds with 1 issue.
+✘ Test aSyncThatThrowsKeepsTheMoveRetryableOnItsMachine() recorded an issue at CloudMoveTests.swift:292:13: Expectation failed: retry == .move(machineID: "vm-move")
+✘ Test aSyncThatThrowsKeepsTheMoveRetryableOnItsMachine() failed after 1.368 seconds with 1 issue.
+✘ Test aMovedChatStaysAttachedToTheMachineChatAfterARelaunch() recorded an issue at CloudMoveTests.swift:301:59: Issue recorded
+✘ Test aMovedChatStaysAttachedToTheMachineChatAfterARelaunch() recorded an issue at CloudMoveTests.swift:299:6: Time limit was exceeded: 120.000 seconds
+✘ Test aMovedChatStaysAttachedToTheMachineChatAfterARelaunch() recorded an issue at CloudMoveTests.swift:305:27: Expectation failed: moved.machineTab
+✘ Test aMovedChatStaysAttachedToTheMachineChatAfterARelaunch() failed after 121.528 seconds with 3 issues.
+✘ Test aCommittedMoveWhoseTabFailedStillOpensItAfterARelaunch() recorded an issue at CloudMoveTests.swift:325:29: Issue recorded
+✘ Test aCommittedMoveWhoseTabFailedStillOpensItAfterARelaunch() failed after 2.164 seconds with 1 issue.
+✘ Test aMoveInterruptedByAQuitFinishesOnItsMachineAfterTheRelaunch() recorded an issue at CloudMoveTests.swift:350:13: Expectation failed: retry == .move(machineID: "vm-move")
+✘ Test aMoveInterruptedByAQuitFinishesOnItsMachineAfterTheRelaunch() failed after 1.733 seconds with 1 issue.
+✘ Test aMoveInterruptedByAQuitOffersRetryInItsChatAfterTheRelaunch() recorded an issue at CloudMoveTests.swift:360:28: Expectation failed: await move.toolCards()?.first
+✘ Test aMoveInterruptedByAQuitOffersRetryInItsChatAfterTheRelaunch() failed after 11.815 seconds with 1 issue.
+✘ Test aDismissedUnfinishedMoveStaysQuietAfterTheNextRelaunch() recorded an issue at CloudMoveTests.swift:380:28: Expectation failed: await move.toolCards()?.first
+✘ Test aDismissedUnfinishedMoveStaysQuietAfterTheNextRelaunch() failed after 12.174 seconds with 1 issue.
+✘ Test anOutdatedMachineIsNamedAndTheChatStaysHere(_:) recorded an issue with 1 argument mode → "syncOutdated" at CloudMoveTests.swift:407:13: Expectation failed: error.message == CloudMoveStrings.outdatedMachine("Move VM")
+✘ Test anOutdatedMachineIsNamedAndTheChatStaysHere(_:) recorded an issue with 1 argument mode → "syncOutdated" at CloudMoveTests.swift:410:13: Expectation failed: move.services.cloud.moveRetries[move.key] == .update(machineID: "vm-move")
+✘ Test anOutdatedMachineIsNamedAndTheChatStaysHere(_:) recorded an issue with 1 argument mode → "outdated" at CloudMoveTests.swift:407:13: Expectation failed: error.message == CloudMoveStrings.outdatedMachine("Move VM")
+✘ Test anOutdatedMachineIsNamedAndTheChatStaysHere(_:) recorded an issue with 1 argument mode → "outdated" at CloudMoveTests.swift:408:13: Expectation failed: move.calls().count == (mode == "syncOutdated" ? 1 : 2)
+✘ Test anOutdatedMachineIsNamedAndTheChatStaysHere(_:) recorded an issue with 1 argument mode → "outdated" at CloudMoveTests.swift:410:13: Expectation failed: move.services.cloud.moveRetries[move.key] == .update(machineID: "vm-move")
+✘ Test anOutdatedMachineIsNamedAndTheChatStaysHere(_:) with 2 test cases failed after 2.571 seconds with 5 issues.
+✘ Test updateMachineUpdatesAnOutdatedMachineThenMovesTheChat() recorded an issue at CloudMoveTests.swift:421:13: Expectation failed: move.services.cloud.moveRetries[move.key] == .update(machineID: "vm-move")
+✘ Test updateMachineUpdatesAnOutdatedMachineThenMovesTheChat() recorded an issue at CloudMoveTests.swift:442:37: Expectation failed: ran == [["link", "seed", "push"], ["link", "agent", "move"]]
+✘ Test updateMachineUpdatesAnOutdatedMachineThenMovesTheChat() recorded an issue at CloudMoveTests.swift:456:13: Expectation failed: calls.first == ["link", "machine", "update", "--socket", move.vmSocket]
+✘ Test updateMachineUpdatesAnOutdatedMachineThenMovesTheChat() recorded an issue at CloudMoveTests.swift:457:13: Expectation failed: calls.dropFirst().map { Array($0.prefix(3)) } == [["link", "seed", "push"], ["link", "agent", "move"]]
+✘ Test updateMachineUpdatesAnOutdatedMachineThenMovesTheChat() failed after 2.279 seconds with 4 issues.
+✘ Test thePersonsMoveUpdatesAnOutdatedMachineFirstThenMoves() recorded an issue at CloudMoveTests.swift:473:13: Expectation failed: calls == [["link", "seed", "push"], ["link", "agent", "move"], ["link", "machine", "update"], ["link", "seed", "push"], ["link", "agent", "move"]]
+✘ Test thePersonsMoveUpdatesAnOutdatedMachineFirstThenMoves() failed after 1.718 seconds with 1 issue.
+✘ Test aMachineTooOldToUpdateSaysSoAndKeepsTheChat() recorded an issue at CloudMoveTests.swift:493:13: Expectation failed: calls.last == ["link", "machine", "update", "--socket", move.vmSocket]
+✘ Test aMachineTooOldToUpdateSaysSoAndKeepsTheChat() failed after 1.279 seconds with 1 issue.
+✘ Test anOutdatedDaemonOnThisMacIsNotBlamedOnTheMachine() recorded an issue at CloudMoveTests.swift:504:13: Expectation failed: error.message.hasPrefix(CloudMoveStrings.moveFailed(""))
+✘ Test anOutdatedDaemonOnThisMacIsNotBlamedOnTheMachine() failed after 1.352 seconds with 1 issue.
+✘ Test anAgentsMoveMovesItsChatWithNoCardByDefault() recorded an issue at CloudMoveTests.swift:518:13: Expectation failed: moved.calls.count == 2
+✘ Test anAgentsMoveMovesItsChatWithNoCardByDefault() recorded an issue at CloudMoveTests.swift:519:13: Expectation failed: moved.machineTab?.agentSession?.session == "chat-on-vm"
+✘ Test anAgentsMoveMovesItsChatWithNoCardByDefault() recorded an issue at CloudMoveTests.swift:520:13: Expectation failed: !moved.macStillHasTab
+✘ Test anAgentsMoveMovesItsChatWithNoCardByDefault() failed after 61.356 seconds with 3 issues.
+✘ Test anAgentsMoveAsksInItsChatAndOnlyThePersonsMoveMovesIt() recorded an issue at CloudMoveTests.swift:548:13: Expectation failed: moved.calls.count == 2
+✘ Test anAgentsMoveAsksInItsChatAndOnlyThePersonsMoveMovesIt() recorded an issue at CloudMoveTests.swift:549:13: Expectation failed: moved.machineTab?.agentSession?.session == "chat-on-vm"
+✘ Test anAgentsMoveAsksInItsChatAndOnlyThePersonsMoveMovesIt() recorded an issue at CloudMoveTests.swift:550:13: Expectation failed: !moved.macStillHasTab
+✘ Test anAgentsMoveAsksInItsChatAndOnlyThePersonsMoveMovesIt() failed after 61.688 seconds with 3 issues.
+✘ Suite CloudMoveTests failed after 673.350 seconds with 55 issues.
+✘ Test run with 21 tests in 1 suite failed after 673.350 seconds with 55 issues.
+::error title=Swift suite failed::CmuxNextAppTests.CloudMoveTests in Packages/macOS/CmuxNext: failed (exit 1) after 698s
+✔ Test run with 2 tests in 1 suite passed after 0.706 seconds.
+✘ Test aRateLimitedRefusalSaysToWait() recorded an issue at CloudErrorTextTests.swift:74:9: Expectation failed: CloudStrings.errorText(refusal).contains("Wait a minute")
+✘ Test aCreateAtTheMachineLimitSaysSo() recorded an issue at CloudErrorTextTests.swift:65:9: Expectation failed: CloudStrings.errorText(refusal) == CloudMoveStrings.machineLimit
+✘ Test aCreateAtTheMachineLimitSaysSo() recorded an issue at CloudErrorTextTests.swift:67:9: Expectation failed: CloudStrings.errorText(CloudAppOpFailure(code: "cmux.cloud.other", message: "x")) == PlainErrorText.generic
+✘ Test aCreateAtTheMachineLimitSaysSo() failed after 0.057 seconds with 2 issues.
+✘ Test aRateLimitedRefusalSaysToWait() failed after 0.057 seconds with 1 issue.
+✘ Suite CloudErrorTextTests failed after 0.058 seconds with 3 issues.
+✘ Test run with 16 tests in 1 suite failed after 0.058 seconds with 3 issues.
+::error title=Swift suite failed::CmuxNextAppTests.CloudErrorTextTests in Packages/macOS/CmuxNext: failed (exit 1) after 21s
+CmuxNextAppTests.CloudPlaceFlowsTests            passed                      145s
+CmuxNextAppTests.CloudMoveTests                  failed (exit 1)             698s
+CmuxNextAppTests.CloudMoveStateDebugTests        passed                       23s
+CmuxNextAppTests.CloudErrorTextTests             failed (exit 1)              22s
+2 of 4 suites failed or gave no result.
+ci-step local-cosmic-gray-29938389-1-c22ba2a57512 exited 1

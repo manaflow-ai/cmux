@@ -34,6 +34,12 @@ use cmux_json::JsonSet as _;
 /// What a start here would lack of the env a move asks about (RFD 0181 B7).
 #[path = "transfer_env_ask.rs"]
 mod env_ask;
+#[cfg(test)]
+#[path = "transfer_harness_family_tests.rs"]
+mod harness_family_tests;
+/// Putting back what a daemon that died midway through a receive staged.
+#[path = "transfer_in_recover.rs"]
+mod recover;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_retired_backup_tests.rs"]
 mod retired_backup_tests;
@@ -228,11 +234,15 @@ impl Hub {
     /// A chat that moved from here to another daemon: closed, its move committed (also before a
     /// restart, which does not rebuild a closed chat's state).
     pub(super) fn moved_away(&self, session: &Session) -> bool {
-        if session.status() != SessionStatus::Closed {
-            return false;
-        }
+        // The commit's mark, saved before its close: a daemon killed between the two comes back
+        // with the copy unclosed but frozen as moved away (`make_session`). The chat lives on its
+        // target all the same, so it may come back here (a retry of the move that took it
+        // there found it "here already").
         if session.read_meta(|m| m.moved_to.clone()).is_some() {
             return true;
+        }
+        if session.status() != SessionStatus::Closed {
+            return false;
         }
         // A move only begun is not: a stopped chat is closed for its whole move.
         if session.moving().is_some() {
@@ -250,231 +260,6 @@ impl Hub {
             })
         });
         moved
-    }
-
-    /// Recover an outer session store staged for a replacement before a daemon crash.
-    pub(super) fn recover_staged_replacements(&self) {
-        let Some(probe) = self.store.session_path("__cmux_harness_recovery_probe__") else {
-            return;
-        };
-        let Some(root) = probe.parent() else { return };
-        let Ok(entries) = std::fs::read_dir(root) else { return };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.ends_with(".durable-transfer-state.importing")
-                || name.ends_with(".replacement-state.json.importing")
-            {
-                let _ = crate::home_fs::remove_file(entry.path());
-            } else if is_retired_backup(&name) {
-                // A committed move's old store whose delete a stop cut short.
-                let _ = crate::home_fs::remove_dir_all(entry.path());
-            }
-        }
-        let Ok(entries) = std::fs::read_dir(root) else { return };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let Some(id) =
-                name.strip_prefix(".").and_then(|n| n.strip_suffix(".replacement-backup"))
-            else {
-                continue;
-            };
-            if !super::transfer::is_plain_id(id) {
-                continue;
-            }
-            let target = root.join(id);
-            let state = entry.path().with_extension("replacement-state.json");
-            let Ok(raw) = std::fs::read(&state) else {
-                // Unmarked: its finish stopped before the marker beside the import landed, so it
-                // never answered and the source holds the chat; the old store comes back.
-                // Not under a finish here, which marks or puts back its own (held, it is busy).
-                if std::fs::symlink_metadata(&state).is_err()
-                    && RECEIVES.try_lock().is_ok()
-                    && let Some(agent) = backup_agent(&entry.path())
-                    && recovery_owner(root, &agent, id)
-                {
-                    if std::fs::symlink_metadata(&target).is_ok() {
-                        let _ = crate::home_fs::remove_dir_all(&target);
-                    }
-                    let _ = crate::home_fs::rename(entry.path(), &target);
-                }
-                continue;
-            };
-            let Ok(value) = serde_json::from_slice::<Value>(&raw) else { continue };
-            let owner_agent = value.get("agentId").and_then(Value::as_str).unwrap_or("");
-            if value.get("id").and_then(Value::as_str) != Some(id)
-                || !recovery_owner(root, owner_agent, id)
-            {
-                continue;
-            }
-            let phase = value.get("phase").and_then(Value::as_str).unwrap_or("");
-            if phase != "staged" && phase != "committed" {
-                continue;
-            }
-            let landed = if let Some(transfer_id) = value.get("transferId").and_then(Value::as_str)
-            {
-                let mut landed = false;
-                let _ =
-                    self.store.scan_kinds(id, &["transferred_in"], &mut |event: EventRecord| {
-                        landed |= event.kind == "transferred_in"
-                            && event.msg.get("transferId").and_then(Value::as_str)
-                                == Some(transfer_id);
-                        !landed
-                    });
-                landed
-            } else {
-                false
-            };
-            let committed = phase == "committed" || landed;
-            if committed {
-                let _ = crate::home_fs::remove_dir_all(entry.path());
-            } else {
-                if std::fs::symlink_metadata(&target).is_ok() {
-                    let _ = crate::home_fs::remove_dir_all(&target);
-                }
-                let _ = crate::home_fs::rename(entry.path(), target);
-            }
-        }
-        let Ok(entries) = std::fs::read_dir(root) else { return };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let Some(agent_id) =
-                name.strip_prefix(".").and_then(|n| n.strip_suffix(".durable-transfer-state"))
-            else {
-                continue;
-            };
-            if !super::transfer::is_plain_id(agent_id) {
-                continue;
-            }
-            let _state_lock = super::transfer::harness_state_lock();
-            self.recover_durable_marker(root, &entry.path(), agent_id);
-        }
-        if let Ok(entries) = std::fs::read_dir(root) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if !name.starts_with(".") || !name.ends_with(".replacement-state.json") {
-                    continue;
-                }
-                if let Ok(raw) = std::fs::read(entry.path())
-                    && let Ok(value) = serde_json::from_slice::<Value>(&raw)
-                {
-                    let agent = value.get("agentId").and_then(Value::as_str).unwrap_or("");
-                    let outer = value.get("outerId").and_then(Value::as_str).unwrap_or("");
-                    let phase = value.get("phase").and_then(Value::as_str).unwrap_or("");
-                    if matches!(phase, "prepared" | "staged" | "committed")
-                        && recovery_owner(root, agent, outer)
-                    {
-                        let _ = crate::home_fs::remove_file(entry.path());
-                    }
-                }
-            }
-        }
-    }
-
-    /// Recover one durable session's transfer marker (`.{agent_id}.durable-transfer-state` at
-    /// `path`): the chat it stood for comes back as it was before the transfer, or keeps what a
-    /// committed one installed, and the marker goes.
-    pub(super) fn recover_durable_marker(&self, root: &Path, path: &Path, agent_id: &str) {
-        let Ok(marker) = std::fs::read(path) else { return };
-        let Ok(value) = serde_json::from_slice::<Value>(&marker) else { return };
-        sweep_pause(agent_id);
-        let phase = value.get("phase").and_then(Value::as_str).unwrap_or("");
-        if phase == "prepared" {
-            let outer_id = value.get("outerId").and_then(Value::as_str).unwrap_or("");
-            let replace_durable =
-                value.get("replaceDurable").and_then(Value::as_bool).unwrap_or(false);
-            let target = root.join(outer_id);
-            let backup = root.join(format!(".{outer_id}.replacement-backup"));
-            if target.join("session.json").exists() || backup.join("session.json").exists() {
-                if value.get("agentId").and_then(Value::as_str) != Some(agent_id)
-                    || !recovery_owner(root, agent_id, outer_id)
-                {
-                    return;
-                }
-                if !replace_durable {
-                    let _ = crate::home_fs::remove_dir_all(target);
-                }
-            }
-            let _ = crate::home_fs::remove_file(path);
-            return;
-        }
-        if phase != "staged" && phase != "committed" {
-            return;
-        }
-        let filename = value.get("piFilename").and_then(Value::as_str).unwrap_or("");
-        let outer_id = value.get("outerId").and_then(Value::as_str).unwrap_or("");
-        let replace_durable = value.get("replaceDurable").and_then(Value::as_bool).unwrap_or(false);
-        if value.get("agentId").and_then(Value::as_str) != Some(agent_id)
-            || !recovery_owner(root, agent_id, outer_id)
-        {
-            return;
-        }
-        if !filename.is_empty()
-            && (Path::new(filename).components().count() != 1 || !filename.ends_with(".jsonl"))
-        {
-            return;
-        }
-        let Some(had_journal) = value.get("hadJournal").and_then(Value::as_bool) else {
-            return;
-        };
-        let Some(had_pi) = value.get("hadPi").and_then(Value::as_bool) else { return };
-        let Some(dir_was_present) = value.get("journalDirWasPresent").and_then(Value::as_bool)
-        else {
-            return;
-        };
-        let landed = if let (Some(transfer_id), true) = (
-            value.get("transferId").and_then(Value::as_str),
-            super::transfer::is_plain_id(outer_id),
-        ) {
-            let mut landed = false;
-            let _ =
-                self.store.scan_kinds(outer_id, &["transferred_in"], &mut |event: EventRecord| {
-                    landed |= event.kind == "transferred_in"
-                        && event.msg.get("transferId").and_then(Value::as_str) == Some(transfer_id);
-                    !landed
-                });
-            landed
-        } else {
-            false
-        };
-        let outer_committed = phase == "committed"
-            || landed
-            || std::fs::read(root.join(format!(".{outer_id}.replacement-state.json")))
-                .ok()
-                .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
-                .and_then(|v| {
-                    v.get("phase").and_then(Value::as_str).map(|phase| phase == "committed")
-                })
-                .unwrap_or(false);
-        let journal = root.join(agent_id).join("journal.ndjson");
-        let journal_backup = root.join(agent_id).join("journal.ndjson.transfer-backup");
-        let pi = root.join(filename);
-        let pi_backup = root.join(format!("{filename}.transfer-backup"));
-        if outer_committed {
-            let _ = crate::home_fs::remove_file(&journal_backup);
-            let _ = crate::home_fs::remove_file(&pi_backup);
-        } else {
-            if std::fs::symlink_metadata(&journal_backup).is_ok() {
-                let _ = crate::home_fs::remove_file(&journal);
-                let _ = crate::home_fs::rename(&journal_backup, &journal);
-            } else if !had_journal {
-                let _ = crate::home_fs::remove_file(&journal);
-            }
-            if std::fs::symlink_metadata(&pi_backup).is_ok() {
-                let _ = crate::home_fs::remove_file(&pi);
-                let _ = crate::home_fs::rename(&pi_backup, &pi);
-            } else if !had_pi {
-                let _ = crate::home_fs::remove_file(&pi);
-            }
-        }
-        let _ = crate::home_fs::remove_file(root.join(agent_id).join("journal.ndjson.importing"));
-        let _ = crate::home_fs::remove_file(root.join(format!("{filename}.importing")));
-        if !dir_was_present {
-            let _ = crate::home_fs::remove_dir(root.join(agent_id));
-        }
-        if !replace_durable && !outer_committed && super::transfer::is_plain_id(outer_id) {
-            let _ = crate::home_fs::remove_dir_all(root.join(outer_id));
-        }
-        let _ = crate::home_fs::remove_file(path);
     }
 
     /// Fence the outgoing instance before staging the incoming durable store. Keep
@@ -508,9 +293,15 @@ impl Hub {
             Some(g) => Some(Guard::parse(g).await?),
             None => None,
         };
-        let as_harness = as_harness_of(params);
-        self.receive_admission(&manifest, guard.as_ref(), as_harness, true).await?;
+        let lands =
+            self.receive_admission(&manifest, guard.as_ref(), as_harness_of(params), true).await?;
+        let as_harness = lands.as_deref();
         let mut answer = json!({"takes": true, "sessionId": manifest.get("sessionId")});
+        // The chat's harness is not here by name: it lands on this machine's harness for the
+        // same agent (`received_harness`), said before the source freezes anything.
+        if let Some(name) = as_harness {
+            answer.set("landsOn", json!(name));
+        }
         // The recorded env a start here would lack, said before the source freezes anything
         // (`transfer_env_ask.rs`): a statement, never a refusal.
         let lacking = self.env_lacking_here(&manifest, as_harness).await;
@@ -523,14 +314,15 @@ impl Hub {
     /// Every refusal this daemon can give a chat from its manifest alone, before one byte of the
     /// bundle: the one check behind `transfer_receive` and `transfer_preflight`, so a dry run
     /// and the move it previews hear the same answer. `preflight`: the source has not begun the
-    /// move, so a manifest without an epoch has none yet and is not judged stale.
+    /// move, so a manifest without an epoch has none yet and is not judged stale. Answers the
+    /// harness here the chat lands on when it is not its own name's (`received_harness`).
     async fn receive_admission(
         &self,
         manifest: &Value,
         guard: Option<&Guard>,
         as_harness: Option<&str>,
         preflight: bool,
-    ) -> Result<(), RpcError> {
+    ) -> Result<Option<String>, RpcError> {
         let incoming_epoch = manifest_epoch(manifest)?;
         let incoming_floor = incoming_epoch.unwrap_or(0);
         let schema = manifest["schema"].as_str().unwrap_or("");
@@ -557,6 +349,7 @@ impl Hub {
         // A chat that moved away from here may come back (`finish` replaces its closed copy).
         let here = self.session_get(id);
         if let Some(existing) = here.as_ref() {
+            Self::settle_move_out_before_receive(existing).await;
             if !existing.ownership_epoch_is_valid() {
                 return Err(transfer_error("epoch_unreadable", "ownership history is unreadable"));
             }
@@ -584,17 +377,18 @@ impl Hub {
         }
         // `--as`: the chat lands on this machine's own harness for the same agent.
         let family = manifest["harnessFamily"].as_str();
-        {
+        let agent = manifest["harnessAgent"].as_str();
+        let lands = {
             let cfg = self.config.read().await;
             // A dry run's manifest comes from the chat's info, which does not say the agent its
             // harness runs: with `--as` and neither side knowing it, only the name is checked
             // here, and `transfer_receive` checks the agent with the real manifest.
             let unknown = preflight && family.is_none() && cfg.family(harness).is_none();
             match as_harness.filter(|_| unknown) {
-                Some(name) if cfg.family(name).is_some() => {}
-                _ => received_harness(&cfg, harness, as_harness, family)?,
+                Some(name) if cfg.family(name).is_some() => Some(name.to_owned()),
+                _ => received_harness(&cfg, harness, as_harness, family, agent)?,
             }
-        }
+        };
         let files = manifest["files"].as_array().cloned().unwrap_or_default();
         for f in &files {
             inside(Path::new("/"), f["path"].as_str().unwrap_or(""))?;
@@ -608,7 +402,7 @@ impl Hub {
         if let Some(g) = guard {
             self.guarded_receive_check(g, manifest).await?;
         }
-        Ok(())
+        Ok(lands)
     }
 
     pub(super) async fn transfer_receive(&self, params: &Value) -> Result<Value, RpcError> {
@@ -630,8 +424,9 @@ impl Hub {
             (None, Some(g)) => Some(Guard::parse(g).await?),
             (None, None) => None,
         };
-        let as_harness = as_harness_of(params);
-        self.receive_admission(&manifest, guard.as_ref(), as_harness, false).await?;
+        let lands =
+            self.receive_admission(&manifest, guard.as_ref(), as_harness_of(params), false).await?;
+        let as_harness = lands.as_deref();
         let id = manifest["sessionId"].as_str().unwrap_or("");
         // A delta bundle comes with the prefix staged for it (`transfer_precopy.rs`), never alone.
         let stage_id = params.get("stageId").and_then(Value::as_str);
@@ -1174,58 +969,70 @@ impl Hub {
     }
 }
 
-/// Whether a chat on the source's harness `source` (running the agent `family`, when the source
-/// says) may land here, on `as_harness` (`session move --as`) or else on its own name. `--as`
-/// names a harness configured here that runs the same agent; with no `--as`, a missing name's
-/// refusal names this machine's harness for the same agent.
 fn as_harness_of(params: &Value) -> Option<&str> {
     params.get("asHarness").and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 
+/// Where a chat on the source's harness `source` (of the family `family` and running the agent
+/// program `agent`, when the source says) lands here: on `as_harness` (`session move --as`),
+/// else on its own name, else on this machine's profile for the same agent. A custom profile
+/// (`claude-router`, Claude Code through a router; `codex-work`) is the source
+/// machine's own: the move runs the same agent on this machine's profile for it, under the
+/// owner's login (`transfer_finish`), on any target (a Cloud machine, a VM, another Mac). The
+/// agent is the source's word (`config::base_agent`), else its family, else the name's first
+/// word. `Ok(None)`: it lands on its own name. `Ok(Some(name))`: on `name`, as `--as name`
+/// would. Refused only when nothing here runs that agent.
 pub(super) fn received_harness(
     cfg: &crate::config::Config,
     source: &str,
     as_harness: Option<&str>,
     family: Option<&str>,
-) -> Result<(), RpcError> {
+    agent: Option<&str>,
+) -> Result<Option<String>, RpcError> {
     let missing = |name: &str, hint: String| {
-        // What to do next, for whoever reads it on the source: the chat runs under that
-        // harness, so the machine it moves to must have a profile of that name.
+        // What to do next, for whoever reads it on the source: nothing here runs that agent,
+        // so the machine it moves to needs a profile for it.
         let e = transfer_error(
             "harness",
             format!(
                 "agent {name:?} is not configured here: this machine needs a harness profile \
-                 named {name:?} (a `harnesses` entry in its acpmux config) before the chat can \
-                 move to it{hint}"
+                 named {name:?}, or one for the same agent (a `harnesses` entry in its acpmux \
+                 config), before the chat can move to it{hint}"
             ),
         );
         e.with_data(json!({"harness": name}))
     };
     let Some(name) = as_harness else {
         if cfg.harnesses.contains_key(source) {
-            return Ok(());
+            return Ok(None);
         }
-        let same: Vec<String> = family
-            .and_then(|f| cfg.families().remove(f))
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|n| n != source)
-            .collect();
-        let hint = match same.as_slice() {
-            [] => String::new(),
-            [one] => format!("; this machine has {one:?} for the same agent: move with --as {one}"),
-            [first, ..] => format!(
-                "; this machine has {} for the same agent: move with --as {first}",
-                same.iter().map(|n| format!("{n:?}")).collect::<Vec<_>>().join(", ")
-            ),
-        };
-        return Err(missing(source, hint));
+        let named = crate::config::name_agent(source);
+        for want in [agent, family, Some(named.as_str())].into_iter().flatten() {
+            // Profiles here, by name, that run that agent.
+            let same: Vec<&String> = cfg
+                .harnesses
+                .iter()
+                .filter(|(n, p)| crate::config::base_agent(n, p) == want)
+                .map(|(n, _)| n)
+                .collect();
+            let Some(first) = same.first() else { continue };
+            // The family's preferred profile here (`acpmux defaults FAMILY prefer=…`), else the
+            // one named like the agent, else the first by name.
+            let lands = cfg
+                .resolve_harness(want)
+                .ok()
+                .filter(|n| same.contains(&n))
+                .or_else(|| same.iter().find(|n| n.as_str() == want).map(|n| (*n).clone()))
+                .unwrap_or_else(|| (*first).clone());
+            return Ok(Some(lands));
+        }
+        return Err(missing(source, String::new()));
     };
     let Some(theirs) = cfg.family(name) else {
         return Err(missing(name, String::new()));
     };
     if name == source {
-        return Ok(());
+        return Ok(None);
     }
     // A source that does not say which agent runs its harness: judged by the same name here.
     let Some(ours) = family.map(str::to_owned).or_else(|| cfg.family(source)) else {
@@ -1237,7 +1044,11 @@ pub(super) fn received_harness(
         );
         return Err(e.with_data(json!({"harness": source, "as": name})));
     };
-    if ours != theirs {
+    // A custom profile's own family (`claude-router`) still runs the agent `theirs` runs.
+    let same_agent = agent.or(Some(ours.as_str())).is_some_and(|a| {
+        cfg.harnesses.get(name).is_some_and(|p| crate::config::base_agent(name, p) == a)
+    });
+    if ours != theirs && !same_agent {
         let e = transfer_error(
             "harness",
             format!(
@@ -1246,5 +1057,5 @@ pub(super) fn received_harness(
         );
         return Err(e.with_data(json!({"harness": source, "as": name, "family": ours})));
     }
-    Ok(())
+    Ok(Some(name.to_owned()))
 }

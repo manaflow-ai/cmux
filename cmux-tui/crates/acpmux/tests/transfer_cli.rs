@@ -292,6 +292,7 @@ impl Daemon {
         }
         // Beside the home, not in it: what the daemon said when it never listens.
         let stderr = home.with_extension("stderr");
+        let log = std::fs::File::create(&stderr).expect("daemon stderr");
         let mut child = command
             .env("ACPMUX_HOME", &home)
             .env("ACPMUX_SOCKET", &socket)
@@ -300,8 +301,9 @@ impl Daemon {
             .env("ACPMUX_LOGIN_ENV", "0")
             .envs(vars.iter().copied())
             .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::fs::File::create(&stderr).expect("daemon stderr"))
+            // Its log lines are on stdout: kept with stderr, for a failure to show them.
+            .stdout(log.try_clone().expect("daemon log"))
+            .stderr(log)
             .spawn()
             .expect("spawn daemon");
         // The child has its own copy on fd 3; this one is ours.
@@ -315,7 +317,7 @@ impl Daemon {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        let _ = std::fs::remove_file(&stderr);
+        // Kept until the daemon is dropped, not unlinked here: a failure reads its log lines.
         // A connect proves only the bind (`daemon.rs`): the daemon may still save its generated
         // web config to config.json after it, over a test's own edit of that file (a harness
         // `session_move_as` adds then found unknown). It answers only once serving, after its saves.
@@ -331,6 +333,7 @@ impl Drop for Daemon {
         let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = std::fs::remove_dir_all(&self.home);
+        let _ = std::fs::remove_file(self.home.with_extension("stderr"));
     }
 }
 

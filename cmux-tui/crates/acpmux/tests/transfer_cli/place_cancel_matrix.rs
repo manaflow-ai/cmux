@@ -844,7 +844,11 @@ mod driver_cut {
         match live[..] {
             [one] => Ok(Some(one)),
             [] => Ok(None),
-            _ => Err(format!("the chat is live on both sides: {seen:?}")),
+            _ => Err(format!(
+                "the chat is live on both sides: {seen:?}; rows {}{}",
+                rows(sides, id).await,
+                move_logs(sides)
+            )),
         }
     }
 
@@ -868,11 +872,14 @@ mod driver_cut {
         for (n, side) in sides.iter().enumerate() {
             let log = std::fs::read_to_string(side.daemon.home.with_extension("stderr"))
                 .unwrap_or_default();
-            let lines: Vec<&str> = log
-                .lines()
-                .filter(|l| l.contains("move") || l.contains("transfer") || l.contains("target"))
-                .collect();
-            out.push_str(&format!("\n--- side {n} log:\n{}", lines[lines.len().saturating_sub(12)..].join("\n")));
+            // Every line, not a filtered few: the moves' info lines name no fixed word.
+            let lines: Vec<&str> = log.lines().collect();
+            out.push_str(&format!(
+                "\n--- side {n} log ({} lines, {} bytes):\n{}",
+                lines.len(),
+                log.len(),
+                lines[lines.len().saturating_sub(80)..].join("\n")
+            ));
         }
         out
     }
@@ -896,7 +903,10 @@ mod driver_cut {
     }
 
     fn spawn_move(from: &Side, to: &Side, id: &str) -> tokio::process::Child {
-        let mut command = daemon_env::tokio_command(&from.daemon.home, daemon_env::Agents::Deny);
+        // Launches allowed, as for the daemon: a CLI whose daemon died starts the next one on its
+        // home, racing the test's own restart, and a daemon it starts with launches denied
+        // refuses every later prompt ("agent launch is disabled").
+        let mut command = daemon_env::tokio_command(&from.daemon.home, daemon_env::Agents::StandIn);
         command
             .args(["--json", "session", "move", id, "--machine", "target", "--cwd"])
             .arg(&to.folder)
@@ -910,6 +920,8 @@ mod driver_cut {
             )
             .env("ACPMUX_HOME", &from.daemon.home)
             .env("ACPMUX_SOCKET", &from.daemon.socket)
+            .env("ACPMUX_AGENT_HOSTS", "0")
+            .env("ACPMUX_LOGIN_ENV", "0")
             .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -922,20 +934,26 @@ mod driver_cut {
     async fn restart(daemon: &mut Daemon) {
         let _ = daemon.child.kill();
         let _ = daemon.child.wait();
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(daemon.home.with_extension("stderr"))
+            .expect("daemon log");
         let mut command = daemon_env::command(&daemon.home, daemon_env::Agents::StandIn, &[]);
         command
             .env(
                 "PATH",
                 format!("{}:{}", daemon.home.join("bin").display(), daemon_env::bare_path(&[])),
             )
-            .args(["daemon", "run", "--log", "warn"])
+            .args(["daemon", "run", "--log", "info"])
             .env("ACPMUX_HOME", &daemon.home)
             .env("ACPMUX_SOCKET", &daemon.socket)
             .env("ACPMUX_AGENT_HOSTS", "0")
             .env("ACPMUX_LOGIN_ENV", "0")
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            // After the first run's lines, so a failure shows both lives of the daemon.
+            .stdout(log.try_clone().expect("daemon log"))
+            .stderr(log);
         daemon.child = command.spawn().expect("restart the daemon");
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
