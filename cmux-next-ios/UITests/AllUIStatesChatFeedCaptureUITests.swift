@@ -154,7 +154,14 @@ final class AllUIStatesChatFeedCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "permission-sending", args: Self.feed + ["-cmuxMobile.dev.slowApproval", "YES"]) { app in
                 C.steps([{ C.swipeLeft(app.tables["feed.list"].cells["feed.row.f-permission"], "permission row") }, { C.tap(app.tables["feed.list"].buttons["Allow"], "Allow action") }])
             },
-            Scene(group: g, id: "row-context-menu", args: Self.feed) { app in C.longPress(app.tables["feed.list"].cells["feed.row.f-pricing"], "pricing row") },
+            // The row's menu opens from its ••• button only.
+            Scene(group: g, id: "row-ellipsis-menu", args: Self.feed) { app in
+                C.tap(app.tables["feed.list"].cells["feed.row.f-pricing"].buttons["Event actions"], "pricing row •••")
+            },
+            // A hold on a row's text selects the held word in place (no lifted row, no menu).
+            Scene(group: g, id: "row-hold-selects-text", args: Self.feed) { app in
+                C.longPress(app.tables["feed.list"].cells["feed.row.f-pricing"], "pricing row")
+            },
             Scene(group: g, id: "open-finished-chat", args: Self.feed) { app in
                 let row = app.tables["feed.list"].cells["feed.row.f-finished"]
                 for _ in 0..<6 where !row.isHittable { _ = C.scrollDown(app) }
