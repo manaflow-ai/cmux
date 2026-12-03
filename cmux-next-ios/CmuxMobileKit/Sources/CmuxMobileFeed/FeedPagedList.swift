@@ -304,7 +304,7 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
     /// every turn of listperf's feed-ref scroll were a tenth of the Feed's main thread, I8).
     static let stillAfter: CFTimeInterval = 0.15
 
-    /// The list is at rest and has not moved for ``stillAfter``: rows may take web views, held heights land.
+    /// The list is at rest and has not moved for ``stillAfter``: rows may take web views.
     private var still: Bool { !moving && CACurrentMediaTime() - lastScroll >= Self.stillAfter }
 
     /// The offset moved: once it stays put for ``stillAfter``, the rows on screen take their web views and the
@@ -433,7 +433,9 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
     }
 
     private func applyHeldHeights() {
-        guard still, !heldHeights.isEmpty else { return }
+        // At rest, at once (a web body measured under a still list keeps the reader's row: FeedReaderPlaceTests);
+        // only rows that took a web view measure one, and they take it once the list is ``still``.
+        guard !moving, !heldHeights.isEmpty else { return }
         let held = heldHeights
         heldHeights.removeAll()
         for (id, body) in held {
@@ -444,7 +446,7 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
         schedulePublish()
     }
 
-    var rowsSettled: Bool { still }
+    var rowsSettled: Bool { !moving }
 
     // MARK: Row state
 
