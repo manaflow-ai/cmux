@@ -169,7 +169,24 @@ class StreamingTests(unittest.TestCase):
         self.assertEqual(snapshot.call_count, 2)
         self.assertEqual(evidence["startup"], {"before": before, "after": after})
 
-    def test_stage_without_focus_and_bracket_each_renderer_read(self):
+    def test_waits_for_the_exact_page_to_gain_a_live_renderer(self):
+        reports = [
+            {"pages": [page(1, "other", 10)], "helpers": [helper(10, 100)]},
+            {"pages": [page(2, "target", 20)], "helpers": [helper(20, 0)]},
+            {"pages": [page(2, "target", 20)], "helpers": [helper(20, 200)]},
+        ]
+        with patch.object(PROBE, "rpc", side_effect=reports) as read, patch.object(PROBE.time, "sleep"):
+            self.assertEqual(PROBE.wait_for_renderer("/scratch/socket", "long", "target"), 2)
+        self.assertEqual(read.call_count, 3)
+
+    def test_refuses_a_tab_that_never_gets_a_renderer(self):
+        reports = {"pages": [page(1, "other", 10)], "helpers": [helper(10, 100)]}
+        with patch.object(PROBE, "rpc", return_value=reports), patch.object(PROBE.time, "sleep"), \
+                patch.object(PROBE.time, "monotonic", side_effect=[0, 1, 2, 3]):
+            with self.assertRaisesRegex(RuntimeError, "long tab never reported a live renderer after focus"):
+                PROBE.wait_for_renderer("/scratch/socket", "long", "target", timeout=3)
+
+    def test_hydrates_each_tab_before_snapshot_and_returns_to_composer(self):
         chats = {role: {"session": role} for role in PROBE.ROLES}
         events = []
 
@@ -186,13 +203,24 @@ class StreamingTests(unittest.TestCase):
             events.append("peer snapshot")
             return {role: {"status": "running", "seq": len(events)} for role in PROBE.PEERS}
 
+        def wait_for_renderer(_path, role, tab):
+            self.assertEqual(role, tab)
+            events.append(("live", role))
+            return list(PROBE.ROLES).index(role) + 1
+
         receipt = {}
-        with patch.object(PROBE, "rpc", side_effect=rpc):
+        with patch.object(PROBE, "rpc", side_effect=rpc), \
+                patch.object(PROBE, "wait_for_renderer", side_effect=wait_for_renderer):
             PROBE.read_tabs("/scratch/socket", SimpleNamespace(find_tab=lambda result: result), chats, receipt,
                             lambda: events.append("start peers"), read_peers)
-        self.assertEqual(events, [("long", False), ("short", False), ("composer", False), ("composer", True),
-                                  "start peers", "peer snapshot", "renderer", "peer snapshot",
-                                  *((role, False) for role in PROBE.PEERS), "peer snapshot", "renderer", "peer snapshot"])
+        pair = ("long", "short", "composer")
+        pair_focus = [event for role in pair for event in ((role, True), ("live", role))]
+        peer_focus = [event for role in PROBE.PEERS for event in ((role, True), ("live", role))]
+        bracket = ["peer snapshot", "renderer", "peer snapshot"]
+        self.assertEqual(events, [*((role, False) for role in pair), *pair_focus, "start peers", *bracket,
+                                  *((role, False) for role in PROBE.PEERS), *peer_focus,
+                                  ("composer", True), ("live", "composer"), *bracket])
+        self.assertEqual(set(receipt["focused_browsers"]), set(PROBE.ROLES))
         self.assertTrue(receipt["pair"]["streams_advanced"])
         self.assertTrue(receipt["all_tabs"]["streams_advanced"])
 

@@ -161,8 +161,26 @@ def start_peers(daemon, acp, peers, seconds, evidence):
     raise RuntimeError("four peer streams did not start before opening tabs")
 
 
+def wait_for_renderer(path, role, tab, timeout=20):
+    """Wait for the selected tab to own a page with a live renderer, not for exclusivity."""
+    deadline = time.monotonic() + timeout
+    delay = 0.15
+    while (left := deadline - time.monotonic()) > 0:
+        report = rpc(path, "renderers.list", {"interval_ms": 0}, timeout=min(left, 5))
+        live_clients = {helper["client"] for helper in report["helpers"]
+                        if type(helper.get("client")) is int and helper["client"] > 0
+                        and type(helper.get("pid")) is int and helper["pid"] > 0}
+        owned = [page for page in report["pages"] if (page.get("owner") or {}).get("tab") == tab]
+        if len(owned) == 1 and live_clients.intersection(owned[0]["renderer_clients"]):
+            return owned[0]["browser"]
+        time.sleep(max(0, min(delay, deadline - time.monotonic())))
+        delay = min(delay * 2, 1.5)
+    raise RuntimeError(f"{role} tab never reported a live renderer after focus")
+
+
 def read_tabs(path, fleet, chats, receipt, start_load, read_peers):
     tabs = {}
+    focused = receipt.setdefault("focused_browsers", {})
 
     def open_role(role, *, focus=False):
         open_result = rpc(path, "action.run", {"action": "agent.openSessionTab", "origin": "script", "focus": focus,
@@ -176,6 +194,10 @@ def read_tabs(path, fleet, chats, receipt, start_load, read_peers):
             raise RuntimeError(f"could not open a distinct tab for {role}")
         tabs[role] = tab
 
+    def hydrate(role):
+        open_role(role, focus=True)
+        focused[role] = wait_for_renderer(path, role, tabs[role])
+
     def snapshot(key):
         before = read_peers()
         rpc(path, "renderers.list", {"interval_ms": 1500})
@@ -184,14 +206,18 @@ def read_tabs(path, fleet, chats, receipt, start_load, read_peers):
         phase.update(peers_before=before, peers_after=after, streams_advanced=streams_advanced(before, after))
         receipt[key] = phase
 
-    for role in ("long", "short", "composer"):
+    pair_roles = ("long", "short", "composer")
+    for role in pair_roles:
         open_role(role)
-    rpc(path, "renderers.list", {"interval_ms": 1500})
-    open_role("composer", focus=True)
+    for role in pair_roles:
+        hydrate(role)
     start_load()
     snapshot("pair")
     for role in PEERS:
         open_role(role)
+    for role in PEERS:
+        hydrate(role)
+    hydrate("composer")
     snapshot("all_tabs")
 
 
