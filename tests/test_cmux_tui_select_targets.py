@@ -71,7 +71,7 @@ class SelectTargets(unittest.TestCase):
                     for nightly in ("true", "false"):
                         for lto, label in (("thin", ""), ("fat", ""), ("thin", "cmux-gcp-highmem-jit-x64"), ("fat", "x")):
                             linux = "ubuntu-24.04" if owner != "manaflow-ai" or (event == "pull_request" and fork == "true") else "cmux-linux"
-                            fat = (label or "cmux-gcp-build-jit-x64") if owner == "manaflow-ai" and (
+                            fat = (label or sel.FAT_RUNNER) if owner == "manaflow-ai" and (
                                 nightly == "true" and lto != "thin" or lto == "thin" and event == "push" and ref == "refs/heads/feat-cmux-next") else ""
                             got = sel.linux_runners(dict(REPO_OWNER=owner, EVENT_NAME=event, FORK_PR=fork, GIT_REF=ref, NIGHTLY_RUNNER=nightly, LTO=lto,
                                                          LINUX_FAT_RUNNER_LABEL=label))
@@ -79,16 +79,23 @@ class SelectTargets(unittest.TestCase):
 
     def test_the_channel_legs_take_the_build_jit_vm(self):
         for arch in ("x86_64", "aarch64"):
-            legs = matrix(**{**CHANNEL_ENV, "TARGET_SET": f"linux-{arch}"})
+            # the channel's plan hands every leg CHANNEL_X86_64_FAT_RUNNER (its default), never the script's default
+            legs = matrix(**{**CHANNEL_ENV, "TARGET_SET": f"linux-{arch}", "LINUX_FAT_RUNNER_LABEL": "cmux-gcp-build-jit-x64"})
             self.assertEqual([(l["target"], l["runner"]) for l in legs], [(f"{arch}-unknown-linux-musl", "cmux-gcp-build-jit-x64")])
 
     def test_the_channel_x86_64_matrix_takes_its_linux_fat_runner(self):
         # The channel's plan job hands the script build-x86_64's linux_fat_runner, so the prebuilt matrix picks the
-        # runner plan-build would have (the highmem VM), not the build JIT default.
+        # runner plan-build would have.
         text = CHANNEL.read_text()
         given = re.search(r"\n      linux_fat_runner: (.*)\n", text).group(1)
         self.assertIn(f"          CHANNEL_X86_64_FAT_RUNNER: {given}\n", text)
+        # Its default is the build JIT VM the aarch64 leg and every rerun already take, never a label of its own:
+        # cmux-gcp-highmem-jit-x64 stopped serving on 2026-12-01 and its queued build held the channel's lane-0
+        # group from 07:07Z (run 46595295810), so every newer channel run waited behind it.
+        self.assertEqual(given, "${{ vars.CMUX_CHANNEL_X86_64_RUNNER || 'cmux-gcp-build-jit-x64' }}")
+        self.assertIn("      linux_retry_runner: cmux-gcp-build-jit-x64\n", text)
         self.assertIn('LINUX_FAT_RUNNER_LABEL="$fat_label"', text)
+        self.assertIn('              fat_label="$CHANNEL_X86_64_FAT_RUNNER"\n', text)
         legs = matrix(**CHANNEL_ENV, LINUX_FAT_RUNNER_LABEL="cmux-gcp-highmem-jit-x64")
         self.assertEqual(legs[0]["runner"], "cmux-gcp-highmem-jit-x64")
 
