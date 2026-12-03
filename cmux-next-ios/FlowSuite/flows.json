@@ -192,6 +192,18 @@
       ]
     },
     {
+      "id": "composer-typing-off-main",
+      "title": "Typing in the chat composer reads mention candidates from a once-per-second snapshot and writes the draft file off the main thread, so a streaming chat does not slow each key",
+      "source": ["pr:54838"],
+      "kit": ["CmuxMobileAgentChatTests/MentionArtifactsTests", "CmuxMobileModelTests/ComposerDraftStoreTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/ComposerDrafts.swift"
+      ]
+    },
+    {
       "id": "app-review-dead-controls",
       "title": "Sign-in, onboarding, Home and Settings have no dead controls; Delete Account asks; camera denied explains; largest text keeps controls reachable",
       "source": ["aziz:app-store-readiness#3", "aziz:app-store-readiness#4", "aziz:app-store-readiness#5"],
