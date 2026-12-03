@@ -442,7 +442,10 @@ impl SignalingClient {
                     .map_err(|_| SignalingError::BadUrl("build space is not a header value".into()))?,
             );
         }
-        let (socket, _) = tokio_tungstenite::connect_async(request).await.map_err(connect_error)?;
+        // Through the egress gate (docs/privacy.md) before the dial.
+        let (socket, _) = cmux_egress::ws::connect_async(request, "cmux_mobile_link::signaling")
+            .await
+            .map_err(connect_error)?;
         let (sink, mut source) = socket.split();
         let out = Arc::new(SendQueue::default());
         let (incoming_tx, incoming_rx) = mpsc::unbounded_channel();

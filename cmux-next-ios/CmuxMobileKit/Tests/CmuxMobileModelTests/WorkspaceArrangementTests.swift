@@ -60,6 +60,129 @@ import Testing
         #expect(byID["a"]?.isPinned == false && byID["c"]?.isPinned == false)
     }
 
+    /// A Mac with the sidebar document: Pinned is the document's section in `order`,
+    /// every workspace item is known by its ref, and other kinds are skipped.
+    @Test func parsesTheSidebarDocument() throws {
+        let reply: [String: Any] = ["ok": true, "result": ["revision": "12", "sections": [], "items": [
+            ["id": "itm_w_reg_ws_b", "section": "sec_pinned", "order": "a",
+             "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_b"]]],
+            ["id": "itm_w_reg_ws_a", "section": "sec_pinned", "order": "W",
+             "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_a"]]],
+            ["id": "itm_w_reg_ws_c", "section": "sec_m_reg", "order": "a",
+             "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_c"]]],
+            ["id": "itm_home", "section": "sec_top", "order": "a", "body": ["type": "app", "ref": ["app": "cmux/home"]]],
+        ]]]
+        let doc = try #require(SidebarArrangement.document(reply))
+        // "W" sorts before "a" (byte order), as the Mac draws them.
+        #expect(doc.pins == [.init(itemID: "itm_w_reg_ws_a", value: "reg:ws_a"), .init(itemID: "itm_w_reg_ws_b", value: "reg:ws_b")])
+        #expect(doc.items == ["reg:ws_a": "itm_w_reg_ws_a", "reg:ws_b": "itm_w_reg_ws_b", "reg:ws_c": "itm_w_reg_ws_c"])
+        // Not a document: an older Mac's refusal or an empty answer.
+        #expect(SidebarArrangement.document(["ok": true, "result": [:]]) == nil)
+    }
+
+    /// The document's machine section is the Workspaces order: top-level rows by `order`, a
+    /// group's members (by their own `order`) at the group's place, `itm_g_` dropped from its id.
+    @Test func ordersWorkspacesByTheDocumentsMachineSection() throws {
+        let item = { (id: String, order: String, ws: String, parent: String?) -> [String: Any] in
+            var row: [String: Any] = ["id": id, "section": "sec_m_reg", "order": order,
+                                      "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": ws]]]
+            if let parent { row["parent"] = parent }
+            return row
+        }
+        let reply: [String: Any] = ["result": ["revision": 3, "items": [
+            item("itm_w_reg_ws_a", "c", "ws_a", nil),
+            item("itm_w_reg_ws_b", "a", "ws_b", nil),
+            ["id": "itm_g_grp_1", "section": "sec_m_reg", "order": "b", "body": ["type": "group", "name": "G"]],
+            item("itm_w_reg_ws_d", "2", "ws_d", "itm_g_grp_1"),
+            item("itm_w_reg_ws_c", "1", "ws_c", "itm_g_grp_1"),
+        ]]]
+        let doc = try #require(SidebarArrangement.document(reply))
+        #expect(doc.rows["reg"] == [.init(value: "reg:ws_b"), .init(value: "reg:ws_c", group: "grp_1"),
+                                    .init(value: "reg:ws_d", group: "grp_1"), .init(value: "reg:ws_a")])
+        // Applied: the document's order, not the stale personal one.
+        var list = workspaces(["a", "b", "c", "d"])
+        let arrangement = SidebarArrangement(
+            rows: [.init(session: "reg", key: "a", index: 0), .init(session: "reg", key: "b", index: 1)],
+            pins: [], documentItems: doc.items, documentRows: doc.rows)
+        arrangement.apply(to: &list, registryID: "reg", legacyPinned: [])
+        let byID = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0.sidebarIndex) })
+        #expect(byID["b"] == 0 && byID["c"] == 1 && byID["d"] == 2 && byID["a"] == 3)
+    }
+
+    /// A document with groups, as a live Mac answers it: groups at their own place in the machine
+    /// section (one with `itm_g_` before its id), with the look the Mac draws.
+    /// Computed: a stored `[String: Any]` static is not concurrency-safe under Swift 6.
+    private static var groupedDocument: [String: Any] { ["ok": true, "result": ["revision": 9, "items": [
+        ["id": "itm_w_reg_ws_a", "section": "sec_m_reg", "order": "a",
+         "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_a"]]],
+        ["id": "grp_1", "section": "sec_m_reg", "order": "b",
+         "body": ["type": "group", "name": "Cloud", "color": "blue", "collapsed": true, "profile": "default"]],
+        ["id": "itm_w_reg_ws_c", "section": "sec_m_reg", "order": "a", "parent": "grp_1",
+         "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_c"]]],
+        ["id": "itm_w_reg_ws_b", "section": "sec_m_reg", "order": "c",
+         "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_b"]]],
+        ["id": "itm_g_grp_2", "section": "sec_m_reg", "order": "d", "body": ["type": "group", "name": "PRs"]],
+        ["id": "itm_w_reg_ws_d", "section": "sec_m_reg", "order": "a", "parent": "itm_g_grp_2",
+         "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_d"]]],
+        ["id": "itm_w_reg_ws_e", "section": "sec_m_reg", "order": "e",
+         "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_e"]]],
+    ]]] }
+
+    @Test func parsesTheDocumentsGroups() throws {
+        let doc = try #require(SidebarArrangement.document(Self.groupedDocument))
+        #expect(doc.groups == [
+            "grp_1": .init(name: "Cloud", color: "blue", isCollapsed: true, room: "default"),
+            "grp_2": .init(name: "PRs"),
+        ])
+        #expect(doc.rows["reg"] == [.init(value: "reg:ws_a"), .init(value: "reg:ws_c", group: "grp_1"), .init(value: "reg:ws_b"),
+                                    .init(value: "reg:ws_d", group: "grp_2"), .init(value: "reg:ws_e")])
+    }
+
+    /// The personal store's `top_index` is only an approximation of where the document puts a
+    /// group (sidebar_doc_sync's write-back); on a live Mac it pointed past every row, so the
+    /// phone drew every group at the bottom while the Mac drew it in place. With the document,
+    /// each group's slot is its first member's row, its rank the document's, and its look the
+    /// document's; a group only the document has is added.
+    @Test func theDocumentPlacesItsGroups() throws {
+        let doc = try #require(SidebarArrangement.document(Self.groupedDocument))
+        let rows = SidebarArrangement.rows(document: doc.rows["reg"] ?? [], registryID: "reg",
+                                           workspaces: workspaces(["a", "b", "c", "d", "e"]))
+        let personal = [MacWorkspaceGroup(id: "grp_1", name: "Old", color: "red", isCollapsed: false, index: 3, topIndex: 740)]
+        let placed = SidebarArrangement.documentPlaced(personal, rows: rows, documentGroups: doc.groups)
+        let byID = Dictionary(uniqueKeysWithValues: placed.map { ($0.id, $0) })
+        #expect(byID["grp_1"] == MacWorkspaceGroup(id: "grp_1", name: "Cloud", color: "blue", isCollapsed: true, index: 0,
+                                                    topIndex: 1, room: "default"))
+        #expect(byID["grp_2"]?.index == 1 && byID["grp_2"]?.topIndex == 3 && byID["grp_2"]?.name == "PRs")
+    }
+
+    /// The whole rule (`apply` and `applyGroups`): with the document, the Workspaces order is the
+    /// Mac's sidebar row for row, groups in place, even when the personal store's slots are stale.
+    @Test func groupedWorkspacesFollowTheDocumentsOrder() throws {
+        let doc = try #require(SidebarArrangement.document(Self.groupedDocument))
+        var list = workspaces(["a", "b", "c", "d", "e"])
+        let arrangement = SidebarArrangement(
+            rows: [], pins: [],
+            groups: [.init(id: "grp_1", name: "Cloud", index: 0, topIndex: 740), .init(id: "grp_2", name: "PRs", index: 1, topIndex: 888)],
+            documentItems: doc.items, documentRows: doc.rows, documentGroups: doc.groups)
+        arrangement.apply(to: &list, registryID: "reg", legacyPinned: [])
+        #expect(list.allSatisfy { $0.sidebarIndex != nil })
+        let ordered = list.sorted { ($0.sidebarIndex ?? .max) < ($1.sidebarIndex ?? .max) }
+        #expect(ordered.map { (ws: Workspace) in ws.id } == ["a", "c", "b", "d", "e"])
+        #expect(ordered.map { (ws: Workspace) -> String? in ws.group?.id } == [nil, "grp_1", nil, "grp_2", nil])
+        #expect(ordered[1].group?.isCollapsed == true)
+    }
+
+    /// With the document, a stale legacy flag (the Mac's unpin no longer clears it) pins nothing.
+    @Test func theDocumentIgnoresTheLegacyFlag() {
+        var list = workspaces(["a", "b", "c"])
+        let arrangement = SidebarArrangement(
+            pins: [.init(itemID: "itm_w_reg_ws_c", value: "reg:ws_c")],
+            documentItems: ["reg:ws_a": "itm_w_reg_ws_a", "reg:ws_c": "itm_w_reg_ws_c"])
+        arrangement.apply(to: &list, registryID: "reg", legacyPinned: ["a", "b"])
+        #expect(list.map(\.isPinned) == [false, false, true])
+        #expect(list[2].pinIndex == 0 && list[2].pinItemID == "itm_w_reg_ws_c")
+    }
+
     /// An older Mac: the daemon's order and its pin flags.
     @Test func olderMacUsesTheDaemonOrderAndFlags() {
         var list = workspaces(["a", "b", "c"], resource: false)
