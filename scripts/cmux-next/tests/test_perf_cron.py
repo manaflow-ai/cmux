@@ -291,11 +291,16 @@ class DecideTests(unittest.TestCase):
         late = at(1 + cron.HOST_WAIT_HOURS + 0.1)
         d = cron.decide(state, late, None, None, lambda sha: FLEET, busy)
         self.assertEqual(state["current"]["gave_up"][0]["host"], cron.BENCH_WORKER)
-        self.assertEqual((d["action"], d.get("part"), d.get("worker")), ("part", "build", cron.BENCH_WORKER))
+        other = cron.BENCH_HOSTS[1]
+        self.assertEqual((d["action"], d.get("part"), d.get("worker")), ("part", "build", other),
+                         "another bench host is tried first (hq#47805)")
         # Without a waiting build the measurement goes to any idle measure host, as before.
         d = cron.decide(state, late, None, None, lambda sha: FLEET, None)
         self.assertEqual((d["action"], d.get("worker")), ("part", ""))
-        # A bench host the fleet check reported offline is not asked.
+        # With every other bench host offline, the given-up one is still asked; offline ones never are.
+        cron.mark_host(state, other, unreachable_since=cron.iso(late))
+        d = cron.decide(state, late, None, None, lambda sha: FLEET, busy)
+        self.assertEqual((d["action"], d.get("part"), d.get("worker")), ("part", "build", cron.BENCH_WORKER))
         cron.mark_host(state, cron.BENCH_WORKER, unreachable_since=cron.iso(late))
         d = cron.decide(state, late, None, None, lambda sha: FLEET, busy)
         self.assertEqual(d["action"], "none")
@@ -311,8 +316,12 @@ class DecideTests(unittest.TestCase):
         self.assertTrue(cron.host_gone(state, cron.BENCH_WORKER, late))
         d = cron.decide(state, late, "a" * 40, None, lambda sha: FLEET, busy)
         self.assertEqual((d["action"], d.get("part"), d.get("worker")), ("part", "build", cron.BENCH_WORKER))
-        # The controller saying it has no such worker still retires it.
+        # The controller saying it has no such worker still retires it: another bench host is asked, none once
+        # every bench host is retired.
         cron.mark_host(state, cron.BENCH_WORKER, gone_at=cron.iso(late))
+        d = cron.decide(state, late, None, None, lambda sha: FLEET, busy)
+        self.assertEqual((d["action"], d.get("worker")), ("part", cron.BENCH_HOSTS[1]))
+        cron.mark_host(state, cron.BENCH_HOSTS[1], gone_at=cron.iso(late))
         d = cron.decide(state, late, None, None, lambda sha: FLEET, busy)
         self.assertEqual(d["action"], "none")
 
