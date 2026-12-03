@@ -59,6 +59,8 @@ public final class DemoDirector {
         case onboardingTypeCode(String)
         case setupPickTeam(index: Int)
         case setupNotNow
+        /// Setup's intro: Continue.
+        case setupContinue
         // Team appearance editor.
         case editorColor(hex: String)
         case editorEmoji(String)
