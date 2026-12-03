@@ -1345,9 +1345,9 @@ def newtab_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, not
     rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec", "h264", "--force", video],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1)
-    # The live-terminal demo, as the theme leg: it waits for the Mac's live workspace list, then opens its
-    # terminal. A cmux://tab link opened the phone's restored workspace before the list came, and that page
-    # stayed "Still connecting" with no tab kinds (run f0d0797d).
+    # The app's DEBUG probe opens the paired Mac's terminal workspace from the phone's own live list once its
+    # link is up (NewTabLiveProbe). A cmux://tab link (run f0d0797d) and the live-terminal demo (run 20df51b2)
+    # never reached a page whose Mac served.
     env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_NEWTAB_PROBE=f"terminal,browser:{NEWTAB_ADDRESS}",
                SIMCTL_CHILD_CMUX_MOBILE_NEWTAB_ANSWER_DELAY="2")
     frames = []
@@ -1357,7 +1357,7 @@ def newtab_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, not
         since = time.monotonic()
         # Setup marked done for the signed-in account too (its preferences are per account once live; the
         # install-time plist only covers the first launch): the phone opens on the Mac's tab, not setup.
-        subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-demo", "live-terminal",
+        subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore",
                                  "-cmux-strip-probe", "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                  "-cmuxMobile.setupComplete", "YES"],
                        env=env, check=True, capture_output=True, timeout=60)
