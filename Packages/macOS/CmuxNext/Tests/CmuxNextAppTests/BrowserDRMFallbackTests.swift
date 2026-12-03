@@ -72,7 +72,7 @@ struct BrowserDRMFallbackTests {
         #expect(move(licence, url: URL(string: "file:///tmp/a.html")).learnedHost == nil)
     }
 
-    @Test(arguments: [("off", BrowserDRMFallback.off), ("knownSites", .knownSites), ("learned", .learned), (nil, .learned), ("bogus", .learned)])
+    @Test(arguments: [("off", .off), ("knownSites", .knownSites), ("learned", .learned), (nil, .learned), ("bogus", .learned)] as [(String?, BrowserDRMFallback)])
     func theVariantNamesTheMode(_ variant: String?, _ mode: BrowserDRMFallback) {
         #expect(BrowserDRMFallback(variant: variant) == mode)
     }
