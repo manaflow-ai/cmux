@@ -11,6 +11,8 @@ fn request(steps: Vec<Value>) -> Request {
         params: json!({"name": "box", "size": {"cpu": 2}}),
         team: "team_a".into(),
         steps,
+        elapsed_ms: 0,
+        deadline_ms: None,
     }
 }
 
