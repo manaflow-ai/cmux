@@ -24,6 +24,10 @@
 //! - `web_updates.read_pointer`, `web_updates.tree_digest`,
 //!   `web_updates.archive_digest`: a web update's pointer, tree and archive
 //!   checks (src/updater/web_updates.rs).
+//! - `channels.tracks`, `channels.feed_only`, `channels.ring_return`,
+//!   `channels.pr_list`, `channels.page`: each ring's builds, the way back
+//!   from a faster ring and the Settings > Updates Channels card
+//!   (src/updater/channels.rs).
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -32,6 +36,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// cbindgen:ignore
 pub mod appcast;
+/// cbindgen:ignore
+pub mod channels;
 /// cbindgen:ignore
 pub mod rollback;
 /// cbindgen:ignore
@@ -152,6 +158,7 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
             Ok(json!(flow.footer_pill(silent)))
         }
         op if op.starts_with("appcast.") => appcast::call(op, request),
+        op if op.starts_with("channels.") => channels::call(op, request),
         op if op.starts_with("rollback.") => rollback::call(op, request),
         op if op.starts_with("web_updates.") => web_updates::call(op, request),
         _ => Err(OpError::Unknown),
