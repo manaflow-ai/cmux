@@ -16,7 +16,7 @@ import re
 
 # (text in the failed log, what to tell the person retrying)
 SIGNATURES = (
-    ("Automation Mode requires authentication on this runner", "the Mac needs automationmodetool enabled without authentication (run 47034091660, cmux28)"),
+    ("Automation Mode requires authentication on this runner", "the Mac needs automationmodetool enabled without authentication"),
     ("failed to initialize for UI testing", "the UI test runner could not initialize (Automation Mode)"),
     ("No logged-in GUI user is available", "the Mac had no logged-in GUI user"),
     ("Timed out waiting for virtual display readiness", "the virtual display never became ready"),
