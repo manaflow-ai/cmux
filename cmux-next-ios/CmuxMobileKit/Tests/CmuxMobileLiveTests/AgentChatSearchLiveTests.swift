@@ -76,6 +76,27 @@ import Testing
         #expect(archived["cursor"] as? String == "k9")
     }
 
+    /// A Mac that searches and is unreachable for now (asleep, a redial: its list is not bound) still
+    /// searches: the ask is an interruption the list rides out and asks again, never the phone's
+    /// filter of the rows it holds, which said "No Results" for a Mac that was only asleep, and
+    /// never a "Not connected" alert over the list (pair 1 over a real link, 2026-12-03).
+    @Test func aSearchingMacThatIsUnreachableIsStillAskedAndSaysItIsReconnecting() async throws {
+        let seen = Seen()
+        let backend = try await connected(seen, searches: true)
+        await backend.sync.unbind()
+        #expect(!backend.canListAgentChats(on: "m"))
+        #expect(backend.searchesAgentChats(on: "m"))
+        await #expect(throws: ConnectionInterrupted.self) {
+            _ = try await backend.agentChats(on: "m", matching: AgentChatSearch(query: "fix", archived: false), cursor: nil)
+        }
+        await #expect(throws: ConnectionInterrupted.self) {
+            _ = try await backend.agentChats(on: "m", cursor: nil)
+        }
+        #expect(!seen.acpmuxCalls.contains { $0.0 == "_acpmux/sessions" })
+        // Another Mac's search is never this backend's.
+        #expect(!backend.searchesAgentChats(on: "other"))
+    }
+
     @Test func aMacWithoutTheSearchIsNeverAskedForOne() async throws {
         let seen = Seen()
         let backend = try await connected(seen, searches: false)
