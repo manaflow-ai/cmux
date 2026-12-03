@@ -435,3 +435,82 @@ fn a_flow_kept_before_phases_existed_still_reads() {
     let flow: Flow = serde_json::from_value(kept).unwrap();
     assert!(flow.phases.is_empty());
 }
+
+/// Antigravity chats run on the person's own Mac only: a move to Cloud ends at preflight, before any machine step.
+#[test]
+fn an_antigravity_chat_never_moves_to_cloud() {
+    for harness in ["antigravity", "Antigravity", "antigravity:gemini-4-neon"] {
+        assert!(stays_local(Some(harness)), "{harness}");
+    }
+    for harness in [None, Some("claude"), Some("codex"), Some("gemini"), Some("opencode")] {
+        assert!(!stays_local(harness), "{harness:?}");
+    }
+
+    let (flow, next) = reduce(
+        None,
+        Event::Begin {
+            session: "s1".into(),
+            direction: Direction::ToCloud,
+            trigger: Trigger::Person,
+            from: "This Mac".into(),
+            to: String::new(),
+            cargo: Cargo { harness: Some("antigravity".into()), ..Cargo::default() },
+            at_ms: 1_000,
+        },
+    );
+    assert_eq!(next, Next::Stop);
+    let flow = flow.expect("the refusal is kept, so the chat says it");
+    assert_eq!(
+        flow.outcome,
+        Some(Outcome::Failed { step: Step::Preflight, reason: STAYS_LOCAL.into(), at_ms: 1_000 })
+    );
+    assert_eq!(runs_at(&flow), At::Local);
+    // No later step runs for it.
+    let (flow, next) = reduce(Some(flow), Event::Step { step: Step::Machine, at_ms: 1_100 });
+    assert_eq!(next, Next::Ignore);
+    assert_eq!(flow.unwrap().step, Step::Preflight);
+
+    // Bringing one back (from an older build that moved it) still goes.
+    let (_, next) = reduce(
+        None,
+        Event::Begin {
+            session: "s1".into(),
+            direction: Direction::ToLocal,
+            trigger: Trigger::Person,
+            from: "vm".into(),
+            to: "This Mac".into(),
+            cargo: Cargo { harness: Some("antigravity".into()), ..Cargo::default() },
+            at_ms: 1_000,
+        },
+    );
+    assert_eq!(next, Next::Go);
+}
+
+#[test]
+fn auto_and_evacuate_leave_antigravity_chats_here() {
+    let asleep = Signals { sleeping: true, ..Signals::default() };
+    let chat = ChatState { stays_local: true, ..busy() };
+    assert_eq!(auto(Mode::Auto, &chat, &asleep), AutoDecision::Stay);
+    assert_eq!(
+        auto(Mode::Auto, &busy(), &asleep),
+        AutoDecision::ToCloud { reason: AutoReason::Sleep }
+    );
+
+    let chats = [
+        EvacuateChat {
+            session: "agy".into(),
+            started: true,
+            harness: Some("antigravity".into()),
+            ..EvacuateChat::default()
+        },
+        EvacuateChat {
+            session: "claude".into(),
+            started: true,
+            harness: Some("claude".into()),
+            ..EvacuateChat::default()
+        },
+    ];
+    let plan = evacuate(&chats, None);
+    assert_eq!(plan.moves, vec!["claude".to_string()]);
+    assert_eq!(plan.skipped, vec![Skipped { session: "agy".into(), reason: STAYS_LOCAL }]);
+}
