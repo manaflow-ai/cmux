@@ -8,8 +8,8 @@ import Testing
 /// The in-tree pages switch in the environment (`CMUX_IN_TREE_PAGES=1|0`, for benches and harnesses) reaches the
 /// launch latch: `main` strips inherited cmux variables first (`LaunchIdentity.stripInheritedEnvironment`), and the
 /// strip took every `CMUX*` key, this one too. So a bench's IN launch came up with in-tree pages off (the speed A/B
-/// at e67776ff on cmux19: `asked 1, in_tree off`), and only the `in-tree-pages` tag prefix (since retired: the mode is
-/// on by default) ever turned them on.
+/// at e67776ff on cmux19: `asked 1, in_tree off`), and only the `in-tree-pages` tag prefix (since retired) ever turned
+/// them on.
 struct InTreePagesLaunchSwitchTests {
     @Test func theSwitchSurvivesTheLaunchStrip() {
         #expect(LaunchIdentity.inTreePagesKey == InTreePages.environmentKey)
@@ -34,11 +34,10 @@ struct InTreePagesLaunchSwitchTests {
     }
 
     /// A build without dev tools (Release, RC, a Release-compiled dev build such as `in-tree-pages-release` from the Tag
-    /// Opener: no Debug Settings) runs in-tree pages by default; it once latched child-window pages unless
-    /// `CMUX_IN_TREE_PAGES=1` was in its environment. It takes no Debug Settings override even when a file is named, so
-    /// only `CMUX_IN_TREE_PAGES=0` turns the mode off there. A NIGHTLY has dev tools, so its Debug Settings Off decides
-    /// (`decide`'s file step, InTreePageFocusTests).
-    @Test func aBuildWithoutDebugSettingsRunsThemByDefault() {
+    /// Opener: no Debug Settings) runs child-window pages by default. It takes no Debug Settings override even when a
+    /// file is named, so only `CMUX_IN_TREE_PAGES=1` turns the mode on there. A NIGHTLY has dev tools, so its Debug
+    /// Settings On decides (`decide`'s file step, InTreePageFocusTests).
+    @Test func aBuildWithoutDebugSettingsKeepsThemOffByDefault() {
         #expect(!DevTools.isAvailable(bundleID: "com.cmuxterm.app", isDebugBuild: false))
         #expect(!DevTools.isAvailable(bundleID: "com.cmuxterm.app.debug.in-tree-pages-release", isDebugBuild: false))
         #expect(DevTools.isAvailable(bundleID: "com.cmuxterm.app.nightly.cmux-next", isDebugBuild: false))
@@ -48,9 +47,9 @@ struct InTreePagesLaunchSwitchTests {
             InTreePages.decide(fileOverride: InTreePages.launchFileOverride(devTools: false, file: file), environment: environment)
         }
         let release = decided()
-        #expect(release.0 && release.1 == "default", "a build without Debug Settings ran child-window pages (\(release.1))")
-        let off = decided([InTreePages.environmentKey: "0"])
-        #expect(!off.0 && off.1 == "environment")
+        #expect(!release.0 && release.1 == "default", "a build without Debug Settings ran in-tree pages (\(release.1))")
+        let on = decided([InTreePages.environmentKey: "1"])
+        #expect(on.0 && on.1 == "environment")
     }
 
     /// One that another cmux's terminal passed on is that cmux's, and goes, like every other launch switch.

@@ -1,6 +1,7 @@
 # In-tree Chromium pages
 
-Status: on by default, behind a switch (`CMUX_IN_TREE_PAGES=0` turns it off). Needs the cmux CEF fork's in-tree
+Status: off by default again (2026-12-02, a standby until the renderer-crash fix lands), behind a switch
+(`browser.inTreePages` in Debug Settings, or `CMUX_IN_TREE_PAGES=1`, turns it on). Needs the cmux CEF fork's in-tree
 API (`cmux_cef_api_version() >= 39`, manaflow-ai/cef `cmux/in-tree-pages`, `include/cef_cmux.h` "In-tree pages").
 
 ## What it is
@@ -62,16 +63,16 @@ before the first window:
 
 1. `CMUX_IN_TREE_PAGES=1|0` in the environment (benches and harnesses);
 2. else `browser.inTreePages` in the build's `debug-tunables.json` (DEV and NIGHTLY: the Debug Settings switch);
-3. else on.
+3. else off.
 
-Release and RC builds read no file and have no Debug Settings: only `CMUX_IN_TREE_PAGES=0` in the app's environment
-turns the mode off there. There is no remote or in-app kill switch; taking the default back is a release.
+Release and RC builds read no file and have no Debug Settings: only `CMUX_IN_TREE_PAGES=1` in the app's environment
+turns the mode on there. There is no remote or in-app kill switch; changing the default is a release.
 
 Nothing in-tree runs until Chromium loads and reports its support (`pending` in `debug.cef in_tree`). At CEF ready
 the engine is checked (`CEFInTreeCalls.support`): with the shim symbols and fork API 39 the mode becomes active and
 the overlays move into the windows (`InTreePages.engineResolved`); without them, or below fork API 39 (an engine
 before cmux.58, and x86_64, which stays on an older engine), the mode stays inactive (`unsupported_fork: ...`), pages
-stay child windows and overlays stay in the panel. So on by default means on where the engine has the calls.
+stay child windows and overlays stay in the panel. So the switch on means on where the engine has the calls.
 
 With the switch off every changed path takes today's branch: no in-tree call is made, overlays use the panel, the
 divider catchers and cross-window guards run as before.
@@ -80,6 +81,10 @@ divider catchers and cross-window guards run as before.
 
 - On everywhere (Aziz, 2026-12-01; until then off except dev builds tagged `in-tree-pages...`). The default change
   waits on Leo's word (TBD `in-tree-default`, cmux#72530) before it lands. OFF vs IN on one build is the Debug Settings switch (DEV, NIGHTLY) or `CMUX_IN_TREE_PAGES=0`, plus a relaunch.
+- Off again (2026-12-02, a standby on Aziz's word): with in-tree pages on, a renderer crash takes the whole app down (a
+  Chromium CHECK); with them off the crashed page shows Aw, Snap! and the app stays up. The default goes back on once
+  the crash fix lands. Until then a harness that keeps the build's mode runs child-window pages; the perf cron's
+  cef-resize part still asks for in-tree pages (`--in-tree=on`), and the harnesses that pin them off are unchanged.
 - Applies at the next launch only: one process never mixes child-window and in-tree pages.
 - The fence deadline is `max(8 ms, one refresh interval)` for the window's own resize and half a refresh interval for a
   resize inside the window (none in a full screen transition), overridable with the existing resize-fence timeout
@@ -142,7 +147,7 @@ and toasts on it) carry `.inTreePagesOff`, and suites that set the switch in the
 (`Tests/CmuxNextTestSupport/PinnedSwitch.swift`). Pinned tests share one slot and run in parallel with the mode off; a
 held test takes the slot alone, so a test that turns the mode on never runs beside one that needs it off.
 
-## Left now that the mode is the default
+## Left for the mode as the default
 
 - In-tree routes for `debug.key {"target":"page"}`, `debug.key {"key_window":"page"}`, `debug.mouse
   {"action":"scroll","target":"page"}` and `perf.drive.keys` (PerfKeyDriver types only into a key window with a

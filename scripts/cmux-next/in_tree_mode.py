@@ -1,9 +1,9 @@
 """In-tree Chromium pages for the harnesses (plans/cmux-next/in-tree-pages.md).
 
 The app decides the mode once at launch: `CMUX_IN_TREE_PAGES` (1 or 0) first, then `browser.inTreePages` in the
-build's debug-tunables.json (DEV and NIGHTLY only: Release and RC read no file), then on. A harness picks the mode with
-`--in-tree on|off` (default `keep`: whatever the build decides, so on unless the file or the caller's environment turns
-it off), which sets the environment variable for every launch it makes, its children's included
+build's debug-tunables.json (DEV and NIGHTLY only: Release and RC read no file), then off. A harness picks the mode with
+`--in-tree on|off` (default `keep`: whatever the build decides, so off unless the file or the caller's environment turns
+it on), which sets the environment variable for every launch it makes, its children's included
 (bench_launch.BenchApp passes it on). After a launch it reads the mode back from `debug.cef` `in_tree` and refuses a
 run whose app reports another mode, so an OFF-versus-IN comparison on one build is what it says.
 

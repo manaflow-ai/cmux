@@ -138,11 +138,11 @@ import Testing
         #expect(InTreePageFocus.containers(in: f.window).map { ObjectIdentifier($0) } == [ObjectIdentifier(f.container)])
     }
 
-    @Test func theSwitchFollowsEnvironmentThenFileThenIsOn() {
+    @Test func theSwitchFollowsEnvironmentThenFileThenIsOff() {
         #expect(InTreePages.decide(fileOverride: false, environment: ["CMUX_IN_TREE_PAGES": "1"]) == (true, "environment"))
         #expect(InTreePages.decide(fileOverride: true, environment: ["CMUX_IN_TREE_PAGES": "0"]) == (false, "environment"))
-        #expect(InTreePages.decide(fileOverride: false, environment: [:]) == (false, "file"))
-        #expect(InTreePages.decide(fileOverride: nil, environment: [:]) == (true, "default"))
+        #expect(InTreePages.decide(fileOverride: true, environment: [:]) == (true, "file"))
+        #expect(InTreePages.decide(fileOverride: nil, environment: [:]) == (false, "default"))
     }
 
     @Test func anEngineWithoutTheCallsTurnsTheModeOff() {

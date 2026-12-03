@@ -7,8 +7,8 @@ Launches the tagged app (no activation, automation socket), opens a Chromium
 tab on a local page, and reads `debug.layers` right after the load and again
 after --idle seconds. Also saves `debug.window_list` and a window snapshot. Fleet GUI host only.
 
-The check follows the mode the app reports (`--in-tree`, default keep: the build's own, which is on unless the file
-or CMUX_IN_TREE_PAGES=0 turns it off; plans/cmux-next/in-tree-pages.md):
+The check follows the mode the app reports (`--in-tree`, default keep: the build's own, which is off unless the file
+or CMUX_IN_TREE_PAGES=1 turns it on; plans/cmux-next/in-tree-pages.md):
 - in-tree: no overlay panel and no page child window at all (placement inWindow), the page listed in page_views with
   widget_drawing 0, reorders and divider catcher updates flat while idle, no child-window violation;
 - off (`--in-tree off`): the overlay panel above every page window, the layers consistent, the reorder count flat

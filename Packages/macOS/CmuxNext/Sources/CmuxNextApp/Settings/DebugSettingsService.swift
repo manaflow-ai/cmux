@@ -81,7 +81,7 @@ final class DebugSettingsService: InternalPageProvider {
 
     /// Registers the catalog and activates the store (dev tools only).
     func start() {
-        guard isAvailable else { // Release and RC: no file, so in-tree pages are on unless CMUX_IN_TREE_PAGES=0.
+        guard isAvailable else { // Release and RC: no file, so in-tree pages are off unless CMUX_IN_TREE_PAGES=1.
             return InTreePages.shared.latch(fileOverride: InTreePages.launchFileOverride(devTools: false, file: nil))
         }
         let store = TunableStore.shared
