@@ -29,8 +29,7 @@ Mac process running, lists and attaches the VM's chat, sends a prompt and reads 
 is refused. It prints `GATE phone {json}`. PHONE_GATE_CMD replaces that command when set.
 
 Every test command runs in its own process group, its output streamed to the job log as it comes, and is
-bounded by the job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.py; the workflow's first step records
-it). A command still running at the deadline is stopped with its whole group, and the gate reports NOT-RUN
+bounded by this job's JOB_END_EPOCH, recorded by the workflow's first step. A command still running at the deadline is stopped with its whole group, and the gate reports NOT-RUN
 with the reason. Before this, the nightly's move job printed nothing for four hours and was cancelled at its
 timeout-minutes (run 46246866745), leaving no verdict and orphaned cmux-tui processes.
 
@@ -51,6 +50,7 @@ import tempfile
 import signal
 import sys
 import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -76,11 +76,16 @@ def _tee(pipe, sink: list[str]) -> None:
 def run_bounded(cmd, what: str, *, cwd=None, env=None, shell: bool = False) -> subprocess.CompletedProcess[str]:
     """Run CMD in its own process group, streaming stdout and stderr to the log as they come, and stop the
     group when the job's deadline nears. A stopped run has returncode 124 and `.cut` naming why."""
-    left = job_deadline.room(LEAVE_S)
-    if left is not None and left <= 0:
-        run = subprocess.CompletedProcess(cmd, 124, "", "")
-        run.cut = f"{what}: not started, the job ends at {job_deadline.hhmm(job_deadline.end_epoch())}"
-        return run
+    # Use the workflow's hard deadline. The runner's GitHub API wait ledger can outlive its job.
+    deadline = os.environ.get("JOB_END_EPOCH")
+    end = int(deadline) if deadline else None
+    left = None
+    if end is not None:
+        left = end - LEAVE_S - time.time()
+        if left <= 0:
+            run = subprocess.CompletedProcess(cmd, 124, "", "")
+            run.cut = f"{what}: not started, the job ends at {job_deadline.hhmm(end)}"
+            return run
     proc = subprocess.Popen(cmd, cwd=cwd, env=env, shell=shell, text=True, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, start_new_session=True)
     out: list[str] = []
@@ -94,7 +99,7 @@ def run_bounded(cmd, what: str, *, cwd=None, env=None, shell: bool = False) -> s
         proc.wait(timeout=left)
     except subprocess.TimeoutExpired:
         cut = (f"{what}: stopped at the job's deadline after {int(left)} s "
-               f"(JOB_END_EPOCH {job_deadline.hhmm(job_deadline.end_epoch())}, {int(LEAVE_S)} s kept)")
+               f"(JOB_END_EPOCH {job_deadline.hhmm(end)}, {int(LEAVE_S)} s kept)")
         print(f"::error title=RFD 0135 gate cut at the job deadline::{cut}", file=sys.stderr, flush=True)
     finally:
         # The whole group: a test's daemons outlive cargo otherwise, and the runner reaps them as orphans.
