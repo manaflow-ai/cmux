@@ -498,6 +498,36 @@ import Testing
         }
     }
 
+    /// Turns the remote tmux beta on and the multiplexer beta off, and returns a closure that puts
+    /// both back.
+    ///
+    /// The socket tests that use this mirror through the per-session transport: a cached control
+    /// connection plus one-shot discovery over an injected ssh. With the multiplexer on,
+    /// `attachHost` opens the shared view stream instead, which uses neither, and the request fails
+    /// with "tmux session ... was not found". The app host imports ~/.config/cmux/cmux.json into
+    /// its defaults, so leaving the flag unset made these tests fail for anyone who turned the
+    /// multiplexer on there. An explicit value here wins over the imported one.
+    fileprivate func pinPerSessionRemoteTmux() -> () -> Void {
+        let betaFeatures = SettingCatalog().betaFeatures
+        let pinned = [
+            (betaFeatures.remoteTmux.userDefaultsKey, true),
+            (betaFeatures.remoteTmuxMultiplexer.userDefaultsKey, false),
+        ]
+        let previous = pinned.map { UserDefaults.standard.object(forKey: $0.0) }
+        for (key, value) in pinned {
+            UserDefaults.standard.set(value, forKey: key)
+        }
+        return {
+            for ((key, _), value) in zip(pinned, previous) {
+                if let value {
+                    UserDefaults.standard.set(value, forKey: key)
+                } else {
+                    UserDefaults.standard.removeObject(forKey: key)
+                }
+            }
+        }
+    }
+
     private func waitForSSHArgument(_ argument: String, at logURL: URL) async throws -> String {
         for _ in 0..<200 {
             let log = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
@@ -584,19 +614,8 @@ import Testing
             exit 0
             """
         )
-        let remoteTmuxKey = SettingCatalog().betaFeatures.remoteTmux.userDefaultsKey
-        let previousRemoteTmux = UserDefaults.standard.object(forKey: remoteTmuxKey)
-        UserDefaults.standard.set(true, forKey: remoteTmuxKey)
-        defer {
-            if let previousRemoteTmux {
-                UserDefaults.standard.set(previousRemoteTmux, forKey: remoteTmuxKey)
-            } else {
-                UserDefaults.standard.removeObject(forKey: remoteTmuxKey)
-            }
-        }
-        // What a developer's ~/.config/cmux/cmux.json with the multiplexer beta on writes into
-        // the app host's defaults.
-        UserDefaults.standard.set(true, forKey: SettingCatalog().betaFeatures.remoteTmuxMultiplexer.userDefaultsKey)
+        let restoreBetaFlags = support.pinPerSessionRemoteTmux()
+        defer { restoreBetaFlags() }
 
         let harness = try RemoteTmuxMirrorCloseDetachTests.Harness()
         var targetWindowID: UUID?
@@ -681,19 +700,8 @@ import Testing
             exit 0
             """
         )
-        let remoteTmuxKey = SettingCatalog().betaFeatures.remoteTmux.userDefaultsKey
-        let previousRemoteTmux = UserDefaults.standard.object(forKey: remoteTmuxKey)
-        UserDefaults.standard.set(true, forKey: remoteTmuxKey)
-        defer {
-            if let previousRemoteTmux {
-                UserDefaults.standard.set(previousRemoteTmux, forKey: remoteTmuxKey)
-            } else {
-                UserDefaults.standard.removeObject(forKey: remoteTmuxKey)
-            }
-        }
-        // What a developer's ~/.config/cmux/cmux.json with the multiplexer beta on writes into
-        // the app host's defaults.
-        UserDefaults.standard.set(true, forKey: SettingCatalog().betaFeatures.remoteTmuxMultiplexer.userDefaultsKey)
+        let restoreBetaFlags = support.pinPerSessionRemoteTmux()
+        defer { restoreBetaFlags() }
 
         let harness = try RemoteTmuxMirrorCloseDetachTests.Harness()
         var targetWindowID: UUID?
