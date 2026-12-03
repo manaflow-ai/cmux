@@ -19,7 +19,8 @@ public enum PagedListScrollResult: Sendable, Hashable {
     /// The row is where it was asked to be.
     case arrived
     /// Stopped on the way: the person's finger, the status bar's scroll to top, the newest-rows
-    /// jump, or another scroll asked for.
+    /// jump, or another scroll asked for; refused because one of those owns the offset; or a jump
+    /// that could not reach the row (rows sizing on the way kept moving it).
     case interrupted
     /// The list doesn't hold the row: not among the rows it shows (a windowed model's row on disk,
     /// a row not drawn yet, or one removed on the way). Nothing moved for it.
@@ -43,6 +44,8 @@ public final class PagedListControl<ID: Hashable & Sendable> {
     var bottom: (() -> CGFloat)?
     var frame: ((ID) -> CGRect?)?
     var focus: ((ID) -> Bool)?
+    /// The list it is attached to now (its closures are that list's).
+    weak var owner: AnyObject?
 
     public init() {}
 

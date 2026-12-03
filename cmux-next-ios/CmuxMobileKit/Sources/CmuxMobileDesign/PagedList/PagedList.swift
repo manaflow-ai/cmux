@@ -317,7 +317,7 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     /// The list edits with the screen's `EditButton` (the environment's edit mode): rows `canEdit`
     /// accepts show the delete control, which reveals their trailing swipe actions
     /// (``pagedSwipeActions(allowsFullSwipe:_:)``, where the screen's Delete or Remove lives), as a
-    /// SwiftUI `List` row with `onDelete` does.
+    /// SwiftUI `List` row with `onDelete` does. Without swipe actions the control shows but does nothing.
     public func pagedEditable(_ canEdit: @escaping (Item) -> Bool = { _ in true }) -> Self {
         var copy = self
         copy.canEdit = canEdit

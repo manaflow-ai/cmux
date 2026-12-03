@@ -182,7 +182,8 @@ the bars: the visible area starts at the list's top content inset, so a row unde
 positive `minY`). The completion runs once with
 `.arrived`, `.interrupted` (a finger, the status bar's scroll to top, the newest-rows jump, another
 scroll; a scroll asked while a finger is on the list, the newest-rows slide runs, or from the completion
-of a scroll a finger or the jump interrupted is refused this way) or `.notHeld` (the list doesn't show
+of a scroll a finger or the jump interrupted is refused this way, as is a jump that rows sizing on the
+way kept from reaching the row) or `.notHeld` (the list doesn't show
 that row, or was released mid-scroll). `scrollTo` never
 loads a row and never retries: on `.notHeld` the screen brings the row in first (a windowed model's
 reader) and calls `scrollTo` again once the list shows it.
@@ -203,7 +204,8 @@ the shift measure counts it as explained, and the place it ends at is kept.
 
 ## Holding updates
 
-- **Off screen.** A list with a screen pushed over it is never diffed or laid out: the latest update
+- **Off screen.** A list with a screen pushed over it is never diffed (only a text size change lays it
+  out again, to size its rows): the latest update
   waits and applies as it comes back, before the first frame it draws.
 - **Reorders while scrolling** (`.pagedHoldsReorders()`): an update that shows the same rows in another
   order or other sections (a row into or out of Needs You, a pin) waits while a finger or a fling moves
@@ -230,7 +232,9 @@ one, and entering or leaving edit mode sizes rows again with the reader kept in 
 opens (nil: no menu for that row). `.pagedEditable { item in Bool }` makes the screen's `EditButton`
 show the delete control on the rows it accepts, which reveals their trailing swipe actions. While a
 row's menu is open, a reorder waits as it does under a finger (`.pagedHoldsReorders()`) and lands when
-the menu closes.
+the menu closes; a scroll asked from the screen holds them the same way until it ends. A list with no
+`.pagedContextMenu` answers none of UIKit's menu methods, so rows with their own SwiftUI `.contextMenu`
+keep theirs.
 
 ## Stress bench
 
