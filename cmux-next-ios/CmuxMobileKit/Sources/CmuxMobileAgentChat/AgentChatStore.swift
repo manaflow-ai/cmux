@@ -1707,8 +1707,9 @@ public final class AgentChatStore {
         defer { subagentWindowChanged() }
         guard let index = subagents.firstIndex(where: { $0.id == id }),
               let gap = subagentGapIndex(id, in: subagents[index].items) else {
-            // A page with no window to land under would be lost: loads run only below a window.
-            assert(back.isEmpty, "a newer subagent page landed with no reader's window")
+            // A page with no window to land under would be lost: loads run only below a window, and
+            // a jump waits for them (a window whose last item left memory is not that case).
+            assert(back.isEmpty || window.gapAfter != nil, "a newer subagent page landed after a jump cleared the window")
             if window.items == 0, !window.draining { window.discard(); subagentNewer[id] = nil }
             return
         }
@@ -2226,8 +2227,9 @@ public final class AgentChatStore {
         isLoadingNewer = false
         newerLoad = nil
         guard let gap = newerGapIndex else {
-            // A page with no window to land under would be lost: loads run only below a window.
-            assert(page.isEmpty, "a newer page landed with no reader's window")
+            // A page with no window to land under would be lost: loads run only below a window, and
+            // a jump waits for them (a window whose last turn left memory is not that case).
+            assert(page.isEmpty || newerGapAfter != nil, "a newer page landed after a jump cleared the window")
             return
         }
         turnsOnDiskNewer = page.isEmpty ? 0 : max(0, turnsOnDiskNewer - page.count)
