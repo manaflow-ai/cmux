@@ -241,6 +241,9 @@ public final class FeedStore {
     @ObservationIgnored private var spilledIDs: Set<String> = []
     /// Spilled events the source withdrew (`remove`): they do not come back.
     @ObservationIgnored private var removedWhileSpilled: Set<String> = []
+    /// Events a page read back from disk brought into the window (`loadOlderPage`), until the list
+    /// takes them (`takeReadBack`): old events, never new ones, though the list never showed them.
+    @ObservationIgnored private var readBackIDs: Set<String> = []
     /// Mark All as Read covered every event up to then, the spilled ones too.
     @ObservationIgnored private var allReadThrough: Date?
     public private(set) var isLoadingOlder = false
@@ -271,6 +274,7 @@ public final class FeedStore {
         }
         if let spill, !spilled.isEmpty {
             spilledIDs.formUnion(spilled.map(\.id))
+            if !readBackIDs.isEmpty { readBackIDs.subtract(spilled.map(\.id)) }
             spill.push(spilled)
             olderOnDisk += spilled.count
         }
@@ -313,7 +317,7 @@ public final class FeedStore {
         let encoder = JSONEncoder()
         let window = (try? encoder.encode(items))?.count ?? 0
         let waiting = spill.flatMap { try? encoder.encode($0.rowsInMemory()) }?.count ?? 0
-        let ids = spilledIDs.union(removedWhileSpilled).reduce(0) { $0 + $1.utf8.count }
+        let ids = spilledIDs.union(removedWhileSpilled).union(readBackIDs).reduce(0) { $0 + $1.utf8.count }
         return window + waiting + ids
     }
 
@@ -326,7 +330,14 @@ public final class FeedStore {
         olderOnDisk = 0
         spilledIDs = []
         removedWhileSpilled = []
+        readBackIDs = []
         allReadThrough = nil
+    }
+
+    /// The events read back from disk since the last call (the "N new" pill never counts them).
+    func takeReadBack() -> Set<String> {
+        defer { readBackIDs = [] }
+        return readBackIDs
     }
 
     /// The person reached the end of the Feed: the newest page of spilled events comes back
@@ -363,6 +374,7 @@ public final class FeedStore {
             }
             guard !back.isEmpty else { continue }
             windowLimit = max(windowLimit, items.count + back.count)
+            readBackIDs.formUnion(back.map(\.id))
             // At their time, a stable sort as `mergeHistory`'s: the window's own rows are newer
             // than any page on disk and do not move, and an older row the window kept (an open
             // ask, a reply on its way) goes below the page's newer events. Appended after it, the
