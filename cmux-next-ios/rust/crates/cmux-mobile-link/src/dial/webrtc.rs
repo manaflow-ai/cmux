@@ -424,6 +424,7 @@ async fn finish(
         }
     });
     Ok(Dialed {
+        tunnel_keys: None,
         stream: Box::new(DataChannelStream { inner: stream }),
         path: path_rx,
         guard: Box::new(Guard {
