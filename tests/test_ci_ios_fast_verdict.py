@@ -28,6 +28,13 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import ios_fast_verdict as fv  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
 import test_ci_edit_events_start_no_runner as gh_expr  # noqa: E402  (its GitHub expression evaluator)
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 KIT = "cmux-next-ios/CmuxMobileKit/"
 
@@ -712,8 +719,10 @@ class WorkflowTest(unittest.TestCase):
         # GitHub coerces null and '0' to numeric zero. String normalization keeps an
         # unset switch enabled and still lets an explicit '0' disable the verdict.
         # The hosted control probe is recorded in the 2026-11-27-ios-fast-unset-switch workflow note.
+        # cmux#72470: a pull request never starts the picker; a push, nightly or dispatch still does.
         self.assertEqual(self.jobs["ios-fast-runner"]["if"],
-                         "${{ !cancelled() && !inputs.web_browser_only && !inputs.ios_fast_skip && format('{0}', vars.CI_IOS_FAST_VERDICT) != '0' }}")
+                         "${{ github.event_name != 'pull_request' && !cancelled() && !inputs.web_browser_only && "
+                         "!inputs.ios_fast_skip && format('{0}', vars.CI_IOS_FAST_VERDICT) != '0' }}")
 
     def test_the_picker_plans_then_picks_only_when_a_target_changed(self) -> None:
         runner = self.jobs["ios-fast-runner"]
@@ -748,7 +757,12 @@ class WorkflowTest(unittest.TestCase):
     def test_a_skipped_caller_need_never_skips_the_picker(self) -> None:
         # pr-router.yml's pipeline needs fast-gates, which skips on a landing head; the implicit success() reads the
         # caller's needs too, so without !cancelled() the picker skipped and cmux/ios-fast stayed pending (cmux#57755).
-        self.assertTrue(self.jobs["ios-fast-runner"]["if"].startswith("${{ !cancelled() && "))
+        # Any status function anywhere in the expression drops the implicit success(), so its place does not matter
+        # (cmux#72470 put the pull_request clause ahead of it).
+        expr = self.jobs["ios-fast-runner"]["if"]
+        self.assertTrue(expr.startswith("${{ ") and expr.endswith(" }}"), expr)
+        self.assertRegex(expr, r"(?:^\$\{\{ |&& )!cancelled\(\) &&")
+        self.assertNotRegex(expr, r"\|\|")
 
     def test_the_mac_job_runs_the_plan_warm(self) -> None:
         job = self.jobs["ios-fast"]
@@ -842,8 +856,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(post["env"]["PIPELINE"], "${{ needs.pipeline.result }}")
         out = subprocess.run(["bash", "-c", post["run"].replace("python3 -I scripts/ci/ios_fast_verdict.py status",
                                                                 "echo")],
-                             env={"PATH": os.environ["PATH"], "PIPELINE": "skipped", "RUN": "", "VERDICT": "",
-                                  "NEED_PROOF": "true"}, capture_output=True, text=True, check=True).stdout
+                             env=git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "PIPELINE": "skipped",
+                                                              "RUN": "", "VERDICT": "", "NEED_PROOF": "true"}),
+                             capture_output=True, text=True, check=True).stdout
         self.assertTrue(out.startswith("error No verdict: the pr pipeline did not start"), out)
         self.assertLessEqual(len(out.split(" ", 1)[1].strip()), 140)
 
@@ -972,7 +987,7 @@ class LinuxAppBuildTest(unittest.TestCase):
             "set -uo pipefail", f"tmp={d}", "app=1", 'phase() { echo "phase $1"; }', 'mac_app=""',
             f'app_build() {{ echo MAC_APP_BUILD; mac_app={mac_exit}; return {mac_exit}; }}',
             f"summary={summary}", leg, verdict, "status=0", "app_verdict || status=1", shadow, 'exit "$status"'])
-        env = {"PATH": os.environ["PATH"], "CMUX_CI_CLIENT": str(client), "HOME": str(d)}
+        env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "CMUX_CI_CLIENT": str(client), "HOME": str(d)})
         if oidc_exit is not None:
             public = d / "fleet_ios_build.py"
             public.write_text(f"import sys\nprint('PUBLIC_ROUTE_CALLED', *sys.argv[1:])\nsys.exit({oidc_exit})\n")
@@ -1093,6 +1108,62 @@ class LinuxAppBuildTest(unittest.TestCase):
         jobs = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())["jobs"]
         run = next(s for s in jobs["ios-fast"]["steps"] if "ios_fast_verdict.sh" in s.get("run", ""))
         self.assertEqual(run["env"]["CMUX_IOS_APP_BUILD_LINUX"], "${{ vars.CMUX_IOS_APP_BUILD_LINUX || 'shadow' }}")
+
+
+
+class FailedCaseRerunTest(unittest.TestCase):
+    """cmux#70817 run 46566464554: the Macs' /bin/bash 3.2 has no mapfile, so after real failures the verdict died on
+    "failed_ids: unbound variable" and never named the failed tests. The rerun block runs here under set -u with
+    mapfile and readarray disabled, as bash 3.2 has them."""
+
+    SCRIPT = (ROOT / "scripts/ci/ios_fast_verdict.sh").read_text()
+
+    def run_block(self, failed: str, test_exit: int, rerun_exit: int) -> tuple[int, str]:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        (d / "cmux-next-ios/CmuxMobileKit").mkdir(parents=True)
+        (d / "scripts/ci").mkdir(parents=True)
+        (d / "scripts/ci/hung_test_watchdog.py").write_text(
+            "import sys\nprint('RERUN', *sys.argv[1:])\nsys.exit(%d)\n" % rerun_exit)
+        failed_file = d / "failed.txt"
+        failed_file.write_text(failed)
+        block = self.SCRIPT[self.SCRIPT.index("    # FLAKE_RERUN_ALONE"):
+                            self.SCRIPT.index('phase "kit rerun of the failed cases"')]
+        body = "\n".join([
+            "enable -n mapfile readarray", "set -uo pipefail", f"tmp={d}", f"failed_file={failed_file}",
+            f"GITHUB_WORKSPACE_ROOT={d}", f"summary={d}/summary.md", "width=4", "status=1",
+            f"test_exit={test_exit}", "test_common=(-scheme X)", 'phase() { echo "phase $1"; }',
+            "if true; then", block, "    fi", "fi", 'echo "STATUS=$status"'])
+        r = subprocess.run(["bash", "-c", body], cwd=d, capture_output=True, text=True, timeout=60)
+        return r.returncode, r.stdout + r.stderr
+
+    def test_failures_are_named_and_rerun_without_mapfile(self) -> None:
+        code, out = self.run_block("A/B/one()\nA/B/two()\n", test_exit=65, rerun_exit=0)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("unbound variable", out)
+        self.assertNotIn("command not found", out)
+        self.assertIn("rerunning 2 failed case(s) alone: A/B/one() A/B/two()", out)
+        self.assertIn("-only-testing:A/B/one() -only-testing:A/B/two()", out)
+        self.assertIn("STATUS=0", out)
+
+    def test_a_second_failure_stays_red(self) -> None:
+        code, out = self.run_block("A/B/one()\n", test_exit=65, rerun_exit=1)
+        self.assertNotIn("unbound variable", out)
+        self.assertIn("STATUS=1", out)
+
+    def test_no_failed_ids_is_no_crash(self) -> None:
+        # A crash before any case result (an empty file, or no trailing newline) reads as zero ids, not a crash.
+        for failed in ("", "A/B/one()"):
+            code, out = self.run_block(failed, test_exit=65, rerun_exit=0)
+            self.assertNotIn("unbound variable", out)
+            self.assertEqual(code, 0, out)
+
+    def test_no_bash4_only_builtins(self) -> None:
+        # The Macs run /bin/bash 3.2: no mapfile/readarray, associative arrays, case-folding expansions or wait -n.
+        code = "\n".join(l for l in self.SCRIPT.splitlines() if not l.lstrip().startswith("#"))
+        for pattern in (r"\bmapfile\b", r"\breadarray\b", r"declare -A", r"\$\{\w+(,,|\^\^)\}", r"wait -n"):
+            self.assertIsNone(re.search(pattern, code), pattern)
 
 
 if __name__ == "__main__":

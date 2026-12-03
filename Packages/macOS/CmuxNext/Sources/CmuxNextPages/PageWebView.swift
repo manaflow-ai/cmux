@@ -22,8 +22,7 @@ public protocol PageSurface: AnyObject {
 /// engine-neutral bridge (``PageHostBridge`` + ``PageRouter``).
 ///
 /// Absorbs the Settings lead's `SettingsWebPageView` (branch feat-cmux-next-settings-react):
-/// transparency, the scheme-handler origin, the main-frame and origin check, the debug state and
-/// snapshot.
+/// transparency, the scheme-handler origin, the main-frame and origin check, the debug state and snapshot.
 @MainActor
 public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     public internal(set) var descriptor: PageDescriptor
@@ -198,6 +197,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     public var holdsUnsavedEdits: () -> Bool = { false }
     /// The daemon tab the page shows (the agent chat's), nil for a page in no tab.
     public var healthTabKey: @MainActor () -> String? = { nil }
+    public var onLaunchStep: (@MainActor (String) -> Void)? // `chat_page.<step>` launch marks (AgentPanePageHost; chatLaunchMark)
     /// The page's own last word on unsaved edits (its heartbeat's `edits`: an editor that marked
     /// itself `[data-cmux-unsaved-edits]`, the Cloud page's file editor), kept until the next beat.
     public internal(set) var reportsUnsavedEdits = false
@@ -210,7 +210,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     public internal(set) var liveDocumentAttributes: [String: String] = [:]
 
     public var themeSurface: SurfaceKind? {
-        didSet { if themeSurface != oldValue { applyTheme() } }
+        didSet { if themeSurface != oldValue { refreshDocumentStartTheme(); applyTheme() } }
     }
     /// File drops the host opens itself (``PageFileDrop``); nil gives every drop to the page.
     public var fileDrop: PageFileDrop? {
@@ -295,6 +295,16 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// The crash clock (tests set it).
     var now: () -> Date = { Date() }
     var crashReloads = PageCrashReloads()
+    /// The clock of a held page's timed retry (``PageWebView/scheduleHeldCrashRetry()``; tests set it).
+    var crashRetryClock: any Clock<Duration> = ContinuousClock()
+    /// Whether a held page may load again now; nil reads ``isShownForHealth`` (tests set it).
+    var isShownForCrashRetry: (@MainActor () -> Bool)?
+    /// The held page's next timed retry; nil when none is pending.
+    var heldCrashTimer: DemandTimer?
+    /// Tries of the held page since its crashes last fell inside ``PageCrashReloads/limit``.
+    var heldCrashRetries = 0
+    /// The held page's backoff ended while it was hidden: it loads again when it shows.
+    var heldCrashRetryWhenShown = false
     /// The page's process ended and its host holds it for the host's own answer: the crash notice and
     /// its Reload, or the host's automatic retry (the agent chat's ``reloadsAfterCrash`` false), or the
     /// notice after ``PageCrashReloads`` ran out. App health's repairs leave such a page alone: they
@@ -778,6 +788,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
             shouldFocusOnAttach = false
             focusPage()
         }
+        retryHeldCrashIfShown()
     }
 
     public override func viewDidChangeBackingProperties() {
@@ -801,6 +812,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         setChromiumVisibility(true)
         onVisibilityChanged?(visible)
         healthFeed?.pageVisibilityChanged(self)
+        retryHeldCrashIfShown()
     }
 
     public override func viewDidChangeEffectiveAppearance() {
@@ -810,7 +822,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
 
     public override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        themeFollower.rebind()
+        themeFollower.rebind(); if superview != nil { applyTheme() }
         let visible = superview != nil && window != nil && !isHiddenOrHasHiddenAncestor && !isDrawnAway
         if !visible { chromiumSession?.questionKeys?.invalidate() }
         onVisibilityChanged?(visible)
@@ -818,7 +830,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     }
 
     func applyTheme(force: Bool = false) {
-        themeFollower.rebind()
+        themeFollower.rebind(); refreshDocumentStartTheme()
         guard loaded else { return }
         let theme = currentTheme()
         if force || theme.payloadJSON != appliedTheme {

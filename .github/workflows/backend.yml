@@ -95,6 +95,16 @@ on:
       - scripts/ci/toolchain-r2.sh
       - scripts/cmux-next/release/lint.ts
       - scripts/cmux-next/release/worker-release.ts
+      # What journey-staging and the promote jobs build from (hq#44000: cmux#69482 fixed the journey's compile in
+      # cmux-tui and nothing re-ran it for 2.5 h). scripts/ci/backend_push_scope.py skips a push that changes only
+      # these when the last push run is green; tests/test_ci_backend_push_scope.py keeps the list whole.
+      - cmux-tui/**
+      - ghostty
+      - ghostty-next
+      - scripts/ci/api_workerd_key.py
+      - scripts/ci/backend_push_scope.py
+      - scripts/ci/cargo-mem-env.sh
+      - scripts/cmux-next/release/**
   workflow_dispatch:
     inputs:
       target:
@@ -152,6 +162,10 @@ jobs:
     if: ${{ (github.event.action != 'closed') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
+    # actions: read for backend_push_scope.py's read of the last push run.
+    permissions:
+      contents: read
+      actions: read
     outputs:
       run: ${{ steps.route.outputs.run }}
     steps:
@@ -164,15 +178,28 @@ jobs:
           sparse-checkout: |
             /.github/
             /.gitmodules
+            /scripts/ci/backend_push_scope.py
+            /scripts/ci/paths_tree_key.py
       - id: route
         env:
           EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           run=true
           if [[ "$EVENT_NAME" == pull_request ]] && files=$(git diff --no-renames --name-only HEAD^1 HEAD 2>/dev/null) && [[ -n "$files" ]]; then
             if ! grep -Eq '^(backend/|clients/ts/|libs/(integrations-core|svix-webhook|vm-instance-identity)/|schemas/ownership-mirror/|web/services/vms/drivers/(acpmuxPersonKey|cmuxTuiDaemon)\.ts$|scripts/cmux-next/(check-acpmux-guest-commands\.ts|release/mint-link-keyset\.mjs)$|\.github/workflows/backend\.yml$)' <<< "$files"; then
               run=false
             fi
+          fi
+          # A feat-cmux-next push that changes only what the journey and the promote build from (cmux-tui, Ghostty,
+          # release scripts) after a green push run has no Worker input to retest: the shards skip, and `test`, the
+          # deploys and the journey still run (hq#44000). Any error reading the push or the last run keeps them.
+          if [[ "$EVENT_NAME" == push && "$REF_NAME" == feat-cmux-next ]]; then
+            scope=$(timeout 90 python3 scripts/ci/backend_push_scope.py --workflow .github/workflows/backend.yml \
+              --repo "$GITHUB_REPOSITORY" --before "$BEFORE" --sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" || echo run=true)
+            [[ "$scope" == run=false ]] && run=false
           fi
           echo "API Worker suite needed: $run"
           echo "run=$run" >> "$GITHUB_OUTPUT"
@@ -350,6 +377,46 @@ jobs:
           job: api-workerd-${{ matrix.shard }}
           key: ${{ steps.inputs.outputs.key }}
 
+  # CMUX-1163, shadow mode only: which Vitest test files this pull request's change can reach (import closure), set
+  # against the whole suite that still gates it. Writes the selected count, the full count and every file that failed
+  # in the full run without being selected to the job summary. Never fails the run and gates nothing.
+  # Leo, 2026-12-02: "Yes, we can go deeper into tests and such".
+  vitest-affected-shadow:
+    needs: [api-workerd, test]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - name: Select, then compare with the full run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+          FULL_RAN: ${{ needs.api-workerd.result != 'skipped' || needs.test.result != 'skipped' }}
+        run: |
+          set +e
+          d="$RUNNER_TEMP/vitest-shadow"; mkdir -p "$d/logs"
+          python3 -I scripts/ci/vitest_affected_shadow.py plan --base "$BASE_SHA" --head "$HEAD_SHA" > "$d/plan.json" || { echo "plan failed; shadow skipped"; exit 0; }
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" --paginate \
+              --jq '.jobs[] | select(.conclusion=="failure" and (.name | test("api-workerd|^test"))) | .id'); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "$d/logs/$id.log" 2>/dev/null
+          done
+          flag=; [ "$FULL_RAN" = true ] || flag=--no-full-run
+          python3 -I scripts/ci/vitest_affected_shadow.py report --plan "$d/plan.json" --log "$d"/logs/*.log $flag >> "$GITHUB_STEP_SUMMARY" 2>/dev/null \
+            || python3 -I scripts/ci/vitest_affected_shadow.py report --plan "$d/plan.json" $flag >> "$GITHUB_STEP_SUMMARY"
+          tail -n +3 "$GITHUB_STEP_SUMMARY" | head -12
+          exit 0
+
   test:
     # Runs after the API Worker shards whatever they end with, and fails on a red shard (its last step), so the
     # `test` check that the deploys and prod-promote.ts read still covers the whole suite.
@@ -465,6 +532,22 @@ jobs:
       - name: Release rails migration lint (expand-only, numbering, hash lock)
         working-directory: scripts/cmux-next/release
         run: bun install --frozen-lockfile && bun lint.ts --tree backend
+      # The production promote's G3 before the merge (hq#44000): cmux#68122 added DO tag v23 without a
+      # production-approvals.json entry, merged green, and production held at G3 for hours (hosted#1677).
+      # A pull request that adds a tag now needs its approval in the same tree. Pushes keep the promote's own G3.
+      - name: New Durable Object migration tags carry a production approval (G3 before merge)
+        if: ${{ github.event_name == 'pull_request' }}
+        working-directory: .
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          for try in 1 2 3; do
+            if git -c protocol.version=2 fetch --no-filter --no-tags --no-recurse-submodules --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"; then break; fi
+            if [ "$try" = 3 ]; then echo "::error::fetch of ${BASE_REF} failed 3 times"; exit 1; fi
+            sleep $((try * 15))
+          done
+          bun scripts/cmux-next/release/prod-promote.ts do-tags --base "origin/${BASE_REF}"
       - name: Migrations apply from zero (scratch Postgres)
         working-directory: backend/db
         env:

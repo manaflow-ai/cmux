@@ -45,7 +45,10 @@ pub(crate) fn public_after_in_pane(
     pane: PaneId,
     tab: &str,
 ) -> anyhow::Result<SurfaceId> {
-    let surface = crate::state::tabs::resolve_tabs(state, &[tab.to_string()])?[0];
+    let surface =
+        crate::state::tabs::resolve_tabs(state, &[tab.to_string()])?.first().copied().ok_or_else(
+            || anyhow::anyhow!("bad request: after names tab {tab}, which resolves to no tab"),
+        )?;
     let in_pane = state.panes.get(&pane).is_some_and(|pane| pane.tabs.contains(&surface));
     anyhow::ensure!(
         in_pane,

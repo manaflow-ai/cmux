@@ -55,6 +55,7 @@
         "CmuxNextAgentPane",
         "CmuxNextAgentUpdates",
         "CmuxNextBrowser",
+        "CmuxNextBrowserImport",
         "CmuxNextCloud",
         "CmuxNextCodeRouter",
         "CmuxNextCompat",
@@ -1170,6 +1171,7 @@
         "CmuxNextDaemon",
         "CmuxNextProcessEnvironment",
         "CmuxNextSettings",
+        "CmuxNextSignposts",
         "CmuxNextWakeups"
       ],
       "packages": [
@@ -1185,6 +1187,7 @@
         "CmuxNextControl",
         "CmuxNextDaemon",
         "CmuxNextSettings",
+        "CmuxNextSignposts",
         "CmuxNextTestSupport",
         "CmuxNextWakeups",
         "CmuxNextWakeupsTestSupport"
@@ -1283,6 +1286,7 @@
       "packages": [],
       "reads": [
         "cmux-tui/spec/gui-capabilities.json",
+        "cmux-tui/spec/resource-operations-v2.json",
         "plans/cmux-next/daemon-capabilities.json",
         "scripts/cmux-next/pin-cmux-tui.sh"
       ]
@@ -1481,6 +1485,7 @@
       "targets": [
         "CmuxNextCompat",
         "CmuxNextDesign",
+        "CmuxNextHomeModel",
         "CmuxNextIcons",
         "CmuxNextWakeups"
       ],
@@ -2104,6 +2109,7 @@
         "CmuxNextPagesTestSupport",
         "CmuxNextSettings",
         "CmuxNextTestSupport",
+        "CmuxNextWakeups",
         "CmuxNextWakeupsTestSupport"
       ],
       "packages": [],
@@ -2504,7 +2510,9 @@
         "CmuxNextWakeups"
       ],
       "packages": [],
-      "reads": []
+      "reads": [
+        "schemas/sidebar-layout-fold/vectors.json"
+      ]
     },
     "CmuxNextSignposts": {
       "kind": "regular",
@@ -2518,6 +2526,7 @@
       "kind": "test",
       "path": "Packages/macOS/CmuxNext/Tests/CmuxNextSignpostsTests",
       "targets": [
+        "CmuxNextCompat",
         "CmuxNextSignposts"
       ],
       "packages": [],

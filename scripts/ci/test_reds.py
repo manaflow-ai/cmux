@@ -19,7 +19,7 @@ red was other tests. A job-level comparison hid a real crash. So:
    or a summary counts fewer tests than ran) is the head's own red: an unreadable red fails closed.
 4. No base log, or one that names no failing test while the head's does, excuses nothing.
 
-It reads Swift Testing, XCTest, xcodebuild and xcresult, cargo test, unittest, pytest and `bun test` output (a bun
+It reads Swift Testing, XCTest, xcodebuild and xcresult, cargo test, unittest, pytest, `go test` and `bun test` output (a bun
 failure is `FILE > TEST`; a bun run that printed no closing ` N pass` / ` N fail` counts after its last result was cut
 short). It reads only what the steps printed, never the runner's echo of a step's script (echoed).
 
@@ -88,7 +88,17 @@ FAILED = (
     re.compile(r"^FAILED (\S+::\S+)"),  # pytest
     # vitest's failure heading: ` FAIL  test/x.test.ts > <describe> > <test>` (backend/apps/api, workerd pool).
     re.compile(r"^\s*FAIL\s+(\S+\.(?:test|spec)\.[cm]?[jt]sx?(?: > .+))$"),
+    # go test: `--- FAIL: TestName (0.00s)`, a subtest indented under its parent (`    --- FAIL: TestName/case`).
+    # Unread, a Go job named no test and the excuse compared its last words (`FAIL`), the same on every red Go run, so
+    # a head that failed a test the base passed was excused as the base's red (cmuxterm-hq#45339 at e85830ae: 'go vet
+    # + go test' failed TestAnAskPRsLookLeadsTheUnmergedLooksWithABoundedHeadStart, main failed five others).
+    re.compile(r"^\s*--- FAIL: (\S+) \("),
 )
+GO_FAILED = FAILED[-1]
+# go test's per-package verdict, `FAIL\tPKG\tN.NNNs` or `FAIL\tPKG [build failed]` (or `[setup failed]`): a package
+# that failed with no `--- FAIL:` line since the previous one (a compile error, a panic outside a test, a timeout's
+# panic) names no test, so it is unnamed (runner_unnamed) and never excused.
+GO_PACKAGE_FAILED = re.compile(r"^FAIL\t\S+(?:\t[\d.]+s| \[(?:build|setup) failed\])\s*$")
 # Where a display-named Swift Testing failure recorded its issue: `✘ Test "name" recorded an issue [with N
 # arguments ...] at <File>.swift:<line>:<col>: <expectation text>`. A `@Test("...")` name prints with no suite,
 # and suites run interleaved (three were open at once in
@@ -269,6 +279,11 @@ def spliced_pass(name: str, text: str) -> bool:
 XC_STARTED = re.compile(r"Test Case '-\[(\S+ \S+)\]' started")
 XC_FINISHED = re.compile(r"Test Case '-\[(\S+ \S+)\]' (?:passed|failed|skipped)")
 CARGO_RUNNING = re.compile(r"^running \d+ tests?$")
+# A failed cargo test's captured output opens with `---- NAME stdout ----` (or stderr) and runs to the next such header
+# or the binary's `failures:` / `test result:` lines; each panic in it is `thread 'NAME' (TID) panicked at
+# FILE:LINE:COL:` (Rust 1.73+; the thread id since 1.88) or `panicked at 'MESSAGE', FILE:LINE:COL` (older).
+CARGO_OUTPUT = re.compile(r"^---- (\S+) std(?:out|err) ----$")
+CARGO_PANIC = re.compile(r"^thread '[^']*'(?: \(\d+\))? panicked at (?:'.*', )?(\S+?:\d+:\d+):?$")
 MANGLED = re.compile(r"\$s([0-9]+)(\w+)")
 DIGITS = "0123456789"
 LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -716,6 +731,13 @@ def runner_unnamed(lines: list[str]) -> list[str]:
         for runner, n in (("cargo", 2), ("unittest", 3), ("pytest", 4)):
             if FAILED[n].search(text):
                 since[runner] += 1
+        if GO_FAILED.search(text):
+            since["go"] += 1
+        elif GO_PACKAGE_FAILED.match(text):
+            # Go prints no count, so a package line draws every name since the previous one; with none it is unnamed.
+            if not since["go"]:
+                found.append(text)
+            since["go"] = 0
         if FAILED[1].search(text) or XCRESULT_FAILED.match(text):
             xc_family += 1
         reported, runner = None, ""
@@ -1550,9 +1572,9 @@ def exported_observations(lines: list[str]) -> list[dict] | None:
 def observations(log: str | None) -> list[dict]:
     """Positive named results from a whole run; absence, skips and infrastructure losses are never passes.
 
-    Signatures use the classifier's Bun diagnostics, Swift issue lines or pytest's failure summary. Other readers
-    can still contribute a score, but an empty diagnostic cannot excuse a future failure of that test. Read once
-    per text, like read().
+    Signatures use the classifier's Bun diagnostics, Swift issue lines, pytest's failure summary or cargo's panic
+    sites (cargo_signatures). Other readers can still contribute a score, but an empty diagnostic cannot excuse a
+    future failure of that test. Read once per text, like read().
     """
     if not log:
         return _observations(log)
@@ -1583,16 +1605,40 @@ def _observations(log: str | None) -> list[dict]:
             if match := pattern.search(line):
                 passed.add(match.group(1))
         # Final Swift failure lines include durations; only issue lines are a stable diagnostic. Pytest's short
-        # summary includes the error. A bare FAILED marker from cargo/unittest is not an error signature.
+        # summary includes the error. A bare FAILED marker from cargo/unittest is not an error signature; cargo's
+        # panic sites are (cargo_signatures, below).
         for pattern in (FAILED[0], FAILED[4]):
             if (match := pattern.search(line)) and ("recorded an issue" in line or line.startswith("FAILED ")):
                 signatures.setdefault(match.group(1), []).append(line)
+    for name, sites in cargo_signatures(lines).items():
+        signatures.setdefault(name, []).extend(sites)
     suites = {m.group(1).strip('"') for line in lines for m in [SUITE_FAILED.search(line)] if m}
     failures = {name for name in found.failed if name not in suites and not is_rule_failure(name)}
     return [{"test": name, "outcome": "fail" if name in failures else "pass",
              "signature": (found.messages.get(name) or "\n".join(sorted(set(signatures.get(name, [])))))
              if name in failures else ""} for name in sorted(passed | failures)]
 
+
+
+def cargo_signatures(lines: list[str]) -> dict[str, list[str]]:
+    """Each failed cargo test's diagnostic: `panicked at FILE:LINE:COL` for every panic its captured output holds
+    (CARGO_OUTPUT, CARGO_PANIC), by test name. The site, never the message: a Rust panic message is formatted at run
+    time (cmux-next-ios/rust's wireguard_bitrate_adapts_to_a_capped_link prints its ten measured bitrates, different
+    every run; run 43865211609's attempts), so an exact message would never match the same assertion failing again,
+    while the site names the assertion as Swift's issue line does. The thread's name and id are dropped for the same
+    reason. A test whose output names no panic (a process exit, a harness timeout) has none, so no quarantine can
+    excuse it. Each test's sites are an ordered set (a dict): a test's output is the PR's, and a list's membership test
+    over a test that prints a panic site per line was quadratic in its log (PrLogReadersScale)."""
+    found: dict[str, dict[str, None]] = {}
+    name = None
+    for text in lines:
+        if match := CARGO_OUTPUT.match(text):
+            name = match.group(1)
+        elif text == "failures:" or text.startswith("test result: "):
+            name = None
+        elif name is not None and (match := CARGO_PANIC.match(text)):
+            found.setdefault(name, {})[f"panicked at {match.group(1)}"] = None
+    return {name: list(sites) for name, sites in found.items()}
 
 TAP_STATE_URL = "https://raw.githubusercontent.com/manaflow-ai/cmux/ci-test-health/tap-tests.json"
 TAP_MIN_OBSERVATIONS = 8

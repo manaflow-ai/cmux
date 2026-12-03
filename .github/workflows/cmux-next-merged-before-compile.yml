@@ -20,16 +20,60 @@ concurrency:
   group: cmux-next-merged-before-compile-${{ github.event.pull_request.number }}
   cancel-in-progress: false
 
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
+  gate:
+    name: Was a compile late at the merge
+    # check holds the cmux-bot App key, so it runs on a one-job secret JIT VM, and 136 of them started in the 6 h to
+    # 2026-12-01 08:23Z after a median 5.6 min queue; a merge whose compiles were green ends in act's first read. This
+    # makes that read (merged_before_compile.py --gate, the job token's checks: read, no App key) on the warm pool, and
+    # check starts only when a compile was late (need=true) or the read failed (need empty). vars.CI_POST_MERGE_LINUX_GATE=0
+    # turns it off: check runs for every merge, as before. (tests/test_merged_before_compile.py Gate)
+    if: ${{ (vars.CI_POST_MERGE_LINUX_GATE || '1') != '0' && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 3
+    permissions:
+      checks: read
+      contents: read
+      statuses: read
+    outputs:
+      need: ${{ steps.gate.outputs.need }}
+    steps:
+      - name: Check out the merged script
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/merged_before_compile.py
+            .gitmodules
+            scripts/ci/gh_pages.py
+          sparse-checkout-cone-mode: false
+      - name: Ask whether any compile gate was late at the merge
+        id: gate
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/merged_before_compile.py --gate --event "$GITHUB_EVENT_PATH" --repo "$GITHUB_REPOSITORY"
+
   check:
-    if: github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository
+    needs: gate
+    # Skipped only when the gate said need=false; a skipped (switch off), failed or cancelled gate leaves need empty
+    # and check runs as before.
+    if: ${{ !cancelled() && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository && needs.gate.outputs.need != 'false' }}
     permissions:
       checks: read
       contents: write
+      statuses: read
       pull-requests: write
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: trusted pull-request-write token
     # Up to 45 min for a compile still running at the merge, 15 min for an ack, then the revert.
-    timeout-minutes: 70
+    timeout-minutes: 100
     steps:
       # The revert pull request must start CI: one opened with GITHUB_TOKEN starts no workflow, so it is pushed and
       # opened with the cmux-bot App's token (the job token when the App is not configured).
@@ -57,6 +101,6 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           MERGED_COMPILE_BOT: ${{ steps.app-token.outputs.token != '' && format('{0}[bot]', steps.app-token.outputs.app-slug) || 'github-actions[bot]' }}
-          MERGED_COMPILE_WAIT_S: '2700'
+          MERGED_COMPILE_WAIT_S: '4800' # the test-target compile status: cmux#71827's came 60 min after its merge
           MERGED_COMPILE_ACK_WAIT_S: '900'
         run: python3 scripts/ci/merged_before_compile.py --event "$GITHUB_EVENT_PATH" --repo "$GITHUB_REPOSITORY" --base-dir .

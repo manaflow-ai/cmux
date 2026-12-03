@@ -447,7 +447,12 @@ public final class UpdaterService {
             controller.downloadsUpdatesInBackground = false
             // Paused: Sparkle reads `SUEnableAutomaticChecks` at start, before the settings apply, for its
             // launch check and its schedule. ``configure`` writes the setting's own value back once unpaused.
-            if pausesAutomaticUpdates { defaults.set(false, forKey: UpdateSettings.automaticChecksKey) }
+            // A launch whose own arguments already read false (``AutomaticUpdatePause/launchTurnsOffAutomaticChecks(arguments:)``)
+            // writes nothing: its off is this launch's only, never the person's.
+            let checksKey = UpdateSettings.automaticChecksKey
+            if pausesAutomaticUpdates, defaults.object(forKey: checksKey) == nil || defaults.bool(forKey: checksKey) {
+                defaults.set(false, forKey: checksKey)
+            }
             self.controller = controller
         } else {
             #if DEBUG || CMUX_BENCH_HOOKS

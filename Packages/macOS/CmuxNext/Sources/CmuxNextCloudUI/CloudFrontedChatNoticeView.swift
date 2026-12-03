@@ -10,6 +10,11 @@ public final class CloudFrontedChatNoticeView: NSView, PaneCommitMotionPicture {
     private let label = ChromeLabel(labelWithString: "")
     private let button = ThemedBezelButton()
     private var onAction: (() -> Void)?
+    /// Told when the notice comes into sight or leaves it: in a window that is not covered or minimized, and not
+    /// hidden. A fronted machine's reconnect runs only while one of its notices is in sight (CmuxNextTabs' CloudFrontedReconnect).
+    public var onSight: (@MainActor (Bool) -> Void)?
+    private var inSight = false
+    private var windowInSight = false
 
     /// The glyph drawn (tests).
     public var glyph: NSImage? { icon.image }
@@ -37,6 +42,11 @@ public final class CloudFrontedChatNoticeView: NSView, PaneCommitMotionPicture {
         } else {
             button.isHidden = true
         }
+        // Its window's sight (covered, minimized), through the app's one occlusion observer; leaving the window is ours.
+        addSubview(AutoRetrySightView { [weak self] visible in
+            self?.windowInSight = visible
+            self?.reportSight()
+        })
         let stack = NSStackView(views: [icon, label, button])
         stack.orientation = .horizontal
         stack.spacing = 8
@@ -63,6 +73,25 @@ public final class CloudFrontedChatNoticeView: NSView, PaneCommitMotionPicture {
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         applyColors()
+        if window == nil { windowInSight = false }
+        reportSight()
+    }
+
+    public override func viewDidHide() {
+        super.viewDidHide()
+        reportSight()
+    }
+
+    public override func viewDidUnhide() {
+        super.viewDidUnhide()
+        reportSight()
+    }
+
+    private func reportSight() {
+        let visible = window != nil && windowInSight && !isHiddenOrHasHiddenAncestor
+        guard visible != inSight else { return }
+        inSight = visible
+        onSight?(visible)
     }
 
     private func applyColors() {

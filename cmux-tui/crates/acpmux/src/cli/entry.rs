@@ -255,7 +255,10 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
         // Only a worker parks: a stall capture tells the workers from the blocking pool's threads,
         // which carry the same name, and a park is the stall watch's beat (`daemon/runtime_stall.rs`).
         builder.on_thread_park(crate::daemon::runtime_stall::parked);
-        builder.on_thread_unpark(crate::daemon::runtime_stall::unparked);
+        builder.on_thread_unpark(|| {
+            crate::daemon::runtime_stall::unparked();
+            crate::gauges::runtime_unparked();
+        });
     }
     if let Some(workers) = workers {
         builder.worker_threads(workers);
@@ -283,11 +286,12 @@ pub(super) fn list_group_is_ls(argv: &mut Vec<OsString>, at: usize) -> bool {
         argv.remove(at);
         return true;
     }
-    if group == "sessions" && (next.is_none() || next.is_some_and(|w| w.starts_with('-'))) {
-        if let Some(slot) = argv.get_mut(at) {
-            *slot = "ls".into();
-            return true;
-        }
+    if group == "sessions"
+        && (next.is_none() || next.is_some_and(|w| w.starts_with('-')))
+        && let Some(slot) = argv.get_mut(at)
+    {
+        *slot = "ls".into();
+        return true;
     }
     false
 }
@@ -489,7 +493,25 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             match crate::log_sink::Sink::start(out) {
                 Ok(sink) => {
                     sink.install();
-                    init_logs(logs.with_writer(sink).finish());
+                    // A line that repeats past its call site's budget is held back and counted
+                    // before it is formatted (`log_repeats.rs`).
+                    match crate::log_repeats::Policy::from_env() {
+                        Some(policy) => {
+                            use tracing_subscriber::layer::SubscriberExt as _;
+                            let summaries = sink.clone();
+                            let repeats = crate::log_repeats::Repeats::new(
+                                policy,
+                                std::sync::Arc::new(move |line| summaries.write_line(line)),
+                            );
+                            repeats.install();
+                            init_logs(
+                                logs.with_writer(sink)
+                                    .finish()
+                                    .with(crate::log_repeats::RepeatLayer(repeats)),
+                            );
+                        }
+                        None => init_logs(logs.with_writer(sink).finish()),
+                    }
                 }
                 Err(e) => {
                     init_logs(logs.finish());
@@ -527,7 +549,9 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 &exit_tasks,
             )
             .await;
-            // The lines logged so far reach the log before the process ends.
+            // The lines logged so far reach the log before the process ends, and the counts of
+            // the repeats held back since their last summary.
+            crate::log_repeats::say_pending();
             crate::log_sink::flush(crate::daemon::shutdown_time_left().unwrap_or(LOG_FLUSH_BUDGET));
             if let Err(error) = result {
                 // A systemd start can race the daemon that is handing over
@@ -779,6 +803,11 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             // crash-allow: the agent's shell reads the command's own exit code, as if it ran here
             std::process::exit(code)
         }
+        // No daemon: two reads of the person's plan and machines.
+        Some(Command::VmUsage) => match crate::placement::tier_gate::usage_main().await {
+            Ok(()) => Ok(()),
+            Err(e) => errors::exit_with(&e, cli.json),
+        },
         Some(Command::Exec(crate::cli::command::ExecCmd::Trace { last })) => {
             match crate::placement::exec_router::trace_main(last, cli.json) {
                 Ok(()) => Ok(()),
@@ -808,6 +837,10 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 Err(e) => errors::exit_with(&e, cli.json),
             }
         }
+        Some(Command::ForkMerge(args)) => match crate::cli::fork_merge::run(&args) {
+            Ok(()) => Ok(()),
+            Err(e) => errors::exit_with(&e, cli.json),
+        },
         Some(Command::SubForkJob) => match crate::placement::sub_fork_run::job_main().await {
             Ok(()) => Ok(()),
             Err(e) => errors::exit_with(&e, cli.json),

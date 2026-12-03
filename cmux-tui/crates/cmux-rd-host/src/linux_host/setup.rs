@@ -538,19 +538,43 @@ const HOST_CONFIG_DROP_IN: &str = "config-dir.conf";
 /// to. The user manager's environment is not the shell's that ran `enable` (an `XDG_CONFIG_HOME`
 /// set in a shell profile, or one from the machine's global environment), and a host reading
 /// another directory never comes online ("account.json: Permission denied", or no account).
-pub fn host_config_drop_in(base: &Path) -> Res<String> {
+/// It also pins the hub data space `enable` ran in (`space`, a tagged dev build's `dev:<slug>`
+/// from `CMUX_BUILD_SPACE`): the unit does not inherit enable's environment, and a host in the
+/// default space is a device its dev build's viewers cannot find (404 not_found).
+pub fn host_config_drop_in(base: &Path, space: Option<&str>) -> Res<String> {
     let path = base.to_str().ok_or("the config directory is not UTF-8")?;
     if !base.is_absolute() || path.contains(['\n', '\r']) {
         return Err(format!("the config directory {path:?} cannot be written in a unit").into());
     }
     // A quoted assignment: `\` and `"` escaped for systemd's quoting, `%` for its specifiers.
     let value = path.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%");
-    Ok(format!(
+    let mut text = format!(
         "# Written by `cmux-rd linux-host enable`: the host reads its account from the config\n\
-         # directory enable wrote it to, whatever the user manager's environment says.\n\
+         # directory enable wrote it to, and calls the hub in enable's build space, whatever the\n\
+         # user manager's environment says.\n\
          [Service]\n\
          Environment=\"XDG_CONFIG_HOME={value}\"\n"
-    ))
+    );
+    if let Some(space) = space {
+        // `dev:<slug>` is `[a-z0-9:-]` only (cmux_build_space::BuildSpace::parse): nothing to quote.
+        let space = cmux_build_space_value(space)?;
+        text.push_str(&format!("Environment=\"CMUX_BUILD_SPACE={space}\"\n"));
+    }
+    Ok(text)
+}
+
+/// `space` when it is a build space value a unit can carry as is.
+fn cmux_build_space_value(space: &str) -> Res<&str> {
+    let ok = space.starts_with("dev:")
+        && space.len() > 4
+        && space
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b':');
+    if ok {
+        Ok(space)
+    } else {
+        Err(format!("the build space {space:?} is not dev:<slug>").into())
+    }
 }
 
 fn write_if_changed(path: &Path, text: &str) -> Res<()> {
@@ -686,7 +710,7 @@ pub fn install_host(virtual_display: bool) -> Res<()> {
     write_if_changed(&dir.join(HOST_UNIT), &text)?;
     write_if_changed(
         &dir.join(format!("{HOST_UNIT}.d")).join(HOST_CONFIG_DROP_IN),
-        &host_config_drop_in(&config_base()?)?,
+        &host_config_drop_in(&config_base()?, cmux_hub_host::hub::process_build_space()?)?,
     )?;
     systemctl(&["daemon-reload"])?;
     // Drops the links of the other unit's [Install], such as graphical-session.target's.

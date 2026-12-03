@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 895,
+  "count": 896,
   "sections": [
     {
       "id": "general",
@@ -7266,7 +7266,7 @@
           "title": "Command-Click",
           "help": "In Chromium tabs, Download keeps Chrome's default.",
           "kind": "choice",
-          "default": "linkPlacement",
+          "default": "backgroundTab",
           "group": "Links",
           "values": [
             "linkPlacement",
@@ -8772,6 +8772,22 @@
           "kind": "text",
           "default": "auto",
           "group": "Cloud Workspaces"
+        },
+        {
+          "key": "cloud.defaultMachineSize",
+          "title": "Default Machine Size",
+          "help": "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max.",
+          "kind": "choice",
+          "default": "auto",
+          "group": "Cloud Workspaces",
+          "values": [
+            "auto",
+            "sm",
+            "md",
+            "lg",
+            "xl",
+            "2xl"
+          ]
         },
         {
           "key": "cloud.newWorkspaceFolder",

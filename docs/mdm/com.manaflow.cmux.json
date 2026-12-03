@@ -3697,7 +3697,7 @@
       "type" : "number"
     },
     "browser.links.cmdClick" : {
-      "default" : "linkPlacement",
+      "default" : "backgroundTab",
       "description" : "In Chromium tabs, Download keeps Chrome's default.",
       "enum" : [
         "linkPlacement",
@@ -4172,6 +4172,20 @@
       "default" : "auto",
       "description" : "The Cloud environment new Cloud chats start from. Auto picks one from the chat's repository. Any other environment gives each new chat its own machine.",
       "title" : "Default Image",
+      "type" : "string"
+    },
+    "cloud.defaultMachineSize" : {
+      "default" : "auto",
+      "description" : "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max.",
+      "enum" : [
+        "auto",
+        "sm",
+        "md",
+        "lg",
+        "xl",
+        "2xl"
+      ],
+      "title" : "Default Machine Size",
       "type" : "string"
     },
     "cloud.newWorkspaceFolder" : {

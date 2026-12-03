@@ -147,7 +147,7 @@ public struct MoveToAutoCloudImport {
         // --first-chat opens each moved project's first chat once its steps finish and records
         // when it was ready, so `cmux migrate report` has a real person's time to first chat.
         let ran = try await cli(["migrate", "apply", file.path, "--first-chat", "--json"], Self.applyTimeout, gate.map(Self.stepLines))
-        let applied = try? JSONDecoder().decode(Applied.self, from: ran.output)
+        let applied = await Self.decoded(Applied.self, from: ran.output)
         guard ran.status == 0 else { throw MoveToAutoCloudFailure.apply(applied?.reason ?? ran.reason) }
         guard let applied else { throw MoveToAutoCloudFailure.apply(ran.reason) }
         gate?.report(1)
@@ -161,8 +161,14 @@ public struct MoveToAutoCloudImport {
         return applied.moved
     }
 
-    /// Apply's stderr lines into the card's progress: each step's line says how far the run is.
-    static func stepLines(_ gate: ProgressGate) -> @Sendable (String) -> Void {
+    /// Apply's answer, decoded off the main actor (a run's reply can carry every project's row).
+    @concurrent nonisolated private static func decoded<T: Decodable & Sendable>(_: T.Type, from data: Data) async -> T? {
+        try? JSONDecoder().decode(T.self, from: data)
+    }
+
+    /// Apply's stderr lines into the card's progress: each step's line says how far the run is. The lines
+    /// arrive on the CLI's reader, so they decode there; only the fraction hops to the main actor.
+    nonisolated static func stepLines(_ gate: ProgressGate) -> @Sendable (String) -> Void {
         { line in
             guard let fraction = (try? JSONDecoder().decode(Step.self, from: Data(line.utf8)))?.progress else { return }
             MainDelivery().run { gate.report(fraction) }

@@ -2626,6 +2626,11 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         "cloud-chat-proof.yml proof-prod: runs-on[0]",
         # The staging agent account signs in on an ephemeral VM (#49943), as cloud-rd-link-readback.
         "cmux-next-pair-e2e-vm.yml pair-e2e: runs-on[0]",
+        # Counts the decisions a fresh Mac's first launch shows (#70435): a clean VM with no Claude Code, no Codex and
+        # no cmux state. An owned side-lane Mac has all three, and the walk reads one as "not judged", never a count.
+        "first-run-decisions-check.yml walk: runs-on[0]",
+        # The AX driver's Accessibility grant takes root, which the owned mac-gui hosts lack (#68684, run 46308821592).
+        "screen-share-remote-commands-timing.yml viewer: runs-on[0]",
         "cmux-next-dev-daily.yml sign: runs-on[0]",
         "cmux-next-dev-daily.yml sign-blacksmith: runs-on[0]",
         "cmux-next-dev-daily.yml verify: runs-on[0]",
@@ -2671,8 +2676,7 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         # macOS literal, cutting a parenthesis, and the expression fell to the literal scan below (swift-canary).
         text = re.sub(
             r"github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name != "
-            r"github\.repository[^|]*?&& (?:'(?:blacksmith-6|blacksmith-12)vcpu-macos-26'|'macos-26'"
-            r"|\(startsWith\(inputs\.pr_runner, 'blacksmith-'\) && inputs\.pr_runner \|\| 'cmux-mac'\))",
+            r"github\.repository[^|]*?&& (?:'(?:blacksmith-6|blacksmith-12)vcpu-macos-26'|'macos-26')",
             "false", expression,
         ).replace("vars.CI_SIDE_LANE_RUNNER", f"'{SIDE}'")
         # reload-build's explicit-ref path keeps an untrusted revision on the
@@ -2732,8 +2736,9 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
                          "<read>) (docs/ci/cmux-next-workflow-notes.md#note-350)")
         # The switch resumes Blacksmith with no code change: `on` reaches it again where it did before.
         for where in ("cmux-next.yml daemon-test: runs-on[0]", "cmux-next.yml swift-test: runs-on[0]",
-                      "cmux-next.yml fast-tier: runs-on[0]", "cmux-next.yml release-compile: runs-on[0]",
-                      "cmux-next.yml macos-placement: GUI_LAST_RESORT"):
+                      "cmux-next.yml fast-tier: runs-on[0]", "cmux-next.yml release-compile: runs-on[0]"):
+            # Not GUI_LAST_RESORT: #68244 retired its Blacksmith literal ("don't keep teh bullshit labels around
+            # anymore anywhere"), so `on` sends the GUI last resort to the owned cmux-mac, not Blacksmith.
             with self.subTest(where=where):
                 self.assertTrue(self.blacksmith_labels(routes[where], ("on",)), where)
 
