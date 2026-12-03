@@ -51,6 +51,8 @@ pub struct Config {
     pub serves_fork: bool,
     /// The app notes this chat's names on its tab and workspace (`chatNoted`).
     pub notes_chat: bool,
+    /// The `serves_*` flags are the live daemon's answer: `initialize` asks the client nothing.
+    pub known_capabilities: bool,
 }
 
 impl Default for Config {
@@ -70,6 +72,7 @@ impl Default for Config {
             machine_login: false,
             serves_fork: false,
             notes_chat: false,
+            known_capabilities: false,
         }
     }
 }
@@ -242,16 +245,17 @@ pub struct Wire {
 impl Wire {
     pub fn new(mut cfg: Config) -> Self {
         let has_client = cfg.session.is_some();
+        // A Cloud machine holds no provider login, so it never offers the on-machine sign-in.
+        cfg.serves_login = cfg.serves_login && cfg.machine_sign_in;
         if has_client {
             cfg.start = false;
             cfg.milestone = false;
-            cfg.serves_login = false;
-            cfg.serves_side = false;
             cfg.machine_login = false;
-            cfg.serves_fork = false;
+            let known = cfg.known_capabilities;
+            (cfg.serves_login, cfg.serves_side, cfg.serves_fork) =
+                (known && cfg.serves_login, known && cfg.serves_side, known && cfg.serves_fork);
         } else {
-            // A Cloud machine holds no provider login, so it never offers the on-machine sign-in.
-            cfg.serves_login = cfg.serves_login && cfg.machine_sign_in;
+            cfg.known_capabilities = true; // a new chat's wire: the host's own read
             cfg.machine_login = cfg.machine_login && cfg.machine_sign_in;
         }
         Self {
@@ -599,27 +603,22 @@ impl Wire {
         // `acp.trust.set` listed: the person answers the folder question here (acpmux never
         // lists it, so a remote browser's page still cannot).
         let extensions = if self.cfg.trust { vec!["acp.trust.set"] } else { Vec::new() };
-        // A new chat has no client yet: its machine's daemon read stands in (`serves_login`).
-        if !self.cfg.owner_cloud && !self.has_client {
-            let result = initialized(
-                &extensions,
-                false,
-                self.cfg.serves_login,
-                self.cfg.serves_side,
-                self.cfg.serves_fork,
-                self.cfg.machine_login,
-            );
-            return self.reply(fx, &id, &result);
-        }
+        let ask = self.has_client && !self.cfg.known_capabilities;
         // `agent_login_machine`: a chat with no session yet signs its agent in on its machine.
         let sessionless = !self.has_client && self.cfg.machine_login;
+        if !self.cfg.owner_cloud && !ask {
+            let cfg = &self.cfg;
+            let (login, side, fork) = (cfg.serves_login, cfg.serves_side, cfg.serves_fork);
+            let result = initialized(&extensions, false, login, side, fork, sessionless);
+            return self.reply(fx, &id, &result);
+        }
         let task = self.task(Kind::Init { id, extensions, sessionless }, false);
         fx.push(Effect::Probe {
             task,
             owner_cloud: self.cfg.owner_cloud,
-            login: self.has_client && self.cfg.machine_sign_in,
-            side: self.has_client,
-            fork: self.has_client,
+            login: ask && self.cfg.machine_sign_in,
+            side: ask,
+            fork: ask,
         });
     }
 

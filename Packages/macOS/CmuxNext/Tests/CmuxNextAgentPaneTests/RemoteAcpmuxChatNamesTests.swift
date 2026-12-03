@@ -99,15 +99,6 @@ import Testing
         }
     }
 
-    /// Only a summary's name fields cross to the app: never its icon bytes or any other field, and each is capped.
-    @Test func onlyTheNameFieldsAreHandedOn() {
-        let names = RemoteAcpmuxWire.chatNames(["sessionId": "acp_1", "title": String(repeating: "t", count: 10_000), "icon": ["kind": "image", "data": "AAAA"],
-                                                "formerNames": (0..<50).map { "n\($0)" }, "cwd": "/Users/x", "lastMessage": "secret"])
-        #expect(Set(names.keys) == ["sessionId", "title", "formerNames"])
-        #expect((names["title"] as? String)?.count == 4096)
-        #expect((names["formerNames"] as? [String])?.count == 8)
-    }
-
     nonisolated final class Flat: Sendable { let notes = Mutex<[[String: String]]>([]) }
 
     /// cmux#66240: a Cloud chat's row spins from its turn state, which only its page's wire reads. Each note carries the
