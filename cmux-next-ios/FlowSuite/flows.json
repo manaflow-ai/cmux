@@ -421,6 +421,22 @@
       ]
     },
     {
+      "id": "feed-reader-stays",
+      "title": "The Feed's rows the person reads stay where they are while rows arrive or change above them, at rest, under a finger, in a fling and as it settles; only the true top shows new rows where they land",
+      "source": ["regression:25"],
+      "kit": ["CmuxMobileLiveTests/FeedReaderStaysTests", "CmuxMobileLiveTests/FeedShiftProbeStallTests", "CmuxMobileLiveTests/FeedShiftFingerTests", "CmuxMobileLiveTests/FeedShiftDecelerationStepTests", "CmuxMobileLiveTests/FeedHeldApplyTests"],
+      "ui": ["FeedArrivalShiftUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedDecelerationJudge.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedListPlan.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedShiftProbe.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedStress.swift",
+        "cmux-next-ios/UITests/FeedArrivalShiftUITests.swift"
+      ]
+    },
+    {
       "id": "screen-share-vnc-rules",
       "title": "Every Screen Sharing session the phone makes (a Mac's screen, the demo desktop) carries cmux-vnc's handshake rules, so the RFB handshake does not fail with \"no VNC rules channel\"",
       "source": ["pr:73659"],
