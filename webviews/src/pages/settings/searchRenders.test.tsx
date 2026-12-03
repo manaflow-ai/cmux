@@ -1,9 +1,9 @@
-// Settings search keeps every category and a collapsing slot per row mounted (SearchResults,
-// GroupList), editors only for rows that matched. The schema bounds it (each slot is one setting),
-// so it is not windowed; but a keystroke draws again only the slots whose match changed and the
-// matching rows (their highlight follows the query), and a change elsewhere in the page's state (the
-// host's lists, a write to a row that is not shown) does not run the filter or draw a slot again
-// (visible-only rules 2 and 3).
+// Settings search keeps every category and a slot per row mounted (SearchResults, GroupList),
+// hidden while its row does not match; a slot draws its row's editor once the row matched near the
+// viewport (nearViewport.ts; this DOM has no IntersectionObserver, so every matched row draws). A
+// keystroke draws again only the slots whose match changed and the matching rows (their highlight
+// follows the query), and a change elsewhere in the page's state (the host's lists, a write to a
+// row that is not shown) does not run the filter or draw a slot again (visible-only rules 2 and 3).
 import { act } from "react";
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { installDom } from "./testDom";
@@ -23,7 +23,7 @@ afterEach(() => {
 
 const field = () => page!.container.querySelector<HTMLInputElement>("[data-settings-search]")!;
 /** Every row's slot in the results, matched or not. */
-const slots = () => page!.container.querySelectorAll<HTMLElement>("[data-search-results] .rows > .collapse");
+const slots = () => page!.container.querySelectorAll<HTMLElement>("[data-search-results] .rows > .search-slot");
 const open = (slot: Element) => slot.hasAttribute("data-open");
 const keyOf = (slot: Element) => slot.querySelector("[data-row-key]")?.getAttribute("data-row-key") ?? null;
 
@@ -74,7 +74,7 @@ test("a keystroke draws no matched row whose title, summary and key show none of
   page = await renderPage({ path: "/settings/general" });
   await changeValue(field(), "fon");
   const renders = rowRenders();
-  renders.begin(page.container, "[data-search-results] .rows > .collapse");
+  renders.begin(page.container, "[data-search-results] .rows > .search-slot");
   await changeValue(field(), "font");
   // Every slot React drew again changed on screen: its match or its marks (base: 4 rows matched on
   // their help or keywords drew the same title, summary and key again).

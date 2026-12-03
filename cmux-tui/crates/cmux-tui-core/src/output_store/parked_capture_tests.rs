@@ -15,8 +15,8 @@ fn ended_terminal(index: usize) -> Arc<Surface> {
         SurfaceOptions { cols: 20, rows: 4, ..SurfaceOptions::default() },
         Weak::new(),
         crate::terminal_host_runtime::TerminalHostIdentity {
-            terminal_id: format!("000000000000400080000000000{index:05x}").into(),
-            incarnation: format!("100000000000400080000000000{index:05x}").into(),
+            terminal_id: format!("000000000000400080000000000{index:05x}"),
+            incarnation: format!("100000000000400080000000000{index:05x}"),
         },
     )
     .unwrap()
