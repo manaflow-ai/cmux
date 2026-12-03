@@ -167,6 +167,44 @@ import UIKit
         #expect(feed.source.listedIDs == ids(feed))
     }
 
+    /// Review r3 of #73366: a row that ended a page and moved far down ends a later page too; the
+    /// list still reads to its true end (a row id as the cursor stopped the model at the repeat).
+    @Test func aRowEndingTwoPagesStillReadsToTheEnd() async {
+        let feed = WorkspacesListFeed(window: 1000, pageSize: 40)
+        feed.publish(Self.model(200), stamp: 1)
+        await settle()
+        let order = Array(0..<39) + Array(40..<199) + [39, 199]
+        feed.publish(Self.model(200, order: order, version: 2), stamp: 2)
+        await settle()
+        var reads = 0
+        while feed.model.edge == .more, reads < 20 {
+            await feed.model.loadMore()
+            await settle()
+            reads += 1
+        }
+        #expect(ids(feed) == order.map { WorkspacesListModel.rowID("w\($0)") })
+        #expect(feed.model.edge == .end)
+    }
+
+    /// A page asked for before a restart reads nothing and leaves the new list's rows alone.
+    @Test func aPageFromBeforeARestartReadsNothing() async throws {
+        let source = WorkspacesListSource(pageSize: 10)
+        _ = source.publish(Self.feedRows(30))
+        let first = try #require(source.firstPageNow())
+        let stale = try #require(first.nextCursor)
+        source.restart()
+        _ = source.publish(Self.feedRows(30))
+        _ = source.firstPageNow()
+        let page = try await source.page(after: stale)
+        #expect(page.items.isEmpty)
+        #expect(page.nextCursor == nil)
+        #expect(source.heldCount == 10)
+    }
+
+    static func feedRows(_ count: Int) -> [WorkspacesListEntry] {
+        WorkspacesListFeed().entries(model(count))
+    }
+
     /// A held row that moved up past many rows is one change, not one per row it passed.
     @Test func aRowMovedUpIsOneChange() async {
         let feed = WorkspacesListFeed(window: 1000, pageSize: 200)

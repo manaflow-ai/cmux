@@ -16,7 +16,15 @@ import UIKit
 /// ``PagedList``'s `pagedIdentifier`) under the nearest view controller, and hooks it again when the
 /// list it found is replaced or moves to another window.
 struct WorkspacesListHook: UIViewRepresentable {
+    /// The list's scroll view, for its screen (insets and offset when it reads its place, a cell for
+    /// VoiceOver).
+    @MainActor
+    final class Ref {
+        weak var list: UIScrollView?
+    }
+
     let identifier: String
+    var ref: Ref?
     var dragBegan: () -> Void = {}
 
     func makeUIView(context: Context) -> HookView {
@@ -29,12 +37,14 @@ struct WorkspacesListHook: UIViewRepresentable {
     func updateUIView(_ view: HookView, context: Context) {
         view.identifier = identifier
         view.dragBegan = dragBegan
+        view.ref = ref
         view.hook()
     }
 
     final class HookView: UIView {
         var identifier = ""
         var dragBegan: () -> Void = {}
+        weak var ref: Ref?
         private(set) weak var hooked: UIScrollView?
 
         override func didMoveToWindow() {
@@ -49,7 +59,10 @@ struct WorkspacesListHook: UIViewRepresentable {
 
         func hook() {
             guard let window else { return }
-            if let hooked, hooked.window === window { return }
+            if let hooked, hooked.window === window {
+                if ref?.list !== hooked { ref?.list = hooked }
+                return
+            }
             let root = Self.controller(of: self)?.view ?? window
             guard let list = Self.find(identifier, in: root) ?? Self.find(identifier, in: window) else { return }
             if let controller = Self.controller(of: list) {
@@ -59,6 +72,7 @@ struct WorkspacesListHook: UIViewRepresentable {
             list.keyboardDismissMode = .onDrag
             list.panGestureRecognizer.addTarget(self, action: #selector(panned(_:)))
             hooked = list
+            ref?.list = list
         }
 
         @objc private func panned(_ pan: UIPanGestureRecognizer) {

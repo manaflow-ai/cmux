@@ -2,6 +2,7 @@
 import CmuxMobileDesign
 import CmuxMobileModel
 import SwiftUI
+import UIKit
 
 /// One row of the Workspaces list on ``PagedList``: an item of ``WorkspacesListModel`` with the
 /// section it shows in. The whole row's input, so the list redraws exactly the rows whose value
@@ -56,6 +57,12 @@ final class WorkspacesListSource: PagedListSource {
     private var hashes: [String: Int] = [:]
     /// The list has read (a first page was asked for since the last restart).
     private var reading = false
+    /// Which run of reads a cursor belongs to (a restart starts another: a page asked for by the
+    /// model before it, still on its way, reads nothing), and the pages read in it. A cursor is
+    /// `<generation>.<page>`, never a row's id: a row can end two pages (the model stops at a cursor
+    /// it has seen), and the source reads on from the rows it holds whatever the cursor says.
+    private var generation = 0
+    private var pagesRead = 0
     /// The last page read was the list's last (the model's edge is the end): a row added after the
     /// rows held is appended, since no page will read it.
     private(set) var complete = false
@@ -69,12 +76,25 @@ final class WorkspacesListSource: PagedListSource {
 
     func firstPageNow() -> PagedListPage<WorkspacesListEntry>? { read(after: nil) }
 
-    func page(after cursor: String?) async throws -> PagedListPage<WorkspacesListEntry> { read(after: cursor) }
+    func page(after cursor: String?) async throws -> PagedListPage<WorkspacesListEntry> {
+        if removalPending {
+            // After the model's pending apply (it was queued on the main queue before this).
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { done.resume() }
+            }
+            removalPending = false
+        }
+        return read(after: cursor)
+    }
 
     /// A first page (no cursor) reads from the top; a later one from just past the run the list
     /// holds (the run is a prefix of the order, so its last row's place is where the next page
     /// starts, even after a change moved or removed the row the last page ended on).
     private func read(after cursor: String?) -> PagedListPage<WorkspacesListEntry> {
+        if let cursor, !cursor.hasPrefix("\(generation).") {
+            // A page the model before a restart asked for: the list it read is gone.
+            return PagedListPage(items: [], nextCursor: nil)
+        }
         reading = true
         var start = 0
         if cursor != nil, let last = listed.last, let at = places[last] {
@@ -88,7 +108,8 @@ final class WorkspacesListSource: PagedListSource {
             listed.append(row.id)
             hashes[row.id] = row.hashValue
         }
-        let next = end < all.count ? rows.last?.id : nil
+        pagesRead += 1
+        let next = end < all.count ? "\(generation).\(pagesRead)" : nil
         complete = next == nil
         return PagedListPage(items: rows, nextCursor: next)
     }
@@ -164,6 +185,9 @@ final class WorkspacesListSource: PagedListSource {
             $0.insert(inNewOrder[$1])
         }
 
+        // Past the last held row that stays: only rows past it can be cut (rows that moved).
+        let lastStaying = staying.map { places[$0, default: 0] }.max() ?? -1
+
         var order: [String] = []
         order.reserveCapacity(kept.count)
         var prior: String?
@@ -171,13 +195,17 @@ final class WorkspacesListSource: PagedListSource {
         var visited = 0
         var cut = false
         var leaving: [String] = []
+        // Rows put one after another since the last other change: one change, built once.
+        var run: [WorkspacesListEntry] = []
+        var runAfter: String?
+        func endRun() {
+            guard !run.isEmpty else { return }
+            changes.append(runAfter.map { .insert(run, after: $0) } ?? .newest(run))
+            run.removeAll(keepingCapacity: true)
+        }
         func place(_ row: WorkspacesListEntry) {
-            // Consecutive rows put after one another are one change.
-            if let prior, case .insert(let rows, let after)? = changes.last, rows.last?.id == prior {
-                changes[changes.count - 1] = .insert(rows + [row], after: after)
-            } else {
-                changes.append(prior.map { .insert([row], after: $0) } ?? .newest([row]))
-            }
+            if run.isEmpty { runAfter = prior }
+            run.append(row)
             hashes[row.id] = row.hashValue
             rehashed += 1
             prior = row.id
@@ -189,7 +217,8 @@ final class WorkspacesListSource: PagedListSource {
                 if !cut { gap.append(row) }
                 continue
             }
-            if !cut, !complete, prior != nil, gap.count > pageSize, kept.count - visited <= Self.farMoveRows {
+            if !cut, !complete, prior != nil, gap.count > pageSize, kept.count - visited <= Self.farMoveRows,
+               places[id, default: 0] > lastStaying {
                 cut = true
             }
             if cut {
@@ -204,6 +233,7 @@ final class WorkspacesListSource: PagedListSource {
                 place(row)
                 continue
             }
+            endRun()
             if changed?.contains(id) ?? true {
                 let hash = row.hashValue
                 rehashed += 1
@@ -216,11 +246,21 @@ final class WorkspacesListSource: PagedListSource {
             order.append(id)
         }
         if !cut, complete, !order.isEmpty { for waiting in gap { place(waiting) } }
+        endRun()
         if cut { complete = false }
-        if !leaving.isEmpty { changes.append(.remove(leaving)) }
+        if !leaving.isEmpty {
+            changes.append(.remove(leaving))
+            removalPending = true
+        }
         listed = IDOrder(order)
         return changes
     }
+
+    /// The last change took held rows out (a far move): the model drops them on its next turn
+    /// (``PagedListModel/receive(_:)`` applies once per main-queue turn). A page read before then
+    /// could list them again here while the model, still holding them, skips them and then drops
+    /// them: the next page waits for that turn first.
+    private var removalPending = false
 
     /// Held rows that moved far down and are taken out rather than reached (``diff(changed:)``).
     static let farMoveRows = 3
@@ -259,6 +299,9 @@ final class WorkspacesListSource: PagedListSource {
         hashes = [:]
         reading = false
         complete = false
+        removalPending = false
+        generation += 1
+        pagesRead = 0
     }
 
     /// The section row `id` is in, in the list the source has now.
@@ -460,11 +503,15 @@ final class WorkspacesListFeed {
         return true
     }
 
-    /// The row the reader is on now: the first row of the window whose bottom is below the list's top
-    /// edge. Nil when the list shows none of the window.
-    func readingRow(_ control: PagedListControl<String>) -> String? {
+    /// The row to scroll back to after a search: the list's first entry when it is at its top (its
+    /// section title stays in view), else the reader rule's row: the first one whose middle is below
+    /// the bars (`list`'s top inset; ``PagedListControl/frame(of:)`` measures from the bounds' top,
+    /// which is under them). Nil when the list shows none of the window.
+    func readingRow(_ control: PagedListControl<String>, list: UIScrollView?) -> String? {
+        let top = list?.adjustedContentInset.top ?? 0
+        if let list, list.contentOffset.y + top <= 0.5 { return model.items.first?.id }
         for entry in model.items where entry.isRow {
-            if let frame = control.frame(of: entry.id), frame.maxY > 0 { return entry.id }
+            if let frame = control.frame(of: entry.id), frame.midY > top { return entry.id }
         }
         return nil
     }
@@ -474,7 +521,9 @@ final class WorkspacesListFeed {
 /// through a search; clearing the search scrolls back to that row (WS-5, WS-PAGE-29).
 @MainActor
 final class WorkspacesFeeds {
-    let main = WorkspacesListFeed()
+    /// Made when first shown (SwiftUI makes a view's `@State` value on every init of the view and
+    /// keeps the first: the rest make no model or spill).
+    private(set) lazy var main = WorkspacesListFeed()
     private(set) var search: WorkspacesListFeed?
     /// The list's row being read when the search started.
     private(set) var readBeforeSearch: String?

@@ -85,6 +85,8 @@ public struct WorkspacesList: View {
     @State private var listControl = PagedListControl<String>()
     /// The list's rows on ``PagedList``: the list and its search results, each its own windowed model.
     @State private var feeds = WorkspacesFeeds()
+    /// The list's scroll view (its insets and offset, a revealed row's cell).
+    @State private var listView = WorkspacesListHook.Ref()
     /// Reveal Workspace in List: the row whose fill flashes once it is in view.
     @State var revealFlash: String?
     /// Settings → Compact Workspace List.
@@ -737,7 +739,7 @@ public struct WorkspacesList: View {
     /// it was (WS-5).
     private func pagedList(_ model: WorkspacesListModel) -> some View {
         let searching = !query.isEmpty
-        let feed = feeds.feed(searching: searching, reading: feeds.main.readingRow(listControl))
+        let feed = feeds.feed(searching: searching, reading: feeds.main.readingRow(listControl, list: listView.list))
         feed.publish(model, stamp: listMemo.builds &+ listMemo.patches)
         let host = self
         #if DEBUG
@@ -770,10 +772,10 @@ public struct WorkspacesList: View {
         // The screen's content scroll view (search drawer, nav bar edge, tab bar minimize), the old
         // list's keyboard dismissal, and a drag's start: a press that became a scroll was not a tap,
         // so its warm ahead lets go (#73099).
-        .background { WorkspacesListHook(identifier: "workspaces.list") { host.listScrollBegan() } }
+        .background { WorkspacesListHook(identifier: "workspaces.list", ref: listView) { host.listScrollBegan() } }
         .onChange(of: searching) { _, now in
             if now {
-                feeds.startSearch(reading: feeds.main.readingRow(listControl))
+                feeds.startSearch(reading: feeds.main.readingRow(listControl, list: listView.list))
             } else if let row = feeds.endSearch() {
                 // The list where it was before the search (WS-5, WS-PAGE-29), once its rows are back.
                 host.scrollWhenHeld(row, at: .top, animated: false)
@@ -925,13 +927,30 @@ public struct WorkspacesList: View {
                            beforeRetry: { feeds.main.bringIntoWindow(id) }) { result in
                 guard result == .arrived else { return }
                 revealFlash = ws.id
+                // VoiceOver moves to the revealed row, as the old list's reveal did.
+                if let list = listView.list, let cell = Self.cell(showing: ws.id, in: list) {
+                    UIAccessibility.post(notification: .layoutChanged, argument: cell)
+                }
                 Task { @MainActor in
-                    // The fill holds a moment, then fades (the row's own fade).
-                    try? await Task.sleep(for: .milliseconds(400))
+                    // The fill holds, then fades (the row's own fade): about the old list's 0.4 s
+                    // hold and 1.2 s fade.
+                    try? await Task.sleep(for: .milliseconds(1200))
                     revealFlash = nil
                 }
             }
         }
+    }
+
+    /// The cell drawing workspace `id`'s row (its frame probe is inside it).
+    static func cell(showing id: String, in list: UIScrollView) -> UIView? {
+        func probe(in view: UIView) -> UIView? {
+            if let probe = view as? FrameProbe.Probe, probe.id == id { return probe }
+            for sub in view.subviews { if let hit = probe(in: sub) { return hit } }
+            return nil
+        }
+        var view = probe(in: list)
+        while let current = view, !(current is UICollectionViewCell) { view = current.superview }
+        return view
     }
 
     /// Scrolls the list to row `id` once the list holds it: a row just read into the model's window
