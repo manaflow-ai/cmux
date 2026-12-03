@@ -81,6 +81,17 @@ export function notFound(status: number, body: any): boolean {
 }
 
 /** Whether the checkpoint held: the parent lost the work and the copy kept it. */
+/**
+ * Whether a fork answer asks to be asked again with the same clientKey: 404 machine.not_found (the platform
+ * has not learned the parent yet), or a 503 MachineUnavailable whose code is mutation.indeterminate ("the
+ * machine is still pending; retry with the same client key") or machine.unavailable. Runs 46624399034,
+ * 46647985643 and 46648485339 stopped on their first such 503 and called it a failed fork.
+ */
+export function retryableFork(status: number, body: any): boolean {
+  if (notFound(status, body)) return true;
+  return status === 503 && (body?.code === "mutation.indeterminate" || body?.code === "machine.unavailable");
+}
+
 export function checkpointKept(before: string | undefined, parent: string | undefined, copy: string | undefined) {
   return { parent_lost_work: !!before && !parent, copy_kept_work: !!before && copy === before };
 }
@@ -497,17 +508,18 @@ async function main(): Promise<number> {
       const clientKey = risky ? `risky-${tag}-${run}` : `${tag}-fork-${run}`;
       // cmux-platform answered 404 machine.not_found for a parent the API had just reported running, on runs
       // 1, 3 and 5 of run 45456177673: it had not learned the machine yet. Ask again with the same clientKey
-      // (idempotent) for up to 60 s; fork_call_ms times the call that answered, fork_not_found_retries counts.
+      // (idempotent) for up to 5 min, and the same on a retryable 503 (retryableFork); fork_call_ms times the
+      // call that answered, fork_not_found_retries counts every retry.
       let forked: Awaited<ReturnType<typeof http>>;
       let f0 = Date.now();
-      const deadline = Date.now() + 60_000;
+      const deadline = Date.now() + 300_000;
       row.fork_not_found_retries = 0;
       for (;;) {
         f0 = Date.now();
         forked = await http("POST", `${platform}/v1/machines/${encodeURIComponent(row.parent)}/fork`, { clientKey }, platformHeaders(), 180_000, true);
-        if (!notFound(forked.status, forked.body) || Date.now() > deadline) break;
+        if (!retryableFork(forked.status, forked.body) || Date.now() > deadline) break;
         row.fork_not_found_retries++;
-        await new Promise((r) => setTimeout(r, 3_000));
+        await new Promise((r) => setTimeout(r, forked.status === 503 ? 10_000 : 3_000));
       }
       row.fork_call_ms = Date.now() - f0;
       row.fork_status = forked.status;
