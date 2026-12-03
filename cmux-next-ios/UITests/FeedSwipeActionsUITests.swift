@@ -25,8 +25,8 @@ final class FeedSwipeActionsUITests: XCTestCase {
         XCTAssertTrue(list.waitForExistence(timeout: 30), "the Feed's table\n\(app.debugDescription)")
         // A permission row: Deny (outermost, the full swipe) and Allow.
         let permission = list.cells["feed.row.f-permission"]
-        XCTAssertTrue(permission.waitForExistence(timeout: 10), "a permission row\n\(app.debugDescription)")
         reveal(permission, in: list)
+        XCTAssertTrue(permission.waitForExistence(timeout: 10), "a permission row\n\(app.debugDescription)")
         attach(app, "list")
         permission.swipeLeft()
         // "Allow" is the swipe action's own label (the card's button says "Allow once"); the card's own
@@ -89,10 +89,20 @@ final class FeedSwipeActionsUITests: XCTestCase {
 
     /// Scrolls the list with slow swipes until `cell` starts in its upper part.
     @MainActor private func reveal(_ cell: XCUIElement, in list: XCUIElement) {
-        for _ in 0..<12 {
+        // The list is a collection view: only the rows on screen are in the accessibility tree, so a row
+        // not found yet is looked for down the list first, then back up it.
+        var upward = false
+        var misses = 0
+        for _ in 0..<24 {
             let top = list.frame.minY + 100, limit = list.frame.minY + list.frame.height * 0.6
             if cell.exists, cell.frame.minY >= top, cell.frame.minY <= limit { return }
-            if cell.exists, cell.frame.minY < top { list.swipeDown(velocity: .slow) } else { list.swipeUp(velocity: .slow) }
+            if cell.exists {
+                if cell.frame.minY < top { list.swipeDown(velocity: .slow) } else { list.swipeUp(velocity: .slow) }
+                continue
+            }
+            misses += 1
+            if misses == 8 { upward = true }
+            if upward { list.swipeDown(velocity: .slow) } else { list.swipeUp(velocity: .slow) }
         }
     }
 
