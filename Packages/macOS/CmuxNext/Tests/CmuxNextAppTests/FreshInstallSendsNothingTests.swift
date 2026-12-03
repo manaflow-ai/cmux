@@ -22,7 +22,7 @@ import Testing
     private func reporter(bundleID: String, defaults: UserDefaults) -> CrashReporter {
         CrashReporter.forThisLaunch(bundleID: bundleID, info: ["CFBundleShortVersionString": "1.0.0", "CFBundleVersion": "1"],
                                     defaults: defaults, managed: FixedManagedPreferenceReader(ManagedPreferences()),
-                                    environment: [:])
+                                    environment: [:], processName: "cmux")
     }
 
     @Test func aFreshInstallStartsNoCrashReporterOnAnyChannel() {
