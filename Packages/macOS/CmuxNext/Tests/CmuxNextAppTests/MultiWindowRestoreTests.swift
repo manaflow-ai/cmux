@@ -5,6 +5,7 @@ import CmuxNextAppCore
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextTestSupport
+import CmuxNextUpdater
 import Foundation
 import Testing
 
@@ -84,8 +85,38 @@ struct MultiWindowRestoreTests {
                                        tabKinds: tabs))
                 }
                 #expect(saved[2].profile == room.id, "window 3 is not on the new space")
+                // Background links can raise a document while another or its child still has the keyboard.
+                let frontWindow = try #require(first.window), rearWindow = try #require(second.window)
+                let saver = before.windows.recordSaver
+                let child = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+                frontWindow.addChildWindow(child, ordered: .above)
+                saver.preserveUpdateWindowOrder([rearWindow, frontWindow], key: child)
+                #expect(saver.currentRecords().min { $0.order < $1.order }?.id == front)
+                frontWindow.removeChildWindow(child)
+                child.orderOut(nil)
+                saver.preserveUpdateWindowOrder([rearWindow, frontWindow], key: nil)
+                #expect(saver.currentRecords().min { $0.order < $1.order }?.id == secondID)
+                saver.preserveUpdateWindowOrder([], key: nil)
+                frontWindow.makeKeyAndOrderFront(nil)
+                before.windows.didActivate(first)
+
+                // Sparkle hides the visible stack before the quit saves it. AppKit can deliver a
+                // final key change for a different document while those windows leave the screen.
+                let stack = NSApp.orderedWindows.filter(\.isVisible).compactMap { window in
+                    before.windows.controllers.first(where: { $0.window === window })?.state.id
+                }
+                #expect(stack.count == saved.count)
+                #expect(stack.first == front)
+                before.updater.updaterWillRelaunchApplication()
+                before.windows.didActivate(second)
+                let socketPath = try #require(await before.launchRecordSocketPath)
+                #expect(before.launchRecordSnapshot(images: [:], socketPath: socketPath).windows.map(\.id) == stack)
+                let cache = try #require(before.layoutCacheJSON())
+                let cached = try LayoutCacheFFI.decoder().decode(LayoutCacheDocument.self, from: Data(cache.utf8))
+                #expect(cached.windows.map(\.id) == stack)
                 await before.windows.prepareForTermination()
                 let records = await before.daemon.windowState?.document.windows ?? []
+                #expect(records.filter { !$0.isClosed }.sorted { $0.order < $1.order }.map(\.id) == stack)
                 for window in saved {
                     #expect(records.contains { $0.id == window.id && !$0.isClosed }, "window \(window.id) has no open record: \(records.map(\.id))")
                 }

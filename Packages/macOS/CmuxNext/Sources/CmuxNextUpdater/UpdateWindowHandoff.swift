@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 public import Foundation
 public import CmuxNextDesign
 
@@ -41,12 +41,22 @@ public final class UpdateWindowHandoff {
 
     /// Front first (`NSApp.orderedWindows`), so ``restore()`` brings them back in the same order.
     private var hidden: [Hidden] = []
+    /// Supplies the visible stack before hiding, and releases it if the install is abandoned.
+    public var preserveWindowOrder: ([NSWindow]) -> Void = { _ in }
+    private weak var originalKey: NSWindow?
     /// The windows were ordered out (``leaveScreen()``); a frozen handoff never orders them out.
     private var orderedOut = false
     private let unsaved: QuitUnsavedRegistry
     /// The windows' pictures, when they stay on screen across the relaunch: the windows leave only once the
     /// pictures are up over them, so no frame shows neither.
     private let afterimage: RelaunchAfterimage?
+    /// `updates.keepWindowsDuringRestart` (the updater's ``UpdatePreferences/keepWindowsDuringRestart``, set by
+    /// ``attach(to:)``), read as each relaunch is decided. Off (the default; Leo, 2026-11-23: "just do the normal
+    /// close to update again ... the layout shift and the jarringness is a bit too much"): no pictures, the
+    /// windows leave at once and the relaunched app opens them again.
+    var keepsWindows: @MainActor () -> Bool = { false }
+    /// Starts the pictures (the afterimage's ``RelaunchAfterimage/begin(activates:)``; replaced by tests).
+    var startsPictures: (@MainActor () -> Void)?
 
     public init(unsaved: QuitUnsavedRegistry, stateDirectory: URL? = nil) {
         self.unsaved = unsaved
@@ -60,20 +70,26 @@ public final class UpdateWindowHandoff {
         updater.hidesForRelaunch = { _ = self.hide() }
         updater.installAbandoned = { self.restore() }
         updater.afterimage = afterimage
+        keepsWindows = { [weak updater] in updater?.preferences.keepWindowsDuringRestart == true }
     }
 
-    /// A relaunch is decided (every path: ``UpdaterService/willRelaunch``): the windows are pictured for the afterimage,
-    /// unless the quit will ask about unsaved documents (that sheet stays in view).
+    /// A relaunch is decided (every path: ``UpdaterService/willRelaunch``): with `updates.keepWindowsDuringRestart`
+    /// on, the windows are pictured for the afterimage, unless the quit will ask about unsaved documents (that sheet
+    /// stays in view). With it off nothing starts here, and ``hide()`` takes the windows off screen at once.
     public func relaunchDecided() {
-        guard unsaved.unsaved().isEmpty else { return }
-        afterimage?.begin(activates: NSApp.isActive)
+        guard keepsWindows(), unsaved.unsaved().isEmpty else { return }
+        if let startsPictures { startsPictures() } else { afterimage?.begin(activates: NSApp.isActive) }
     }
 
     /// Hides every visible window; false when it did not (unsaved documents).
     @discardableResult
     public func hide() -> Bool {
         guard hidden.isEmpty, unsaved.unsaved().isEmpty else { return false }
-        hidden = NSApp.orderedWindows.filter(\.isVisible).map {
+        let visible = NSApp.orderedWindows.filter(\.isVisible)
+        guard !visible.isEmpty else { return false }
+        preserveWindowOrder(visible)
+        originalKey = NSApp.keyWindow
+        hidden = visible.map {
             Hidden(window: $0, ignoresMouse: $0.ignoresMouseEvents, animation: $0.animationBehavior)
         }
         for entry in hidden { entry.window?.ignoresMouseEvents = true }
@@ -95,7 +111,8 @@ public final class UpdateWindowHandoff {
         orderedOut = true
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for entry in hidden {
+        // The key document goes last so AppKit cannot transfer its keys to a document behind it.
+        for entry in hidden.reversed() {
             guard let window = entry.window else { continue }
             window.animationBehavior = .none
             window.orderOut(nil)
@@ -106,13 +123,17 @@ public final class UpdateWindowHandoff {
     /// Brings the hidden windows back as they were, in their old order (the front one last, so it is front).
     public func restore() {
         afterimage?.cancel()
+        guard !hidden.isEmpty else { return }
         for entry in hidden.reversed() {
             guard let window = entry.window else { continue }
             window.ignoresMouseEvents = entry.ignoresMouse
             if orderedOut { window.orderFront(nil) }
             window.animationBehavior = entry.animation
         }
+        if NSApp.isActive, let originalKey, originalKey.isVisible { originalKey.makeKey() }
+        originalKey = nil
         hidden = []
         orderedOut = false
+        preserveWindowOrder([])
     }
 }
