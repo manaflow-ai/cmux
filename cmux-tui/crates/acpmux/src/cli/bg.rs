@@ -1,10 +1,17 @@
-//! `acpmux bg start|list`: the command-line spelling of the
+//! `acpmux bg start|list|output|stop`: the command-line spelling of the
 //! session-owned background task RPCs used by the acpmux MCP server.
 //!
 //! The daemon remains the authority for caller identity and task ownership.
 //! This client only supplies the current session id, so a command run from an
-//! agent keeps the same checks as `bg_start` and `bg_list` in
-//! `acpmux_mcp_bg.rs`.
+//! agent keeps the same checks as `bg_start`, `bg_list`, `bg_output` and
+//! `bg_stop` in `acpmux_mcp_bg.rs`: a list or a stop reaches only the tasks its
+//! caller started (`hub::BgScope`), and this CLI never widens a stop.
+//!
+//! Why the CLI has every verb: an agent's shell always has it, while the MCP
+//! tools depend on which cmux tools its chat lists. A Chief subagent whose Bash
+//! call acpmux moved into a daemon task (`bg_hook.rs`) had no tool that could
+//! stop it: Claude Code's TaskStop does not know `bg-` ids, and its cmux tools
+//! had no `bg_stop`, so duplicate CI waiters piled up (2026-12-03).
 
 use anyhow::{Result, anyhow};
 use clap::Subcommand;
@@ -40,6 +47,23 @@ pub enum BgCmd {
         /// Include tasks started by other subagents or the lead.
         #[arg(long)]
         all: bool,
+    },
+    /// Print a background task's output (the last 64 KiB by default).
+    Output {
+        /// The task's id (`bg-…`), from `bg start` or `bg list`.
+        id: String,
+        /// Start at this byte (the `nextByte` of an earlier read, with --json).
+        #[arg(long)]
+        from_byte: Option<u64>,
+        /// Read at most this many bytes (at most 1 MiB).
+        #[arg(long)]
+        max_bytes: Option<u64>,
+    },
+    /// Stop a background task you started: SIGTERM, then SIGKILL after 5 s.
+    /// Another caller's task is refused and left running.
+    Stop {
+        /// The task's id (`bg-…`), from `bg start` or `bg list`.
+        id: String,
     },
 }
 
@@ -118,6 +142,24 @@ pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
                 "callerSubagent": caller_subagent,
             }),
         ),
+        BgCmd::Output { id, from_byte, max_bytes } => (
+            method::MUX_BG_OUTPUT,
+            json!({
+                "sessionId": session,
+                "id": id,
+                "fromByte": from_byte,
+                "maxBytes": max_bytes,
+                "callerSubagent": caller_subagent,
+            }),
+        ),
+        BgCmd::Stop { id } => (
+            method::MUX_BG_STOP,
+            json!({
+                "sessionId": session,
+                "id": id,
+                "callerSubagent": caller_subagent,
+            }),
+        ),
     };
     let reply = client.request(method, params).await?;
     if json_out {
@@ -135,6 +177,7 @@ pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
                 }
             }
         }
+        method::MUX_BG_OUTPUT => print!("{}", text(&reply, "text")),
         _ => print_task(&reply),
     }
     Ok(())
