@@ -35,7 +35,6 @@ STUB_FILE = f"{GUEST_DIR}/proof-model-stub.py"
 SCRIPT_FILE = f"{GUEST_DIR}/proof-model-stub.json"
 LOG_FILE = f"{GUEST_DIR}/proof-model-stub.log"
 READY_FILE = f"{GUEST_DIR}/proof-model-stub.ready"
-GUEST_AGENT_AUTH_DIR = "/home/cmux/.config/cmux/agent-auth"
 # Codex's OAuth client: acpmux's CODEX_CLIENT_ID (cmux-tui/crates/acpmux/src/chatgpt/mod.rs); a test pins the two.
 CODEX_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 ACPMUX_CODEX_CLIENT_RS = ROOT / "cmux-tui/crates/acpmux/src/chatgpt/mod.rs"
