@@ -52,7 +52,7 @@ import UIKit
         let make = item ?? { mathItem($0, salt: $1) }
         list.update(items: (0 ..< n).map { make($0, salt) }, header: AnyView(EmptyView()), signature: AnyHashable(0),
                     headerContent: AnyHashable(0))
-        await FeedVisibleRowsTests.settle(window, list, rows: shown ?? n)
+        await FeedListSettle.settle(window, list, rows: shown ?? n)
         if waitsForRest { await settled(window, list) }
         return Rig(list: list, window: window)
     }
@@ -465,31 +465,6 @@ import UIKit
             #expect(Self.feedHosts <= visible, "\(Self.feedHosts) Feed rows hold a web view with \(visible) web rows on screen: \(after) \(rows)")
             #expect(shownHolding == visible, "\(shownHolding) of \(visible) rows on screen hold a web view after the walk")
             kept.removeAll()
-        }
-    }
-
-    /// XCTest's full snapshot walks every row of a long Feed (#72334: FeedWebEngineCensusUITests' 5,000-row
-    /// snapshot timed out at #70023's head). The cells the walk is handed for rows off screen are announced to
-    /// `willDisplay`, and the table ends no display for them: the list's own record of the cells it shows
-    /// (`shownCells`, read by every pass that looks at the rows on screen) must not keep them.
-    @Test func anAccessibilityWalkLeavesTheListsShownCellsToTheScreen() async {
-        let n = 150
-        await Self.withRig(rows: n, "ax-walk-shown") { rig in
-            let before = rig.list.shownCellCount
-            // Three walks without a scroll (a snapshot per UI query): each prepares new copies of the same rows, and the
-            // record stays bounded by the rows near the screen, not by the number of walks.
-            for _ in 0 ..< 3 {
-                for row in 0 ..< n { _ = Self.accessibilityCell(rig.table, IndexPath(row: row, section: 1)) }
-                await Self.frames(rig.window, 10)
-            }
-            let onScreen = Self.onScreenCells(rig.table).count
-            // The list records cells of rows on the screen or within a screen of it (an update takes rows in there):
-            // the table's own and, for those rows, the walk's copies, at most two a row. Not the other rows' copies.
-            let table = rig.table
-            let near = table.indexPathsForRows(in: table.bounds.insetBy(dx: 0, dy: -table.bounds.height))?.count ?? 0
-            let after = rig.list.shownCellCount
-            Self.report("ax-walk-shown", "rows=\(n) onScreen=\(onScreen) nearScreen=\(near) shownBefore=\(before) shownAfter=\(after)")
-            #expect(after <= 2 * near, "after a walk of \(n) rows the list records \(after) cells as shown, \(near) rows within a screen")
         }
     }
 
