@@ -330,10 +330,14 @@ class HeadCompileReadsTheClient(unittest.TestCase):
     # stop-linux-legs-on-compile-red runs on `verdict` and passes on `compiles`: while it ran only on a red, every
     # later base run skipped it and base-red readers kept run 46958724245's compile red (2026-12-02) for a day.
     def test_the_verdict_output_tells_compiles_red_and_none_apart(self):
-        for case, want in (((0, ""), "verdict=compiles"), ((1, RAN_RED), "verdict=red"), ((1, REFUSED), "verdict=none")):
-            with self.subTest(want=want):
-                self.compile_beside(self.env(case))
-                self.assertEqual(self.verdict, want)
+        stub = self.dir / "head-compile-stub.sh"
+        stub.write_text('exit "$STUB_CODE"\n')
+        for code, want in ((0, ("red=false", "verdict=compiles")), (1, ("red=true", "verdict=red")),
+                           (75, ("red=false", "verdict=none"))):
+            with self.subTest(code=code):
+                env = {**self.env((0, "")), "HEAD_COMPILE": str(stub), "STUB_CODE": str(code)}
+                done, red = self.compile_beside(env)
+                self.assertEqual((done.returncode, red, self.verdict), (0, *want), done.stdout)
 
     def test_the_stop_job_runs_and_passes_when_the_commit_compiles(self):
         flow = (ROOT / ".github/workflows/cmux-tui-artifacts.yml").read_text()
