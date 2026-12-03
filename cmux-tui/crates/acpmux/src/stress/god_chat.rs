@@ -544,12 +544,17 @@ fn god_chat_alone() {
         !god.again_read.is_nan() && !small.again_read.is_nan(),
         "the store opened for the second restart"
     );
-    flat("restart bytes read", small.again_read, god.again_read, 1024.0 * 1024.0);
+    // Judged on the whole restart, in `Hub::new` and in the background after it, as the first start
+    // below is: the restore's tasks run on the runtime's workers while `Hub::new` is still being
+    // timed, so under CPU load a share of the background read lands in the foreground count. The
+    // split moved by load and the total did not (nightly 47000246352, after #71305: chat-x0.1-cpu
+    // small 6.6 + 13.6 MB, god 11.4 + 12.0 MB, foreground ratio 1.72, total 1.16; chat-x1-cpu
+    // small 6.6 + 13.5 MB, god 10.1 + 11.9 MB, foreground 1.53, total 1.10). The split is printed.
     flat(
-        "restart background bytes read",
-        small.again_after_read,
-        god.again_after_read,
-        1024.0 * 1024.0,
+        "restart bytes read",
+        small.again_read + small.again_after_read,
+        god.again_read + god.again_after_read,
+        2.0 * 1024.0 * 1024.0,
     );
     // A first start (no restore point yet, no scan ever made a copy) reads each filled segment's
     // kind copy and the open segment, not the history: a seeded 1 GB chat read 1.18 GB in 3.7 s.
