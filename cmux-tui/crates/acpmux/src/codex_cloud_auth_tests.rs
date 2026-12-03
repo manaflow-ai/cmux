@@ -274,7 +274,7 @@ fn the_named_coderouter_passes_the_egress_gate_and_nothing_else_does() {
     assert!(cmux_egress::check("unrelated-coderouter-test.org", "test").is_err());
 }
 
-/// Leo, 2026-12-01: "idk how well we detect codex right now". cmux34's NIGHTLY, 2026-12-03: a
+/// Leo, 2026-12-01: "idk how well we detect codex right now". a NIGHTLY, 2026-12-03: a
 /// Codex chat on a Cloud VM whose account has no ChatGPT connection failed its turn on a bare
 /// "unexpected status 401 Unauthorized: …" from the machine's model route, untyped, so the chat
 /// showed no Sign in card. It now says Codex is not signed in and is typed `auth.signed_out`.

@@ -197,7 +197,7 @@ fn global_scan_keeps_multiple_sessions_before_move_switches() {
     assert_eq!(command, vec!["agent", "move", "first", "second", "--interrupt"]);
 }
 
-/// cmux34's NIGHTLY, 2026-12-03: `cmux move S --to vm_… --timings --json` was refused
+/// a NIGHTLY, 2026-12-03: `cmux move S --to vm_… --timings --json` was refused
 /// "unknown option --json": the global scan gave `--json` to `--timings` as its value. Every
 /// switch of the verb leaves the next word alone, in any order.
 #[test]

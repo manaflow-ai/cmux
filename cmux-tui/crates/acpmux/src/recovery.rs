@@ -160,7 +160,7 @@ pub fn says_missing_openai_key(message: &str) -> bool {
 
 /// Whether `message` is codex's "unexpected status 401 Unauthorized: …": its model provider
 /// refused the request's credential. On a Cloud machine in team mode that is the Cloud model
-/// route with no ChatGPT account or model plane for this person (Leo's ask-45f594fffc, cmux34
+/// route with no ChatGPT account or model plane for this person (Leo's ask-45f594fffc, a
 /// NIGHTLY 2026-12-03: a 401 from the machine's CodeRouter), so Codex is
 /// signed out ([`auth_kind`]) and the chat shows Codex's Sign in card, not a bare failure.
 pub fn says_codex_unauthorized(message: &str) -> bool {

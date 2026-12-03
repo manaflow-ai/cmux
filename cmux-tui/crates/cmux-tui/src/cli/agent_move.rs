@@ -160,7 +160,7 @@ EXAMPLES
 /// Whether `flag` is one of the move verbs' value-less switches once `command` names the verb.
 /// The global scan reads an unknown `--flag` as taking the next word, so
 /// `cmux move S --to cloud --timings --json` handed `--json` to `--timings` and was refused
-/// "unknown option --json" (cmux34's NIGHTLY, 2026-12-03), while `--json --timings` ran.
+/// "unknown option --json" (a NIGHTLY, 2026-12-03), while `--json --timings` ran.
 pub(super) fn own_switch(command: &[String], flag: &str) -> bool {
     verb_of(command).is_some()
         && !flag.contains('=')
