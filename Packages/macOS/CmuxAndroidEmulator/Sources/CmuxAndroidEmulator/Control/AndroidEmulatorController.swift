@@ -24,8 +24,17 @@ public struct AndroidEmulatorFrame: Sendable {
 
     public var bytesPerRow: Int { width * 4 }
 
+    /// Bytes in a `width` × `height` RGBX frame, or nil when the geometry is not positive or
+    /// the size does not fit in `Int`.
+    public static func byteCount(width: Int, height: Int) -> Int? {
+        guard width > 0, height > 0 else { return nil }
+        let (row, rowOverflow) = width.multipliedReportingOverflow(by: 4)
+        let (total, totalOverflow) = row.multipliedReportingOverflow(by: height)
+        return rowOverflow || totalOverflow ? nil : total
+    }
+
     public func makeCGImage() -> CGImage? {
-        guard width > 0, height > 0, pixels.count >= bytesPerRow * height,
+        guard let byteCount = Self.byteCount(width: width, height: height), pixels.count >= byteCount,
               let provider = CGDataProvider(data: pixels as CFData) else { return nil }
         return CGImage(
             width: width,
@@ -170,13 +179,17 @@ public final class AndroidEmulatorController: Sendable {
         try await channel.serverStreaming("streamScreenshot", format) { (image: Android_Emulation_Control_Image) in
             let width = Int(image.format.width)
             let height = Int(image.format.height)
+            // Drop frames whose geometry is invalid or does not fit the pixels they carry.
+            guard let byteCount = AndroidEmulatorFrame.byteCount(width: width, height: height) else { return }
             let pixels: Data
             let shared: Bool
             if !image.image.isEmpty {
+                guard image.image.count >= byteCount else { return }
                 pixels = image.image
                 shared = false
             } else if let sharedBuffer {
-                pixels = sharedBuffer.snapshot(byteCount: width * height * 4)
+                guard byteCount <= sharedBuffer.byteCount else { return }
+                pixels = sharedBuffer.snapshot(byteCount: byteCount)
                 shared = true
             } else {
                 return

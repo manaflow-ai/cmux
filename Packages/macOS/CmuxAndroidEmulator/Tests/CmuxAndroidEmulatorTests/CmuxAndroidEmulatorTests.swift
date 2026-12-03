@@ -87,7 +87,7 @@ import Testing
         #expect(port == 5558)
     }
 
-    @Test func headlessArgumentsUseGRPCToken() {
+    @Test func headlessArgumentsUseGRPCToken() throws {
         let args = AndroidEmulatorLauncher.arguments(
             avdID: "Pixel_10_Pro", consolePort: 5556, grpcPort: 8556,
             options: .init(readOnly: true, dnsServers: ["10.0.0.2", "8.8.8.8"])
@@ -96,8 +96,9 @@ import Testing
         #expect(!args.contains("-no-window"))
         #expect(args.contains("-grpc-use-token"))
         #expect(args.contains("-read-only"))
-        #expect(args.contains("-dns-server"))
-        #expect(args.firstIndex(of: "-dns-server").map { args[$0 + 1] } == "10.0.0.2,8.8.8.8")
+        let dns = try #require(args.firstIndex(of: "-dns-server"))
+        try #require(dns + 1 < args.count, "-dns-server needs a value")
+        #expect(args[dns + 1] == "10.0.0.2,8.8.8.8")
     }
 
     @Test func launchesWithIdleShutdownSoOrphansExit() {
@@ -109,6 +110,17 @@ import Testing
 
     @Test func heartbeatStaysWellInsideIdleTimeout() {
         #expect(AndroidEmulatorLauncher.heartbeatInterval * 3 < .seconds(AndroidEmulatorLauncher.defaultIdleTimeoutSeconds))
+    }
+}
+
+@Suite struct FrameGeometryTests {
+    @Test func rejectsGeometryThatOverflowsOrIsEmpty() {
+        #expect(AndroidEmulatorFrame.byteCount(width: 1080, height: 2400) == 1080 * 2400 * 4)
+        #expect(AndroidEmulatorFrame.byteCount(width: 0, height: 2400) == nil)
+        #expect(AndroidEmulatorFrame.byteCount(width: Int.max / 2, height: 3) == nil)
+        #expect(AndroidEmulatorFrame.byteCount(width: Int.max / 8, height: 1 << 20) == nil)
+        let huge = AndroidEmulatorFrame(width: Int.max / 2, height: 3, pixels: Data(count: 16), sequence: 0)
+        #expect(huge.makeCGImage() == nil)
     }
 }
 
@@ -149,7 +161,8 @@ struct LiveEmulatorTests {
         defer { controller.close() }
         #expect(try await controller.isBooted())
         let size = try await controller.displaySize()
-        #expect(size.width > 0 && size.height > size.width)
+        // Either orientation: the guest may be rotated.
+        #expect(size.width > 0 && size.height > 0)
     }
 
     @Test func streamsScaledFrames() async throws {
