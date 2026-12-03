@@ -13,15 +13,20 @@ import UIKit
 @Suite(.serialized) struct PagedListContentScrollViewTests {
     struct Row: Identifiable, Equatable { let id: Int }
 
+    @MainActor @Observable final class Search {
+        var on = false
+    }
+
     /// One list, or another in its place (`searching`, as a screen's search swaps its own feed in).
     struct Screen: View {
         var searching = false
         var accessory = false
+        var search: Search?
         var body: some View {
-            if searching {
-                list(ids: 100 ..< 120, identifier: "contentScroll.search")
+            if searching || search?.on == true {
+                list(ids: 100 ..< 120, identifier: "contentScroll.search").transition(.opacity)
             } else {
-                list(ids: 0 ..< 40, identifier: "contentScroll.main")
+                list(ids: 0 ..< 40, identifier: "contentScroll.main").transition(.opacity)
             }
         }
 
@@ -42,12 +47,14 @@ import UIKit
         let screen: UIHostingController<Screen>
         let navigation: UINavigationController
 
-        init(accessory: Bool = false, screenNames other: UIScrollView? = nil) {
-            screen = UIHostingController(rootView: Screen(accessory: accessory))
+        init(accessory: Bool = false, search: Search? = nil, screenNames other: UIScrollView? = nil,
+             edges: [NSDirectionalRectEdge] = [.top, .bottom]) {
+            screen = UIHostingController(rootView: Screen(accessory: accessory, search: search))
             navigation = UINavigationController(rootViewController: screen)
             if let other {
-                screen.setContentScrollView(other, for: .top)
-                screen.setContentScrollView(other, for: .bottom)
+                // The screen's own scroll view, in its view (a chat's keyboard dock).
+                screen.view.addSubview(other)
+                for edge in edges { screen.setContentScrollView(other, for: edge) }
             }
             window.rootViewController = navigation
             window.makeKeyAndVisible()
@@ -105,6 +112,61 @@ import UIKit
         #expect(host.screen.contentScrollView(for: .bottom) === other)
     }
 
+    /// A screen that named its own scroll view for one edge only (the chat's dock names `.top`) keeps
+    /// both edges: the list doesn't split them.
+    @Test func aScreenThatNamedOneEdgeKeepsBoth() throws {
+        let other = UIScrollView()
+        let host = Host(screenNames: other, edges: [.top])
+        let list = try #require(host.list("contentScroll.main"), "no list in the screen")
+        #expect(host.screen.contentScrollView(for: .top) === other)
+        #expect(host.screen.contentScrollView(for: .bottom) !== list, "the list took the bottom edge of a screen that names its own")
+    }
+
+    /// A scroll view the screen named that left the screen is stale: the list takes the place.
+    @Test func aStaleScrollViewIsReplaced() throws {
+        let other = UIScrollView()
+        let host = Host(screenNames: other)
+        let list = try #require(host.list("contentScroll.main"))
+        #expect(host.screen.contentScrollView(for: .top) === other)
+        other.removeFromSuperview()
+        list.nameAsContentScrollView()
+        #expect(host.screen.contentScrollView(for: .top) === list)
+        #expect(host.screen.contentScrollView(for: .bottom) === list)
+    }
+
+    /// The list in a page of a container (TabsKit's pages, a page view): the page's controller names
+    /// it, the container's screen keeps its own.
+    @Test func aListInAContainersPageNamesOnlyItsPage() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        defer { window.isHidden = true }
+        let container = UIViewController()
+        let navigation = UINavigationController(rootViewController: container)
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        var pages: [UIHostingController<Screen>] = []
+        for x in [0, 402] {
+            let page = UIHostingController(rootView: Screen())
+            container.addChild(page)
+            page.view.frame = CGRect(x: CGFloat(x), y: 0, width: 402, height: 874)
+            container.view.addSubview(page.view)
+            page.didMove(toParent: container)
+            pages.append(page)
+        }
+        for _ in 0 ..< 20 {
+            window.layoutIfNeeded()
+            CATransaction.flush()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        let lists = pages.map { page in Host.find(in: page.view) { $0 is PagedListCollectionView } }
+        #expect(lists.allSatisfy { $0 != nil })
+        for (page, list) in zip(pages, lists) {
+            #expect(page.contentScrollView(for: .top) === list)
+        }
+        for list in lists {
+            #expect(container.contentScrollView(for: .top) !== list, "a page's list named the container's screen")
+        }
+    }
+
     /// The screen swaps another list in (a search's own feed): the new one takes the place of the one
     /// that left the window, and the first takes it back when it returns.
     @Test func aListSwappedInTakesThePlaceOfTheOneThatLeft() throws {
@@ -119,6 +181,24 @@ import UIKit
         }
         host.screen.rootView = Screen(searching: false)
         host.settle()
+        let back = try #require(host.list("contentScroll.main"))
+        #expect(host.screen.contentScrollView(for: .top) === back)
+    }
+
+    /// The same swap on an animation: the new list joins while the old one still fades out; once the
+    /// old one leaves, the new one holds the place.
+    @Test func anAnimatedSwapEndsOnTheNewList() throws {
+        let search = Search()
+        let host = Host(search: search)
+        _ = try #require(host.list("contentScroll.main"))
+        withAnimation(.easeInOut(duration: 0.3)) { search.on = true }
+        host.settle(1)
+        #expect(host.list("contentScroll.main") == nil, "the old list never left")
+        let found = try #require(host.list("contentScroll.search"), "the search list never showed")
+        #expect(host.screen.contentScrollView(for: .top) === found)
+        #expect(host.screen.contentScrollView(for: .bottom) === found)
+        withAnimation(.easeInOut(duration: 0.3)) { search.on = false }
+        host.settle(1)
         let back = try #require(host.list("contentScroll.main"))
         #expect(host.screen.contentScrollView(for: .top) === back)
     }
@@ -167,6 +247,87 @@ import UIKit
         controller.attach(nil)
         #expect(!control.accessibilityFocus(150))
         #expect(posted.count == 2)
+    }
+}
+
+/// A screen scrolls to a row far from the reader in a windowed model (I7-4: Reveal in List over
+/// 10,000 workspaces): `model.focus(on:)` brings the row in from disk, `scrollTo` waits for it, and
+/// while it waits and scrolls the list reports no reading row, so the window never moves back to the
+/// old reader and the scroll arrives.
+@MainActor
+@Suite(.serialized) struct PagedListSeekHoldTests {
+    struct Row: Identifiable, Equatable, Sendable, Codable { let id: Int }
+
+    func drain(_ model: PagedListModel<Row>) async {
+        for _ in 0 ..< 4 {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                model.spillStats { _, _, _ in done.resume() }
+            }
+        }
+    }
+
+    @Test func aFarRowBroughtIntoTheWindowIsScrolledToAndTheWindowHolds() async throws {
+        let all = (0 ..< 10_000).map { Row(id: $0) }
+        let model = PagedListModel<Row>(direction: .down, memory: .window(200)) { _ in
+            PagedListPage(items: all, nextCursor: nil)
+        }
+        await model.loadFirst()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        defer { window.isHidden = true }
+        let root = UIViewController()
+        window.rootViewController = root
+        let controller = PagedListController<Row, Text>(direction: .down, row: { Text("Row \($0.id)").frame(height: 44) },
+                                                        edgeView: { _, _ in AnyView(EmptyView()) })
+        controller.animatesNewest = false
+        let control = PagedListControl<Int>()
+        controller.attach(control)
+        var reports: [Int] = []
+        controller.onReading = { id in
+            reports.append(id)
+            model.reading(id)
+        }
+        controller.loadMore = { Task { await model.loadMore() } }
+        controller.loadNewer = { model.loadNewer() }
+        controller.collectionView.frame = root.view.bounds
+        root.view.addSubview(controller.collectionView)
+        window.makeKeyAndVisible()
+        let list = controller.collectionView
+        func sync() async {
+            await drain(model)
+            controller.update(items: model.items, edge: model.edge, newerEdge: model.newerEdge)
+            for _ in 0 ..< 3 {
+                list.layoutIfNeeded()
+                CATransaction.flush()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+        }
+        await sync()
+        await sync()
+
+        // The reader mid-window.
+        var first: PagedListScrollResult?
+        control.scrollTo(100, at: .top, animated: false) { first = $0 }
+        await sync()
+        #expect(first == .arrived)
+        #expect(model.readingID == 100, "the list did not report row 100 (\(String(describing: model.readingID)))")
+
+        // Row 2,100 is on disk, 2,000 rows down: the screen brings it in and scrolls to it.
+        #expect(!model.items.contains { $0.id == 2_100 })
+        #expect(model.focus(on: 2_100))
+        var result: PagedListScrollResult?
+        let reportedBefore = reports.count
+        control.scrollTo(2_100, at: .top, animated: false) { result = $0 }
+        #expect(result == nil, "the scroll did not wait for its row")
+        for _ in 0 ..< 40 where result == nil { await sync() }
+        #expect(result == .arrived, "the scroll ended \(String(describing: result))")
+        let during = Array(reports[reportedBefore...])
+        #expect(during.allSatisfy { $0 == 2_100 }, "rows reported while the scroll waited or ran: \(during.prefix(8))")
+        let frame = try #require(control.frame(of: 2_100))
+        #expect(abs(frame.minY - list.adjustedContentInset.top) <= 0.5, "row 2,100's top is at \(frame.minY)")
+        // The window stays on the row.
+        for _ in 0 ..< 5 { await sync() }
+        #expect(model.items.contains { $0.id == 2_100 }, "the window moved back off row 2,100")
+        #expect(model.readingID == 2_100)
     }
 }
 #endif

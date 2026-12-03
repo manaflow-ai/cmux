@@ -360,33 +360,72 @@ final class PagedListCollectionView: UICollectionView {
         onWindow?()
     }
 
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { handBackContentScrollView() }
+    }
+
     /// The list is its screen's content scroll view for both edges, as Workspaces' and the Feed's own
     /// collections were: the navigation bar's search drawer and scroll edge follow `.top`, the tab
-    /// bar's minimize on scroll follows `.bottom`. Each controller from the list's own up to its
-    /// screen (the one in a navigation stack, a presented one, the window's root) is told, unless it
-    /// already names a scroll view of its own (a chat's keyboard dock). A list that left the window
-    /// (the screen's search swapped another list in) hands its place to the one that came. The walk
-    /// follows the views, not controller parents, which SwiftUI may set after the view is in place.
+    /// bar's minimize on scroll follows `.bottom`. Told: the library's own host controller (a list with
+    /// an accessory) and the first controller above it, the screen (a navigation stack's, a tab's, a
+    /// presented one, or a page in a container: never further up, so a container's other pages and its
+    /// own screen keep theirs). A controller that names another scroll view that is in its view and on
+    /// screen keeps both edges (a chat's keyboard dock), and the walk stops there; another list, or a
+    /// view that left the screen, is replaced (the newest list wins, as a search's own list does).
     func nameAsContentScrollView() {
+        for controller in contentScrollViewControllers() {
+            if Self.namesOwnScrollView(controller, besides: self) { return }
+            controller.setContentScrollView(self, for: .top)
+            controller.setContentScrollView(self, for: .bottom)
+        }
+    }
+
+    /// Leaving the window: where a controller names this list, another list still on screen in its
+    /// view takes the place (a search list swapped out on an animation), or nothing does.
+    private func handBackContentScrollView() {
+        for controller in contentScrollViewControllers() {
+            let named: [NSDirectionalRectEdge] = [.top, .bottom].filter { controller.contentScrollView(for: $0) === self }
+            guard !named.isEmpty else { continue }
+            let next = controller.viewIfLoaded.flatMap { Self.otherList(in: $0, besides: self) }
+            for edge in named { controller.setContentScrollView(next, for: edge) }
+        }
+    }
+
+    /// The library's host controller (if the list is in one) and the first controller above it.
+    private func contentScrollViewControllers() -> [UIViewController] {
+        var found: [UIViewController] = []
         var view: UIView? = self
         while let current = view {
             if let controller = current.next as? UIViewController {
-                if controller is UINavigationController || controller is UITabBarController
-                    || controller is UISplitViewController { return }
-                for edge in [NSDirectionalRectEdge.top, .bottom] {
-                    let named = controller.contentScrollView(for: edge)
-                    if named == nil || (named is PagedListCollectionView && named?.window == nil) {
-                        controller.setContentScrollView(self, for: edge)
-                    }
-                }
-                let parent = controller.parent
-                if parent is UINavigationController || parent is UITabBarController || parent is UISplitViewController
-                    || (parent == nil && controller.presentingViewController != nil)
-                    || controller === window?.rootViewController { return }
+                found.append(controller)
+                if !(controller is PagedListHostController) { break }
             }
             view = current.superview
         }
+        return found
     }
+
+    /// The controller names, for either edge, a scroll view other than `list` that is not a list and
+    /// is still on screen in its view: the screen's own choice.
+    private static func namesOwnScrollView(_ controller: UIViewController, besides list: UIScrollView) -> Bool {
+        [NSDirectionalRectEdge.top, .bottom].contains { edge in
+            guard let named = controller.contentScrollView(for: edge), named !== list,
+                  !(named is PagedListCollectionView), named.window != nil,
+                  let root = controller.viewIfLoaded, named.isDescendant(of: root) else { return false }
+            return true
+        }
+    }
+
+    /// Another list on screen under `view`.
+    private static func otherList(in view: UIView, besides list: UIView) -> PagedListCollectionView? {
+        if let other = view as? PagedListCollectionView, other !== list, other.window != nil { return other }
+        for sub in view.subviews {
+            if let hit = otherList(in: sub, besides: list) { return hit }
+        }
+        return nil
+    }
+
     /// While a set of the offset runs, what it asked for (each outermost set numbered): UIKit may
     /// move the offset further inside it (rows above it sized as they came into view, with the
     /// content moved by as much), which is its correction, not the finger's or the fling's move.
