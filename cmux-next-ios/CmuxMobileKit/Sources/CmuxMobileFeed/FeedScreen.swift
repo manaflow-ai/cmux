@@ -72,8 +72,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
             // FEED-15's probe (CMUX_MOBILE_FEED_SHIFT_PROBE=1) takes PagedList's own offset moves, so a step
             // that undoes one is judged on the read row's move on screen, and its frame-shift measure.
             if FeedShiftProbe.enabled {
-                probe.offsetCorrected = { FeedShiftProbe.shared.offsetCorrected($0) }
-                probe.frameShift = { FeedShiftProbe.shared.libraryShift($0) }
+                // scratch I8-10: unwired (KVO alone), no offsetCorrected or frameShift.
             }
             FeedStressRig.shared.start(store: store)
             // Screenshot rig: CMUX_MOBILE_FEED_SHOT_EVENT=<event id> scrolls that event to the top.
