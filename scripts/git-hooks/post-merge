@@ -121,7 +121,7 @@ while IFS= read -r remote; do
                         fi
                         while IFS= read -r source; do
                             [[ -n "$source" ]] && copy_sources+=("$source")
-                        done <<<"$sources"
+                        done < <(printf '%s\n' "$sources")
                     fi
                     if (( ${#copy_sources[@]} )) && ! git diff --quiet "$trusted_sha" -- "${copy_sources[@]}"; then
                         echo "warning: cmux merge-driver installer inputs differ from trusted $trusted_branch; rerun from a clean checkout." >&2

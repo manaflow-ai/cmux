@@ -180,34 +180,92 @@ public final class FeedStore {
 
     public private(set) var items: [FeedItem] {
         didSet {
-            guard items != oldValue else { return }
-            // Events read before (this launch or an earlier one) stay read when the Mac
-            // reports them again.
-            if items.contains(where: { !$0.isRead && readSet.contains($0.id) }) {
-                items = items.map { item in
-                    var item = item
-                    if readSet.contains(item.id) { item.isRead = true }
-                    return item
-                }
+            // Inside `batch`: lookups stay right, the derived work waits for the batch's end.
+            if batchDepth > 0 {
+                itemIndexStale = true
                 return
             }
-            // A done event that left the window stays done when the Mac reports it again.
-            if !evictedDoneSet.isEmpty, items.contains(where: { !$0.isDone && evictedDoneSet.contains($0.id) }) {
-                items = items.map { item in
-                    var item = item
-                    if evictedDoneSet.contains(item.id) { item.isDone = true }
-                    return item
-                }
-                return
-            }
-            reindex()
-            recordReadMarks()
-            refreshDerived()
-            #if DEBUG
-            if FeedStressRig.shared.config.logsChurn { FeedStore.logChange(from: oldValue, to: items) }
-            #endif
-            onItemsChange?(items)
+            itemsChanged(from: oldValue)
         }
+    }
+
+    /// Runs `body`'s writes as one change: the comparison, read marks, derived lists and
+    /// `onItemsChange` run once at its end, not once per upsert, remove or resolve. A ledger
+    /// read on a busy Mac writes many items at once, and each write ran all of them.
+    public func batch(_ body: () -> Void) {
+        if batchDepth == 0 { batchStart = items }
+        batchDepth += 1
+        body()
+        batchDepth -= 1
+        guard batchDepth == 0, let start = batchStart else { return }
+        batchStart = nil
+        itemsChanged(from: start)
+    }
+
+    @ObservationIgnored private var batchDepth = 0
+    @ObservationIgnored private var batchStart: [FeedItem]?
+    /// Item changes that ran the derived work (tests: once per batch).
+    @ObservationIgnored public private(set) var derivedRuns = 0
+
+    /// What follows a change of `items` (once per write, or once per `batch`).
+    private func itemsChanged(from oldValue: [FeedItem]) {
+        guard items != oldValue else { return }
+        // Events read before (this launch or an earlier one) stay read when the Mac
+        // reports them again.
+        if items.contains(where: { !$0.isRead && readSet.contains($0.id) }) {
+            items = items.map { item in
+                var item = item
+                if readSet.contains(item.id) { item.isRead = true }
+                return item
+            }
+            return
+        }
+        // A done event that left the window stays done when the Mac reports it again.
+        if !evictedDoneSet.isEmpty, items.contains(where: { !$0.isDone && evictedDoneSet.contains($0.id) }) {
+            items = items.map { item in
+                var item = item
+                if evictedDoneSet.contains(item.id) { item.isDone = true }
+                return item
+            }
+            return
+        }
+        reindex()
+        recordReadMarks()
+        #if DEBUG
+        if FeedStressRig.shared.config.logsChurn { FeedStore.logChange(from: oldValue, to: items) }
+        #endif
+        scheduleDerived()
+    }
+
+    /// Runs the derived pass later (live mode: at the next display frame), so every Feed write of
+    /// a frame (a ledger read, a tree change, a Needs You set, a notification, an answer) shares
+    /// one pass: the screen shows one state a frame. Nil: at once (tests, previews, mock mode).
+    @ObservationIgnored public var derivedScheduler: (@MainActor (@escaping @MainActor () -> Void) -> Void)?
+    @ObservationIgnored private var derivedScheduled = false
+
+    private func scheduleDerived() {
+        guard let derivedScheduler else {
+            derivedPass()
+            return
+        }
+        guard !derivedScheduled else { return }
+        derivedScheduled = true
+        derivedScheduler { [weak self] in self?.flushDerived() }
+    }
+
+    /// Runs a scheduled derived pass now (the frame came, or a caller reads the lists at once).
+    public func flushDerived() {
+        guard derivedScheduled else { return }
+        derivedScheduled = false
+        derivedPass()
+    }
+
+    /// The filtered list, the counts and `onItemsChange`: once per frame's changes.
+    // perf-hot: 1/frame feed-derived-pass
+    private func derivedPass() {
+        derivedRuns += 1
+        refreshDerived()
+        onItemsChange?(items)
     }
 
     /// How many events the Feed holds in memory: the newest, plus any open ask
@@ -241,6 +299,9 @@ public final class FeedStore {
     @ObservationIgnored private var spilledIDs: Set<String> = []
     /// Spilled events the source withdrew (`remove`): they do not come back.
     @ObservationIgnored private var removedWhileSpilled: Set<String> = []
+    /// Events a page read back from disk brought into the window (`loadOlderPage`), until the list
+    /// takes them (`takeReadBack`): old events, never new ones, though the list never showed them.
+    @ObservationIgnored private var readBackIDs: Set<String> = []
     /// Mark All as Read covered every event up to then, the spilled ones too.
     @ObservationIgnored private var allReadThrough: Date?
     public private(set) var isLoadingOlder = false
@@ -271,6 +332,7 @@ public final class FeedStore {
         }
         if let spill, !spilled.isEmpty {
             spilledIDs.formUnion(spilled.map(\.id))
+            if !readBackIDs.isEmpty { readBackIDs.subtract(spilled.map(\.id)) }
             spill.push(spilled)
             olderOnDisk += spilled.count
         }
@@ -313,7 +375,7 @@ public final class FeedStore {
         let encoder = JSONEncoder()
         let window = (try? encoder.encode(items))?.count ?? 0
         let waiting = spill.flatMap { try? encoder.encode($0.rowsInMemory()) }?.count ?? 0
-        let ids = spilledIDs.union(removedWhileSpilled).reduce(0) { $0 + $1.utf8.count }
+        let ids = spilledIDs.union(removedWhileSpilled).union(readBackIDs).reduce(0) { $0 + $1.utf8.count }
         return window + waiting + ids
     }
 
@@ -326,7 +388,14 @@ public final class FeedStore {
         olderOnDisk = 0
         spilledIDs = []
         removedWhileSpilled = []
+        readBackIDs = []
         allReadThrough = nil
+    }
+
+    /// The events read back from disk since the last call (the "N new" pill never counts them).
+    func takeReadBack() -> Set<String> {
+        defer { readBackIDs = [] }
+        return readBackIDs
     }
 
     /// The person reached the end of the Feed: the newest page of spilled events comes back
@@ -363,10 +432,12 @@ public final class FeedStore {
             }
             guard !back.isEmpty else { continue }
             windowLimit = max(windowLimit, items.count + back.count)
-            // Below the rows shown, in the order they left: the rows on screen do not move.
-            var next = items
-            next.append(contentsOf: back)
-            setItems(next)
+            readBackIDs.formUnion(back.map(\.id))
+            // At their time, a stable sort as `mergeHistory`'s: the window's own rows are newer
+            // than any page on disk and do not move, and an older row the window kept (an open
+            // ask, a reply on its way) goes below the page's newer events. Appended after it, the
+            // page put that ask above newer events until the next re-sort moved it under the reader.
+            setItems((items + back).sorted { $0.createdAt > $1.createdAt })
             return
         }
     }
@@ -392,20 +463,19 @@ public final class FeedStore {
     /// The filtered list and the count, kept with the items instead of
     /// recomputed by every body that reads them.
     private func refreshDerived() {
-        let visible = Self.pinningNeedsYou(items.filter { !$0.isDone && filter.matches($0) && !mutedWorkspaces.contains($0.workspaceID) })
+        // In time order, newest first, as `items` is, for every filter: an open ask sits at its
+        // own time like any event, and one that closes keeps its place in that order (Aziz,
+        // 2026-11-29: no pinned Needs you group; the Needs you chip and the tab's badge find the
+        // open ones).
+        let visible = items.filter {
+            !$0.isDone && filter.matches($0) && !mutedWorkspaces.contains($0.workspaceID) && !isOnClosedTab($0)
+        }
         if visible != visibleItems { visibleItems = visible }
-        let open = Set(items.lazy.filter { $0.needsYou && !$0.isDone }.map(\.id))
+        let open = Set(items.lazy.filter { $0.needsYou && !$0.isDone && !self.isOnClosedTab($0) }.map(\.id))
         if open != needsYouIDs { needsYouIDs = open }
         if open.count != needsYouCount { needsYouCount = open.count }
-    }
-
-    /// Needs you first: the asks still waiting on the person lead the list, newest first among
-    /// them, then every other event newest first. The Mac's Feed pins its open requests the same
-    /// way (CmuxNextFeed `FeedLedger`, section 0), so an ask never sinks under later turns.
-    nonisolated static func pinningNeedsYou(_ items: [FeedItem]) -> [FeedItem] {
-        // Stable: each group keeps the order it came in (newest first).
-        guard items.contains(where: \.needsYou) else { return items }
-        return items.filter(\.needsYou) + items.filter { !$0.needsYou }
+        let unread = items.contains { !$0.isRead }
+        if unread != hasUnread { hasUnread = unread }
     }
 
     /// Whether the Feed knows the ask with acpmux permission `permissionID` from `mac` closed:
@@ -440,13 +510,20 @@ public final class FeedStore {
     @ObservationIgnored private var readSet: Set<String> = []
     /// Where each item is in `items`, by id: lookups from the live ledger (one per entry,
     /// per tree update) were linear scans.
-    @ObservationIgnored private var itemIndex: [String: Int] = [:]
+    private var itemIndex: [String: Int] {
+        if itemIndexStale { reindex() }
+        return itemIndexStorage
+    }
+    @ObservationIgnored private var itemIndexStorage: [String: Int] = [:]
+    /// Items were written inside a `batch`: the index is rebuilt at its next read.
+    @ObservationIgnored private var itemIndexStale = false
 
     private func reindex() {
         var index: [String: Int] = [:]
         index.reserveCapacity(items.count)
         for (offset, item) in items.enumerated() where index[item.id] == nil { index[item.id] = offset }
-        itemIndex = index
+        itemIndexStorage = index
+        itemIndexStale = false
     }
 
     private func recordReadMarks() {
@@ -471,6 +548,29 @@ public final class FeedStore {
     public enum SyncState: Hashable, Sendable { case connecting, live }
     public var mutedWorkspaces: Set<String> = [] {
         didSet { if mutedWorkspaces != oldValue { refreshDerived() } }
+    }
+    /// Each Mac's open tabs, by Mac id (``FeedOpenTabs``): a row whose tab closed is not listed.
+    /// A Mac not here (not heard from yet) hides nothing. The rows stay in the store and the
+    /// archive, so a tab a reconnect's partial tree left out comes back with the next tree.
+    @ObservationIgnored private var openTabs: [String: FeedOpenTabs] = [:]
+
+    /// `macID`'s open tabs changed (its tree arrived, or the launch snapshot was read).
+    public func setOpenTabs(_ tabs: FeedOpenTabs, macID: String) {
+        guard !macID.isEmpty, openTabs[macID] != tabs else { return }
+        openTabs[macID] = tabs
+        refreshDerived()
+    }
+
+    /// `macID` was removed from the account: its rows are no longer checked against its tabs.
+    public func forgetOpenTabs(macID: String) {
+        guard openTabs.removeValue(forKey: macID) != nil else { return }
+        refreshDerived()
+    }
+
+    /// Whether `item` is hidden because its tab was closed (see ``FeedItem/outlivesItsTab``).
+    public func isOnClosedTab(_ item: FeedItem) -> Bool {
+        guard !openTabs.isEmpty, let mac = item.macID, let tabs = openTabs[mac] else { return false }
+        return !item.outlivesItsTab && tabs.closes(item)
     }
     /// Events that arrived while the person was scrolled away from the top.
     public private(set) var unseenNewIDs: [String] = []
@@ -521,6 +621,11 @@ public final class FeedStore {
     public func setRefreshErrorForDemo() {
         refreshError = Self.notConnectedMessage
     }
+
+    /// FeedShiftProbe: the header's error goes again.
+    public func clearRefreshErrorForDemo() {
+        refreshError = nil
+    }
     #endif
 
     public func clearRefreshError() { refreshError = nil }
@@ -534,17 +639,22 @@ public final class FeedStore {
     public private(set) var visibleItems: [FeedItem] = []
 
     public private(set) var needsYouCount = 0
+    /// Some event is unread (Mark All Notifications as Read is enabled): kept with the derived
+    /// lists, so the menu reads a flag that changes rarely instead of scanning every event.
+    public private(set) var hasUnread = false
     /// The ids of the asks still waiting on the person (`needsYou`, not done). It changes only
     /// when an ask opens or closes: the notification sync keys on it, so a re-render or a re-read
     /// of the same asks does nothing.
     public private(set) var needsYouIDs: Set<String> = []
 
-    public func count(_ filter: FeedFilter) -> Int { items.count(where: filter.matches) }
+    public func count(_ filter: FeedFilter) -> Int { items.count(where: { filter.matches($0) && !isOnClosedTab($0) }) }
 
     public func insert(_ item: FeedItem, atTop: Bool) {
         if !atTop { unseenNewIDs.append(item.id) }
         var next = items
-        next.insert(item, at: 0)
+        // At its place in time: above every event that is not newer. A live event is the newest
+        // and goes first; an older one (a Mac's request read on connect) goes where its time is.
+        next.insert(item, at: next.firstIndex { $0.createdAt <= item.createdAt } ?? next.endIndex)
         setItems(next)
     }
 
@@ -622,6 +732,9 @@ public final class FeedStore {
     public func clearForSignOut() {
         onItemsChange = nil
         actions = nil
+        // Signed out: the emptied Feed shows at once, and no frame's pass is left for it.
+        derivedScheduler = nil
+        derivedScheduled = false
         replaceAll([])
         useSpill(nil)
         evictedDoneIDs = []
@@ -641,6 +754,7 @@ public final class FeedStore {
             next.isDone = items[index].isDone
             next.resolution = items[index].resolution ?? item.resolution
             next.replies = items[index].replies
+            next.keepPlace(of: items[index])
             if items[index] != next { items[index] = next }
         } else {
             insert(item, atTop: atTop)
@@ -664,6 +778,7 @@ public final class FeedStore {
                 merged.pending = next[index].pending ?? item.pending
                 merged.error = next[index].error ?? item.error
                 merged.createdAt = next[index].createdAt
+                merged.keepPlace(of: next[index])
                 next[index] = merged
             } else {
                 positions[item.id] = next.count
