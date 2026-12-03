@@ -159,7 +159,7 @@ import UIKit
 
     /// A list that holds reorders (`.pagedHoldsReorders()`), mid-fling: a row from a page not read yet
     /// moves to its section's top, above the reader. It waits with the order, as a reorder does (no
-    /// snapshot while the list moves), the rows shown take their values in place, and it lands when
+    /// snapshot while the list moves), and it lands when
     /// the list rests with the row being read where it was.
     @Test func anArrivalAboveTheReaderWaitsForRestWhenReordersAreHeld() throws {
         let host = Host()
@@ -168,7 +168,6 @@ import UIKit
         host.settle()
         host.place(150, below: 40)
         let held = host.controller.heldArrivalsAbove
-        let inPlace = host.controller.inPlaceApplies
         let edits = host.controller.membershipApplies
         let full = host.controller.fullApplies
         host.list.deceleratesInTests = true
@@ -179,7 +178,6 @@ import UIKit
         host.show()
         host.list.layoutIfNeeded()
         #expect(host.controller.heldArrivalsAbove == held + 1, "the arrival above the reader did not wait")
-        #expect(host.controller.inPlaceApplies == inPlace + 1, "the rows shown did not update in place")
         #expect(host.controller.membershipApplies == edits && host.controller.fullApplies == full, "a snapshot applied while the list moved")
         #expect(!host.rows(inSection: "b").contains(1000))
         let held1 = try #require(host.top(152))

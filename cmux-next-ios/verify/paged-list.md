@@ -220,7 +220,7 @@ the shift measure counts it as explained, and the place it ends at is kept.
   the reader's top edge or below the viewport, and no other row moves or changes section (a busy Mac's
   row from a page not read yet moving to the top, a window dropping its far row), edits the shown
   snapshot: those rows inserted or deleted, nothing rebuilt or diffed. The update's own pass keeps the
-  row being read (the layout's target offset for the update), so no restore pass follows it; one that
+  row being read (its offset set from the layout's frame for that row after the edit, before the pass), so no restore pass follows it; one that
   misses puts the row back and counts as a restore. More rows, a row in view, a new section, an edge or
   rows arriving at a followed newest end take the full path: the whole snapshot and the reader's anchor.
   The full path cost 11.6 ms an update under the Workspaces rig's scroll (ws-500-live8, 113 of them in
