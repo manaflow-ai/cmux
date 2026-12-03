@@ -109,3 +109,33 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
+  # The app's main paths on sample data. Runs on a simulator: `xcodebuild test -scheme CmuxApp`.
+  CmuxAppUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: CmuxApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CMUX_BUNDLE_ID).uitests
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        DEVELOPMENT_TEAM: 7WLXT3NR37
+        TEST_TARGET_NAME: CmuxApp
+schemes:
+  CmuxApp:
+    build:
+      targets:
+        CmuxApp: all
+        CmuxAppUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - CmuxAppUITests
+    archive:
+      config: Release

@@ -86,6 +86,15 @@ Without `-cmux-fixture` the app is live. Sample data is always labelled on scree
 A dev build is tagged: build setting `CMUX_TAG=.mytag` gives it its own bundle id
 (`dev.cmux.mobile.mytag`), name and keychain, so tagged builds sit side by side on one phone.
 
+## Tests
+
+| What | Where | Run |
+| --- | --- | --- |
+| The list's rules (window, pages, anchors, edges) | `Modules/Tests/CmuxPagedListTests` | package scheme `CmuxModules-Package` |
+| Tokens and components (contrast floors, gutters, metrics) | `Modules/Tests/CmuxDesignSystemTests` | same |
+| Entities and ordering | `Modules/Tests/CmuxDomainTests` | same |
+| The app's main paths on sample data (tabs, pushes, the tab bar rule, empty and signed-out) | `UITests/` | `xcodebuild test -scheme CmuxApp` on a simulator |
+
 ## Module pages
 
 | Module | Page |
