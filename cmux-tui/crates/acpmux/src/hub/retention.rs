@@ -105,6 +105,7 @@ impl Hub {
     async fn retention_loop(hub: std::sync::Weak<Self>, wake: Arc<tokio::sync::Notify>) {
         {
             let mut last: Option<std::time::Instant> = None;
+            let mut pressure = store_pressure::PressureClock::default();
             loop {
                 {
                     let Some(hub) = hub.upgrade() else { return };
@@ -140,23 +141,36 @@ impl Hub {
                         hub.transcript_offload_pass().await;
                     }
                 }
-                // Size pressure (`store_pressure.rs`): measured at every wake and at least every
-                // CHECK_EVERY, whatever SPACING says.
-                {
+                // Size pressure (`store_pressure.rs`): measured at a wake and at least every
+                // CHECK_EVERY, whatever SPACING says, paced by `PressureClock`.
+                let deferred = {
                     let Some(hub) = hub.upgrade() else { return };
                     if hub.shutting_down() {
                         return;
                     }
-                    let store = hub.config.read().await.store.clone();
-                    let relieve = hub.clone();
-                    if let Err(e) =
-                        tokio::task::spawn_blocking(move || relieve.relieve_store_pressure(&store))
-                            .await
-                    {
-                        tracing::warn!("store pressure pass: {e}");
+                    if pressure.due(std::time::Instant::now()) {
+                        let store = hub.config.read().await.store.clone();
+                        let relieve = hub.clone();
+                        let report = tokio::task::spawn_blocking(move || {
+                            relieve.relieve_store_pressure(&store)
+                        })
+                        .await;
+                        let still_over = match &report {
+                            Ok(Some(report)) => report["stillOver"] == json!(true),
+                            Ok(None) => false,
+                            Err(e) => {
+                                tracing::warn!("store pressure pass: {e}");
+                                true
+                            }
+                        };
+                        pressure.measured(std::time::Instant::now(), still_over);
+                        false
+                    } else {
+                        true
                     }
-                }
-                let _ = tokio::time::timeout(store_pressure::CHECK_EVERY, wake.notified()).await;
+                };
+                let wait = pressure.wait(std::time::Instant::now(), deferred);
+                let _ = tokio::time::timeout(wait, wake.notified()).await;
             }
         }
     }

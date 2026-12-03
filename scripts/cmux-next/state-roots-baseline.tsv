@@ -50,3 +50,4 @@ cmux-tui/crates/cmux-home-rules/src/chief_home/migration.rs	1	keep	reads the old
 cmux-tui/crates/cmux-critpath/src/main.rs	1	keep	dev analysis CLI (Leo #55582): reads acpmux session logs under ~/.acpmux/sessions by default, --root overrides; ships in no app, writes nothing there
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/ChiefHome.swift	2	keep	resolver: ChiefHome
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/ChiefMigration.swift	2	keep	reads the old per-tag Chiefs (NIGHTLY only)
+cmux-tui/crates/cmux-tui-core/src/session_ledger.rs	1	keep	resolver: session_ledger::dir, the person's agent session ledger (~/.cmux/sessions, docs/program-resume.md), written by agent CLI hooks outside any build, not per-build state; CMUX_SESSIONS_DIR overrides it (tests)

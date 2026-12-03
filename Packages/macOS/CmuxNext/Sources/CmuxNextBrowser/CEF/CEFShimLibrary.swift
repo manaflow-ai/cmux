@@ -90,6 +90,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     let tabNavigationEntries: @convention(c) (Int32) -> UnsafeMutablePointer<CChar>?
     let tabGoToEntry: @convention(c) (Int32, Int32) -> Int32
     let tabWindowID: @convention(c) (Int32) -> Int32
+    let tabUpdateVisibility: (@convention(c) (Int32) -> Int32)?
 
     let loadURL: @convention(c) (Int32, UnsafePointer<CChar>?) -> Void
     let goBack: @convention(c) (Int32) -> Void
@@ -190,6 +191,8 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     let permissionContinue: @convention(c) (Int32, Int32) -> Int32
     /// Answers AUTH_PROMPT: a user and password, or nil user to cancel.
     let authContinue: @convention(c) (Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32
+    /// Pages' screen shares in the Screen Sharing helper (`CEFShimCapture`, `CEFPageCapture`).
+    let capture: CEFShimCapture
 
     // Page Info site state (ABI 3).
     let contentSetting: @convention(c) (Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32
@@ -357,21 +360,6 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         return library
     }
 
-    /// Each function by symbol name: `dlsym` on the opened shim, or a test's stand-ins (`resolving`).
-    private struct Resolver {
-        let symbol: (String) -> UnsafeMutableRawPointer?
-
-        func callAsFunction<T>(_ name: String) throws(LoadError) -> T {
-            guard let symbol = symbol(name) else { throw .missingSymbol(name) }
-            return unsafeBitCast(symbol, to: T.self)
-        }
-
-        /// A function only newer shims export: nil when this one has none.
-        func optional<T>(_ name: String) -> T? {
-            symbol(name).map { unsafeBitCast($0, to: T.self) }
-        }
-    }
-
     /// The functions `symbol` gives by name, with no shim loaded (a test's spy shim).
     static func resolving(_ symbol: @escaping (String) -> UnsafeMutableRawPointer?) throws(LoadError) -> CEFShimLibrary {
         try CEFShimLibrary(Resolver(symbol: symbol))
@@ -413,6 +401,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         tabNavigationEntries = try r("cmux_shim_tab_navigation_entries")
         tabGoToEntry = try r("cmux_shim_tab_go_to_entry")
         tabWindowID = try r("cmux_shim_tab_window_id")
+        tabUpdateVisibility = r.optional("cmux_shim_tab_update_visibility")
         loadURL = try r("cmux_shim_load_url")
         goBack = try r("cmux_shim_go_back")
         goForward = try r("cmux_shim_go_forward")
@@ -477,6 +466,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         downloadControl = try r("cmux_shim_download_control")
         permissionContinue = try r("cmux_shim_permission_continue")
         authContinue = try r("cmux_shim_auth_continue")
+        capture = CEFShimCapture(r)
         contentSetting = try r("cmux_shim_content_setting")
         setContentSetting = try r("cmux_shim_set_content_setting")
         visitCookies = try r("cmux_shim_visit_cookies")
