@@ -90,6 +90,7 @@ import { ChatDisplaySettings } from "../ChatDisplaySettings";
 import { afterDeleteDismiss } from "../header/deleteDismiss";
 import { DeleteChatDialog } from "../header/DeleteChatDialog";
 import { readChatMini } from "../header/miniRow";
+import { refreshEditors, type FolderHost } from "../folderActions";
 import { ToastLayer } from "../ToastLayer";
 import { SubagentClockContext } from "../subagents/subagentGroupModel";
 import { NewProjectUnsupported } from "../newtab/newProjectUnsupported";
@@ -392,6 +393,8 @@ export type PaneBodyDeps = NewTabShown &
     newBrowser: () => void;
     chatMenu: () => ChatMenuItem[];
     readTabState: (pair?: boolean) => Promise<void>;
+    /// The chat folder on this Mac (folderActions.ts): its menu reads the installed editors again as it opens.
+    folderHost: FolderHost | undefined;
     continuing: boolean;
     canContinue: boolean;
     stopContinuing: () => void;
@@ -703,6 +706,7 @@ export function drawPaneBody({
   newBrowser,
   chatMenu,
   readTabState,
+  folderHost,
   continuing,
   canContinue,
   stopContinuing,
@@ -1601,7 +1605,13 @@ export function drawPaneBody({
                       }
                       summary={sessionInfo.on ? null : (native) => <SummaryButton card={summaryCard} native={native} />}
                       menu={chatMenu}
-                      onMenuOpen={() => Promise.all([readTabState(true), readChatMini()])}
+                      onMenuOpen={() =>
+                        Promise.all([
+                          readTabState(true),
+                          readChatMini(),
+                          ...(folderHost ? [refreshEditors(() => callNative("editors.list"))] : []),
+                        ])
+                      }
                       expand={continuing && canContinue ? "continue" : undefined}
                       onExpanded={stopContinuing}
                     />

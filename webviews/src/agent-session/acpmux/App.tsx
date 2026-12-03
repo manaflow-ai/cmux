@@ -625,6 +625,8 @@ import { avatarRows } from "./header/avatarRow";
 import { useChatMini } from "./header/miniRow";
 import { removeAgentAvatar, setAgentAvatar, useAgentAvatar } from "./agentAvatar";
 import { instructionsRow, projectFilesRow } from "./header/instructionsRow";
+import { FolderHostContext, refreshEditors, type FolderHost } from "./folderActions";
+import { copyText } from "./conversation/clipboard";
 import { sideChatPlace, sideChatRefusal, sideChatRow } from "./header/sideChatRow";
 import { isCurrentMenuCommand, parseMenuCommand } from "./header/menuCommands";
 import { errorRecovery, lastFailedTurn } from "./conversation/errorRecovery";
@@ -8171,6 +8173,35 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// still wins. Never in a tab on another machine (SSH, Cloud): the host refuses `cloud.startChat`
   /// there. A fresh connection has its origin before any summary.
   const onOtherMachine = remoteChat || snapshot.origin === "remote" || snapshot.origin === "peer";
+  /// The chat folder's Open in Editor, Open In, Reveal in Finder, Open Terminal Here and Copy Path on
+  /// every surface (folderActions.ts): a folder on this Mac, inside the app; none for a peer's, an SSH
+  /// host's or a Cloud machine's chat, where the app cannot run them. A refusal says why in a toast.
+  const folderSession = snapshot.sessionId;
+  const folderHost = useMemo<FolderHost | undefined>(
+    () =>
+      localCwd && !onOtherMachine && hasNativeHost()
+        ? {
+            folder: localCwd,
+            session: folderSession,
+            run: (id, session, app) =>
+              void callNative("action.run", {
+                id,
+                ...(session ? { session } : {}),
+                ...(app ? { app } : {}),
+              }).catch(sayActionRefusal(notices.transient)),
+            openFile: (path, where) =>
+              void callNative("file.open", { path, where }).catch(sayActionRefusal(notices.transient)),
+            copy: (text) => void copyText(text).catch(() => undefined),
+          }
+        : undefined,
+    [localCwd, onOtherMachine, folderSession, notices],
+  );
+  // The installed editors, read once the app hosts a local chat folder; every menu that lists them
+  // reads them again as it opens.
+  const readsEditors = folderHost !== undefined;
+  useEffect(() => {
+    if (readsEditors) void refreshEditors(() => callNative("editors.list"));
+  }, [readsEditors]);
   /// The person's last pick of where a new chat starts (lastNewChatPlace.ts), re-read per new chat:
   /// a pick on another workspace's page counts, including when a prewarmed spare is adopted without remounting.
   const lastPlace = useMemo(
@@ -9409,6 +9440,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       checkpointLabels,
       checkpoints,
       directClient,
+      folderHost,
       forkable,
       handoffLabels,
       handoffTargets,
@@ -11941,6 +11973,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     newBrowser,
     chatMenu,
     readTabState,
+    folderHost,
     continuing,
     canContinue,
     stopContinuing,
@@ -12037,11 +12070,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             <AgentProgressContext.Provider value={progressStore}>
               <OpenBackgroundTasks.Provider value={quick ? undefined : openBackgroundTask}>
                 <ClaudeConnectContext.Provider value={modelConnect}>
-                  <TranscriptRowsContext.Provider value={rowsRef}>
-                    <CloudServedContext.Provider value={cloudPickerActive ? cloudPickerSetup : undefined}>
-                      <NoticeSlot>{pane}</NoticeSlot>
-                    </CloudServedContext.Provider>
-                  </TranscriptRowsContext.Provider>
+                  <FolderHostContext.Provider value={folderHost}>
+                    <TranscriptRowsContext.Provider value={rowsRef}>
+                      <CloudServedContext.Provider value={cloudPickerActive ? cloudPickerSetup : undefined}>
+                        <NoticeSlot>{pane}</NoticeSlot>
+                      </CloudServedContext.Provider>
+                    </TranscriptRowsContext.Provider>
+                  </FolderHostContext.Provider>
                 </ClaudeConnectContext.Provider>
               </OpenBackgroundTasks.Provider>
             </AgentProgressContext.Provider>
