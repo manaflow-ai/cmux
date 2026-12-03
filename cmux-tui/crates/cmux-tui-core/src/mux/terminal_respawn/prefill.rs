@@ -210,7 +210,7 @@ fn resume_line(
     prefill: &Prefill,
     typed: Option<Result<(), &'static str>>,
     at_ms: u64,
-) -> Option<serde_json::Value> {
+) -> Option<Value> {
     let note = prefill.note.as_ref()?;
     Some(serde_json::json!({
         "v": 1,

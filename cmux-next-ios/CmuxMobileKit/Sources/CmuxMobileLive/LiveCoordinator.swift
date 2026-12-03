@@ -32,6 +32,10 @@ public final class LiveCoordinator {
     /// Pairing with the linked Mac (verify/phone-approvals.md): the Mac asks the
     /// user the first time; Allow then signs with the approval key.
     public internal(set) var pairingState: LinkPairing.State = .idle
+    /// Where each linked Mac stands on this phone (every Mac's, not only the focused one's):
+    /// setup's Connect your Mac waits until one of the team's Macs allows the phone. No entry
+    /// while a Mac's link is still coming up.
+    public internal(set) var macAccess: [String: MacAccess] = [:]
     /// The last time the phone moved to another team because one of the
     /// account's Macs is there (the shell shows a toast).
     public private(set) var followed: Followed?
@@ -81,6 +85,93 @@ public final class LiveCoordinator {
     @ObservationIgnored private var blockUDP: Bool
     @ObservationIgnored private let dialer: any MacLinkDialer
     @ObservationIgnored let feedStore: FeedStore
+
+    /// One Mac's answer about this phone (verify/phone-approvals.md).
+    public enum MacAccess: Equatable, Sendable {
+        /// The Mac shows "Allow … to connect?" for this phone.
+        case asking
+        /// The Mac serves this phone: it allowed it (now or before), or it predates pairing.
+        case allowed
+        /// The Mac's person refused this phone.
+        case refused
+        /// Pairing failed for another reason (no answer in time, a changed Mac key, rate
+        /// limited): a sentence for the person, and whether asking again on this link can help.
+        case failed(String, canRetry: Bool)
+
+        /// What a link's pairing state says; nil while it asks again (or before it served:
+        /// a Mac that serves without pairing is allowed once it serves).
+        public init?(_ pairing: LinkPairing.State) {
+            switch pairing {
+            case .waiting, .waitingAfterNewKeys: self = .asking
+            case .paired: self = .allowed
+            case .denied: self = .refused
+            case .failed(let reason): self = .failed(reason, canRetry: reason != LinkPairing.identityChanged)
+            case .idle: return nil
+            }
+        }
+
+        /// The Mac's refusal `error` (not "denied") said as a whole sentence for Connect your Mac.
+        /// `LinkPairing.refusalText` is a fragment that follows "Pairing failed: ".
+        public static func failure(_ error: LinkError) -> MacAccess {
+            // Asking again re-asks the Mac's Allow prompt, so the person asks when they are at the Mac.
+            switch error.code {
+            case "timeout":
+                // retry-prompt-ok: re-asks the Mac's Allow prompt (a side effect on the Mac)
+                .failed(String(localized: "Nobody answered on the Mac in time. Try again, then click Allow there."), canRetry: true)
+            case "rate_limited":
+                // retry-prompt-ok: re-asks the Mac's Allow prompt (a side effect on the Mac)
+                .failed(String(localized: "The Mac asked about this iPhone a moment ago. Wait a minute, then try again."), canRetry: true)
+            case "busy":
+                .failed(String(localized: "The Mac is already asking about this iPhone. Look for cmux on your Mac."), canRetry: true)
+            case "unavailable":
+                // retry-prompt-ok: re-asks the Mac's Allow prompt (a side effect on the Mac)
+                .failed(String(localized: "The Mac isn't ready to pair yet. Try again in a moment."), canRetry: true)
+            // The same proof fails again on any link: only removing the Mac in Settings helps.
+            case "mac_identity_changed":
+                .failed(LinkPairing.identityChanged, canRetry: false)
+            // Asking again on this link can't change these (`LinkPairing.retryDelay`): another
+            // host answered, or the exchange was malformed. No Try Again.
+            case "bad_mac_proof", "wrong_mac", "bad_request", "unpaired":
+                .failed(String(localized: "This Mac didn't prove it's yours, so this iPhone won't connect to it. Check that cmux is up to date on your Mac."),
+                        canRetry: false)
+            default:
+                .failed(error.errorDescription ?? LinkPairing.pairingFailed, canRetry: true)
+            }
+        }
+    }
+
+    /// Why the phone has no answer from a Mac it dials: the link can't reach it, or the
+    /// account's session ended (nothing redials until the person signs in again).
+    public enum LinkTrouble: Equatable, Sendable {
+        case unreachable
+        case signedOut
+    }
+
+    /// The active team's online Macs this phone links now (the owner's own, one build per
+    /// computer, at most `linkPolicy.maxLinks`): the ones setup's Connect your Mac asks to
+    /// allow this phone. A Mac past the cap has no link, so nothing could answer for it.
+    public var ownOnlineMacs: [MacDevice] {
+        guard let team = store.activeTeam else { return [] }
+        return listedMacs(team).filter { $0.isOnline && isLinked(macID: $0.id) }
+    }
+
+    /// Why the phone can't reach the Mac now, for Connect your Mac (instead of "Connecting…").
+    /// Unreachable: a dial failed since the link last connected. That stays true through the
+    /// redials (`.connecting` between the backoff waits), so the row and its Try Again don't
+    /// flicker away while the link keeps trying. Nil: connecting for the first time, or connected.
+    public func linkTrouble(macID: String) -> LinkTrouble? {
+        guard let link = sessions[macID]?.link, link.target != nil else { return nil }
+        if link.phase == .signedOut { return .signedOut }
+        return !link.phase.isConnected && link.lastFailure != nil ? .unreachable : nil
+    }
+
+    /// Setup's Continue: Home opens on a Mac that allowed this phone. The focused Mac stays
+    /// when it did; otherwise the first allowed one by name (the page's order) takes the focus.
+    public func focusAllowedMac() {
+        if let focusedMacID, macAccess[focusedMacID] == .allowed { return }
+        guard let mac = ownOnlineMacs.filter({ macAccess[$0.id] == .allowed }).min(by: { $0.name < $1.name }) else { return }
+        select(macID: mac.id)
+    }
 
     /// The focused Mac's session, else the idle stand-in.
     var focused: MacSession { focusedMacID.flatMap { sessions[$0] } ?? idleSession }
@@ -427,6 +518,9 @@ public final class LiveCoordinator {
             guard let saved = snapshot.workspaces[mac.id] else { continue }
             workspaces += saved.workspaces
             total += saved.total
+            // Rows already in the Feed at launch whose tab closed before the app last saw the Mac
+            // go before it answers (the Mac's own tree then judges every row).
+            feedStore.setOpenTabs(FeedOpenTabs(workspaces: saved.workspaces, complete: false), macID: mac.id)
             store.handleMacData(.restored(count: saved.total, savedAt: saved.savedAt), macID: mac.id)
         }
         store.workspaces = workspaces
@@ -468,6 +562,7 @@ public final class LiveCoordinator {
             snapshot?.workspaces[macID] = list
             guard store.macData[macID]?.source == .cache(savedAt: list.savedAt) else { continue }
             store.replaceWorkspaces(macID: macID, with: list.workspaces)
+            feedStore.setOpenTabs(FeedOpenTabs(workspaces: list.workspaces, complete: false), macID: macID)
             if list.total != current.total { store.handleMacData(.restored(count: list.total, savedAt: list.savedAt), macID: macID) }
             added += list.workspaces.count - current.workspaces.count
         }
@@ -676,6 +771,8 @@ public final class LiveCoordinator {
         // Its link closes first, and its phase change must not write data for it back.
         closeSession(id)
         parkedTerminals[id] = nil
+        // Its Feed rows' open-tab record goes too: a Mac added again under this id starts from a whole tree.
+        feedStore.forgetOpenTabs(macID: id)
         // Its banner, pairing prompt and Chief go with it (retarget may focus another Mac).
         if focusedMacID == id { setFocus(nil) }
         lastShown[id] = nil
@@ -825,6 +922,7 @@ public final class LiveCoordinator {
         let kept = session.terminals.filter { $0.session != nil }
         if !kept.isEmpty { parkedTerminals[id] = kept }
         session.pairingRetry?.cancel()
+        macAccess[id] = nil
         for relay in session.cloudChats.values { relay.retire() }
         session.cloudChats.removeAll()
         session.link.send(.target(nil))
