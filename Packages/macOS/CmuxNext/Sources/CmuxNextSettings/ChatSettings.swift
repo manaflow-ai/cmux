@@ -29,6 +29,10 @@ public nonisolated struct ChatSettings: Sendable, Equatable {
     /// not a boolean), nil when nothing forces it. acpmux takes a forced value over the settings file at
     /// each Claude or Codex start (`cmux-tui/crates/acpmux/src/claude_stdio/prompt_suggestions.rs`).
     public let promptSuggestionsManaged: Bool?
+    /// The `sessions.sandbox` MDM or the team policy forces (`false` for a forced value that is not
+    /// `true`), nil when nothing forces it. acpmux takes only a forced on: the policy can turn the
+    /// local agent sandbox on, never off (`cmux-tui/crates/acpmux/src/local_sandbox.rs`).
+    public let sandboxManaged: Bool?
     /// `sessions.lockdown` with its allowlists `sessions.lockdownHarnesses` and `sessions.lockdownModels`
     /// (the Settings text, comma separated), effective across the file, the team policy and MDM. acpmux
     /// parses the lists and refuses any other agent or model (`cmux-tui/crates/acpmux/src/lockdown.rs`);
@@ -64,6 +68,9 @@ public nonisolated struct ChatSettings: Sendable, Equatable {
         let suggestionsPath = SessionSettings.claudePromptSuggestionsPath
         promptSuggestionsManaged = managedKeys[suggestionsPath.joined(separator: ".")] == nil
             ? nil : effective.value(at: suggestionsPath)?.boolValue ?? false
+        let sandboxPath = SessionSettings.sandboxPath
+        sandboxManaged = managedKeys[sandboxPath.joined(separator: ".")] == nil
+            ? nil : effective.value(at: sandboxPath)?.boolValue == true
         lockdown = ManagedPreferences.lockdownOn(effective)
         lockdownHarnesses = effective.value(at: SessionSettings.lockdownHarnessesPath)?.stringValue
             ?? SessionSettings.lockdownHarnessesDefault
@@ -81,6 +88,7 @@ public nonisolated struct ChatSettings: Sendable, Equatable {
          "terminalChatWritable": .bool(terminalChatWritable),
          "promptSuggestions": promptSuggestionsManaged.map(JSONValue.bool) ?? .null,
          "promptSuggestionsManaged": .bool(promptSuggestionsManaged != nil),
+         "sandbox": sandboxManaged.map(JSONValue.bool) ?? .null, "sandboxManaged": .bool(sandboxManaged != nil),
          "lockdown": lockdown ? ["harnesses": .string(lockdownHarnesses), "models": .string(lockdownModels)] : .null]
     }
 

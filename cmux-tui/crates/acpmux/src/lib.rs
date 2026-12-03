@@ -267,6 +267,7 @@ pub mod listener_record;
 /// The TCP ports listening here, numbers only, for the person's other machines (`listening_ports.rs`).
 pub mod listening_ports;
 pub mod live_models;
+pub(crate) mod local_sandbox;
 pub mod local_stream;
 pub mod lockdown;
 pub mod log_keep;
@@ -339,6 +340,7 @@ pub(crate) mod state_read_cache;
 // How good a peer's link is (`quality` in `_acpmux/peers`), and RTT-scaled liveness waits.
 pub mod peer_link_quality;
 pub mod perf_trace;
+pub(crate) mod sandbox_authority;
 // One host-wide gate for peer links' dials, so many dropped links do not redial in one instant.
 pub mod peer_dial_gate;
 pub(crate) mod peer_notice_outbox;
