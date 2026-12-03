@@ -131,11 +131,22 @@ import UIKit
             let now = try #require(host.top(40))
             #expect(abs(now - before) <= 0.5, "tick \(tick): the row being read moved \(now - before) pt")
         }
+        let tall = try #require(host.height(43))
+        // What the cell draws and would size to, for a failure's message.
+        let cell = host.indexPath(of: 43).flatMap { host.list.cellForItem(at: $0) as? UICollectionViewCell & PagedListSizingView }
+        let fits = cell.map { $0.contentView.systemLayoutSizeFitting(CGSize(width: $0.bounds.width, height: 0),
+                                                                     withHorizontalFittingPriority: .required,
+                                                                     verticalFittingPriority: .fittingSizeLevel).height }
+        let current = cell?.sizing.isCurrent?()
         host.list.tracksInTests = false
+        host.settle()
+        let lifted = host.height(43)
         #expect(host.controller.applies == applies + 24)
         #expect(host.controller.inPlaceApplies == inPlace + 24, "every value-only update drew in place")
-        let tall = try #require(host.height(43))
-        #expect(tall > short + 8, "row 43's new value showed in place (\(tall) pt, \(short) pt before)")
+        let detail = "row 43's new value showed in place (\(tall) pt, \(short) pt before; "
+            + "cell fits \(String(describing: fits)), current \(String(describing: current)), "
+            + "after the finger lifts \(String(describing: lifted)), measures \(host.controller.rowMeasures))"
+        #expect(tall > short + 8, "\(detail)")
     }
 
     /// The row the top edge cuts grows and shrinks at rest: the rows below it, the ones read, stay put.
@@ -184,6 +195,60 @@ import UIKit
         #expect(tall > short + 8, "row 70 came into view at \(tall) pt, its old value's height (\(short) pt)")
     }
 
+    /// A cell the collection view prepared before a row's value changed, and that the redraw missed,
+    /// shows the new value as it comes into view (`willDisplay`), at the new value's height.
+    @Test func aCellPreparedBeforeAValueChangeShowsTheNewValueInView() throws {
+        let host = Host()
+        host.show()
+        host.settle()
+        let path = try #require(host.indexPath(of: 3))
+        let cell = try #require(host.list.cellForItem(at: path) as? UICollectionViewCell & PagedListSizingView)
+        let short = try #require(host.height(3))
+        // The cell as UIKit prepares it ahead of the scroll: drawing row 3's value from before the change.
+        let staleContent = cell.contentConfiguration
+        let staleSizing = cell.sizing
+        host.change(3) {
+            $0.tall = true
+            $0.tick = 1
+        }
+        host.show()
+        #expect(cell.sizing.isCurrent?() == true, "the in-place redraw reached the cell")
+        cell.contentConfiguration = staleContent
+        cell.sizing = staleSizing
+        #expect(cell.sizing.isCurrent?() == false)
+        let missed = host.controller.staleOnDisplay
+        // It comes into view, as UIKit shows a prepared cell.
+        host.controller.collectionView(host.list, willDisplay: cell, forItemAt: path)
+        #expect(host.controller.staleOnDisplay == missed + 1)
+        #expect(cell.sizing.isCurrent?() == true, "the cell came into view drawing row 3's old value")
+        host.settle()
+        let tall = try #require(host.height(3))
+        #expect(tall > short + 8, "row 3 showed at \(tall) pt, its old value's height (\(short) pt)")
+    }
+
+    /// Every row's value changes as the list scrolls a step at a time: the redraw reaches every cell the
+    /// collection view holds, the ones prepared ahead too, so no cell comes into view at an old value.
+    @Test func noCellComesIntoViewAtAnOldValueWhileValuesChangeAndTheListScrolls() {
+        let host = Host()
+        host.show()
+        host.settle()
+        host.list.tracksInTests = true
+        let missed = host.controller.staleOnDisplay
+        let inPlace = host.controller.inPlaceApplies
+        for step in 1 ... 40 {
+            for id in 0 ..< 120 { host.change(id) { $0.tick = step } }
+            host.show()
+            for case let cell as UICollectionViewCell & PagedListSizingView in host.list.subviews {
+                #expect(cell.sizing.isCurrent?() != false, "step \(step): a cell the list holds kept an old value")
+            }
+            host.list.contentOffset.y += 30
+            host.settle()
+        }
+        host.list.tracksInTests = false
+        #expect(host.controller.inPlaceApplies == inPlace + 40)
+        #expect(host.controller.staleOnDisplay == missed, "cells came into view at an old value")
+    }
+
     /// A scroll from code (a screen's, VoiceOver's, an auto-scroller's, the list rig's: no finger flag)
     /// is the reader's: while it moves the list, a reorder waits as it does under a finger, the rows'
     /// values still update, and it lands once the list rests.
@@ -193,22 +258,29 @@ import UIKit
         host.settle()
         // A step from code, as the rig's display link takes one each frame.
         host.place(40)
-        host.list.contentOffset.y += 1
         host.a.remove(at: 5)
         host.b.insert(Row(id: 5), at: 0)
         host.change(44) { $0.tall = true }
+        // The step lands right before the update, so a stalled host can't age it past the 0.1 s window.
+        host.list.contentOffset.y += 1
         host.show()
         #expect(host.controller.heldReorders == 1, "the reorder landed under the scroll from code")
         #expect(host.rows(inSection: "a").contains(5))
         host.list.layoutIfNeeded()
         let atRest = try #require(host.top(40))
+        // Where row 40 and the offset are at each step, for a failure's message.
+        var steps = ["held: top \(atRest) offset \(host.list.contentOffset.y) applies \(host.controller.applies)"]
         // The rig stops: the rest check lands the reorder within its 0.1 s window.
         RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+        steps.append("rested: top \(host.top(40) ?? -1) offset \(host.list.contentOffset.y) applies \(host.controller.applies) restores \(host.controller.restores)")
         host.settle()
+        steps.append("settled: top \(host.top(40) ?? -1) offset \(host.list.contentOffset.y) row 5 \(host.top(5) ?? -1) row 41 \(host.top(41) ?? -1)")
         #expect(host.controller.restedReorders == 1)
         #expect(host.rows(inSection: "b").first == 5, "the reorder landed at rest")
         let after = try #require(host.top(40))
-        #expect(abs(after - atRest) <= 0.5, "the row being read moved \(after - atRest) pt as the held reorder landed")
+        let moved = "the row being read moved \(after - atRest) pt as the held reorder landed "
+            + "(\(steps.joined(separator: "; ")))"
+        #expect(abs(after - atRest) <= 0.5, "\(moved)")
     }
 }
 #endif

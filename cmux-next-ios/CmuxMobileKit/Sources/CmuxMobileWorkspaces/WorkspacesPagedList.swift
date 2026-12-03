@@ -484,6 +484,33 @@ final class WorkspacesListFeed {
         PagedListSection.runs(of: rows, key: \.section)
     }
 
+    /// The model's rows in their sections, built once per change of the rows the model shows: the
+    /// page draws the list again on every store change (a busy Mac's every tick), and the model's
+    /// rows change a main-queue turn later, so most draws see the rows the last one did. Building
+    /// the runs copied every row each time: 2 to 4 ms a live tick on ws-500-live8 (profile
+    /// 2026-12-03, step f5c61b29). The rows change only through an apply (`flushes`), a window that
+    /// moved (its ends) or rows read in (the count).
+    func sections(_ rows: [WorkspacesListEntry]) -> [PagedListSection<WorkspacesListEntry>] {
+        let key = SectionsKey(model: ObjectIdentifier(model), flushes: model.flushes, count: rows.count,
+                              first: rows.first?.id, last: rows.last?.id)
+        if let cached = sectionsCache, cached.key == key { return cached.sections }
+        let built = Self.sections(rows)
+        sectionsCache = (key, built)
+        sectionsBuilt += 1
+        return built
+    }
+
+    private struct SectionsKey: Equatable {
+        let model: ObjectIdentifier
+        let flushes: Int
+        let count: Int
+        let first: String?
+        let last: String?
+    }
+    private var sectionsCache: (key: SectionsKey, sections: [PagedListSection<WorkspacesListEntry>])?
+    /// Section runs built (tests: once per change of the rows shown).
+    private(set) var sectionsBuilt = 0
+
     /// Brings row `id` into the model's window, reading the pages down to it first (Reveal in
     /// List, a row the reader is far from). False when the list has no such row.
     @discardableResult

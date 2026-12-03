@@ -256,6 +256,31 @@ import UIKit
         #expect(!feed.bringIntoWindow("no-such-row"))
     }
 
+    /// The page draws the list on every store change; the section runs are built once per change
+    /// of the rows the model shows, and a changed row's new value is in the next ones.
+    @Test func sectionRunsAreBuiltOncePerChangeOfTheRowsShown() async {
+        let feed = WorkspacesListFeed(window: 200, pageSize: 40)
+        feed.publish(Self.model(100), stamp: 1)
+        await settle()
+        let first = feed.sections(feed.model.items)
+        let built = feed.sectionsBuilt
+        for _ in 0..<5 { _ = feed.sections(feed.model.items) }
+        #expect(feed.sectionsBuilt == built)
+        #expect(first.map(\.items.count) == feed.sections(feed.model.items).map(\.items.count))
+        var model = Self.model(100, version: 2)
+        model.items[WorkspacesListModel.rowID("w3")] = Self.row(3, title: "renamed")
+        feed.publish(model, stamp: 2)
+        await settle()
+        let after = feed.sections(feed.model.items)
+        #expect(feed.sectionsBuilt == built + 1)
+        let row = after.flatMap(\.items).first { $0.id == WorkspacesListModel.rowID("w3") }
+        if case .row(let value)? = row?.kind {
+            #expect(value.workspace.title == "renamed")
+        } else {
+            Issue.record("w3 is not in the sections")
+        }
+    }
+
     // MARK: O(changed) and bursts
 
     @Test func aPatchedModelHashesOnlyItsChangedRows() async {
