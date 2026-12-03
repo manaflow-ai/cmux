@@ -103,13 +103,16 @@ final class TabHistoryDemoFixture {
         let suite = "tab-history-demo"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
+        let native = NativeBrowserTabs(defaults: defaults)
+        native.preference = { .phone }
+        native.seedWindow = .zero
         let url = URL(string: Self.pages[0])
         let tab = WorkspaceTab(id: tabID, kind: .browser, title: "Terminal emulator", url: url)
-        // The tab on the phone's own web view ("Open on iPhone"), so the page has a real history.
-        let native = NativeBrowserTabs.demo(defaults: defaults, tab: tab.id, macID: "demo", url: url)
         let workspace = Workspace(id: "history-workspace", macID: "demo", title: "Agent research",
                                   directory: "/Users/aziz/research", tabs: [tab], lastActivityAt: Date())
         let store = AppStore(teams: [], activeTeamID: "", workspaces: [workspace], feed: [], tabMemory: .inMemory())
+        native.listed(macID: "demo", browserTabs: [])
+        native.listed(macID: "demo", browserTabs: [(id: tab.id, url: url)])
         self.native = native
         source = WorkspaceTabsSource(store: store, workspaceID: workspace.id, native: native,
                                      streamed: StreamedBrowserDirectory())

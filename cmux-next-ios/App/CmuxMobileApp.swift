@@ -70,6 +70,8 @@ struct CmuxMobileApp: App {
                 BrowserEventsDemoRoot()
             } else if TabHistoryDemoRoot.isRequested {
                 TabHistoryDemoRoot()
+            } else if BrowserPlacementDemoRoot.isRequested {
+                BrowserPlacementDemoRoot()
             } else if RecoveryGalleryRoot.isRequested {
                 RecoveryGalleryRoot()
             } else if ShellScreenSharingDemo.isRequested {
