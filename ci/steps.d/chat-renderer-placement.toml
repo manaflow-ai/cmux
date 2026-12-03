@@ -7,7 +7,7 @@ alone = true
 reuse = false
 title = "Chat renderer placement (NIGHTLY)"
 about = "Read page-to-renderer placement from a scratch copy of the installed Nightly on a display worker; no performance sample is written."
-inputs = ["scripts/measure/chat-renderer-placement.py"]
+inputs = ["scripts/measure/chat-renderer-placement.py", "scripts/measure/chats-felt-fleet.py", "scripts/measure/chat-disk-growth.py", "scripts/ci/fresh_home_launch_smoke.py", "cmux-tui/crates/acpmux/tests/fake_agent.py"]
 run = '''
 if [[ -z "${CMUX_CI_STEP_KEY:-}" ]]; then
   echo "Placement readback requires an interactive display worker: cmux-ci run --step chat-renderer-placement --display --ref SHA"
