@@ -170,6 +170,7 @@ public struct PagedListLabRoot: View {
             probe.slid = { [hud] frames in hud.slid(frames) }
             probe.held = { [hud] rows in hud.hold(rows) }
             probe.applied = { [hud] timing in hud.applied(timing) }
+            probe.cost = { [hud] kind, ms in hud.cost(kind, ms) }
             await model.loadFirst()
         }
         .task { await model.listen() }
@@ -492,6 +493,16 @@ final class PagedLabHUD {
     var slowApplies = 0
     var worstApply = ""
     @ObservationIgnored private var applyParts = [Double](repeating: 0, count: 4)
+    /// The list's hosting and sizing time by kind (``PagedListProbe/cost``): ms in all, count, worst.
+    @ObservationIgnored private var costs: [String: (ms: Double, count: Int, max: Double)] = [:]
+
+    func cost(_ kind: String, _ ms: Double) {
+        var entry = costs[kind] ?? (0, 0, 0)
+        entry.ms += ms
+        entry.count += 1
+        entry.max = max(entry.max, ms)
+        costs[kind] = entry
+    }
     var onDisk = 0
     var diskBytes = 0
     var frames = 0
@@ -572,7 +583,10 @@ final class PagedLabHUD {
     func json(edge: String, newer: String = "end", changes: Int = 0, flushes: Int = 0) -> String {
         let ratio = seconds > 0 ? hitchMs / seconds : 0
         let partsText = applyParts.map { String(format: "%.0f", $0) }.joined(separator: "/")
-        return #"{"edge":"\#(edge)","newer":"\#(newer)","rows":\#(rows),"landings":\#(landings),"maxShift":\#(maxShift),"frameShift":\#(frameShift),"samples":\#(samples),"shiftedFrames":\#(shiftedFrames),"frames":\#(frames),"hitches":\#(hitches),"dropped":\#(dropped),"worstMs":\#(worstMs),"hitchMsPerS":\#(ratio),"changes":\#(changes),"flushes":\#(flushes),"inMemory":\#(inMemory),"total":\#(total),"onDisk":\#(onDisk),"diskBytes":\#(diskBytes),"slides":\#(slides),"slideFrames":\#(slideFrames),"held":\#(heldRows),"worstShift":"\#(worstShift)","worstLanding":"\#(worstLanding)","maxInMemory":\#(maxInMemory),"windowMoves":\#(windowMoves),"windowWorkMs":\#(windowWorkMs),"windowWorkMaxMs":\#(windowWorkMaxMs),"applies":\#(applies),"applyMs":\#(applyMs),"applyMaxMs":\#(applyMaxMs),"slowApplies":\#(slowApplies),"worstApply":"\#(worstApply)","applyPartsMs":"\#(partsText)"}"#
+        let costsText = costs.sorted { $0.key < $1.key }.map { key, entry in
+            String(format: "%@=%.0f/%d/%.1f", key, entry.ms, entry.count, entry.max)
+        }.joined(separator: " ")
+        return #"{"edge":"\#(edge)","newer":"\#(newer)","rows":\#(rows),"landings":\#(landings),"maxShift":\#(maxShift),"frameShift":\#(frameShift),"samples":\#(samples),"shiftedFrames":\#(shiftedFrames),"frames":\#(frames),"hitches":\#(hitches),"dropped":\#(dropped),"worstMs":\#(worstMs),"hitchMsPerS":\#(ratio),"changes":\#(changes),"flushes":\#(flushes),"inMemory":\#(inMemory),"total":\#(total),"onDisk":\#(onDisk),"diskBytes":\#(diskBytes),"slides":\#(slides),"slideFrames":\#(slideFrames),"held":\#(heldRows),"worstShift":"\#(worstShift)","worstLanding":"\#(worstLanding)","maxInMemory":\#(maxInMemory),"windowMoves":\#(windowMoves),"windowWorkMs":\#(windowWorkMs),"windowWorkMaxMs":\#(windowWorkMaxMs),"applies":\#(applies),"applyMs":\#(applyMs),"applyMaxMs":\#(applyMaxMs),"slowApplies":\#(slowApplies),"worstApply":"\#(worstApply)","applyPartsMs":"\#(partsText)","costs":"\#(costsText)"}"#
     }
 }
 
