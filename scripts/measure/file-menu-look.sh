@@ -1,93 +1,136 @@
 #!/usr/bin/env bash
-# Measures nothing: a look at the File menu of a tagged cmux-next app built at a commit (cmux#73684's "Move to
-# Cloud" and "Bring Back Local" entries). For each arm (head=SHA, optionally base=SHA) it builds the app at the
-# commit (app-at-commit.sh), launches it, reads action.list on the control socket (cloudMove, cloudBringBack,
-# cloudNew: shortcut and main_menu), opens the File menu through System Events and takes a desktop screenshot.
-#   cmux-ci run --class exclusive --display --label measure --script scripts/measure/file-menu-look.sh --ref <sha> \
+# Read the Move to Cloud and Bring Back Local File-menu entries and action.list
+# from a tagged NEXT app at head=SHA and, optionally, base=SHA.
+#   cmux-ci run --class light --display --script scripts/measure/file-menu-look.sh --ref <merged-script-sha> \
 #     --arg=head=<sha> [--arg=base=<sha>] --artifact .build/file-menu-look/out.tgz --timeout 5400
-# Leo, 2026-12-03: "Make sure we have the proper entry routes and they're all blazingly fast and reliable".
-# Output: .build/file-menu-look/{head,base}-{file-menu.png,actions.json,menu-items.txt}; out.tgz of them.
-set -uo pipefail
+# The default reads the menu in the background through cmux Computer Use.
+# On a dedicated, approved GUI display, pass display=ID to also open and
+# photograph the native menu. Run `cmux computer-use displays` for the ID.
+# Output: head/base action records and menu items, plus PNGs when requested.
+set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 root="$PWD"
-. scripts/measure/app-at-commit.sh
-head="" base=""
-for a in "$@"; do
-  case "$a" in head=*) head="${a#head=}" ;; base=*) base="${a#base=}" ;; *) echo "unknown arg $a" >&2; exit 2 ;; esac
+head="" base="" display=""
+for arg in "$@"; do
+  case "$arg" in
+    head=*) head="${arg#head=}" ;;
+    base=*) base="${arg#base=}" ;;
+    display=*) display="${arg#display=}" ;;
+    *) echo "file-menu-look: unknown argument $arg" >&2; exit 2 ;;
+  esac
 done
-[[ -n "$head" ]] || { echo "head=SHA needed" >&2; exit 2; }
-for sub in ghostty ghostty-next; do [ -e "$sub/.git" ] || git submodule update --init --depth 1 "$sub"; done
-if [ ! -f GhosttyKit.xcframework/Info.plist ]; then
-  rm -rf GhosttyKit.xcframework
-  if [ -z "${GHOSTTYKIT_ARCHIVE_CACHE_DIR:-}" ] && [ -n "${CI_SHARED_CACHE_DIR:-}" ]; then
-    export GHOSTTYKIT_ARCHIVE_CACHE_DIR="$CI_SHARED_CACHE_DIR/ghosttykit-archives"
-  fi
-  ./scripts/download-prebuilt-ghosttykit.sh
+if [[ ! "$head" =~ ^[a-f0-9]{40}$ || ( -n "$base" && ! "$base" =~ ^[a-f0-9]{40}$ ) ]]; then
+  echo "file-menu-look: pass a full commit SHA as head= and optionally base=" >&2
+  exit 2
 fi
-final="$root/.build/file-menu-look"; rm -rf "$final"; mkdir -p "$final"
+
+. scripts/measure/app-at-commit.sh
+cu_cli="$(command -v cmux)" || { echo "file-menu-look: cmux with Computer Use is required" >&2; exit 1; }
+command -v jq >/dev/null
 scratch="$(mktemp -d)"
 trap 'measure_remove_scratch "$scratch"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-account_home="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
-for d in "$account_home/.bun/bin" "$account_home/.local/node/bin"; do [ -d "$d" ] && export PATH="$d:$PATH"; done
-RUNNER_TEMP="$scratch" GITHUB_PATH="$scratch/bun-path" ./scripts/cmux-next/private-bun.sh
-PATH="$(tail -n 1 "$scratch/bun-path"):$PATH"; export PATH
+evidence="$scratch/evidence"
+mkdir "$evidence"
+export CMUX_COMPUTER_USE_SESSION="file-menu-$$"
+unset CMUX_SOCKET_PATH CMUX_NEXT_SOCKET_PATH
 
-arm() { # NAME SHA TAG
-  local name="$1" sha="$2" tag="$3" app sock pid i
-  app="$(measure_app_at_commit "$sha" "$tag" "$scratch/at-$name")"
-  [[ -n "$app" && -d "$app" ]] || { echo "FML $name: build printed no app"; grep -E "error:|BUILD FAILED" "$scratch/at-$name.reload.log" | head -40; return 1; }
-  sock="/tmp/cmux-debug-$tag.sock"; rm -f "$sock"
-  mkdir -p "$scratch/cfg-$name"; : >"$scratch/cfg-$name/ghostty"; echo '{}' >"$scratch/cfg-$name/cmux.json"
-  local bin; bin="$(ls "$app"/Contents/MacOS/* | grep -v '\.dylib$' | head -1)"
-  env -i HOME="$HOME" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
-    CMUX_NEXT_SOCKET_MODE=automation CMUX_NEXT_CONFIG_FILE="$scratch/cfg-$name/cmux.json" \
-    CMUX_NEXT_GHOSTTY_CONFIG="$scratch/cfg-$name/ghostty" CMUX_NEXT_TEST_WINDOW_FRAME="40,60,1400,900" \
-    "$bin" >"$final/$name-app.log" 2>&1 &
-  pid=$!
-  for i in $(seq 1 120); do [[ -S "$sock" ]] && break; sleep 1; done
-  [[ -S "$sock" ]] || { echo "FML $name: no socket"; kill $pid; return 1; }
-  sleep 8
-  python3 -I - "$sock" "$final/$name-actions.json" <<'PY'
-import json, socket, sys
-s = socket.socket(socket.AF_UNIX); s.settimeout(30); s.connect(sys.argv[1])
-s.sendall((json.dumps({"id": 1, "method": "action.list", "params": {}}) + "\n").encode())
-b = b""
-while not b.endswith(b"\n"):
-    c = s.recv(1 << 20)
-    if not c: break
-    b += c
-r = json.loads(b); res = r.get("result", r)
-json.dump(res, open(sys.argv[2], "w"), indent=1)
-items = res.get("actions", res) if isinstance(res, dict) else res
-for a in items:
-    n = a.get("name") or a.get("id") or ""
-    if n in ("cloudMove", "cloudBringBack", "cloudNew", "newCloudWorkspace") or "loud" in n:
-        print("FML action", json.dumps(a, sort_keys=True))
-PY
-  osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $pid) to true" 2>&1 | sed "s/^/FML $name frontmost: /"
-  sleep 1
-  osascript <<OSA 2>&1 | tee "$final/$name-menu-items.txt" | sed "s/^/FML $name menu: /"
-tell application "System Events"
-  tell (first process whose unix id is $pid)
-    click menu bar item "File" of menu bar 1
-    delay 1
-    set out to {}
-    repeat with mi in (menu items of menu 1 of menu bar item "File" of menu bar 1)
-      set out to out & (name of mi as text)
-    end repeat
-    return out
-  end tell
-end tell
-OSA
-  sleep 1
-  screencapture -x "$final/$name-file-menu.png"
-  osascript -e 'tell application "System Events" to key code 53' >/dev/null 2>&1
-  kill "$pid" 2>/dev/null; sleep 2; kill -9 "$pid" 2>/dev/null; rm -f "$sock"
+cu_call() {
+  local result
+  if ! result="$("$cu_cli" --json computer-use call "$1" --args "$2")"; then
+    printf '%s\n' "$result" >&2
+    return 1
+  fi
+  jq -e '.result // .' <<<"$result"
 }
-arm head "$head" fmhead; rc=$?
-[[ -n "$base" ]] && arm base "$base" fmbase
-tar -czf "$final/out.tgz" -C "$final" . 2>/dev/null
-ls -la "$final"
-exit $rc
+
+file_target() {
+  local window="$1" file
+  file="$(cu_call get_ui_tree "$(jq -nc --arg window "$window" '{window_id:$window,format:"json",full:true}')" |
+    jq -er '.root | [.. | objects | select(.role == "menu_bar_item" and .name == "File") | .id] |
+      if length == 1 then .[0] else error("expected exactly one File menu") end')"
+  jq -nc --arg window "$window" --arg file "$file" '{window_id:$window,element_id:$file}'
+}
+
+capture_menu() {
+  local window="$1" photo="$2" args dismiss
+  args="$(file_target "$window")"
+  args="$(jq -c '. + {delivery:"foreground",observe:false}' <<<"$args")"
+  dismiss="$(jq -nc --arg window "$window" '{window_id:$window,delivery:"foreground",keys:"Escape",observe:false}')"
+  cu_call click "$args" >/dev/null
+  local status=0
+  "$cu_cli" computer-use screenshot --display "$display" --out "$photo" || status=$?
+  cu_call press_key "$dismiss" >/dev/null
+  return "$status"
+}
+
+arm() (
+  name="$1" sha="$2" tag="file-menu-$1-$$"
+  app="$(measure_app_at_commit "$sha" "$tag" "$scratch/at-$name" \
+    --build-only --keep-app "$scratch/$name.app")"
+  plist="$app/Contents/Info.plist"
+  bundle="$(plutil -extract CFBundleIdentifier raw -o - "$plist")"
+  bin="$(plutil -extract CFBundleExecutable raw -o - "$plist")"
+  sock="/tmp/cmux-debug-$tag.sock"
+  cfg="$scratch/cfg-$name"
+  mkdir "$cfg"
+  : >"$cfg/ghostty"
+  echo '{}' >"$cfg/cmux.json"
+  env -i HOME="$HOME" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+    CMUX_NEXT_SOCKET_PATH="$sock" CMUX_NEXT_SOCKET_MODE=automation CMUX_NEXT_CONFIG_FILE="$cfg/cmux.json" \
+    CMUX_NEXT_GHOSTTY_CONFIG="$cfg/ghostty" CMUX_NEXT_TEST_WINDOW_FRAME="40,60,1400,900" \
+    "$app/Contents/MacOS/$bin" >"$scratch/$name-app.log" 2>&1 &
+  pid=$!
+  trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -f "$sock"' EXIT
+  for ((i=0; i<120; i++)); do
+    [[ -S "$sock" ]] && break
+    if ! kill -0 "$pid" 2>/dev/null; then break; fi
+    sleep 1
+  done
+  [[ -S "$sock" ]] || { echo "file-menu-look: $name app did not open its control socket" >&2; exit 1; }
+
+  python3 -I - "$sock" "$evidence/$name-actions.json" <<'PY'
+import json
+import socket
+import sys
+
+with socket.socket(socket.AF_UNIX) as sock:
+    sock.settimeout(30)
+    sock.connect(sys.argv[1])
+    sock.sendall(b'{"id":1,"method":"action.list","params":{}}\n')
+    with sock.makefile() as response:
+        result = json.loads(response.readline())
+result = result["result"]
+names = {"cloudMove", "cloudBringBack", "cloudNew", "newCloudWorkspace"}
+actions = [action for action in result["actions"] if (action.get("name") or action.get("id")) in names]
+with open(sys.argv[2], "w", encoding="utf-8") as output:
+    json.dump(actions, output, indent=2)
+    output.write("\n")
+PY
+
+  app_filter="$(jq -nc --arg bundle "$bundle" '{app_id:$bundle}')"
+  window=""
+  for ((i=0; i<20; i++)); do
+    windows="$(cu_call list_windows "$app_filter")"
+    window="$(jq -r --argjson pid "$pid" '[.windows[] | select(.pid == $pid and .on_screen)] |
+      if length == 1 then .[0].window_id elif length == 0 then empty else error("expected one app window") end' <<<"$windows")"
+    [[ -n "$window" ]] && break
+    sleep 1
+  done
+  [[ -n "$window" ]] || { echo "file-menu-look: no on-screen window for $bundle" >&2; exit 1; }
+
+  args="$(file_target "$window")"
+  cu_call click "$(jq -c '. + {delivery:"background"}' <<<"$args")" | jq -er 'select(.menu.state == "menu_bar" and .menu.title == "File") | .tree' \
+    >"$evidence/$name-menu-items.txt"
+  if [[ -n "$display" ]]; then
+    capture_menu "$window" "$evidence/$name-file-menu.png"
+  fi
+)
+
+arm head "$head"
+if [[ -n "$base" ]]; then arm base "$base"; fi
+final="$root/.build/file-menu-look"
+mkdir -p "$final"
+tar -czf "$final/out.tgz" -C "$evidence" .
+tar -tzf "$final/out.tgz"
