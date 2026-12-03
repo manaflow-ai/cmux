@@ -215,12 +215,33 @@ fn live_files(fixture: &Fixture, live: &Live) -> Vec<live::Wanted> {
 fn app_try_parse_reads_try_undo_status_and_dry_run() {
     assert_eq!(
         parse(&words(&["43455"])).unwrap(),
-        Command::Try { target: "43455".into(), dry_run: false, app: None }
+        Command::Try { target: "43455".into(), dry_run: false, app: None, beside: false }
     );
     assert_eq!(
         parse(&words(&["--dry-run", "lane/app-try", "--app", "/A.app"])).unwrap(),
-        Command::Try { target: "lane/app-try".into(), dry_run: true, app: Some("/A.app".into()) }
+        Command::Try {
+            target: "lane/app-try".into(),
+            dry_run: true,
+            app: Some("/A.app".into()),
+            beside: true
+        }
     );
+    assert_eq!(
+        parse(&words(&["lane/app-try", "--in-place"])).unwrap(),
+        Command::Try { target: "lane/app-try".into(), dry_run: false, app: None, beside: false }
+    );
+    assert_eq!(
+        parse(&words(&["43455", "--beside"])).unwrap(),
+        Command::Try { target: "43455".into(), dry_run: false, app: None, beside: true }
+    );
+    assert_eq!(
+        parse(&words(&["ours/next"])).unwrap(),
+        Command::Try { target: "ours/next".into(), dry_run: false, app: None, beside: true }
+    );
+    assert!(parse(&words(&["ours/next", "--in-place"])).is_err());
+    assert!(parse(&words(&["lane/x", "--beside", "--in-place"])).is_err());
+    assert!(parse(&words(&["status", "--beside"])).is_err());
+    assert!(parse(&words(&[".", "--in-place"])).is_err());
     assert_eq!(parse(&words(&["undo"])).unwrap(), Command::Undo { dry_run: false });
     assert_eq!(parse(&words(&["undo", "--dry-run"])).unwrap(), Command::Undo { dry_run: true });
     assert_eq!(parse(&words(&["status"])).unwrap(), Command::Status);
@@ -376,7 +397,7 @@ fn app_try_pr_with_a_copy_flag_is_the_pr_in_a_copy() {
     // A bare PR stays a try: its build first, the copy only when there is none (run_try).
     assert_eq!(
         parse(&words(&["43455"])).unwrap(),
-        Command::Try { target: "43455".into(), dry_run: false, app: None }
+        Command::Try { target: "43455".into(), dry_run: false, app: None, beside: false }
     );
     assert_eq!(
         parse(&words(&["43455", "--stop"])).unwrap(),
