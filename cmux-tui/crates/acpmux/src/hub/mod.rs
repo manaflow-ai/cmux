@@ -72,8 +72,6 @@ mod capacity_retry;
 /// A chat waiting for capacity: the one calm state every client draws.
 pub(crate) mod capacity_wait;
 mod history_bytes;
-mod hooks;
-pub use hooks::*;
 // A turn ends when its agent ends it; the steers it runs on with are the next turn's.
 mod carried_turn;
 mod catalog_reload;

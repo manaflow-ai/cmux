@@ -96,7 +96,7 @@ frame at times, so a quit whose keys did not arrive falls back to the same Quit 
 so (`quit_by`).
 
 ```bash
-vm.sh --majors 14,15,26,27 --suite basics nightly          # the newest NIGHTLY DMG from the feed
+vm.sh --majors 14,14.0,15,26,27 --suite basics nightly     # the newest NIGHTLY DMG from the feed
 vm.sh --majors 14 --suite basics cmux-nightly-next.dmg     # a DMG, .app or .zip
 ```
 
@@ -105,6 +105,15 @@ check passed, with no crash report, on 14.8.7 (23J520), 15.7.7 (24G720), 26.6.2 
 launch took about 30 s in the VM; Cmd+Q, Cmd+Q quit every time. The gate run on 14, 15 and 26 together (two
 lanes) passed and left no VM or process behind. A harness fault (OCR, VNC, a CLI reply) with no failed check
 and no crash report is NO-VERDICT, never FAIL (`harness_error` in result.json).
+
+The same build ended at launch on **macOS 14.0** (23A339, image `14.0`, the floor): SIGSEGV in
+`swift_getObjectType` when the first window became key. 14.0's text cursor accessory
+(`-[TUINSCursorUIController updateParentWindowIfNeeded]`) sends `-addChildWindow:ordered:` a nil child, and
+ShellWindow's Swift override read it as a window; 14.8.7 sends none. NIGHTLY 4680960600301 (before
+9f7896516a74, which made the override ask the child's type) launched on 14.0 and passed every check but
+`terminal` (that build's pinned dock column refused the tab). The fix takes the child as optional, and
+`scripts/cmux-next/check-appkit-nil-arguments.py` refuses a nonnull override. So the matrix pins the floor
+release as well as the newest 14.x: a fix release changes AppKit too.
 
 ### The nightly gate
 
@@ -125,7 +134,7 @@ for ref in $(python3 -c 'import json; [print(i["ref"] + "@" + i["digest"]) for i
 done
 ```
 
-Each image takes about 30 GB on disk (about 130 GB for the four).
+Each image takes about 17 to 30 GB on disk (about 150 GB for the five).
 
 ### Onboarding suite (ON1)
 

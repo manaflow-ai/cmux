@@ -32,22 +32,32 @@ const ChiefPetCard = lazy(() => import("./ChiefPetCard").then(({ ChiefPetCard })
 // Settings > Devices' join consent switches, likewise, when a search first matches one.
 const JoinGroup = lazy(() => import("./DevicesCard").then(({ JoinGroup }) => ({ default: JoinGroup })));
 
+/** Matching rows that draw their editors in a search's first frame (more than a window shows), and
+ * the last matching row: End, Vim's G and Emacs' M-> reach it before the rows above it draw. */
+const FIRST_FRAME_ROWS = 12;
+
 /**
  * Matching rows from every category, editable in place, grouped by category under a crumb, its
  * page then the category ("AI › Agents"; a page's own category is just its name), so a result says
  * where it lives among the six pages (findings G6, the search-first layout's results). Every
- * row stays mounted while the filter is on: a row that stops matching collapses (height and
- * opacity) and one that starts matching opens, so the list never jumps between keystrokes. Page-only
- * places match beside the rows (search.ts `PagePlace`): Settings > Devices' join consent switches show,
- * live, under Devices.
+ * row keeps its slot while the filter is on: a row that stops matching hides and one that starts
+ * matching shows, at once, as a keystroke's results should (no motion on what the keyboard changes
+ * many times a minute). Page-only places match beside the rows (search.ts `PagePlace`): Settings >
+ * Devices' join consent switches show, live, under Devices.
  */
 // A memo component: the page draws again on any change to its state (the host's lists among them),
 // and the results take only the query.
-export const SearchResults = memo(function SearchResults({ query }: { query: string }) {
+// perf-hot: 8ms settings-search-key (each key typed into the search: its whole page, busy p95)
+export const SearchResults = memo(function SearchResults({ query, paused = false }: { query: string; paused?: boolean }) {
   // Only what the filter reads: the values (a search finds a row by its value), the owner's
   // revision, whether the host is a DEV build and Devices' join consent state. The host's lists, connectivity and every other
-  // part of the page's state change without filtering again or drawing the results.
-  const { rows, revision, devBuild, join } = useSettingsSelector(searchInputs, shallowEqual);
+  // part of the page's state change without filtering again or drawing the results. Paused (hidden
+  // after a search), the results keep the inputs they last showed: a value written on a category
+  // page filters nothing until a search shows them again.
+  const live = useSettingsSelector(searchInputs, shallowEqual);
+  const [kept, setKept] = useState(live);
+  if (!paused && kept !== live) setKept(live);
+  const { rows, revision, devBuild, join } = paused ? kept : live;
   const store = useStore();
   const categories = useMemo(() => shownCategories(devBuild), [devBuild]);
   const matches = useMemo(
@@ -77,23 +87,33 @@ export const SearchResults = memo(function SearchResults({ query }: { query: str
   }, [devBuild, modelMatches.models, query]);
   const router = useSettingsRouter();
   const empty = shown.size === 0 && places.length === 0 && pages.length === 0 && !modelMatches.cloud;
+  // The first matching rows in the page's order draw their editors at once; the others when they come
+  // near the viewport (GroupList's SearchSlot), so a keystroke costs the rows a window shows, not
+  // every match.
+  const eager = useMemo(() => {
+    const first = new Set<string>();
+    let last: string | undefined;
+    for (const category of categories)
+      for (const group of category.groups)
+        for (const row of group.rows) {
+          // The Chief Pet card draws its own rows (ChiefPetCard), never as slots.
+          if (!shown.has(row.key) || (category.id === "chief" && CHIEF_PET_ROWS.has(row.key))) continue;
+          if (first.size < FIRST_FRAME_ROWS) first.add(row.key);
+          last = row.key;
+        }
+    if (last) first.add(last);
+    return first;
+  }, [categories, shown]);
   const crumb = (category: { id: string; title: Parameters<typeof text>[0] }) => {
     const page = pageTitles.get(category.id);
     const name = page ? text(page) : null;
     return name && name !== text(category.title) ? name : null;
   };
-  // Only rows that matched at some point in this search mount their editors (a row that stops
-  // matching keeps its content to collapse smoothly); the rest stay empty, collapsed slots, so
-  // opening search costs the matches, not every setting.
-  const [mounted, setMounted] = useState<ReadonlySet<string>>(shown);
-  if ([...shown].some((key) => !mounted.has(key))) setMounted(new Set([...mounted, ...shown]));
   return (
     <div className="search-results" data-search-results="">
-      <div className="empty collapse" data-open={empty ? "" : undefined}>
-        <div className="collapse-body">
-          <p>{t("settingsPage.noResults")}</p>
-          {empty && query.trim() ? <AskCmuxRow words={query} onAsk={() => void store.askCmux(query)} /> : null}
-        </div>
+      <div className="empty" data-open={empty ? "" : undefined} hidden={!empty}>
+        <p>{t("settingsPage.noResults")}</p>
+        {empty && query.trim() ? <AskCmuxRow words={query} onAsk={() => void store.askCmux(query)} /> : null}
       </div>
       {(pages.length > 0 || modelMatches.cloud) && (
         <div className="search-pages" data-search-pages="">
@@ -152,37 +172,34 @@ export const SearchResults = memo(function SearchResults({ query }: { query: str
           : category.groups;
         return (
           <section
-            className="result-section collapse"
+            className="result-section"
             key={category.id}
             data-section={category.id}
             data-open={open ? "" : undefined}
-            inert={!open}
-            aria-hidden={open ? undefined : true}
+            hidden={!open}
           >
-            <div className="collapse-body">
-              <h2 className="result-section-title">
-                {crumb(category) && (
-                  <>
-                    <span className="result-section-page">{crumb(category)}</span>
-                    <span className="result-section-crumb" aria-hidden="true">
-                      {" › "}
-                    </span>
-                  </>
-                )}
-                {text(category.title)}
-              </h2>
-              {petRows && petRows.size > 0 && (
-                <Suspense fallback={null}>
-                  <ChiefPetCard query={query} visibleRows={petRows} />
-                </Suspense>
+            <h2 className="result-section-title">
+              {crumb(category) && (
+                <>
+                  <span className="result-section-page">{crumb(category)}</span>
+                  <span className="result-section-crumb" aria-hidden="true">
+                    {" › "}
+                  </span>
+                </>
               )}
-              {joinShown && join && (
-                <Suspense fallback={null}>
-                  <JoinGroup join={join} only={shownPlaces} query={query} />
-                </Suspense>
-              )}
-              <GroupList groups={groups} query={query} shown={shown} mounted={mounted} />
-            </div>
+              {text(category.title)}
+            </h2>
+            {petRows && petRows.size > 0 && (
+              <Suspense fallback={null}>
+                <ChiefPetCard query={query} visibleRows={petRows} />
+              </Suspense>
+            )}
+            {joinShown && join && (
+              <Suspense fallback={null}>
+                <JoinGroup join={join} only={shownPlaces} query={query} />
+              </Suspense>
+            )}
+            <GroupList groups={groups} query={query} shown={shown} eager={eager} />
           </section>
         );
       })}
