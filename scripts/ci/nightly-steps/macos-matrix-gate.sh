@@ -111,7 +111,7 @@ todo="$majors"
 for attempt in 1 2; do
   out="$dir/attempt-$attempt"
   mkdir -p "$out"
-  IFS=, read -r -a list <<<"$todo"
+  IFS=, read -r -a list < <(printf '%s\n' "$todo")
   half=$(( (${#list[@]} + 1) / 2 ))
   part_a="$(IFS=,; echo "${list[*]:0:$half}")"
   part_b="$(IFS=,; echo "${list[*]:$half}")"

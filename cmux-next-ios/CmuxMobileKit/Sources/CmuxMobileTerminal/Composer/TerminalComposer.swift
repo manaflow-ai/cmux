@@ -134,7 +134,7 @@ struct TerminalComposer: View {
         } label: {
             ComposerCircleLabel(systemImage: "paperclip")
         }
-        .buttonStyle(.cmuxPressFill)
+        .buttonStyle(.cmuxPressGlass)
         .accessibilityLabel("Add Attachment")
         .accessibilityIdentifier("terminal.composer.attach")
     }
@@ -152,7 +152,7 @@ struct TerminalComposer: View {
                                 tint: active ? Color.cmuxMobileAccent : nil)
                 .symbolEffect(.variableColor.iterative, isActive: active)
         }
-        .buttonStyle(.cmuxPressFill)
+        .buttonStyle(.cmuxPressGlass)
         .accessibilityLabel(active ? "End Voice Mode" : "Voice Mode")
         .accessibilityIdentifier("terminal.composer.voice")
     }
@@ -188,7 +188,18 @@ struct TerminalComposer: View {
         // rounded shape clips the cut lines at the corners too.
         .frame(minHeight: TerminalDockMetrics.control, alignment: .top)
         .clipShape(.rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
-        .glassSurface(in: .rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
+        // Liquid Glass with a hairline border (Aziz, 2026-11-23: "someone also
+        // changed the composer bar input field and + button to not have a
+        // border and not look as glassy anymore, undo that"). Clear glass, not
+        // regular: regular glass changes its material with the shape's size,
+        // so the field turned a lighter gray once a draft passed three lines;
+        // clear glass looks the same at every height.
+        .glassEffect(.clear.interactive(), in: .rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous)
+                .strokeBorder(ComposerChrome.border, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
     }
 
     private var sendButton: some View {
@@ -343,9 +354,18 @@ struct ComposerCircleLabel: View {
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(foreground)
             .frame(width: TerminalDockMetrics.control, height: TerminalDockMetrics.control)
+            // A Liquid Glass circle ringed like the field; on, the glass
+            // takes the accent.
             .glassEffect(tint.map { .regular.tint($0).interactive() } ?? .regular.interactive(), in: .circle)
+            .overlay { Circle().strokeBorder(tint == nil ? ComposerChrome.border : .clear, lineWidth: 1).allowsHitTesting(false) }
             .contentShape(.circle)
     }
+}
+
+/// The composer's chrome around its glass.
+enum ComposerChrome {
+    /// The field's and the attach circle's hairline, over their glass.
+    static let border = Color.primary.opacity(0.22)
 }
 
 extension View {

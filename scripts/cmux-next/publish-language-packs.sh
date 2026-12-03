@@ -57,7 +57,7 @@ for name, p in sorted(pin[sys.argv[3]].items()):
     python3 "$SCRIPT_DIR/../ci/upload-r2-object.py" --file "$asset" --endpoint-url "${R2_ENDPOINT:?}" \
       --bucket "$bucket" --key "$prefix/$sha/$name.tar.zst" --content-type application/zstd \
       --cache-control "public, max-age=31536000, immutable" --write-once
-  done <<< "$packs"
+  done < <(printf '%s\n' "$packs")
 
   while read -r name sha size url; do
     curl -fsSL --max-time 300 --retry 5 --retry-all-errors --retry-delay 5 -o "$check" "$url"
@@ -68,7 +68,7 @@ for name, p in sorted(pin[sys.argv[3]].items()):
       exit 1
     fi
     echo "==> $prefix $name is live: $url"
-  done <<< "$packs"
+  done < <(printf '%s\n' "$packs")
 }
 
 publish "$out" language-packs.json packs language-packs
