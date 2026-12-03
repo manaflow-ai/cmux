@@ -202,5 +202,27 @@ import UIKit
         #expect(host.premeasure(150 ..< 200) == false, "the list did not answer that it sized nothing")
         #expect(host.controller.premeasures == 0)
     }
+
+    /// Sizing ahead takes only a frame's spare time: none in the frame after a late one, at most
+    /// what is left before the deadline after half a frame kept for the list, at most the slice.
+    @Test func sizingAheadTakesOnlyAFramesSpareTime() {
+        let host = Host(rows: 0 ..< 10)
+        defer { host.close() }
+        let list = type(of: host.controller)
+        let frame = 1.0 / 60, slice = list.sizingSlice
+        func budget(previous: Double, now: Double) -> Double {
+            list.sizingBudget(frame: 10, deadline: 10 + frame, previousFrame: previous, now: 10 + now)
+        }
+        // An idle frame early on: the whole slice.
+        #expect(budget(previous: 10 - frame, now: 0.001) == slice)
+        // Late into the frame: what is left before the half frame kept for the list.
+        #expect(abs(budget(previous: 10 - frame, now: frame / 2 - 0.002) - 0.002) < 1e-9)
+        // Past that: nothing.
+        #expect(budget(previous: 10 - frame, now: frame * 0.75) == 0)
+        // The frame after a late one (two frames since the last): nothing.
+        #expect(budget(previous: 10 - 2 * frame, now: 0.001) == 0)
+        // The first frame (no frame before it): the slice.
+        #expect(budget(previous: 0, now: 0.001) == slice)
+    }
 }
 #endif

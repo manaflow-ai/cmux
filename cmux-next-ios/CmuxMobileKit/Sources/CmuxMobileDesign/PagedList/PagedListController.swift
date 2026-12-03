@@ -627,6 +627,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var sizingQueue: [Item] = []
     private var sizingNext = 0
     private var sizingDone: (@MainActor (Bool) -> Void)?
+    /// The last frame ``sizeAhead(_:)`` saw (its `timestamp`), and what a row has cost so far (s).
+    private var sizingLastFrame: CFTimeInterval = 0
+    private var sizingRowCost: CFTimeInterval = 0
+    /// Frames in a row with time to spare but less than a row's cost: after a few, one row anyway,
+    /// so rows dearer than any frame's spare time still get sized.
+    private var sizingStarved = 0
     /// Frames ``premeasure(_:done:)`` has waited for a row on screen to take the width from.
     private var sizingWaits = 0
     private var sizingWidth: CGFloat = 0
@@ -637,7 +643,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     weak var preparesFor: AnyObject?
     var detachPrepare: ((AnyObject) -> Void)?
     var reportScreenRows: ((Int) -> Void)?
-    /// The main-thread time ``premeasure(_:done:)`` takes per frame (s).
+    /// The most main-thread time ``premeasure(_:done:)`` takes in a frame (s). It takes less: only
+    /// what is left before the frame's deadline after half a frame kept for the list's own work,
+    /// none in the frame after a late one, and no row it expects to overrun that.
     static var sizingSlice: CFTimeInterval { 0.004 }
     /// The list layout's estimate for a row it hasn't sized (`UICollectionLayoutListConfiguration`'s).
     static var estimatedRowHeight: CGFloat { 44 }
@@ -1018,7 +1026,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         sizingWaits = 0
         sizingDone = done
         guard sizingLink == nil else { return }
-        let link = CADisplayLink(target: PagedListFrameTick { [weak self] in self?.sizeAhead() ?? false },
+        sizingLastFrame = 0
+        sizingStarved = 0
+        let link = CADisplayLink(target: PagedListFrameTick { [weak self] link in self?.sizeAhead(link) ?? false },
                                  selector: #selector(PagedListFrameTick.tick(_:)))
         link.add(to: .main, forMode: .common)
         sizingLink = link
@@ -1029,10 +1039,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         sizingLink = nil
     }
 
-    /// One frame's slice of ``premeasure(_:done:)``: at least one row, then rows while the slice lasts.
+    /// One frame's slice of ``premeasure(_:done:)``: rows while the frame has time to spare
+    /// (``sizingBudget(_:now:)``), so sizing ahead never makes a frame late on its own.
     @discardableResult
-    private func sizeAhead() -> Bool {
+    private func sizeAhead(_ link: CADisplayLink) -> Bool {
         let start = CACurrentMediaTime()
+        let budget = sizingBudget(link, now: start)
         let textSize = collectionView.traitCollection.preferredContentSizeCategory
         if sizingWidth == 0 {
             guard let width = rowWidth() else {
@@ -1048,16 +1060,45 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             finishSizing(false)
             return true
         }
+        var sized = 0
         while sizingNext < sizingQueue.count {
+            let spent = CACurrentMediaTime() - start
+            // A row expected to overrun the budget waits for a frame with more to spare (the first
+            // row of a frame that had some to spare goes anyway after a few such frames).
+            if spent + sizingRowCost > budget, !(sized == 0 && budget > 0 && sizingStarved >= 8) { break }
+            let rowStart = CACurrentMediaTime()
             let item = sizingQueue[sizingNext]
             sizingNext += 1
             measureAhead(item, width: sizingWidth, textSize: textSize)
-            if CACurrentMediaTime() - start >= Self.sizingSlice { break }
+            let cost = CACurrentMediaTime() - rowStart
+            // The cost of a row lately (rows already kept cost nothing and don't count).
+            if cost > 0.0001 { sizingRowCost = sizingRowCost == 0 ? cost : sizingRowCost * 0.75 + cost * 0.25 }
+            sized += 1
         }
-        if probe?.cost != nil { cost("row.premeasure", (CACurrentMediaTime() - start) * 1000) }
+        sizingStarved = sized == 0 && budget > 0 ? sizingStarved + 1 : 0
+        if sized > 0, probe?.cost != nil { cost("row.premeasure", (CACurrentMediaTime() - start) * 1000) }
         guard sizingNext >= sizingQueue.count else { return true }
         finishSizing(true)
         return true
+    }
+
+    /// The time this frame can spare for sizing ahead: none in the frame after a late one (the list
+    /// is busy, a fling or a big update), else what is left before the frame's deadline after half
+    /// a frame kept for the list's own layout and drawing, at most ``sizingSlice``.
+    private func sizingBudget(_ link: CADisplayLink, now: CFTimeInterval) -> CFTimeInterval {
+        defer { sizingLastFrame = link.timestamp }
+        return Self.sizingBudget(frame: link.timestamp, deadline: link.targetTimestamp,
+                                 previousFrame: sizingLastFrame, now: now)
+    }
+
+    /// ``sizingBudget(_:now:)`` for a frame that began at `frame` and is due at `deadline`, the frame
+    /// before having begun at `previousFrame` (0: none), `now` into it.
+    static func sizingBudget(frame: CFTimeInterval, deadline: CFTimeInterval, previousFrame: CFTimeInterval,
+                             now: CFTimeInterval) -> CFTimeInterval {
+        let length = deadline - frame
+        guard length > 0 else { return sizingSlice }
+        if previousFrame > 0, frame - previousFrame > length * 1.5 { return 0 }
+        return min(sizingSlice, max(0, deadline - now - length / 2))
     }
 
     private func finishSizing(_ sized: Bool) {
@@ -2740,10 +2781,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 /// `step` answers false once its owner is gone, and the link stops.
 @MainActor
 private final class PagedListFrameTick: NSObject {
-    let step: () -> Bool
-    init(_ step: @escaping () -> Bool) { self.step = step }
+    let step: (CADisplayLink) -> Bool
+    init(_ step: @escaping (CADisplayLink) -> Bool) { self.step = step }
     @objc func tick(_ link: CADisplayLink) {
-        if !step() { link.invalidate() }
+        if !step(link) { link.invalidate() }
     }
 }
 #endif
