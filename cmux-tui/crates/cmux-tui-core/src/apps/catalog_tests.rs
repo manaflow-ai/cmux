@@ -164,19 +164,22 @@ fn contributed_keybindings_list_in_keybindings_json_form() {
 fn the_cloud_start_ops_are_admitted_by_the_real_cloud_manifests_and_catalog() {
     const START_OPS: &[&str] =
         &["cloud.machine.place", "cloud.machine.create", "cloud.environment.boot"];
-    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // affected-reads: first-party-apps/cloud/cmux-app.v2.json
+    // affected-reads: Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/first-party/cloud/cmux-app.v2.json
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     for rel in [
-        "../../../first-party-apps/cloud/cmux-app.v2.json",
-        "../../../Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/first-party/cloud/cmux-app.v2.json",
+        "first-party-apps/cloud",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/first-party/cloud",
     ] {
-        let path = crate_dir.join(rel);
-        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        let dir = root.join(rel);
+        let text = std::fs::read_to_string(dir.join("cmux-app.v2.json"))
+            .unwrap_or_else(|e| panic!("{rel}: {e}"));
         let package = Package {
             id: "cmux/cloud".into(),
             version: "0.0.0".into(),
             tier: Tier::FirstParty,
             source: Source::Bundled,
-            dir: path.with_file_name(""),
+            dir,
             manifest: serde_json::from_str(&text).unwrap(),
             fragment: None,
         };
