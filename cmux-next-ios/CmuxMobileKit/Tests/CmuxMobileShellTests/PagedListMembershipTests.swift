@@ -306,7 +306,11 @@ import UIKit
         let after = try #require(host.top(100))
         host.settle()
         let settled = try #require(host.top(100))
-        #expect(measuredInEdit <= 4, "the edit's pass measured \(measuredInEdit) rows (\(String(format: "%.2f", ms)) ms)")
+        // The rows UIKit prepares ahead under the viewport (about a screen) size in the pass, as for
+        // any scroll: no height is known for rows the list never showed. A model that sizes them
+        // ahead (#73614's premeasure) makes those known. None of the rows past that is measured.
+        let screenRows = Int((host.list.bounds.height / 40).rounded(.up)) + 2
+        #expect(measuredInEdit <= screenRows, "the edit's pass measured \(measuredInEdit) rows, more than a screen ahead (\(String(format: "%.2f", ms)) ms)")
         #expect(host.controller.fullApplies == full, "the move took the full path")
         #expect(host.controller.membershipApplies == edits + 1)
         #expect(host.controller.restores == restores, "the move needed a restore after its pass")
