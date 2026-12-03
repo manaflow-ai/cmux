@@ -573,6 +573,11 @@ struct QuickSlideLayer: View {
 /// placement. The shelf (glass) redraws only while the dock opens; the preview card's page
 /// re-renders only when the tab under the finger changes (`DockPreviewCard` is equatable on it).
 private struct DockStage: View {
+    /// The tab whose live page the card shows: the tab under the finger once the finger has rested
+    /// on it for `settle`, so a sweep across many tabs mounts no page for each tab it passes.
+    @State private var settled: Int?
+    static let settle: Duration = .milliseconds(110)
+
     var state: QuickSlideState
     var geometry: QuickSlideGeometry
     var entries: [StripEntry]
@@ -585,6 +590,8 @@ private struct DockStage: View {
         let g = geometry
         let fisheye = g.dockFisheye
         let previewEntry = state.landingTarget ?? state.hover ?? activeIndex
+        // The release shows its tab's page at once (it grows into the page).
+        let pageEntry = state.landingTarget ?? settled ?? activeIndex
         ZStack(alignment: .topLeading) {
             Color.black.opacity(0.22)
                 .frame(width: g.size.width, height: g.size.height)
@@ -597,7 +604,7 @@ private struct DockStage: View {
                     top: g.dockTop, width: g.size.width, focus: state.dockFocus, open: state.dockOpen,
                     land: state.landProgress, colors: colors, probe: state.frames)
                 .allowsHitTesting(false)
-            DockPreviewCard(entry: previewEntry, count: entries.count, title: Self.title(entries, previewEntry),
+            DockPreviewCard(entry: previewEntry, pageEntry: pageEntry, count: entries.count, title: Self.title(entries, previewEntry),
                             symbol: entries.indices.contains(previewEntry) ? Self.symbol(entries[previewEntry]) : "plus",
                             preview: preview, reduceMotion: reduceMotion, colors: colors, probe: state.frames)
                 .equatable()
@@ -608,6 +615,11 @@ private struct DockStage: View {
         }
         .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
         .accessibilityHidden(true)
+        .task(id: previewEntry) {
+            guard settled != nil else { settled = previewEntry; return }
+            try? await Task.sleep(for: Self.settle)
+            if !Task.isCancelled { settled = previewEntry }
+        }
     }
 
     static func symbol(_ entry: StripEntry) -> String {
@@ -730,42 +742,31 @@ private nonisolated struct DockRow: View, Animatable {
 /// crossfade). Held still while the dock moves: only `DockPreviewPlacement` changes per frame.
 /// Nonisolated like the other dock pieces, so its `Equatable` conformance is not main-actor isolated.
 private nonisolated struct DockPreviewCard: View, Equatable {
+    /// The tab under the finger: the label's.
     var entry: Int
+    /// The tab whose page shows (`DockStage.settled`).
+    var pageEntry: Int
     var count: Int
     var title: String
     var symbol: String
-    /// Called only when the card's body runs, which `Equatable` keeps to a change of entry.
+    /// Called only when the page's body runs, which `Equatable` keeps to a change of `pageEntry`.
     var preview: (Int) -> AnyView?
     var reduceMotion: Bool
     var colors: TabsKitTheme.Colors
     var probe: QuickSlideFrameProbe
 
     static func == (a: Self, b: Self) -> Bool {
-        a.entry == b.entry && a.count == b.count && a.title == b.title && a.symbol == b.symbol
-            && a.reduceMotion == b.reduceMotion
+        a.entry == b.entry && a.pageEntry == b.pageEntry && a.count == b.count && a.title == b.title
+            && a.symbol == b.symbol && a.reduceMotion == b.reduceMotion
     }
 
     @MainActor var body: some View {
-        let _ = probe.count("card")
-        return ZStack(alignment: .bottom) {
-            ZStack {
-                // Opaque under the page colour: the theme's page colour can be clear (the terminal
-                // draws its own ground), and a see-through card let the page behind show through
-                // the preview and the grown page (fleet run f5525c1e, 2026-12-03).
-                Color(uiColor: .systemBackground)
-                colors.pageBackground
-                if let page = preview(entry) {
-                    page
-                } else {
-                    Image(systemName: "plus").font(.system(size: 34, weight: .regular)).foregroundStyle(colors.label)
-                }
-            }
-            // One live page at a time: a new tab swaps in place and pops (0.95 to 1) on a spring,
-            // instead of cross-fading two live pages (each tab change mounted a second page; the
-            // fleet's frame probe showed it, 2026-12-03).
-            .phaseAnimator(reduceMotion ? [1.0] : [0.95, 1.0], trigger: entry) { page, scale in
-                page.scaleEffect(scale)
-            } animation: { _ in .spring(response: 0.22, dampingFraction: 0.8) }
+        ZStack(alignment: .bottom) {
+            DockPreviewPage(entry: pageEntry, preview: preview, reduceMotion: reduceMotion, colors: colors, probe: probe)
+                .equatable()
+                // Still on the last tab's page while the finger moves on: dimmed until it settles.
+                .opacity(pageEntry == entry ? 1 : 0.55)
+                .animation(.easeOut(duration: 0.12), value: pageEntry == entry)
             HStack(spacing: 5) {
                 Image(systemName: symbol).font(.system(size: 12, weight: .semibold))
                 Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
@@ -776,10 +777,38 @@ private nonisolated struct DockPreviewCard: View, Equatable {
             .frame(height: 26)
             .glassEffect(.regular, in: .capsule)
             .padding(.bottom, 8)
-            .id("label-\(entry)")
-            .transition(.opacity)
         }
-        .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.22, dampingFraction: 0.86), value: entry)
+    }
+}
+
+/// The card's live page: mounted again only when `entry` changes (`Equatable`).
+private nonisolated struct DockPreviewPage: View, Equatable {
+    var entry: Int
+    var preview: (Int) -> AnyView?
+    var reduceMotion: Bool
+    var colors: TabsKitTheme.Colors
+    var probe: QuickSlideFrameProbe
+
+    static func == (a: Self, b: Self) -> Bool { a.entry == b.entry && a.reduceMotion == b.reduceMotion }
+
+    @MainActor var body: some View {
+        let _ = probe.count("card")
+        return ZStack {
+            // Opaque under the page colour: the theme's page colour can be clear (the terminal
+            // draws its own ground), and a see-through card let the page behind show through
+            // the preview and the grown page (fleet run f5525c1e, 2026-12-03).
+            Color(uiColor: .systemBackground)
+            colors.pageBackground
+            if let page = preview(entry) {
+                page
+            } else {
+                Image(systemName: "plus").font(.system(size: 34, weight: .regular)).foregroundStyle(colors.label)
+            }
+        }
+        // One live page at a time: a new tab swaps in place and pops (0.95 to 1) on a spring.
+        .phaseAnimator(reduceMotion ? [1.0] : [0.95, 1.0], trigger: entry) { page, scale in
+            page.scaleEffect(scale)
+        } animation: { _ in .spring(response: 0.22, dampingFraction: 0.8) }
     }
 }
 
