@@ -52,6 +52,9 @@ enum SubagentWindow {
     }
 
     /// An item whose later updates must find it in memory.
+    static func isLiveItem(_ item: TurnItem) -> Bool { isLive(item) }
+
+    /// An item whose later updates must find it in memory.
     private static func isLive(_ item: TurnItem) -> Bool {
         switch item {
         case .tool(let call): call.isRunning
@@ -59,6 +62,72 @@ enum SubagentWindow {
         case .question(let question): question.isPending
         default: false
         }
+    }
+}
+
+/// One subagent's newer rows on disk while its reader is far above them, as segments in order:
+/// the first holds the rows nearest the reader's window (its top the oldest of them), each later
+/// one newer rows. Rows that land behind the window once its newest rows pass their keep start a
+/// new segment at the end (`AgentChatStore.keepSubagentWindow`, `trimSubagentNewest`).
+@MainActor
+final class SubagentNewer {
+    private(set) var spills: [RowSpill<[TurnItem]>] = []
+    private let make: @MainActor (Int) -> RowSpill<[TurnItem]>
+    private var made = 0
+    /// Items on disk.
+    var items = 0
+    /// Their ids: a record that replays one is not added again at the end.
+    var ids: Set<String> = []
+    /// The last item shown; the items after it are the newest, held and not shown. Nil once a
+    /// jump moved the window (its rows then move under the older spill).
+    var gapAfter: String?
+    /// A page is on its way back.
+    var loading = false
+    /// Jump to the end is moving these rows under the older spill.
+    var draining = false
+    var task: Task<Void, Never>?
+    /// Items in memory past which the newest rows are measured again (`trimSubagentNewest`).
+    var nextTrim = 0
+
+    /// `make(n)` makes the `n`th segment's spill, each in its own folder.
+    init(make: @escaping @MainActor (Int) -> RowSpill<[TurnItem]>) {
+        self.make = make
+    }
+
+    private func segment() -> RowSpill<[TurnItem]> {
+        made += 1
+        return make(made)
+    }
+
+    /// Rows right below the window (oldest first), older than every row on disk.
+    func pushNearest(_ rows: [[TurnItem]]) {
+        if spills.isEmpty { spills = [segment()] }
+        spills[0].push(rows)
+    }
+
+    /// Rows newer than every row on disk (oldest first).
+    func pushNewest(_ rows: [[TurnItem]]) {
+        let spill = segment()
+        spill.push(rows)
+        spills.append(spill)
+    }
+
+    /// The next page, oldest first; an emptied segment is dropped. Empty once the disk is.
+    func pop() async -> [[TurnItem]] {
+        while let first = spills.first {
+            let page = await first.pop()
+            if !page.isEmpty { return page }
+            if spills.first?.directory == first.directory {
+                first.discard()
+                spills.removeFirst()
+            }
+        }
+        return []
+    }
+
+    func discard() {
+        for spill in spills { spill.discard() }
+        spills = []
     }
 }
 
@@ -72,6 +141,8 @@ final class SubagentSpill {
     var ids: Set<String> = []
     /// A page is on its way back.
     var loading = false
+    /// Its read (a jump waits for it).
+    var task: Task<Void, Never>?
 
     init(rows: RowSpill<[TurnItem]>) {
         self.rows = rows

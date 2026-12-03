@@ -162,7 +162,11 @@ import UIKit
         let agent = try #require(store.subagent("s"))
         Attachment.record("\(landings) pages landed under the reader; the row being read moved at most \(worst) pt", named: "gap8-reader.txt")
         #expect(store.subagentItemsOnDisk("s") == 0, "every page came back (\(store.subagentItemsOnDisk("s")) items still on disk)")
-        #expect(Self.shape(agent.items) == Self.expected(2000), "the items came back whole and in order")
+        // The reader's window (L7): what shows is the subagent's start, in order; rows far below the
+        // reader went to the newer disk, and the newest rows wait in memory behind them.
+        let shown = try #require(store.subagentShown("s"))
+        #expect(Self.shape(shown.items) == Array(Self.expected(2000).prefix(shown.items.count)), "the start came back whole and in order")
+        #expect(agent.items.count + store.subagentNewerItemsOnDisk("s") == 2000, "every item is in memory or on the newer disk")
         #expect(landings >= 3, "pages landed under the reader: \(landings)")
         #expect(worst <= 0.5, "the row being read moved \(worst) pt when a page landed")
         for _ in 0..<5 { await ListWorkCountersTests.frame(window) }
@@ -171,6 +175,9 @@ import UIKit
         // Back at the end, the pages brought back go to disk again.
         host.jumpToEnd()
         for _ in 0..<20 { await ListWorkCountersTests.frame(window) }
+        // The newer disk moves under the older one a page at a time.
+        for _ in 0..<200 where store.subagentNewerItemsOnDisk("s") > 0 { await ListWorkCountersTests.frame(window) }
+        #expect(store.subagentNewerItemsOnDisk("s") == 0, "the newer disk moved under the older one")
         let after = try #require(store.subagent("s"))
         #expect(after.items.count <= SubagentWindow.limit, "back at the end, \(after.items.count) items stay in memory")
         #expect(store.subagentItemsOnDisk("s") + after.items.count == 2000)
@@ -185,12 +192,20 @@ import UIKit
         host.scrollViewWillBeginDragging(view)
         view.contentOffset.y = -view.adjustedContentInset.top
         for _ in 0..<5 { await ListWorkCountersTests.frame(window) }
-        let held = try #require(store.subagent("s")).items.count
-        // Rows stream in below a reader who reads the oldest rows shown: none of those go to disk.
+        let shownBefore = try #require(store.subagentShown("s")).items.map(\.id)
+        let read = try #require(host.list.layout.firstRow(below: view.contentOffset.y + view.adjustedContentInset.top))
+        let start = read.top - view.contentOffset.y
+        // Rows stream in below a reader who reads the oldest rows shown: none of the rows around
+        // them go to disk (only rows far below, to the newer disk, L7), and nothing they read moves.
         for n in 400..<600 { store.apply(.subagentUpdate(subagentID: "s", Self.item(n))) }
         for _ in 0..<5 { await ListWorkCountersTests.frame(window) }
+        let shownAfter = try #require(store.subagentShown("s")).items.map(\.id)
+        let kept = min(shownBefore.count, 60)
+        #expect(Array(shownAfter.prefix(kept)) == Array(shownBefore.prefix(kept)), "a row under the reader went to disk")
+        let top = try #require(host.list.layout.top(of: read.id), "the row being read stays in the list")
+        #expect(abs(top - view.contentOffset.y - start) <= 0.5, "rows that streamed in below moved the reader \(top - view.contentOffset.y - start) pt")
         let streamed = try #require(store.subagent("s")).items.count
-        #expect(streamed >= held + 200, "a row under the reader went to disk (\(held) then \(streamed))")
+        #expect(streamed + store.subagentItemsOnDisk("s") + store.subagentNewerItemsOnDisk("s") == 600, "every streamed item is kept")
         // Back on the end, the window trims again.
         host.jumpToEnd()
         for _ in 0..<20 { await ListWorkCountersTests.frame(window) }

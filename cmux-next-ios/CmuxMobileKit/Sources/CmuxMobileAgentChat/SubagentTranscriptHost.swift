@@ -72,7 +72,7 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
             guard let self else { return false }
             return self.follow.sizeChangeAnchor(running: self.running()) == .bottom
         }
-        list.collectionView.didLayout = { [weak self] in self?.laidOut() }
+        list.didLayout = { [weak self] in self?.laidOut() }
         newRows.jump = { [weak self] in self?.jumpToEnd() }
         syncFollowing()
     }
@@ -108,6 +108,16 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
     /// The transcript left the screen: it holds nothing, and what it brought back goes to disk.
     func closed() {
         store.holdSubagentWindow(subagentID, by: self, false)
+        // A reader's window closes first: the shown rows and the newer disk go under the older
+        // spill (the trim waits while a window is in place), then the newest rows trim as usual.
+        if !store.subagentShowsNewest(subagentID) {
+            let store = store, id = subagentID
+            Task { @MainActor in
+                await store.showNewestSubagentItemsNow(id)
+                if store.subagentOverWindow(id) { store.trimSubagentWindow(id) }
+            }
+            return
+        }
         if store.subagentOverWindow(subagentID) { store.trimSubagentWindow(subagentID) }
     }
 
@@ -121,7 +131,11 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
     /// The pill's tap: the end, followed again. The slide is the chat's Jump to Bottom (a long way
     /// cuts to one screen short first, then slides the last screen); with Reduce Motion it lands at
     /// once.
-    func jumpToEnd() {
+    func jumpToEnd() { jumpToEnd(tries: 3) }
+
+    private func jumpToEnd(tries: Int) {
+        // A reader's window hides the end (L7): the newest rows show first, then the slide.
+        if tries > 0, list.showNewestSubagentRows(then: { [weak self] in self?.jumpToEnd(tries: tries - 1) }) { return }
         let scrollView = list.collectionView
         // A fling still moving the page would carry it past the jump's target.
         scrollView.haltScrollMomentum()
@@ -134,6 +148,7 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
             jumping = false
             scrollView.contentOffset.y = target
             syncFollowing()
+            list.readerMoved()
             return
         }
         let screen = scrollView.bounds.height
@@ -153,7 +168,10 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
             self.syncFollowing()
             // Rows that landed during the slide grew the end: the next pass keeps it.
             scrollView.setNeedsLayout()
+            self.list.readerMoved()
         }
+        // The model offset is the target: the reader's place is kept from there.
+        list.readerMoved()
     }
 
     override func viewDidLoad() {
@@ -180,7 +198,11 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
 
     private var topOffset: CGFloat { -list.collectionView.adjustedContentInset.top }
 
-    private var onEnd: Bool { list.collectionView.contentOffset.y >= bottomOffset - Self.endBand }
+    /// On the end: at the bottom of the rows shown, and they end at the newest row (a reader's
+    /// window's bottom is not the end).
+    private var onEnd: Bool {
+        list.collectionView.contentOffset.y >= bottomOffset - Self.endBand && store.subagentShowsNewest(subagentID)
+    }
 
     /// After each layout pass of the list: the opening place once, then the end while followed.
     private func laidOut() {
@@ -195,6 +217,7 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
         if !positioned {
             positioned = true
             scrollView.contentOffset.y = follow.follows ? bottomOffset : topOffset
+            list.readerMoved()
             return
         }
         guard !scrollView.isDecelerating else { return }

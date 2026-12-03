@@ -182,7 +182,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             guard let frame = keyboardTracker?.lastEndFrame else { return }
             self?.keyboardWasReconciledHidden(frame)
         }
-        list.collectionView.didLayout = { [weak self] in self?.transcriptLaidOut() }
+        list.didLayout = { [weak self] in self?.transcriptLaidOut() }
         // A tapped disclosure in a row holds its line while it opens or closes (DisclosureReveal).
         list.context.foldHold = TranscriptFoldHold(
             begin: { [weak self] in self?.holdForDisclosure() },
@@ -568,6 +568,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             return
         }
         let old = scrollView.contentInset
+        let offsetBefore = scrollView.contentOffset.y
+        // The rows this pass moves on purpose (the keyboard, the first placement) are where the
+        // reader's place is kept from (PagedList's anchor).
+        defer {
+            if abs(scrollView.contentOffset.y - offsetBefore) > 0.01 || scrollView.contentInset != old { list.readerMoved() }
+        }
         // The stack's bottom moved by this much (the keyboard); its own growth is not in it.
         let stackGrowth = insetStackHeight.map { stackHeight - $0 } ?? 0
         let bottomDelta = positionedInitially ? bottom - old.bottom - stackGrowth : 0
@@ -577,7 +583,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // interactive dismissal drags the content away mid-gesture, then
             // it settles back).
             if !scrollView.isTracking, !scrollView.isDecelerating, positionedInitially, abs(distanceFromBottom) < 2,
-               surface.find?.currentMatch == nil {
+               surface.find?.currentMatch == nil, list.showsNewest {
                 surface.following = true
             }
             scrollView.contentInset = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
@@ -636,6 +642,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     func holdForDisclosure() {
         guard isViewLoaded, positionedInitially, !scrollView.isTracking else { return }
         foldHolding = true
+        // The line is held here: PagedList keeps no place of its own until the hold ends.
+        list.holdsPlace = true
         surface.following = false
         foldHoldCap?.cancel()
         // A bounded safety cap only; the animation's completion ends the hold.
@@ -666,12 +674,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         foldHoldCap = nil
         view.setNeedsLayout()
         UIView.performWithoutAnimation { view.layoutIfNeeded() }
+        list.holdsPlace = false
         guard !scrollView.isTracking, !scrollView.isDecelerating, surface.find?.currentMatch == nil else { return }
         // Resting on the newest row follows it again. Otherwise the view stays where the reader
         // put it: an open pushed the newest row down, or one streamed in meanwhile, and the jump
         // button shows (as the Mac transcript does, foldAnchor.ts). Snapping back here would
         // move the line the reader just opened.
-        if abs(distanceFromBottom) < 2 {
+        if abs(distanceFromBottom) < 2, list.showsNewest {
             surface.following = true
         }
     }
@@ -984,9 +993,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         let away = scrolledDistanceFromBottom > 80
         // A disclosure's glide is not the reader's scroll: following is settled when it ends.
         if foldHolding, !scrollView.isTracking { return }
+        // The bottom of a reader's window is history, not the newest turn (`AgentChatStore.shownTurns`).
         if scrollView.isTracking || scrollView.isDecelerating {
-            surface.following = !away
-        } else if !away, surface.find?.currentMatch == nil {
+            surface.following = !away && list.showsNewest
+        } else if !away, surface.find?.currentMatch == nil, list.showsNewest {
             // A Find jump that lands near the bottom keeps the reader on its match: only the
             // person's own scroll resumes following while a match is shown.
             surface.following = true
@@ -1013,6 +1023,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     func scrollTranscript(toTop: Bool, animated: Bool) {
         // A jump ends the reader's own drag and fling first, before its layout pass.
         scrollView.haltScrollMomentum()
+        // Jump to latest over a reader's window: the newest turns come in first.
+        if !toTop, list.showNewest(then: { [weak self] in self?.scrollTranscript(toTop: false, animated: animated) }) {
+            return
+        }
         endFoldHold(force: true)
         surface.following = !toTop
         view.layoutIfNeeded()
@@ -1116,6 +1130,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         } else {
             scrollView.contentOffset = target
         }
+        // The model offset is the target: the reader's place is kept from there.
+        list.readerMoved()
     }
 
     // MARK: Trace
