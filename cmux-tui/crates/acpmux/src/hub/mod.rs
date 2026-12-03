@@ -665,7 +665,7 @@ pub(crate) use peers::{
 };
 pub use permission_groups::PERMISSION_GROUP_OPERATIONS;
 pub(crate) use permissions::drop_display_lines;
-pub(super) use session::{newest_first, prompt_text, short_text};
+pub(super) use session::{prompt_text, short_text};
 pub use shutdown::SHUTTING_DOWN;
 pub(crate) use shutdown::{
     AGENT_END_BUDGET, CREATED as REFUSED_CREATED, shutting_down_before_create,
