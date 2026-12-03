@@ -16,6 +16,7 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "link")
 @Observable
 public final class LinkController {
     public private(set) var phase: LinkMachine.Phase = .idle
+    public private(set) var target: LinkMachine.Target?
     public private(set) var link: (any MacLink)?
     /// The last failure, kept while reconnecting (Settings shows it).
     public private(set) var lastFailure: String?
@@ -136,8 +137,6 @@ public final class LinkController {
         self.accessToken = accessToken
     }
 
-    public var target: LinkMachine.Target? { machine.target }
-
     /// Warms the next dial in `teamID` (signaling socket, ICE servers); logs the steps.
     public func prewarm(baseURL: URL, teamID: String, deviceID: String) {
         let dialer = dialer
@@ -224,6 +223,9 @@ public final class LinkController {
             break
         }
         quickProbe = (event == .foreground || event == .resume) && effects.contains { if case .probe = $0 { true } else { false } }
+        if target != machine.target {
+            target = machine.target
+        }
         if phase != machine.phase {
             log.info("link \(String(describing: self.machine.phase), privacy: .public)")
             phase = machine.phase
@@ -237,7 +239,9 @@ public final class LinkController {
             events.media(media)
         }
         if case .waiting(_, _, let reason, _) = machine.phase { lastFailure = reason }
-        if machine.phase.isConnected { lastFailure = nil }
+        // Connected, closed (idle) or the Mac offline: a failure from before is not this Mac's state
+        // now (Connect your Mac would say "Can't reach" for a Mac that came back).
+        if machine.phase.isConnected || machine.phase == .idle || machine.phase == .macOffline { lastFailure = nil }
         for effect in effects { run(effect) }
         if wasBackgrounded != machine.isBackgrounded, phase.isConnected {
             probeTask?.cancel()

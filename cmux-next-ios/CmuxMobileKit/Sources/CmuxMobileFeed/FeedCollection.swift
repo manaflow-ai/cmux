@@ -4,7 +4,9 @@ import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileMarkdown
 import CmuxMobileModel
+import CmuxSpinner
 import Observation
+import OSLog
 import SwiftUI
 import UIKit
 
@@ -95,6 +97,13 @@ final class FeedCollectionController: UIViewController {
 
 final class FeedCollectionView: UITableView {
     var onWidthChange: ((CGFloat) -> Void)?
+    /// The list left or joined a window (the spare's timer stops when it leaves).
+    var onWindowChange: ((Bool) -> Void)?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        onWindowChange?(window != nil)
+    }
     private var lastWidth: CGFloat = 0
 
     override func layoutSubviews() {
@@ -137,6 +146,14 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
     /// The latest events from the store, applied once per run-loop turn.
     private var pending: [FeedItem]?
     private var applyScheduled = false
+    /// FEED-15: rows that arrived while the person dragged or the list decelerated wait for rest
+    /// (one apply then, with the reader's row kept in place): a correction set while UIKit moves the
+    /// offset itself is undone by the gesture or the deceleration, and the row being read jumps.
+    private var heldUntilRest = false
+    /// The held rows the pill counts now (moved into its count by the apply at rest).
+    private var heldCounted = 0
+    /// A header re-measure that came while the list moved off the top: done at rest.
+    private var headerHeld = false
     /// Layouts computed off the main thread, one batch at a time.
     private let queue = DispatchQueue(label: "dev.cmux.mobile.feed-layout", qos: .userInitiated)
     private var batchInFlight = false
@@ -158,6 +175,8 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
     private var everShown: Set<String> = []
     /// Snapshots applied (tests and the rig read it).
     private(set) var applyCount = 0
+    /// A snapshot or a layout batch is still on its way (tests wait for it).
+    var hasPendingWork: Bool { applyScheduled || batchInFlight }
 
     init(context: FeedRowContext, swipe: FeedSwipeCoordinator, control: FeedListControl) {
         self.context = context
@@ -192,7 +211,8 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
         view.sectionFooterHeight = 0
         view.delegate = self
         view.register(UITableViewCell.self, forCellReuseIdentifier: Self.headerID)
-        view.register(FeedRowCell.self, forCellReuseIdentifier: FeedRowCell.reuseID)
+        // Row cells are not registered: the provider takes one from the reuse pool, else the spare
+        // made before the first scroll (`spare`), else a new one.
         let refresh = UIRefreshControl()
         refresh.addAction(UIAction { [weak self, weak refresh] _ in
             Task { @MainActor in
@@ -205,6 +225,10 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
         catcher.isArmed = { [weak self] in self?.jumpingToTop ?? false }
         view.addGestureRecognizer(catcher)
         view.onWidthChange = { [weak self] width in self?.widthChanged(width) }
+        view.onWindowChange = { [weak self] inWindow in
+            guard let self else { return }
+            if inWindow { self.scheduleSpare() } else { self.cancelSpareTimer() }
+        }
 
         dataSource = FeedTableDataSource(tableView: view) { [weak self] tableView, indexPath, id in
             MainActor.assumeIsolated { () -> UITableViewCell in
@@ -215,14 +239,18 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
                     if let self { cell.contentConfiguration = UIHostingConfiguration { self.header }.margins(.all, 0) }
                     return cell
                 }
-                let cell = tableView.dequeueReusableCell(withIdentifier: FeedRowCell.reuseID, for: indexPath)
-                guard let self, let row = cell as? FeedRowCell, let layout = self.layout(for: id) else { return cell }
+                let row = (tableView.dequeueReusableCell(withIdentifier: FeedRowCell.reuseID) as? FeedRowCell)
+                    ?? self?.takeSpare(for: id, at: indexPath) ?? self?.newRowCell() ?? FeedRowCell(style: .default, reuseIdentifier: FeedRowCell.reuseID)
+                guard let self, let layout = self.layout(for: id) else { return row }
                 row.delegate = self
                 row.apply(layout, item: self.items[id], settled: self.rowsSettled)
                 return row
             }
         }
         collectionView = view
+        #if DEBUG
+        FeedShiftProbe.shared.attach(view)
+        #endif
         scale = view.traitCollection.displayScale > 0 ? view.traitCollection.displayScale : 3
         view.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { [weak self] (view: FeedCollectionView, _: UITraitCollection) in
             guard let self else { return }
@@ -269,7 +297,11 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
         if signature != headerSignature {
             headerSignature = signature
             headerContent = content
-            measureHeader()
+            if let view = collectionView, holdsForScroll(view) {
+                headerHeld = true
+            } else {
+                measureHeader()
+            }
         } else if content != headerContent {
             // A chip's count changed: the header cell reads its view again, at the same height.
             headerContent = content
@@ -278,6 +310,9 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
         // The diffable source refuses a repeated id: keep the first (the store's order is newest first).
         var seen = Set<String>()
         pending = next.filter { seen.insert($0.id).inserted }
+        // An event read back from disk at the end (`loadOlder`) is known, not new: it was spilled
+        // before the list showed it, so the "N new" pill never counts it.
+        everShown.formUnion(store.takeReadBack())
         guard !applyScheduled else { return }
         applyScheduled = true
         // Every write of this run-loop turn (a burst from the Mac) becomes one snapshot.
@@ -298,10 +333,14 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
             reconfigureHeader()
             return
         }
+        // Any re-measure off the top keeps the reader's row (a refresh error, the sync state, the
+        // needs-you chip change the header's height).
+        let anchor = !syncAtTop() && !jumpingToTop ? visibleAnchor() : nil
         headerHeight = height
         reconfigureHeader()
         // The table reads the header's new height.
         UIView.performWithoutAnimation { collectionView?.performBatchUpdates(nil) }
+        if let anchor { restore(anchor) }
     }
 
     private func reconfigureHeader() {
@@ -335,7 +374,14 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
         defer { FeedCellTiming.log("applyPending y=\(Int(collectionView?.contentOffset.y ?? 0))", t0) }
         #endif
         applyScheduled = false
-        guard let next = pending, width > 0, collectionView != nil else { return }
+        guard let next = pending, width > 0, let view = collectionView else { return }
+        if holdsForScroll(view) {
+            if !heldUntilRest { trace("held while scrolling at \(Int(view.contentOffset.y))") }
+            heldUntilRest = true
+            countHeld(next)
+            watchForRest()
+            return
+        }
         // A pending question's card shows its saved draft (a relaunch keeps a partly answered question
         // where the person left it); a question answered or cancelled keeps no card state or draft.
         for item in next {
@@ -421,6 +467,9 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
         defer { FeedCellTiming.log("commit n=\(next.count)", t0) }
         #endif
         guard let dataSource, let collectionView else { return }
+        #if DEBUG
+        ListApplyProbe.shared.applied("feed")
+        #endif
         var plan = FeedListPlan(oldOrder: shownOrder, shown: shownKeys, new: keys, unchanged: unchanged)
         if reconfigureAll { plan.reconfigure = keys.map(\.0).filter { shownKeys[$0] != nil } }
         for item in next where !unchanged.contains(item.id) { items[item.id] = item }
@@ -487,6 +536,7 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
             _ = FeedListPlan.fresh(plan.inserted, seen: &everShown)
         }
         if !plan.inserted.isEmpty || !plan.reconfigure.isEmpty { scheduleWarmUp(plan.inserted + plan.reconfigure) }
+        scheduleSpare()
         // Rows that left the list: only when some did (an insert or a move removes none).
         if plan.orderChanged, previousOrder.count + plan.inserted.count != shownOrder.count {
             let present = shownSet
@@ -516,6 +566,232 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
     private var warmed: Set<String> = []
     private var warmQueue: [FeedRowLayout] = []
     private var warmScheduled = false
+
+    // MARK: The first scroll's spare cell
+
+    /// One row cell built before the first scroll, filled with the list's heaviest row (a
+    /// permission card: its command block, quote and option buttons) and parked in the table off
+    /// screen, so its layers are drawn once. The first scroll needs one more cell than the screen
+    /// shows before any cell leaves it for the reuse pool; that cell was a new one, built and drawn
+    /// for the first time inside one frame's commit, the frame the Feed dropped at base and head
+    /// (profiles 4d3840dc/e01a6632: init 2, apply 4, layout 1-2, first draw 3, backing store 2 ms).
+    private var spare: FeedRowCell?
+    private var spareScheduled = false
+    /// Spares built and taken, and row cells the provider had to make itself (tests).
+    private(set) var sparesMade = 0
+    private(set) var sparesTaken = 0
+    private(set) var newCells = 0
+    /// New cells the provider made before the spare was taken (tests: none once it is parked).
+    private(set) var newCellsBeforeSpare = 0
+    /// The spare once a row took it (tests: it shows that row, whatever row it was built with).
+    private(set) weak var spareGiven: FeedRowCell?
+    /// The identifier a parked spare answers to (no row has it).
+    static let parkedSpareID = "feed.spare.parked"
+    #if DEBUG
+    /// The visible-spare mutant (FeedParkedSpareUITests) keeps its spare this long after the plant.
+    static let mutantHold: CFTimeInterval = 4
+    private var mutantHoldUntil: CFTimeInterval = 0
+    /// The visible-spare mutant planted its spare: only then are takes traced with their asker.
+    private var mutantPlanted = false
+    #endif
+
+    /// The parked spare and its holder (tests: hidden from accessibility, off screen, not in the table).
+    var parkedSpare: FeedRowCell? { spare }
+    var parkedHolder: UIView? { parkHolder }
+    /// How long the list must have been still before the spare is built (one idle build).
+    static let spareStillness: CFTimeInterval = 0.5
+
+    private func newRowCell() -> FeedRowCell {
+        newCells += 1
+        if sparesTaken == 0, spare != nil { newCellsBeforeSpare += 1 }
+        return FeedRowCell(style: .default, reuseIdentifier: FeedRowCell.reuseID)
+    }
+
+    /// The off-screen holder the spare waits in (hidden from accessibility and touches).
+    private var parkHolder: UIView?
+
+    private func sparePark(beside view: UIView) -> UIView {
+        if let parkHolder, parkHolder.superview != nil { return parkHolder }
+        let holder = UIView()
+        holder.isUserInteractionEnabled = false
+        holder.accessibilityElementsHidden = true
+        holder.isAccessibilityElement = false
+        holder.clipsToBounds = false
+        (view.superview ?? view).addSubview(holder)
+        parkHolder = holder
+        return holder
+    }
+
+    private func takeSpare(for id: String, at indexPath: IndexPath) -> FeedRowCell? {
+        guard let cell = spare else { return nil }
+        #if DEBUG
+        // Under the visible-spare mutant only (never on a measured path: a stack's symbols cost
+        // milliseconds on the frame that needs the cell), who asked goes in the trace: the row,
+        // whether it is on screen, whether an accessibility walk asked (spare-ui-4 d0b40ace: the
+        // planted spare went 60 ms after it was made, and the trace could not say to what).
+        var asker: String?
+        if mutantPlanted {
+            let onScreen = collectionView.map { $0.rectForRow(at: indexPath).intersects($0.bounds) } ?? false
+            let axWalk = Thread.callStackSymbols.contains { $0.contains("Accessibility") || $0.contains("AXRuntime") }
+            asker = "row=\(indexPath.row) id=\(id) onScreen=\(onScreen) ax=\(axWalk)"
+            if CACurrentMediaTime() < mutantHoldUntil {
+                trace("spare held (mutant) " + (asker ?? ""))
+                return nil
+            }
+        }
+        #endif
+        spare = nil
+        cell.removeFromSuperview()
+        parkHolder?.removeFromSuperview()
+        parkHolder = nil
+        cell.prepareForReuse()
+        sparesTaken += 1
+        #if DEBUG
+        if let asker { trace("spare taken " + asker) } else { trace("spare taken") }
+        #else
+        trace("spare taken")
+        #endif
+        spareGiven = cell
+        return cell
+    }
+
+    /// Builds the spare once the list has rows and has been still `spareStillness` (never while it
+    /// moves); one build for the Feed's life.
+    private func scheduleSpare() {
+        guard spare == nil, sparesMade == 0, !spareScheduled, !shownOrder.isEmpty else { return }
+        spareScheduled = true
+        // A run-loop timer in the common modes, not a task: code that spins the run loop from
+        // inside a main-queue block (a test host, a modal) never drains the main queue (green-16:
+        // the spare was never built in the unit host).
+        // The stillness still to wait (at least 0.1 s): during a long scroll the timer fires about
+        // once per stillness period, never in a tight loop.
+        let wait = max(0.1, Self.spareStillness - (CACurrentMediaTime() - lastScroll))
+        let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.spareTimerFired() }
+        }
+        spareTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private var spareTimer: Timer?
+
+    /// The Feed left the window, or its controller goes: no spare build is left pending.
+    private func cancelSpareTimer() {
+        spareTimer?.invalidate()
+        spareTimer = nil
+        spareScheduled = false
+    }
+
+    isolated deinit {
+        spareTimer?.invalidate()
+        restTimer?.invalidate()
+    }
+
+    private func spareTimerFired() {
+        spareTimer = nil
+        spareScheduled = false
+        guard let view = collectionView, view.window != nil, !view.isTracking, !view.isDecelerating,
+              CACurrentMediaTime() - lastScroll >= Self.spareStillness, !jumpingToTop, !rowAnimating(in: view) else {
+            trace("spare deferred window=\(collectionView?.window != nil) still=\(Int((CACurrentMediaTime() - lastScroll) * 1000)) animating=\(collectionView.map(rowAnimating(in:)) ?? false)")
+            scheduleSpare()
+            return
+        }
+        buildSpare(in: view)
+    }
+
+    /// A row on screen animates from the main thread (a UIKit view animation in flight: a row
+    /// growing, a swipe settling, an insert). The rows' spinners turn in the render server (a
+    /// Core Animation rotation), which main-thread work does not stop, so they do not count.
+    private func rowAnimating(in view: UITableView) -> Bool {
+        func animating(_ layer: CALayer) -> Bool {
+            if let keys = layer.animationKeys(), keys.contains(where: { $0 != CmuxSpinnerLayer.turnKey }) { return true }
+            return layer.sublayers?.contains(where: animating) ?? false
+        }
+        return view.visibleCells.contains { animating($0.layer) }
+    }
+
+    private func buildSpare(in view: UITableView) {
+        // The heaviest row the list holds: a permission card with its command, else the tallest.
+        var best: FeedRowLayout?
+        var question: FeedRowLayout?
+        var permission = false
+        for id in shownOrder.prefix(200) {
+            guard let key = shownKeys[id], let layout = layouts.cached(key) else { continue }
+            if case .question = key.item.kind, question == nil { question = layout }
+            if case .permission = key.item.kind, !permission {
+                best = layout
+                permission = true
+            } else if !permission, layout.height > (best?.height ?? 0) {
+                best = layout
+            }
+            if permission, question != nil { break }
+        }
+        guard let layout = best else { return }
+        #if DEBUG
+        let t0 = CACurrentMediaTime()
+        #endif
+        let cell = FeedRowCell(style: .default, reuseIdentifier: FeedRowCell.reuseID)
+        cell.delegate = self
+        // A question card's parts too (its option rows, field and buttons are built on first use:
+        // profile db0af69e, the first question row cost 12-14 ms of one frame), then the
+        // permission card it is shown with.
+        if let question {
+            cell.frame = CGRect(x: 0, y: 0, width: CGFloat(question.key.width), height: question.height)
+            cell.apply(question, item: items[question.key.item.id], settled: false)
+            cell.layoutIfNeeded()
+        }
+        cell.frame = CGRect(x: 0, y: 0, width: CGFloat(layout.key.width), height: layout.height)
+        cell.apply(layout, item: items[layout.key.item.id], settled: false)
+        // Parked beside the table, not in it (a table lays its own subviews out as rows, and they
+        // stay accessibility elements: FeedParkedSpareUITests saw one at y 1419): in a holder off
+        // the window's bounds, hidden from accessibility and touches, its layers drawn at the next
+        // commit as any view in the window.
+        // While parked it answers to its own identifier, which no row has: a UI test that finds it
+        // has found a parked spare (the row that takes it sets its own in `apply`).
+        cell.accessibilityIdentifier = Self.parkedSpareID
+        let holder = sparePark(beside: view)
+        holder.frame = CGRect(x: -CGFloat(layout.key.width) - 1000, y: 0, width: CGFloat(layout.key.width), height: layout.height)
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_SPARE_MUTANT"] == "visible" {
+            // Red for FeedParkedSpareUITests: the way parking could go wrong, the holder on screen
+            // over the rows with accessibility on.
+            // In the window itself (its table's SwiftUI host may not list a plain subview), so the
+            // UI check's power is measured against the most visible place a spare could end up.
+            if let window = view.window { window.addSubview(holder) }
+            holder.frame = CGRect(x: 0, y: 200, width: CGFloat(layout.key.width), height: layout.height)
+            holder.accessibilityElementsHidden = false
+            // The plant stays planted until the UI test's first screenshot (12 s after launch): a
+            // row cell asked for in its first seconds gets a new cell instead (spare-ui-4: one
+            // asked 60 ms after the plant, so the screenshot showed nothing to catch). The test
+            // checks from the trace that the take came after its screenshot.
+            mutantPlanted = true
+            mutantHoldUntil = CACurrentMediaTime() + Self.mutantHold
+        }
+        #endif
+        holder.addSubview(cell)
+        cell.layoutIfNeeded()
+        spare = cell
+        sparesMade += 1
+        trace("spare made in \(String(describing: type(of: holder.superview!)))")
+        #if DEBUG
+        if FeedStressRig.shared.config.isActive {
+            // The build's time, and the frame intervals right after it (its first draw lands in the
+            // next commit): whether the idle build cost a drawn frame.
+            let ms = (CACurrentMediaTime() - t0) * 1000
+            var last: CFTimeInterval?
+            var intervals: [Double] = []
+            var token: FrameClock.Token?
+            token = FrameClock.shared.subscribe { tick in
+                if let last { intervals.append((tick.timestamp - last) * 1000) }
+                last = tick.timestamp
+                guard intervals.count >= 4, let done = token else { return }
+                FrameClock.shared.unsubscribe(done)
+                Logger(subsystem: "dev.cmux.mobile", category: "frames").notice(
+                    "FRAMELOG list-stress feed-spare made=1 ms=\(ms, format: .fixed(precision: 2), privacy: .public) next_frames_ms=\(intervals.map { String(format: "%.1f", $0) }.joined(separator: ","), privacy: .public)")
+            }
+        }
+        #endif
+    }
     private lazy var warmCell: FeedRowCell = {
         let cell = FeedRowCell(style: .default, reuseIdentifier: nil)
         cell.frame = CGRect(x: 0, y: 0, width: max(width, 1), height: 100)
@@ -578,21 +854,70 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
                     }
                     return
                 }
-                #if DEBUG
-                let t0 = CACurrentMediaTime()
-                defer { FeedCellTiming.log("warm", t0) }
-                #endif
-                let layout = self.warmQueue.removeFirst()
-                let cell = self.warmCell
-                cell.frame = CGRect(x: 0, y: 0, width: CGFloat(layout.key.width), height: layout.height)
-                cell.overrideUserInterfaceStyle = self.collectionView?.traitCollection.userInterfaceStyle ?? .unspecified
-                cell.apply(layout, item: self.items[layout.key.item.id], settled: false)
-                cell.layoutIfNeeded()
-                let renderer = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64))
-                _ = renderer.image { context in cell.layer.render(in: context.cgContext) }
-                self.pumpWarmUp()
+                // A frame's share at most (profile db0af69e: the queue drained back to back, 74 ms of
+                // one frame and 17 of the next, right after the Feed came to rest): items until the
+                // budget is spent, the rest at the next frame.
+                let start = self.warmClock()
+                while !self.warmQueue.isEmpty, self.warmClock() - start < Self.warmBudget {
+                    self.warmOne()
+                    self.warmItemsDone += 1
+                    self.warmItemHook?()
+                }
+                self.warmBatches += 1
+                // The gate stays shut until the next frame after every pass, one that emptied the
+                // queue too: a refill later in this frame (a prefetch batch's layouts come back on
+                // the main queue at any moment) waits for that frame, not a second pass with a
+                // fresh budget in this one.
+                self.warmScheduled = true
+                self.warmFrame { [weak self] in
+                    self?.warmScheduled = false
+                    self?.pumpWarmUp()
+                }
             }
         }
+    }
+
+    /// Runs `body` once at the next display frame (tests run it by hand).
+    var warmFrame: @MainActor (@escaping @MainActor () -> Void) -> Void = { body in
+        var token: FrameClock.Token?
+        token = FrameClock.shared.subscribe { _ in
+            if let token { FrameClock.shared.unsubscribe(token) }
+            token = nil
+            body()
+        }
+    }
+
+    /// Queues a warm-up draw of each of `items`, whatever its shape (tests: a refill at a chosen moment).
+    func queueWarmUp(_ items: [FeedItem]) {
+        let styles = styles, scale = scale
+        warmQueue += items.map { FeedRowLayout.make(key(for: $0), styles: styles, scale: scale) }
+        pumpWarmUp()
+    }
+
+    /// Main-thread time the warm-up takes per frame (seconds).
+    static let warmBudget: CFTimeInterval = 0.004
+    /// Warm-up passes run, one per frame at most (tests).
+    private(set) var warmBatches = 0
+    /// Warm-up items drawn, the clock the budget reads, and a hook after each item (tests give each
+    /// item a fixed cost on a fake clock).
+    private(set) var warmItemsDone = 0
+    var warmClock: () -> CFTimeInterval = { CACurrentMediaTime() }
+    var warmItemHook: (() -> Void)?
+    var warmQueueCount: Int { warmQueue.count }
+
+    private func warmOne() {
+        #if DEBUG
+        let t0 = CACurrentMediaTime()
+        defer { FeedCellTiming.log("warm", t0) }
+        #endif
+        let layout = warmQueue.removeFirst()
+        let cell = warmCell
+        cell.frame = CGRect(x: 0, y: 0, width: CGFloat(layout.key.width), height: layout.height)
+        cell.overrideUserInterfaceStyle = collectionView?.traitCollection.userInterfaceStyle ?? .unspecified
+        cell.apply(layout, item: items[layout.key.item.id], settled: false)
+        cell.layoutIfNeeded()
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64))
+        _ = renderer.image { context in cell.layer.render(in: context.cgContext) }
     }
 
     private static let emptyKey = FeedRowKey(
@@ -729,7 +1054,11 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
         let y = min(max(frame.minY - anchor.delta, minY), maxY)
         if abs(y - collectionView.contentOffset.y) > 0.25 {
             trace("restore \(Int(collectionView.contentOffset.y))->\(Int(y)) top=\(control.atTop)")
+            #if DEBUG
+            FeedShiftProbe.shared.correcting { collectionView.contentOffset.y = y }
+            #else
             collectionView.contentOffset.y = y
+            #endif
         }
     }
 
@@ -755,18 +1084,76 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
         didSet { if control.jumpingToTop != jumpingToTop { control.jumpingToTop = jumpingToTop } }
     }
 
+    /// Landings of the jump under way whose top did not hold (``finishJump()``).
+    private var landingTries = 0
+    private var landingCheckScheduled = false
+    /// Layout passes one landing runs before it calls the top not held.
+    static let landingPasses = 4
+    /// Landings one jump tries before it stops where it is.
+    static let landingTryLimit = 3
+
     func scrollToTop(animated: Bool) {
         guard let collectionView else { return }
         let top = CGPoint(x: 0, y: -collectionView.adjustedContentInset.top)
-        jumpingToTop = animated && abs(collectionView.contentOffset.y - top.y) > 0.25
-        trace("jump from \(Int(collectionView.contentOffset.y)) to \(Int(top.y)) animated=\(jumpingToTop)")
-        collectionView.setContentOffset(top, animated: jumpingToTop)
-        if !jumpingToTop {
-            if collectionView.contentOffset != top { collectionView.contentOffset = top }
-            reachedTop()
+        let animates = animated && abs(collectionView.contentOffset.y - top.y) > 0.25
+        landingTries = 0
+        jumpingToTop = true
+        trace("jump from \(Int(collectionView.contentOffset.y)) to \(Int(top.y)) animated=\(animates)")
+        collectionView.setContentOffset(top, animated: animates)
+        // The count clears once the top holds (finishJump), so the pill keeps it through the jump
+        // and keeps it when a touch stops the jump on the way.
+        if !animates { finishJump() }
+    }
+
+    /// Lands the jump: the top, laid out until it holds; only then is the jump over and the count cleared.
+    /// Touching the top is not landing: a layout as the jump reaches the top (a row whose height changed
+    /// meanwhile, a web body measured) can move the offset off it again (taps that stopped 454 and 669 pt
+    /// short, with the pill gone, on a Feed of tall asks).
+    private func finishJump() {
+        guard jumpingToTop, let collectionView else { return }
+        if settleAtTop(collectionView) {
+            trace("landed")
+            jumpingToTop = false
+        } else {
+            landingTries += 1
+            trace("top did not hold at \(Int(collectionView.contentOffset.y)), try \(landingTries)")
+            if landingTries < Self.landingTryLimit { scheduleLandingCheck() } else { jumpingToTop = false }
         }
-        // A jump clears the count when it reaches the top (scrollViewDidScroll), so the pill keeps
-        // it until then and keeps it when a touch stops the jump on the way.
+        syncAtTop()
+    }
+
+    /// Sets the top and lays the list out, again while laying out moved it: true once a pass leaves it there.
+    private func settleAtTop(_ view: UITableView) -> Bool {
+        for _ in 0..<Self.landingPasses {
+            let top = -view.adjustedContentInset.top
+            if abs(view.contentOffset.y - top) > 0.25 {
+                trace("land \(Int(view.contentOffset.y))->\(Int(top))")
+                view.contentOffset.y = top
+            }
+            view.layoutIfNeeded()
+            if abs(view.contentOffset.y + view.adjustedContentInset.top) <= 0.25 { return true }
+        }
+        return false
+    }
+
+    /// Whether a finger is on the list (a test stands one in: none can put a finger down).
+    var fingerOnList: @MainActor (UITableView) -> Bool = { $0.isTracking }
+
+    /// A jump at its top (or pushed off it after) lands once this pass is over, if no animation end did.
+    /// A finger on the list (resting there since before the tap: no touch began, no drag) stops the jump
+    /// where it is, as a touch during it does; left armed, the jump would wait for the next commit, and
+    /// the next tap on a row would only stop it.
+    private func scheduleLandingCheck() {
+        guard !landingCheckScheduled else { return }
+        landingCheckScheduled = true
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.landingCheckScheduled = false
+                guard self.jumpingToTop, let view = self.collectionView else { return }
+                if self.fingerOnList(view) { self.stopJump(view, why: "finger on the list") } else { self.finishJump() }
+            }
+        }
     }
 
     /// Whether the list shows its top (within 60 pt), read from the live offset and published to
@@ -777,9 +1164,11 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
     @discardableResult
     private func syncAtTop() -> Bool {
         guard let collectionView else { return control.atTop }
-        let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top < 60
+        // The true top only (FEED-15): a reader a few points below it keeps their row when rows arrive.
+        let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top <= 0.5
         if top != control.atTop { control.atTop = top }
-        if top { reachedTop() }
+        // A jump clears the count when it lands (finishJump), not when it first touches the top.
+        if top, !jumpingToTop { reachedTop() }
         return top
     }
 
@@ -793,11 +1182,17 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
     /// stops a fling), and the touch is the list's, never the row's that moved under the finger.
     @objc private func touchDuringJump(_ catcher: FeedJumpTouchCatcher) {
         guard catcher.state == .began, let collectionView else { return }
-        trace("touch during jump at \(Int(collectionView.contentOffset.y))")
+        stopJump(collectionView, why: "touch during jump")
+    }
+
+    /// The jump ends where the list is, its animation stopped; within the last stretch (near the top
+    /// already), it lands at the top.
+    private func stopJump(_ view: UITableView, why: String) {
+        trace("\(why) at \(Int(view.contentOffset.y))")
         jumpingToTop = false
-        // Within the last stretch (the pill already gone) the jump finishes: it lands at the top.
-        let here = control.atTop ? CGPoint(x: 0, y: -collectionView.adjustedContentInset.top) : collectionView.contentOffset
-        collectionView.setContentOffset(here, animated: false)
+        let here = control.atTop ? CGPoint(x: 0, y: -view.adjustedContentInset.top) : view.contentOffset
+        view.setContentOffset(here, animated: false)
+        syncAtTop()
     }
 
     /// A snapshot applied during a jump to the top can move or stop the animated offset: aim at
@@ -805,17 +1200,17 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
     private func continueJumpToTop() {
         guard jumpingToTop, let collectionView else { return }
         trace("re-aim at \(Int(collectionView.contentOffset.y))")
-        collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: true)
+        let top = -collectionView.adjustedContentInset.top
+        // At the top no animation would run, and none would end to land it.
+        if abs(collectionView.contentOffset.y - top) <= 0.25 { return finishJump() }
+        collectionView.setContentOffset(CGPoint(x: 0, y: top), animated: true)
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        defer { releaseHeld() }
         trace("animation end at \(Int(scrollView.contentOffset.y)) jumping=\(jumpingToTop) top=\(control.atTop)")
-        defer { syncAtTop() }
-        guard jumpingToTop else { return }
-        jumpingToTop = false
         // Land exactly at the top, whatever changed while the list moved.
-        let top = -scrollView.adjustedContentInset.top
-        if abs(scrollView.contentOffset.y - top) > 0.25 { scrollView.contentOffset.y = top }
+        if jumpingToTop { finishJump() } else { syncAtTop() }
     }
 
     func scrollTo(id: String, animated: Bool) {
@@ -856,6 +1251,9 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
     // MARK: Scrolling
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        #if DEBUG
+        FeedShiftProbe.shared.scrolled(scrollView)
+        #endif
         // Back at the top: what scrolling brought back from disk goes back there.
         if syncAtTop(), !scrollView.isTracking { store.restoreWindow() }
         #if DEBUG
@@ -865,10 +1263,11 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
         }
         lastTracedOffset = scrollView.contentOffset.y
         #endif
-        // At the top exactly: the jump is over, whether or not its animation reported its end.
+        // At the top: the jump lands once this pass is over (finishJump), whether or not its animation
+        // reports its end, and it is aimed back if this pass moves it off.
         if jumpingToTop, abs(scrollView.contentOffset.y + scrollView.adjustedContentInset.top) <= 0.25 {
             trace("reached top")
-            jumpingToTop = false
+            scheduleLandingCheck()
         }
         markMoving()
     }
@@ -876,7 +1275,10 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         trace("drag at \(Int(scrollView.contentOffset.y)) jumping=\(jumpingToTop)")
         // The person took over: a jump to the top in flight ends where they caught it.
-        jumpingToTop = false
+        if jumpingToTop {
+            jumpingToTop = false
+            syncAtTop()
+        }
         #if DEBUG
         // G-04: a finger-driven scroll is one frame-interval window (CMUX_MOBILE_FRAMELOG=1).
         if FeedStressRig.shared.config.autoscrollPasses == nil { FrameIntervalLog.shared.begin("feed-scroll") }
@@ -884,10 +1286,70 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate { scrollEnded() }
+        if !decelerate { scrollEnded(); releaseHeld() }
     }
 
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { scrollEnded() }
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { scrollEnded(); releaseHeld() }
+
+    /// While the person drags or the list decelerates away from the top, changes wait (FEED-15).
+    /// Not during a jump to the top (it keeps no anchor) and not before the first snapshot.
+    private func holdsForScroll(_ view: UITableView) -> Bool {
+        guard !releasing, view.isTracking || view.isDecelerating, !jumpingToTop,
+              dataSource?.snapshot().numberOfSections ?? 0 > 0 else { return false }
+        return !syncAtTop()
+    }
+
+    /// The pill counts the held rows that are new (never shown) while they wait.
+    private func countHeld(_ next: [FeedItem]) {
+        let fresh = next.reduce(0) { count, item in
+            count + (shownSet.contains(item.id) || everShown.contains(item.id) ? 0 : 1)
+        }
+        if fresh != heldCounted {
+            control.newAbove += fresh - heldCounted
+            heldCounted = fresh
+        }
+    }
+
+    /// A held apply's backstop: a tap that stops a deceleration can end it with neither
+    /// `scrollViewDidEndDecelerating` nor `didEndDragging`. Checked every 0.1 s while rows wait; it
+    /// releases only once the list is neither tracked nor decelerating (the end callbacks come first).
+    private var restTimer: Timer?
+    private func watchForRest() {
+        guard restTimer == nil else { return }
+        // The controller's deinit invalidates it (a gone controller leaves nothing to release).
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let view = self.collectionView else { return }
+                guard !view.isTracking, !view.isDecelerating, !self.jumpingToTop else { return }
+                self.trace("released by the rest check")
+                self.releaseHeld()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        restTimer = timer
+    }
+
+    /// At rest: what waited applies in one pass, with the reader's row kept in place.
+    private var releasing = false
+    private func releaseHeld() {
+        restTimer?.invalidate()
+        restTimer = nil
+        if headerHeld {
+            headerHeld = false
+            releasing = true
+            measureHeader()
+            releasing = false
+        }
+        guard heldUntilRest else { return }
+        heldUntilRest = false
+        trace("released at rest")
+        control.newAbove = max(0, control.newAbove - heldCounted)
+        heldCounted = 0
+        releasing = true
+        applyScheduled = true
+        applyPending()
+        releasing = false
+    }
 
     private func scrollEnded() {
         #if DEBUG
@@ -911,6 +1373,7 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
             self.settleTask = nil
             self.rowsSettled = true
             self.visibleCells.forEach { $0.scrollSettled() }
+            self.scheduleSpare()
         }
     }
 

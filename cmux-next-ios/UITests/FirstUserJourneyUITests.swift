@@ -97,16 +97,25 @@ final class FirstUserJourneyUITests: XCTestCase {
         begin(cell)
         let app = launch(setupComplete: false)
         var seen: [String] = []
-        for _ in 0..<8 {
+        for _ in 0..<10 {
             if app.tabBars.firstMatch.exists { break }
-            if app.scrollViews["setup.teams.choose"].exists, app.buttons["Manaflow"].exists {
+            if app.buttons["setup.intro.continue"].exists {
+                seen.append("intro")
+                judge(cell, where: "onboarding/intro", step: "how cmux works page", app: app)
+                app.leaveIntro()
+                // The tapped page's controls stay in the tree while it slides out: wait for them
+                // to leave, so the next pass never taps the same page again mid-push.
+                _ = app.buttons["setup.intro.continue"].waitForNonExistence(timeout: 5)
+            } else if app.scrollViews["setup.teams.choose"].exists, app.buttons["Manaflow"].exists {
                 seen.append("team")
                 judge(cell, where: "onboarding/team", step: "team page", app: app)
                 app.buttons["Manaflow"].tap()
+                _ = app.scrollViews["setup.teams.choose"].waitForNonExistence(timeout: 5)
             } else if app.buttons["setup.pair-mac.cta"].exists {
                 seen.append("pair-mac")
                 judge(cell, where: "onboarding/pair-mac", step: "Connect your Mac page", app: app)
                 app.buttons["setup.pair-mac.cta"].tap()
+                _ = app.buttons["setup.pair-mac.cta"].waitForNonExistence(timeout: 5)
             } else if app.buttons["Turn on notifications"].exists {
                 seen.append("notifications")
                 judge(cell, where: "onboarding/notifications", step: "notifications page", app: app)
@@ -118,9 +127,13 @@ final class FirstUserJourneyUITests: XCTestCase {
                 seen.append("not-now")
                 judge(cell, where: "onboarding/other", step: "setup page with Not now", app: app)
                 app.buttons["Not now"].tap()
+                _ = app.buttons["Not now"].waitForNonExistence(timeout: 5)
             } else {
-                _ = waitForAny([app.tabBars.firstMatch, app.scrollViews["setup.teams.choose"],
-                                app.buttons["setup.pair-mac.cta"], app.buttons["Not now"]], timeout: 10)
+                // The team page's button, not its scroll view: the page can show before its
+                // teams load, and waiting on the page alone would spend a pass.
+                _ = waitForAny([app.tabBars.firstMatch, app.buttons["Manaflow"],
+                                app.buttons["setup.pair-mac.cta"], app.buttons["Not now"],
+                                app.buttons["setup.intro.continue"]], timeout: 10)
             }
             stepCount += 1
         }
@@ -132,7 +145,8 @@ final class FirstUserJourneyUITests: XCTestCase {
         app.terminate()
         walk(cell, where: "onboarding", reach: {
             let app = self.launch(setupComplete: false)
-            _ = self.waitForAny([app.scrollViews["setup.teams.choose"], app.buttons["setup.pair-mac.cta"]], timeout: 20)
+            _ = self.waitForAny([app.buttons["setup.intro.continue"], app.scrollViews["setup.teams.choose"],
+                                 app.buttons["setup.pair-mac.cta"]], timeout: 20)
             return app
         }, skip: ["setup.sign-out", "Sign out", "Sign Out"])
         finish(cell)
