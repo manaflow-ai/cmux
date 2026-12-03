@@ -216,7 +216,7 @@ import UIKit
             let after = try #require(host.top(41))
             #expect(abs(after - before) <= 0.5, "\(motion): the row read under the grown row moved \(after - before) pt")
         case .slide:
-            // At the top, rows arrive and the list slides to them; mid-slide, a row on screen grows.
+            // At the top, rows arrive (the list stays at its top, I8-7); then a row on screen grows.
             host.controller.animatesNewest = true
             host.a.insert(contentsOf: [Row(id: 900), Row(id: 901)], at: 0)
             host.show()
@@ -238,35 +238,48 @@ import UIKit
         }
     }
 
-    /// A row just above the top edge, whose cell UIKit still holds (prepared ahead of an upward scroll),
-    /// grows by 40 pt in place: it sizes inside the update, and the rows read stay within half a point.
-    @Test func aPreparedRowAboveTheTopEdgeThatGrowsInPlaceKeepsTheReader() throws {
+    /// A row just above the top edge grows by 40 pt in place, during an upward scroll: whether UIKit
+    /// still holds its cell (prepared ahead of the scroll: it sizes inside the update) or not (it sizes
+    /// as it comes back into view, the layout's correction above the reader), the rows read stay
+    /// within half a point.
+    @Test func aRowJustAboveTheTopEdgeThatGrowsInPlaceKeepsTheReader() throws {
         let host = Host()
         host.show()
         host.settle()
         host.place(45)
-        // An upward scroll, a few steps: UIKit prepares the rows above ahead of it.
+        // An upward scroll, a few steps.
         host.list.tracksInTests = true
         defer { host.list.tracksInTests = false }
         for _ in 0 ..< 3 {
             host.list.contentOffset.y -= 6
             host.list.layoutIfNeeded()
         }
-        let top = host.list.contentOffset.y + host.list.adjustedContentInset.top
-        let held = host.list.subviews.compactMap { $0 as? UICollectionViewCell & PagedListSizingView }
-            .filter { !$0.isHidden && $0.frame.maxY <= top - 0.5 }
-            .compactMap { cell in host.list.indexPath(for: cell).flatMap { host.controller.rowID(at: $0) } }
-        let id = try #require(held.max(), "UIKit held no cell above the top edge")
-        let reading = try #require(host.list.indexPathsForVisibleItems.sorted().compactMap { host.controller.rowID(at: $0) }
-            .first { (host.top($0) ?? 0) >= host.list.convert(CGPoint(x: 0, y: top), to: nil).y - 0.5 })
+        let edge = host.list.contentOffset.y + host.list.adjustedContentInset.top
+        let readingPath = try #require(host.list.indexPathsForVisibleItems.sorted().first { path in
+            (host.list.layoutAttributesForItem(at: path)?.frame.minY ?? -1) >= edge - 0.5
+        })
+        let reading = try #require(host.controller.rowID(at: readingPath))
+        // The last row wholly above the top edge.
+        let above = try #require((0 ..< 120).last { id in
+            guard let path = host.indexPath(of: id), let frame = host.list.layoutAttributesForItem(at: path)?.frame else { return false }
+            return frame.maxY <= edge - 0.5
+        })
+        let held = host.indexPath(of: above).flatMap { host.list.cellForItem(at: $0) }.map { !$0.isHidden } ?? false
         let before = try #require(host.top(reading))
         let resized = host.controller.resizedValueApplies
-        host.change(id) { $0.extra = 40 }
+        host.change(above) { $0.extra = 40 }
         host.show()
         host.settle()
-        let after = try #require(host.top(reading))
-        #expect(host.controller.resizedValueApplies == resized + 1, "row \(id), held above the top edge, did not size inside its update")
-        #expect(abs(after - before) <= 0.5, "row \(reading), read under row \(id) that grew above the top edge, moved \(after - before) pt")
+        // Back up over it: it comes into view at its new height.
+        for _ in 0 ..< 3 {
+            host.list.contentOffset.y -= 6
+            host.list.layoutIfNeeded()
+        }
+        let scrolled = try #require(host.top(reading)) - before - 18
+        #expect(abs(scrolled) <= 0.5, "row \(reading), read under row \(above) that grew above the top edge (cell held: \(held)), moved \(scrolled) pt")
+        if held {
+            #expect(host.controller.resizedValueApplies == resized + 1, "row \(above)'s held cell did not size inside its update")
+        }
     }
 
     /// A row whose value changes while it is off screen (perhaps prepared ahead of the scroll) shows

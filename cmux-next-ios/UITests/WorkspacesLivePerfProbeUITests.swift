@@ -5,13 +5,17 @@ import XCTest
 /// under `test ui=... profile`, printing the PagedList's update-path counters (`PLPROBE`, the list's
 /// accessibility value) every 2 s.
 final class WorkspacesLivePerfProbeUITests: XCTestCase {
-    @MainActor func testWs500Live8() {
+    @MainActor func testWs500Live8() { run(count: 500, liveHz: 8, name: "ws-500-live8") }
+    /// ws-2000 with no live changes: only the window's moves.
+    @MainActor func testWs2000() { run(count: 2000, liveHz: 0, name: "ws-2000") }
+
+    @MainActor private func run(count: Int, liveHz: Int, name: String) {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_LIST_SCREEN"] = "workspaces"
-        app.launchEnvironment["CMUX_MOBILE_LIST_COUNT"] = "500"
-        app.launchEnvironment["CMUX_MOBILE_LIST_LIVE_HZ"] = "8"
+        app.launchEnvironment["CMUX_MOBILE_LIST_COUNT"] = "\(count)"
+        if liveHz > 0 { app.launchEnvironment["CMUX_MOBILE_LIST_LIVE_HZ"] = "\(liveHz)" }
         app.launchEnvironment["CMUX_MOBILE_LIST_PASSES"] = "6"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
         app.launch()
@@ -25,10 +29,10 @@ final class WorkspacesLivePerfProbeUITests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(2))
             guard list.exists, let value = list.value as? String, value.contains("PLPROBE"), value != last else { continue }
             last = value
-            print("WSPROBE \(value)")
+            print("WSPROBE \(name) \(value)")
         }
         let attachment = XCTAttachment(string: last)
-        attachment.name = "ws-500-live8-plprobe"
+        attachment.name = "\(name)-plprobe"
         attachment.lifetime = .keepAlways
         add(attachment)
         XCTAssertFalse(last.isEmpty, "no PLPROBE line from the list")
