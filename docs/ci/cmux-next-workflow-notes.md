@@ -5441,3 +5441,33 @@ The pool tokens (quota-goblin-9008/9009, leo-workspace gh-app-roles.json push.ac
 hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it unseen (2026-11-29 20:40Z:
 932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or expired, is passed over; none left mints the routing
 App as before (scripts/ci/pool-token-pick.sh).
+
+## note-562
+
+Above the steps that export `JOB_END_EPOCH` in `.github/workflows/cmux-next.yml` (4 places).
+
+JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+
+## note-563
+
+Above the mirror checkout steps (`.github/actions/mirror-checkout`) in `.github/workflows/cmux-next.yml` (3 places).
+
+Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+
+## note-564
+
+Above the cleanup steps after a mirror checkout in `.github/workflows/cmux-next.yml` (3 places).
+
+Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+
+## note-565
+
+Above `Drop the failed checkout's repository` in `.github/workflows/cmux-next.yml` (2 places).
+
+A blob-filtered checkout retries once from a fresh repository (tests/test_cmux_next_checkout_retry.py).
+
+## note-566
+
+Above `runs-on` of the `cmux-next generated files` job in `.github/workflows/cmux-next.yml` (1 place).
+
+needs Docker (container); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
