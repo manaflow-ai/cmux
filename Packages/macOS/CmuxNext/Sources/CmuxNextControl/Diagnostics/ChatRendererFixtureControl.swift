@@ -1,23 +1,28 @@
-import CmuxNextControl
 import CmuxNextSettings
 
 @MainActor
-enum ChatRendererFixtureControl {
-    static let name = "perf.drive.chat_renderer"
+public enum ChatRendererFixtureControl {
+    public static let name = "perf.drive.chat_renderer"
 
-    struct Target {
-        let browser: Int
-        let document: Int
-        let isolate: @MainActor () -> Bool
+    public struct Target {
+        public let browser: Int
+        public let document: Int
+        public let isolate: @MainActor () -> Bool
+
+        public init(browser: Int, document: Int, isolate: @escaping @MainActor () -> Bool) {
+            self.browser = browser
+            self.document = document
+            self.isolate = isolate
+        }
     }
 
-    typealias Lookup = @MainActor (_ tab: String, _ session: String) -> Target?
+    public typealias Lookup = @MainActor (_ tab: String, _ session: String) -> Target?
 
-    static func method(gate: PerfProbeGate, lookup: @escaping Lookup) -> ControlMethod {
+    public static func method(gate: PerfProbeGate, lookup: @escaping Lookup) -> ControlMethod {
         .mainActor(name) { call in .value(try run(call.params, enabled: gate.isEnabled, lookup: lookup)) }
     }
 
-    static func run(_ params: [String: JSONValue], enabled: Bool, lookup: Lookup) throws -> JSONValue {
+    public static func run(_ params: [String: JSONValue], enabled: Bool, lookup: @escaping Lookup) throws -> JSONValue {
         guard enabled else { throw ControlError(code: PerfProbes.disabledCode, message: "Performance probes are off") }
         guard let tab = params["tab"]?.stringValue, !tab.isEmpty,
               let session = params["session"]?.stringValue, !session.isEmpty,
