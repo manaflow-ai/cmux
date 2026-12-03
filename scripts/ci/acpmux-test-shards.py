@@ -24,7 +24,7 @@ import pathlib
 import re
 import sys
 
-GATE = re.compile(r"#\[cfg\(all\(test, acpmux_tests_(\w+)(?:, [^\n]*)?\)\)\]")
+GATE = re.compile(r"#\[cfg\(all\((?=[^\n]*\btest\b)[^\n]*\bacpmux_tests_(\w+)\b[^\n]*\)\)\]")
 
 
 INNER = re.compile(r"\A(?:\s*//[^\n]*\n)*\s*#!\[cfg\(acpmux_tests_(\w+)\)\]")

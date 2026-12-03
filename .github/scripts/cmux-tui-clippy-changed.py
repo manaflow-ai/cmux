@@ -688,6 +688,7 @@ def main(argv: list[str] | None = None) -> int:
             ratchet_inputs_changed = True
     reached = None if paths is None else narrowed(repo, base, paths, workspace, uses)
     skipped: list[str] = []
+    excluded: list[str] = []
     # The members the change touches: they keep every target; the dependents they pull in do not (split_targets).
     touched_members: set[str] = set()
     base_reds: dict[str, dict] = {}
@@ -743,7 +744,8 @@ def main(argv: list[str] | None = None) -> int:
                                      only=ratchet_reach(repo, selected))
             return panic_ratchet(repo, packages, any(name in libs for name in selected), ", ".join(selected),
                                  args.panic_ratchet, compare, libs)
-        command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, excluded, HACK in workspace.values()), *args_for_lint]
+        package_args = packages if args.size_out else seeded_scope(packages, excluded, HACK in workspace.values())
+        command = ["cargo", "clippy", "--locked", "--keep-going", *package_args, *args_for_lint]
         scope = ", ".join(selected)
         touched_members = changed
     if args.size_out:
@@ -782,8 +784,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if result.rc and not result.compile_errors and result.lint_errors:
         # Cargo stopped only on lints (a level --cap-lints did not reach): a lint is never a stop.
-        if args.lints_on_changed_lines and changed_line_lints(repo, base if paths is not None else "", result.lints,
-                                                              scope):
+        own_lints = None
+        if args.lints_on_changed_lines:
+            own_lints = changed_line_lints(repo, base if paths is not None else "", result.lints, scope)
+        if own_lints:
             return 1
         print(f"::warning title=cmux-tui clippy::cargo exited {result.rc} on lints only for {scope}; "
               f"lints never fail this check, so it passes (fix them forward)")
@@ -805,7 +809,7 @@ def main(argv: list[str] | None = None) -> int:
         rc, _ = oops.isolated_run("cargo-member", command, runner=again, first=(rc, "".join(text)))
     if skipped:
         report_base_red_skips(skipped, base_reds, dependents, base, verdict_sha, scope, not rc)
-    own_lints = 0
+    own_lints = None
     if args.lints_on_changed_lines:
         own_lints = changed_line_lints(repo, base if paths is not None else "", result.lints, scope)
     if rc:
@@ -815,7 +819,16 @@ def main(argv: list[str] | None = None) -> int:
               f"{'' if args.lints_on_changed_lines else ' (lints alone never fail this check)'}")
         name_base_reds(repo, base if paths is not None else "", red_files)
         return 1
+    if own_lints == 0 and not excluded and not result.rc:
+        record_reusable_compile()
     return 1 if own_lints else 0
+
+
+def record_reusable_compile() -> None:
+    """Only a pass covering the complete selection is reusable. A base-red skip or isolation pass is local."""
+    if output := os.environ.get("GITHUB_OUTPUT"):
+        with open(output, "a", encoding="utf-8") as handle:
+            handle.write("reusable=true\n")
 
 
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
@@ -837,8 +850,8 @@ def changed_lines(repo: Path, base: str) -> dict[str, set[int]]:
     return lines
 
 
-def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> int:
-    """Fail-level report of LINTS on lines the change adds or edits; return how many.
+def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> int | None:
+    """Fail-level report of LINTS on lines the change adds or edits; return None without a readable comparison.
 
     Leo, 2026-11-29: "a lot of these should be deterministic/should honestly block changes from going in, like this
     is lint level shit you would've seen block scompiles and thereforeshouldnt merge". With lints capped to warnings
@@ -848,12 +861,12 @@ def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> 
     it stays a warning and never blocks: only the change's own lines are held to `-D warnings`."""
     if not base:
         print("cmux-tui-clippy-changed: no base, so no changed lines: lints stay warnings")
-        return 0
+        return None
     try:
         touched = changed_lines(repo, base)
     except subprocess.CalledProcessError:
         print(f"::warning title=cmux-tui clippy::could not diff {base[:12]}..HEAD; lints stay warnings")
-        return 0
+        return None
     own = [lint for lint in lints if not lint["file"].startswith("/") and lint["line"] in touched.get(lint["file"], ())]
     for lint in own[:MAX_ANNOTATIONS]:
         print(f"::error file={escape_property(f'{ROOT}/' + lint['file'])},line={lint['line']},col={lint['column']},"
