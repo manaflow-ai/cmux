@@ -78,7 +78,7 @@ struct TerminalChatOfflineRelaunchTests {
                                       lastActivityAt: Date())]
         let source = WorkspaceTabsSource(store: store, workspaceID: "w", sessions: sessions,
                                          creator: WorkspaceCreator(store: store, backend: backend))
-        // The Terminal and Chat toggle is on (the default).
+        // Settings → Terminal → Terminal and Chat Toggle (off by default) is on.
         source.terminalChatToggleOn = { true }
         return source
     }

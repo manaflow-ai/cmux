@@ -138,7 +138,7 @@ extension AgentPaneTransport {
             await afterAnalyze?()
             if batch.firstSent {
                 sentFirst = true
-                localAppToken = nil
+                localAppToken = nil; AcpmuxVisibilitySync.sync(remoteWire: remoteWire, sentFirst: true, socket: socket, asleep: beforePageWork != nil || pageSight.unseen, lastNotified: &lastNotifiedAsleep)
             }
             drainedBatches &+= 1
             for outcome in batch.outcomes { complete(outcome) }
@@ -571,7 +571,7 @@ extension AgentPaneTransport {
         }
         if facts.isFirst {
             sentFirst = true
-            localAppToken = nil
+            localAppToken = nil; AcpmuxVisibilitySync.sync(remoteWire: remoteWire, sentFirst: true, socket: socket, asleep: beforePageWork != nil || pageSight.unseen, lastNotified: &lastNotifiedAsleep)
         } else {
             noteSent(facts, relayID: relayID)
             // A Sign in that took the person's click opens its page too, with no second click.

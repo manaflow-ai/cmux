@@ -122,6 +122,8 @@ OWN_REPOSITORY = {
 TESTS_NOT_IN_THE_CHECKOUT = {
     "tests/test_ci_test_execution_registry.py": "the depth fetch is workflow text it asserts on, never run",
     "tests/test_cmux_next_fast_gates.py": "its depth fetches and clones run in its own fixture repositories",
+    "tests/test_fetch_no_recurse_submodules.py":
+        "the depth fetch is an ALLOWED key, a workflow line's text it matches, never run (#73166)",
 }
 # Git run in the repository root: `-C ROOT`, `cwd=ROOT`, `-C "$ROOT"` and the like.
 IN_ROOT = re.compile(r"""-C["']?,?\s*(str\()?\s*["']?\$?\{?(ROOT|REPO_ROOT|repo_root)\b|cwd=(str\()?(ROOT|REPO_ROOT)\b""")

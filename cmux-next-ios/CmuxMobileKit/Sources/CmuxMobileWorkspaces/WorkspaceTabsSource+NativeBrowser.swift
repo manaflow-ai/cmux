@@ -4,35 +4,18 @@ import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxTabsKit
 import Foundation
-import OSLog
-
-private let placementLog = Logger(subsystem: "dev.cmux.mobile", category: "tabs")
 
 /// Open on iPhone / Mirror from <Mac>: a linked browser tab shows the Mac's page
 /// (mirrored) or loads it in this iPhone's own web view (`NativeBrowserTabs`).
 extension WorkspaceTabsSource {
-    /// Whether this tab is shown on the iPhone rather than mirrored, without creating a web view.
-    func isNativeBrowser(_ tab: WorkspaceTab) -> Bool {
-        native.isNative(tab: tab.id, macID: store.workspace(id: workspaceID)?.macID)
-    }
-
-    /// The tab's already-instantiated phone page (nil if mirrored or not yet shown).
-    func existingNativeBrowser(_ tab: WorkspaceTab) -> BrowserTabModel? {
-        native.existingModel(tab: tab.id, macID: store.workspace(id: workspaceID)?.macID)
-    }
-
     /// The tab's page on this iPhone, when the person opened it here instead of the mirror.
     func nativeBrowser(_ tab: WorkspaceTab) -> BrowserTabModel? {
-        let macID = store.workspace(id: workspaceID)?.macID
-        let existed = native.existingModel(tab: tab.id, macID: macID) != nil
-        guard let model = native.model(tab: tab.id, macID: macID) else { return nil }
-        if !existed { scheduleTabRefresh(tab.id) }
-        return model
+        native.model(tab: tab.id, macID: store.workspace(id: workspaceID)?.macID)
     }
 
     /// The Mac's page of a mirrored tab (nil: not linked, or the tab is on the iPhone).
     private func mirrored(_ tab: WorkspaceTab) -> StreamedBrowserModel? {
-        guard !isNativeBrowser(tab) else { return nil }
+        guard nativeBrowser(tab) == nil else { return nil }
         return streamed.model(tab: tab.id, url: tab.url, macID: store.workspace(id: workspaceID)?.macID)
     }
 
@@ -44,23 +27,15 @@ extension WorkspaceTabsSource {
         guard let tab = workspaceTab(id), tab.kind == .browser, let mirror = mirrored(tab) else { return }
         let url = mirror.url ?? tab.url
         let reach = PhoneReach(url)
-        let readable = url.map { BrowserPagePlacement.isMacHTMLFile($0) && native.readMacHTML != nil } ?? false
-        if let url, (reach == .macOnly && !readable) || (reach == .macLoopback && !native.canForward(macID: workspace?.macID)) {
+        if let url, reach == .macOnly || (reach == .macLoopback && !native.canForward(macID: workspace?.macID)) {
             show("\(Self.addressLabel(url)) is on \(macName). It can only be mirrored.")
             CmuxMobileTheme.standard.haptics.error()
             return
         }
-        let macName = macName
-        native.open(tab: tab.id, macID: workspace?.macID, at: url) { [weak self] handedOver in
-            if handedOver { self?.show("Opened on this iPhone, signed in as on \(macName).") }
-        }
+        native.open(tab: tab.id, macID: workspace?.macID, at: url)
         // The person's tap shows in this turn: the tab's toolbar reads the phone's page now.
         refreshTab(tab.id)
-        if native.macHandsSiteData(workspace?.macID) {
-            show("Opened on this iPhone.")
-        } else {
-            show("Opened on this iPhone. Sign-ins on \(macName) don't carry over.")
-        }
+        show("Opened on this iPhone. Sign-ins on \(macName) don't carry over.")
     }
 
     /// Mirror from the Mac again. When the person browsed on the iPhone, the Mac's
@@ -74,19 +49,6 @@ extension WorkspaceTabsSource {
             mirror.navigate(to: carried.absoluteString)
         }
         refreshTab(tab.id)
-    }
-
-    /// A browser tab this iPhone just opened (New Browser Tab, a page's new-tab link,
-    /// Open in New Tab, a terminal's Cmd-click): placed by Settings → Browser → Open New
-    /// Pages at once, so it shows where the rule says when it comes up. Says so when the
-    /// page lands on the phone.
-    func placeNewBrowserTab(_ tab: WorkspaceTab, announce: Bool) {
-        guard tab.kind == .browser else { return }
-        let decision = native.place(tab: tab.id, macID: workspace?.macID ?? store.workspace(id: workspaceID)?.macID, url: tab.url)
-        guard let decision else { return }
-        placementLog.info("browser placement \(tab.id, privacy: .public): \(decision.target.rawValue, privacy: .public) (\(decision.reason.rawValue, privacy: .public))")
-        refreshTab(tab.id)
-        if announce, let notice = decision.notice(macName: macName) { show(notice) }
     }
 
     /// Whether the tab can switch between the Mac's page and this iPhone's (linked to its Mac).
