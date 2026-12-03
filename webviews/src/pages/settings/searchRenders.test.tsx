@@ -1,9 +1,10 @@
 // Settings search draws only the matching categories, groups and rows (SearchResults, GroupList);
 // a group draws its rows once it is near the viewport, and a slot its row's editor likewise
 // (nearViewport.ts; this DOM has no IntersectionObserver, so every matching group and row draws). A
-// keystroke draws again only the slots whose highlight changed, and a change elsewhere in the page's
-// state (the host's lists, a write to a row that is not shown) does not run the filter or draw a slot
-// again (visible-only rules 2 and 3).
+// keystroke draws again only the slots whose edge changed (the marked texts read the query from the
+// results' SearchMarks, Highlight.tsx), and a change elsewhere in the page's state (the host's lists,
+// a write to a row that is not shown) does not run the filter or draw a slot again (visible-only
+// rules 2 and 3).
 import { act } from "react";
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { installDom } from "./testDom";
@@ -13,7 +14,7 @@ const { rowRenders } = await importWithDom(() => import("../../../test/support/c
 
 const restore = installDom();
 afterAll(() => restore());
-const { changeValue, renderPage, settle } = await import("./testing");
+const { changeValue, markedTexts, renderPage, settle } = await import("./testing");
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -60,7 +61,7 @@ test("the results hold a slot per matching row and none for the rows that do not
   // The rows that stopped matching left; those that kept matching kept their slot.
   const kept = [...slots()].filter((slot) => before.has(slot));
   expect(kept.length).toBe(slots().length);
-  // Only the slots whose highlight changed draw again.
+  // Only the slots whose edge changed draw again.
   expect([...slots()].filter(drewAgain).length).toBeLessThanOrEqual(kept.length);
 });
 
@@ -78,24 +79,35 @@ test("a change to the host's lists neither filters again nor draws a slot", asyn
   expect([...slots()].filter(open).map(keyOf)).toContain("terminal.fontFamily");
 });
 
-test("a keystroke draws no matched row whose title, summary and key show none of the change", async () => {
+test("a keystroke draws no row that stays, only its marked texts", async () => {
+  // The query was a prop of every group, slot and row: each key drew about 60 groups, 50 slots and
+  // 24 rows with their menus again for their <mark>s (WebKit profile, 2026-12-03). The marked texts
+  // read it from the results' SearchMarks (Highlight.tsx).
   page = await renderPage({ path: "/settings/general" });
   await changeValue(field(), "fon");
-  const renders = rowRenders();
-  renders.begin(page.container, "[data-search-results] .rows > .search-slot");
+  // A row's own element: a row drawn again commits a new props object to it.
+  const rowsBefore = new Map(
+    [...page.container.querySelectorAll("[data-search-results] [data-row-key] .row-main")].map((row) => [
+      row,
+      propsOf(row),
+    ]),
+  );
+  expect(rowsBefore.size).toBeGreaterThan(5);
   await changeValue(field(), "font");
-  // Every slot React drew again changed on screen: its match or its marks (base: 4 rows matched on
-  // their help or keywords drew the same title, summary and key again).
-  const count = renders.end();
-  expect(count.rerendered).toBeGreaterThan(0);
-  expect(count.wasted).toBe(0);
-  // Such a row still shows its key, unmarked, and the rows that show the term mark it.
+  const kept = [...rowsBefore.keys()].filter((row) => row.isConnected);
+  expect(kept.length).toBeGreaterThan(5);
+  expect(
+    kept
+      .filter((row) => propsOf(row) !== rowsBefore.get(row))
+      .map((row) => row.closest("[data-row-key]")?.getAttribute("data-row-key")),
+  ).toEqual([]);
+  // A row matched on its help or keywords alone still shows its key, unmarked; the rows that show the term mark it.
   const density = [...slots()].find((slot) => keyOf(slot) === "appearance.density")!;
   expect(open(density)).toBe(true);
   expect(density.querySelector(".row-key")?.textContent).toBe("appearance.density");
-  expect(density.querySelector("mark")).toBeNull();
+  expect(markedTexts(density)).toEqual([]);
   const family = [...slots()].find((slot) => keyOf(slot) === "terminal.fontFamily")!;
-  expect([...family.querySelectorAll("mark")].map((mark) => mark.textContent?.toLowerCase())).toContain("font");
+  expect(markedTexts(family).map((one) => one.toLowerCase())).toContain("font");
 });
 
 test("a keystroke draws no category link", async () => {
@@ -123,14 +135,21 @@ test("a search's first key and the key that ends it draw only the category link 
   expect(renders.end()).toMatchObject({ rerendered: 1, wasted: 0 });
 });
 
-test("the key that ends a search draws the results list no more", async () => {
-  // The results pause with the inputs they showed: the list drew every shown category again, for
-  // the same DOM (2026-12-03).
+test("the key that ends a search takes the results out, and the next search draws them anew", async () => {
+  // Kept hidden after a search, the results cost the next first letter more than drawing them anew:
+  // its new matches went through the old ones, and WebKit styled every kept element again as they
+  // showed (real app, 2026-12-03: the first letter's p50 19 ms kept, 12 ms drawn anew).
   page = await renderPage({ path: "/settings/general" });
+  const results = () => page!.container.querySelector("[data-search-results]");
   await changeValue(field(), "fon");
-  const results = () => page!.container.querySelector("[data-search-results]")!;
-  const listProps = propsOf(results());
+  const first = results();
+  expect(first).not.toBeNull();
   await changeValue(field(), "");
-  expect(results().isConnected).toBe(true);
-  expect(propsOf(results())).toBe(listProps);
+  expect(results()).toBeNull();
+  expect(first!.isConnected).toBe(false);
+  expect(page.container.querySelector("[data-category-page][data-shown]")).not.toBeNull();
+  await changeValue(field(), "t");
+  expect(results()).not.toBeNull();
+  expect(results()).not.toBe(first);
+  expect(page.container.querySelector("[data-category-page][data-shown]")).toBeNull();
 });

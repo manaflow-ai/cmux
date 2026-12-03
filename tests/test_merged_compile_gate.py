@@ -18,6 +18,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -126,11 +127,17 @@ class Replay73303(unittest.TestCase):
         for call in fleet.calls:
             self.assertEqual(call[call.index("--ref") + 1], MERGE)
             self.assertNotIn(HEAD, call)
-        # one job: the Debug app (warm on the pool) with the cmux-tui crates (recipe 2), and the test targets
-        self.assertEqual(len(fleet.calls), 1)
-        self.assertIn("--app", fleet.calls[0])
-        self.assertNotIn("--release", fleet.calls[0])
-        self.assertEqual(fleet.calls[0][fleet.calls[0].index("--recipe-version") + 1], "2")
+        # two jobs, one per configuration: the Debug app (warm on the pool) with the cmux-tui crates (recipe 2) and
+        # the test targets, and the Release app (recipe 2), the configuration the post-merge cmux-next/compile reads
+        self.assertEqual(len(fleet.calls), 2)
+        debug, release = fleet.calls
+        self.assertIn("--app", debug)
+        self.assertNotIn("--release", debug)
+        self.assertEqual(release[release.index("--ref"):], ["--ref", MERGE, "--app", "--release", "--recipe-version",
+                                                            "2", "--priority", "agent"])
+        for call in fleet.calls:
+            self.assertEqual(call[call.index("--recipe-version") + 1], "2")
+        self.assertEqual(verdict["compiled"], {"--app --package CmuxNext": "fail", "--app --release": "fail"})
 
     def test_swift_changes_compile_the_test_targets_too(self):
         # cmux#72870 broke only a test target; CloudSizeMatrixTests.swift is one of #73303's files
@@ -144,6 +151,38 @@ class Replay73303(unittest.TestCase):
         self.assertEqual(verdict["verdict"], "pass")
         self.assertEqual(mcg.EXIT["pass"], 0)
 
+    def test_debug_and_release_compile_at_once_on_two_fleet_macs(self):
+        # The Debug job (Debug app, test targets, crates: 1180 s at d6b080b3) and the Release one (`--app --release`:
+        # 575-796 s) run side by side, so the Release leg adds no wall time. Each call waits for the other at a
+        # barrier: run one after the other, the first times out.
+        barrier = threading.Barrier(2, timeout=10)
+
+        class Concurrent(FakeFleet):
+            def __call__(self, args):
+                barrier.wait()
+                return super().__call__(args)
+
+        fleet = Concurrent({MERGE: (0, FLEET_PASS)})
+        verdict = check(FakeGitHub(), fleet)
+        self.assertEqual(verdict["verdict"], "pass")
+        self.assertEqual(verdict["compiled"], {"--app --package CmuxNext": "pass", "--app --release": "pass"})
+
+    def test_a_merge_that_breaks_only_the_release_build_is_refused(self):
+        # A `#if DEBUG`-only symbol read from shipping code compiles in Debug and breaks the Release (nightly) build.
+        release_fail = ("compile check app: failed (402 s)\n"
+                        "  [app] Packages/macOS/CmuxNext/Sources/CmuxNextApp/Debug/Probe.swift:9:5: error: cannot find "
+                        "'debugOnlyProbe' in scope\n")
+
+        class ByConfiguration(FakeFleet):
+            def __call__(self, args):
+                self.calls.append(list(args))
+                return (1, release_fail) if "--release" in args else (0, FLEET_PASS)
+
+        verdict = check(FakeGitHub(), ByConfiguration({}))
+        self.assertEqual(verdict["verdict"], "fail")
+        self.assertEqual(verdict["compiled"], {"--app --package CmuxNext": "pass", "--app --release": "fail"})
+        self.assertIn("cannot find 'debugOnlyProbe' in scope", "\n".join(verdict["errors"]))
+
 
 class Routes(unittest.TestCase):
     def test_no_compile_input_changed_reads_nothing(self):
@@ -156,6 +195,7 @@ class Routes(unittest.TestCase):
         fleet = FakeFleet({MERGE: (0, FLEET_PASS)})
         verdict = check(FakeGitHub(), fleet, files=["cmux-tui/crates/x/src/lib.rs"])
         self.assertEqual(verdict["verdict"], "pass")
+        # no Swift changed: the Release Swift build is the base's, so only the Debug job (it checks the crates)
         self.assertEqual(len(fleet.calls), 1)
         self.assertIn("--app", fleet.calls[0])
         self.assertNotIn("--no-cmux-tui", fleet.calls[0])
@@ -248,7 +288,7 @@ class Stale(unittest.TestCase):
                               compares={f"{TIP}...{LATER_TIP}": {"status": "ahead", "files": many}})
         verdict = check(gh(), FakeFleet({MERGE: (0, FLEET_PASS)}), merger=Local())
         self.assertEqual(verdict["verdict"], "pass")
-        self.assertEqual(verdict["compiled"], {"--app --package CmuxNext": "pass"})
+        self.assertEqual(verdict["compiled"], {"--app --package CmuxNext": "pass", "--app --release": "pass"})
         self.assertEqual(check(gh(), FakeFleet({MERGE: (0, FLEET_PASS)}))["verdict"], "stale")  # no clone: the cap
 
     def test_a_tip_that_rewrites_history_during_the_compile_is_stale(self):
@@ -340,6 +380,19 @@ class NoVerdict(unittest.TestCase):
         def broken(route):
             raise RuntimeError("gh api: HTTP 502")
         self.assertEqual(check(broken, FakeFleet({}))["verdict"], "unknown")
+
+    def test_a_named_client_that_is_not_there_is_no_client(self):
+        # tests/test_gh_merge_green.py names an absent client; with the host's cmux-ci it compiled a fixture.
+        with tempfile.TemporaryDirectory() as d:
+            changed = pathlib.Path(d) / "changed"
+            changed.write_text("\n".join(FILES_73303) + "\n")
+            done = subprocess.run([sys.executable, str(SCRIPT), "--repo", REPO, "--pr", "73303", "--head", HEAD,
+                                   "--base", "feat-cmux-next", "--changed-files", str(changed),
+                                   "--cmux-ci", str(pathlib.Path(d) / "no-cmux-ci")],
+                                  capture_output=True, text=True, timeout=60,
+                                  env={**os.environ, "PATH": "/usr/bin:/bin"})
+            self.assertEqual(done.returncode, 75, done.stdout + done.stderr)
+            self.assertEqual(json.loads(done.stdout.splitlines()[-1])["why"], "no cmux-ci client on PATH")
 
 
 class Cli(unittest.TestCase):
