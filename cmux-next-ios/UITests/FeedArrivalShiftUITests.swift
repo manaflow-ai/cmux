@@ -91,6 +91,11 @@ final class FeedArrivalShiftUITests: XCTestCase {
             let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
             start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -30)),
                         withVelocity: XCUIGestureVelocity(60), thenHoldForDuration: 0.6)
+        case .onScreenResize:
+            for _ in 0..<4 { app.swipeUp(velocity: .fast) }
+            // The rig's rows are tall (a table and a diff in some), so a screen can hold one whole row
+            // and the top of the next with no Show more below the first: slow swipes until one is.
+            for _ in 0..<8 where Self.showMoreBelowFirstRow(app, list) == nil { app.swipeUp(velocity: .slow) }
         default:
             for _ in 0..<4 { app.swipeUp(velocity: .fast) }
         }
@@ -131,12 +136,9 @@ final class FeedArrivalShiftUITests: XCTestCase {
             }
         case .onScreenResize:
             // A Show more below the first visible row, both on screen.
-            let first = list.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'feed.row.'")).allElementsBoundByIndex
-                .filter { $0.isHittable }.min { $0.frame.minY < $1.frame.minY }
-            guard let first else { return XCTFail("\(which.rawValue): no row on screen") }
-            let more = app.buttons.matching(NSPredicate(format: "label == 'Show more'")).allElementsBoundByIndex
-                .filter { $0.isHittable && $0.frame.minY > first.frame.maxY }.min { $0.frame.minY < $1.frame.minY }
-            guard let more else { return XCTFail("\(which.rawValue): no Show more below the first row on screen") }
+            guard let more = Self.showMoreBelowFirstRow(app, list) else {
+                return XCTFail("\(which.rawValue): no Show more below the first row on screen")
+            }
             more.tap()
             Thread.sleep(forTimeInterval: 3)
             more.tap()
@@ -163,6 +165,15 @@ final class FeedArrivalShiftUITests: XCTestCase {
         if liveHz > 0 { XCTAssertGreaterThan(arrivals, 0, "\(which.rawValue) [\(load)]: no row arrived: \(reading)") }
         XCTAssertTrue(maxShift <= 0.5 && shifted == 0,
                       "FEED-15 \(which.rawValue) [\(load)]: the row being read moved \(maxShift) pt in a frame the scroll does not explain, \(Int(shifted)) shifted frames: \(reading)")
+    }
+
+    /// The highest Show more on screen below the first visible row, if there is one.
+    @MainActor static func showMoreBelowFirstRow(_ app: XCUIApplication, _ list: XCUIElement) -> XCUIElement? {
+        let first = list.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'feed.row.'")).allElementsBoundByIndex
+            .filter { $0.isHittable }.min { $0.frame.minY < $1.frame.minY }
+        guard let first else { return nil }
+        return app.buttons.matching(NSPredicate(format: "label == 'Show more'")).allElementsBoundByIndex
+            .filter { $0.isHittable && $0.frame.minY > first.frame.maxY }.min { $0.frame.minY < $1.frame.minY }
     }
 
     /// `name=value` from the probe's reading.

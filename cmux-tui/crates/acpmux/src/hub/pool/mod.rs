@@ -65,7 +65,7 @@ pub use reserved::parse_shapes as parse_home_shapes;
 pub use spare::person_spare_shapes;
 #[cfg(test)]
 pub(super) use start::held_reports_full_access;
-use start::{end_pooled, end_pooled_host};
+pub(super) use start::{end_pooled, end_pooled_host};
 
 /// How often a pooled start reports that it is still waiting. This is a
 /// progress signal, not a deadline for a live harness.
@@ -90,6 +90,7 @@ const RSS_TICK: Duration = Duration::from_secs(60);
 // beyond the old 90-second pooled-start cutoff.
 pub(crate) const SESSION_NEW_BUDGET: Duration = Duration::from_secs(9 * 60);
 /// How long an ended entry's host gets before it is ended by nonce proof.
+// timeout: a grace for an entry already ended; past it the host is ended by nonce proof.
 const END_GRACE: Duration = Duration::from_secs(2);
 
 /// Measures a pooled host's process tree RSS in bytes.
@@ -144,6 +145,7 @@ pub(crate) struct PoolState {
     spare_guard: StdMutex<spare_guard::SpareGuard>,
     /// The one budget every background start spends (`breaker.rs`).
     breaker: StdMutex<breaker::StartBreaker>,
+    reserved_claude_auth: StdMutex<std::collections::BTreeMap<String, String>>,
 }
 
 type Spec = (String, Option<String>);
@@ -174,6 +176,7 @@ impl PoolState {
             breaker: StdMutex::new(breaker::StartBreaker::default()),
             spare_presence_retry_at: StdMutex::new(None),
             spare_guard: StdMutex::new(Default::default()),
+            reserved_claude_auth: StdMutex::new(Default::default()),
         }
     }
 }
@@ -671,12 +674,10 @@ impl Hub {
             draft.cmux_context = Some(crate::context_inventory::snapshot_session(&draft, &cfg));
         }
         draft.workspace_id = shape.workspace_id.clone();
-        draft.session_env = shape.claude_auth.clone();
-        // The pool is the person's (an agent's create warms nothing, `lifecycle.rs`; a pooled
-        // Claude Code starts for the person, `start.rs`): an entry starts as a person's chat
-        // would, so its agent asks sr2 for the person's reserve (`sr2_priority::mark`) like the
-        // chat that takes it. Drafted with no creator, it ran without, and its key (which hashed
-        // the mark, `key_env`) never matched a person's chat.
+        if r.profile.kind == crate::config::HarnessKind::ClaudeStdio || family == "claude" {
+            draft.session_env = shape.claude_auth.clone();
+        }
+        // Pooled entries start as a person's chat (`sr2_priority::mark`, `key_env`).
         draft.created_by = Some(crate::store::CreatedBy {
             kind: crate::store::CreatorKind::Person,
             workspace: shape.workspace_id.clone(),
@@ -815,7 +816,7 @@ impl Hub {
 
     /// [`pool_want`], aborting without inserting if `spec.key.harness` was evicted after
     /// `expected_epoch`. Returns whether the want was accepted.
-    pub(super) async fn pool_want_checked(
+    async fn pool_want_checked(
         self: &Arc<Self>,
         role: Role,
         spec: PoolSpec,

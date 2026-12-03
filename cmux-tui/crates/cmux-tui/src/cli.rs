@@ -117,6 +117,7 @@ mod cloud_machine_auth;
 mod cloud_machine_io;
 #[cfg(unix)]
 mod cloud_machines;
+#[cfg(unix)]
 mod cloud_pair_invite_watch;
 #[cfg(unix)]
 mod cloud_pause_all;
@@ -823,7 +824,7 @@ pub(crate) use engine_verbs::TOP_LEVEL_ENGINE_VERBS;
 /// refusal names the right form. `device` keeps its own handling
 /// (devices::device_args).
 /// The typed words as dispatch reads them: `help X` as `X --help`, acpmux's list spellings
-/// (`chat ls`, `agents ls`, `sessions`: chat_start.rs `list_spellings`), then a leading
+/// (`chat ls`, `agents ls`: chat_start.rs `list_spellings`), then a leading
 /// `--json` after its scope. The list spellings go before the hoist, which moves `--json` past
 /// the scope word they read.
 pub(crate) fn normalize_args(args: &mut Vec<String>) {

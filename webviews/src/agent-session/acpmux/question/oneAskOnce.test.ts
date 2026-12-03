@@ -44,25 +44,58 @@ function askThenPeerTurn(): AcpmuxRow[] {
   ];
 }
 
-test("a tagged ask pinned above the composer is not also in the composer hat", () => {
+test("a tagged ask in Transcript view never duplicates into the composer hat", () => {
   const rows = askThenPeerTurn();
   const shaped = turnView(rows, new Set());
   const pinned = waitingAsks(turnViewFrom(rows, new Set()));
   const hat = hatQuestions({ sessionId: "chat", nextStepOwner: "chat", rows: shaped, sessions: [], asks: [] });
-  // Both read the same ask: that is the two cards Leo saw.
+  // After another turn came: the pinned card holds it, and the hat stays empty.
   expect(pinned.map((row) => row.nextStep?.ask.question)).toEqual(["Is 32 px right for the live line in #43627?"]);
-  expect(hat.map((question) => [question.source, question.prompt])).toEqual([
-    ["nextStep", "Is 32 px right for the live line in #43627?"],
-  ]);
-  // Drawn: the pinned card keeps it, the hat leaves it.
+  expect(hat).toEqual([]);
   expect(hatQuestionsShown(hat, new Set(), stackCardKeys(pinned, undefined))).toEqual([]);
-  // Before another turn came, nothing is pinned: the hat is where the ask shows.
+  // Before another turn came: the transcript's own NextStepCard holds it, and the hat stays empty too.
   const before = rows.slice(0, 3);
   const beforeShaped = turnView(before, new Set());
   expect(waitingAsks(turnViewFrom(before, new Set()))).toEqual([]);
   const alone = hatQuestions({ sessionId: "chat", nextStepOwner: "chat", rows: beforeShaped, sessions: [], asks: [] });
-  expect(hatQuestionsShown(alone, new Set(), stackCardKeys([], undefined)).map((q) => q.source)).toEqual(["nextStep"]);
+  expect(alone).toEqual([]);
   expect(beforeShaped.some((row) => row.kind === NEXT_STEP)).toBe(true);
+});
+
+// The agent's wrap-up call (acpmux wrap_up with an ask) draws as the transcript's NextStepCard too,
+// the moment its call returns and after the turn ends; the hat never holds a second copy of it.
+test("a wrap-up ask in Transcript view never duplicates into the composer hat", () => {
+  let at = 0;
+  const line = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}) =>
+    ({ id, version: 1, at: (at += 1000), kind, ...extra }) as AcpmuxRow;
+  const question = "Want me to add Antigravity to harnessModes.ts?";
+  const wrapUp = line("w1", "activity", {
+    items: [
+      {
+        id: "w1-call",
+        tool: {
+          id: "w1-call",
+          title: "mcp__acpmux__wrap_up",
+          kind: "other",
+          status: "completed",
+          inputSummary: JSON.stringify({ ask: question, actions: ["Add it", "Leave as-is for now"] }),
+        },
+      },
+    ],
+  } as unknown as Partial<AcpmuxRow>);
+  const running = [
+    line("p1", "user", { text: "Why is Antigravity missing?" }),
+    line("a1", "assistant", { text: "Drift." }),
+    wrapUp,
+  ];
+  const ended = [...running, line("s1", "turnSummary", { status: "completed" })];
+  for (const shaped of [turnView(running, new Set(), { working: true }), turnView(ended, new Set())]) {
+    const cards = shaped.filter((row) => row.kind === NEXT_STEP);
+    expect(cards.map((row) => row.nextStep?.ask.question)).toEqual([question]);
+    expect(hatQuestions({ sessionId: "chat", nextStepOwner: "chat", rows: shaped, sessions: [], asks: [] })).toEqual(
+      [],
+    );
+  }
 });
 
 test("a sub-session's ask on its card in the stack is not also in the hat; the one behind it stays", () => {
@@ -97,9 +130,11 @@ test("nothing on the stack keeps the hat's list as it is", () => {
   const hat = hatQuestions({
     sessionId: "chat",
     nextStepOwner: "chat",
-    rows: turnView(askThenPeerTurn().slice(0, 3), new Set()),
+    messages: true,
+    rows: askThenPeerTurn().slice(0, 3),
     sessions: [],
     asks: [],
   });
+  expect(hat).toHaveLength(1);
   expect(hatQuestionsShown(hat, new Set(), stackCardKeys([], undefined))).toBe(hat);
 });

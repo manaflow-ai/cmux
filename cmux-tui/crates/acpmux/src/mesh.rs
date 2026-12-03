@@ -328,16 +328,34 @@ pub struct Heartbeat {
     pub health: Option<Value>,
 }
 
-/// The most sessions one heartbeat lists.
+/// The most sessions one heartbeat lists to a hub that names no bound of its own
+/// ([`HeartbeatReply::max_sessions`]): what every hub before it took (cmux-platform `Mesh.ts`).
 pub const MAX_HEARTBEAT_SESSIONS: usize = 256;
 
+/// The most sessions one heartbeat lists, whatever bound a hub names: the hub keeps 4096 live
+/// sessions a team, so one daemon never fills it alone.
+pub const MAX_HEARTBEAT_SESSIONS_CEILING: usize = 1024;
+
+/// How many sessions the next heartbeat lists after a reply naming `named` (none: an older hub,
+/// [`MAX_HEARTBEAT_SESSIONS`]). Never past [`MAX_HEARTBEAT_SESSIONS_CEILING`], never under 1.
+pub fn heartbeat_session_limit(named: Option<u64>) -> usize {
+    named.map_or(MAX_HEARTBEAT_SESSIONS, |n| {
+        usize::try_from(n).unwrap_or(usize::MAX).clamp(1, MAX_HEARTBEAT_SESSIONS_CEILING)
+    })
+}
+
 /// The hub took a heartbeat: this daemon's rows expire `ttlSeconds` after it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeartbeatReply {
     #[serde(default)]
     pub daemon_id: String,
     pub ttl_seconds: u64,
+    /// The most sessions the hub takes in one heartbeat. Absent from a hub before it, which took
+    /// [`MAX_HEARTBEAT_SESSIONS`]: a daemon with more open chats had the rest left out of the
+    /// fleet's listing (cherry-chi-1 and -2 each listed exactly 256, 2026-11-30).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_sessions: Option<u64>,
 }
 
 /// A joined machine's free capacity (cmux-platform `POST /v1/machines/joined/heartbeat`, RFD 0004
