@@ -29,8 +29,8 @@ export type HarnessModeMenu = {
   /** Mode a Cloud-machine chat starts in when it asks: a start level that asks, or a machine held to the remote `ask` policy (team machine, phone), uses the asking mode (acpmux `web_modes.rs`: Claude's `ASKING_MODES` first row, Codex bridge's `BRIDGE_ASKING_MODES`). The person's own machine uses [`cloudStartMode`].
    *  `name` labels a mode the menu does not list (the bridge's `ask`). */
   remoteStart: { id: string; name?: string };
-  /** Mode the person's own Cloud machine moves a new chat to under a full-access start level, where the harness takes it (cmux-tui agent_session_start.rs `cloud_default_mode`): Claude Code's Auto. None keeps the highest mode. */
-  cloudDefault?: string;
+  /** One more mode a Cloud start may be picked into besides the asking and highest ones (Claude Code's Auto). A new Cloud chat with no pick starts in the highest mode (cmux-tui agent_session_start_auto.rs `cloud_default_mode`). */
+  cloudPickable?: string;
 };
 
 /** Claude Code's Mode menu: five permission modes (`--permission-mode` ids), in its order. */
@@ -46,8 +46,9 @@ const CLAUDE: HarnessModeMenu = {
   hidden: [],
   highest: "bypassPermissions",
   remoteStart: { id: "default" },
-  // Lawrence 2026-11-20: "we need to support auto mode for cloud mode for claude harness".
-  cloudDefault: "auto",
+  // Lawrence 2026-11-20: "we need to support auto mode for cloud mode for claude harness": a pick.
+  // 2026-12-02: "for the cloud chats, give all permissions please": the start stays in Bypass permissions.
+  cloudPickable: "auto",
 };
 
 /** Codex's approval menu. Bridge (cmux-codex-acp `config.rs` `MODES`) runs Codex's default as `agent`, full access as `agent-full-access`; Approve for me shows once reported as `auto-review`. Bridge `ask` and `read-only` are acpmux policy modes, not Codex's menu. */
@@ -115,7 +116,7 @@ const FULL_ACCESS_MODE_IDS: ReadonlySet<string> = new Set([
   "yolo",
 ]);
 
-/** Mode a new chat starts in on the person's own Cloud machine when none was picked: the person's start level, carried by the start (`permission_mode`, cmux-tui agent_session_start.rs `start_policy`) and answered by this Mac's acpmux (`level`; `null`: none set; `undefined`: no answer yet). Full access, the default, gives the family's `cloudDefault` (Claude's Auto) else its highest mode (Lawrence 2026-11-20: "cloud mode should default in bypass permissions/auto mode"), also before any answer or when acpmux has none for that agent. A level that asks gives [`remoteStartMode`]. None for unlisted harnesses. */
+/** Mode a new chat starts in on the person's own Cloud machine when none was picked: the person's start level, carried by the start (`permission_mode`, cmux-tui agent_session_start.rs `start_policy`) and answered by this Mac's acpmux (`level`; `null`: none set; `undefined`: no answer yet). Full access, the default, gives the family's highest mode (Claude's Bypass permissions; 2026-12-02: "for the cloud chats, give all permissions please"), also before any answer or when acpmux has none for that agent. A level that asks gives [`remoteStartMode`]. None for unlisted harnesses. */
 export function cloudStartMode(
   family: string | undefined,
   harness: string | undefined,
@@ -125,16 +126,14 @@ export function cloudStartMode(
   const highest = highestMode(family, harness);
   if (!asking || !highest) return asking;
   if (level?.modeId && !FULL_ACCESS_MODE_IDS.has(level.modeId)) return asking;
-  const menu = familyMenu(family, harness);
-  const start = menu?.rows.find((row) => row.id === menu.cloudDefault) ?? highest;
-  return { id: start.id, name: start.name };
+  return { id: highest.id, name: highest.name };
 }
 
-/** Modes a Cloud start can be picked into: asking mode, Cloud default (Claude's Auto) and highest level. Other non-asking modes (Accept edits) need the person's own proof, which a Cloud start does not carry. None for unlisted harnesses. */
+/** Modes a Cloud start can be picked into: asking mode, `cloudPickable` (Claude's Auto) and highest level. Other non-asking modes (Accept edits) need the person's own proof, which a Cloud start does not carry. None for unlisted harnesses. */
 export function cloudPickableModes(family: string | undefined, harness: string | undefined): string[] | undefined {
   const menu = familyMenu(family, harness);
   if (!menu) return undefined;
-  return [menu.remoteStart.id, menu.cloudDefault, menu.highest].filter((id): id is string => id !== undefined);
+  return [menu.remoteStart.id, menu.cloudPickable, menu.highest].filter((id): id is string => id !== undefined);
 }
 
 /** Agent a Cloud machine starts when the send names none: acpmux's default, Claude (default_harness.rs). */

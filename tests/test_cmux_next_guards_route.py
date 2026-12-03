@@ -70,14 +70,19 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         self.assertEqual(job["timeout-minutes"], 15)
         script = next(step["run"] for step in job["steps"] if step.get("name") == "Run the release-notary guards")
         call = next(line for line in script.splitlines() if "scripts/ci/guards-local.sh" in line)
-        args = shlex.split(call.split(" || ", 1)[0].replace('"$(getconf _NPROCESSORS_ONLN)"', "4"))
+        args = shlex.split(call.split(" || ", 1)[0].replace('"$workers"', "4"))
         args = args[args.index("scripts/ci/guards-local.sh") + 1:]
         # The run stops itself inside the job's 15 minutes. Not GNU `timeout`: a placed mini has none (exit 127,
         # run 44175871401).
         self.assertLess(float(args[args.index("--deadline") + 1]), 15 * 60 - 60)
         self.assertNotRegex(script, r"(?m)^\s*timeout\b")
-        # A worker per core (4 on the 4 vCPU pool), the whole group and nothing else, every step past a red one.
-        self.assertIn('--jobs "$(getconf _NPROCESSORS_ONLN)"', call)
+        # A worker per core of the slot, not of the host: its cores, its cpu.max quota and 256 MiB of its memory each cap
+        # the count, the quota never under 8 (96 workers on an elastic slot under 8 or 2 GiB ran into the deadline,
+        # jobs 143801484124 and 143704540939; a cpu.max can read 1 CPU for a tick); a failed sizing gives 8, never the
+        # host's threads. The whole group and nothing else, every step past a red one.
+        self.assertIn('--jobs "$workers"', call)
+        self.assertIn('workers=$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --mib-per-job 256 --cpu-quota '
+                      '--quota-floor 8 --max "$(getconf _NPROCESSORS_ONLN)") \\\n  && [ -n "$workers" ] || workers=8\n', script)
         self.assertEqual(args[args.index("--group") + 1], "release-notary")
         self.assertEqual(args.count("--group"), 1)
         for flag in ("--step", "--skip-group", "--feat-routes", "--root"):

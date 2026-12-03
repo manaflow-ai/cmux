@@ -557,10 +557,6 @@ path = "tests/test_ci_ios_fast_dispatch.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_ios_link_ffi_inputs_key.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_ios_fast_verdict.py"
 lane = "linux-guard"
 
@@ -570,6 +566,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_launch_tti_intent.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_link_ffi_inputs_key.py"
 lane = "linux-guard"
 
 [[test]]
@@ -653,6 +653,10 @@ path = "tests/test_ci_kit_sim_fleet.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_kit_test_width.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_label_events_skip_full_ci.py"
 lane = "linux-guard"
 
@@ -709,11 +713,19 @@ path = "tests/test_ci_mac_grants.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_macho_minos_floor_symbols.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_macho_parity.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_macos_cross_shadow_jobs.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_macos_matrix_gate.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1003,6 +1015,14 @@ path = "tests/test_ci_post_merge_checks.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_post_merge_tooling_gap.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pr_context_shadow.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_pr_diff_first_parent.py"
 lane = "linux-guard"
 
@@ -1053,11 +1073,6 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_pr_runner_pool.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_pr_context_shadow.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_pr_context_shadow.py"
 
 [[test]]
 path = "tests/test_ci_pr_runs_cancel_superseded.py"
@@ -1460,6 +1475,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_spec_checks.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_stable_next_ui_journey_viewers.py"
 lane = "linux-guard"
 
 [[test]]
