@@ -389,7 +389,8 @@ async fn a_daemon_that_never_answers_cannot_hold_the_wait() {
     let schedule = Schedule { base: Duration::from_millis(20), cap: Duration::from_millis(40) };
     let bodies = pending_then_green();
     let (origin, log) = fake_github(bodies).await;
-    let hung: DaemonRead = Arc::new(|_params: Value| Box::pin(std::future::pending::<anyhow::Result<Value>>()));
+    let hung: DaemonRead =
+        Arc::new(|_params: Value| Box::pin(std::future::pending::<anyhow::Result<Value>>()));
     let dir = tempfile::tempdir().unwrap();
     let mut reader = Reader::with_daemon(origin, Cache::new(dir.path().into()), hung).unwrap();
     reader.daemon_timeout = Duration::from_millis(50);
