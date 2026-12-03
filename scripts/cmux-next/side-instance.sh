@@ -36,6 +36,10 @@
 #                                             launch was before parked: measurements and fleet display
 #                                             recordings keep it with CMUX_SIDE_PLACEMENT=shown)
 #                                   --front   in front, active: for a person who asked to look at it
+#                                             With CMUX_FOCUS_HOOK set (an executable), a --front launch first
+#                                             runs `HOOK take` and fails when it does; `stop` runs `HOOK release`.
+#                                             A caller running several copies at once uses it to hand the
+#                                             pointer and key focus to one copy at a time. Unset: nothing runs
 #                                   Leo, 2026-11-22: "when you guys are testing stuff on [a test Mac], if you're
 #                                   trying to capture or whatever, ideally you guys are in some sort of
 #                                   background"
@@ -367,6 +371,20 @@ finally: os.close(fd)
 PY
 }
 
+# The caller's focus hook (CMUX_FOCUS_HOOK, see launch --front): taken once per front launch, given back by stop. The
+# hold is a file in the copy's folder, so a stop from another shell releases what a launch took.
+focus_take() {
+  [[ -n "${CMUX_FOCUS_HOOK:-}" ]] || return 0
+  [[ -f "$dir/focus.held" ]] && return 0
+  "$CMUX_FOCUS_HOOK" take >/dev/null || return 1
+  : >"$dir/focus.held"
+}
+focus_release() {
+  [[ -f "$dir/focus.held" ]] || return 0
+  rm -f "$dir/focus.held"
+  if [[ -n "${CMUX_FOCUS_HOOK:-}" ]]; then "$CMUX_FOCUS_HOOK" release >/dev/null 2>&1 || true; fi
+}
+
 # Ends this copy's park display: the pid park_start recorded, only while it is still a park display.
 park_stop() {
   local pid
@@ -596,6 +614,9 @@ PY
     # its socket answers says why (hot-verify.py launch_failure; a look on 2026-11-28 said only "nothing within
     # 120 s").
     step_keychain
+    if [[ "$placement" == front ]]; then
+      focus_take || die "$name did not start: the focus hook refused (CMUX_FOCUS_HOOK take)"
+    fi
     rm -f "$dir/app.stdout.log" "$dir/app.stderr.log"
     open_args=(-n --stdout "$dir/app.stdout.log" --stderr "$dir/app.stderr.log")
     [[ "$placement" == front ]] || open_args+=(-g)
@@ -616,7 +637,7 @@ PY
     # A driver that reads the copy's web pages through the accessibility tree (CuaDriver holds no grant that makes
     # CEF build one): CMUX_NEXT_ACCESSIBILITY=1 in the driver's environment goes to the copy (AssistiveClientRequests).
     [[ "${CMUX_NEXT_ACCESSIBILITY:-}" == 1 ]] && open_args+=(--env CMUX_NEXT_ACCESSIBILITY=1)
-    if ! open "${open_args[@]}" ${launch_env[@]+"${launch_env[@]}"} "$app" ${args[@]+--args "${args[@]}"}; then park_stop; die "open $app failed"; fi
+    if ! open "${open_args[@]}" ${launch_env[@]+"${launch_env[@]}"} "$app" ${args[@]+--args "${args[@]}"}; then park_stop; focus_release; die "open $app failed"; fi
     exe="$app/Contents/MacOS/$("$buddy" -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")"
     launched=""
     # The newest process whose executable is exactly the copy's (a plain comparison: the path holds
@@ -627,7 +648,7 @@ PY
       [[ -n "$launched" ]] && break
       /bin/sleep 0.1
     done
-    [[ -n "$launched" ]] || { park_stop; die "$name did not start"; }
+    [[ -n "$launched" ]] || { park_stop; focus_release; die "$name did not start"; }
     echo "$launched" >"$dir/pid"
     side_log launch "pid=$launched" "placement=$placement"
     if [[ -n "$budget" ]]; then
@@ -681,6 +702,7 @@ PY
     fi
     rm -f "$dir/pid"
     park_stop
+    focus_release
     # The daemon and helpers the copy started run from its bundle and outlive it.
     left="$(copy_pids)"
     if [[ -n "$left" ]]; then
