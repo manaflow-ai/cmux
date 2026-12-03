@@ -378,19 +378,68 @@ class MarkdownTests(unittest.TestCase):
 
 
 class GifCommandTests(unittest.TestCase):
+    def passes(self, fps=10, width=900):
+        return MODULE.gif_passes(Path("in.mp4"), Path("p.png"), Path("out.gif"), fps, width)
+
     def test_the_conversion_never_upscales_a_narrow_clip(self):
-        argv = MODULE.gif_argv(Path("in.mp4"), Path("out.gif"), 10, 900)
-        chain = argv[argv.index("-filter_complex") + 1]
-        self.assertIn("min(900\\,iw)", chain)
-        self.assertIn("fps=10", chain)
+        for argv in self.passes():
+            chain = argv[argv.index("-filter_complex") + 1]
+            self.assertIn("min(900\\,iw)", chain)
+            self.assertIn("fps=10", chain)
 
     def test_the_conversion_loops_and_builds_its_own_palette(self):
-        argv = MODULE.gif_argv(Path("in.mp4"), Path("out.gif"), 8, 600)
-        self.assertEqual(argv[argv.index("-loop") + 1], "0")
-        chain = argv[argv.index("-filter_complex") + 1]
-        self.assertIn("palettegen", chain)
-        self.assertIn("paletteuse", chain)
-        self.assertEqual(argv[-1], "out.gif")
+        palette, gif = self.passes(8, 600)
+        self.assertEqual(gif[gif.index("-loop") + 1], "0")
+        self.assertIn("palettegen", palette[palette.index("-filter_complex") + 1])
+        self.assertEqual(palette[-1], "p.png")
+        self.assertIn("paletteuse", gif[gif.index("-filter_complex") + 1])
+        self.assertEqual(gif[gif.index("-i", gif.index("-i") + 1) + 1], "p.png")
+        self.assertEqual(gif[-1], "out.gif")
+
+    def test_no_pass_holds_every_frame(self):
+        """2026-12-03, a build Mac: one graph with split before palettegen held every decoded frame of a
+        hot-verify video until the palette was done, and ffmpeg reached tens of GB. Two passes, no split, and
+        each reads at most GIF_MAX_SECONDS of the clip."""
+        passes = self.passes(50, 900)
+        self.assertEqual(len(passes), 2)
+        for argv in passes:
+            self.assertNotIn("split", argv[argv.index("-filter_complex") + 1])
+            self.assertLess(argv.index("-t"), argv.index("-i"))
+            self.assertEqual(argv[argv.index("-t") + 1], str(MODULE.GIF_MAX_SECONDS))
+
+
+@unittest.skipUnless(MODULE.shutil.which("ffmpeg") and MODULE.shutil.which("ffprobe"), "needs ffmpeg")
+class LongClipGifTests(unittest.TestCase):
+    """A real ffmpeg on a synthetic clip longer than the cap: the gif is made in two passes, capped."""
+
+    def test_a_long_clip_makes_a_capped_gif_in_two_passes(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            clip = Path(scratch) / "long.mp4"
+            seconds = MODULE.GIF_MAX_SECONDS + 30
+            subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi",
+                            "-i", f"testsrc2=size=160x90:rate=10:duration={seconds}",
+                            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip)], check=True)
+            into = Path(scratch) / "out"
+            into.mkdir()
+            ran = []
+
+            def runner(argv, **kwargs):
+                ran.append(list(argv))
+                return subprocess.run(argv, **kwargs)
+
+            upload = MODULE.Upload(local=clip, name="long.gif", kind="gif", label="long", source_name="long.mp4")
+            # One size step (no inline limit), so exactly one palette pass and one frames pass run.
+            made = MODULE.convert(upload, into, 10, 160, runner=runner, limit=1 << 40)
+            encodes = [argv for argv in ran if argv[0] == "ffmpeg"]
+            self.assertEqual(len(encodes), 2, encodes)
+            self.assertTrue(all("split" not in argv[argv.index("-filter_complex") + 1] for argv in encodes))
+            self.assertIn("palettegen", encodes[0][encodes[0].index("-filter_complex") + 1])
+            self.assertIn("paletteuse", encodes[1][encodes[1].index("-filter_complex") + 1])
+            self.assertEqual(made.read_bytes()[:6], b"GIF89a")
+            self.assertEqual(sorted(path.name for path in into.iterdir()), ["long.gif"])  # no palette left
+            shown = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
+                                    "default=nw=1:nk=1", str(made)], capture_output=True, text=True, check=True)
+            self.assertLessEqual(float(shown.stdout), MODULE.GIF_MAX_SECONDS + 0.5)
 
 
 class GifRateTests(unittest.TestCase):
@@ -517,7 +566,8 @@ class ConvertTests(unittest.TestCase):
             def runner(argv, **kwargs):
                 if argv[0] == "ffprobe":
                     return SimpleNamespace(returncode=0, stdout='{"streams":[{"r_frame_rate":"60/1"}]}', stderr="")
-                calls.append(argv[argv.index("-filter_complex") + 1].split(",")[0])
+                if argv[-1].endswith(".gif"):
+                    calls.append(argv[argv.index("-filter_complex") + 1].split(",")[0].removeprefix("[0:v]"))
                 Path(argv[-1]).write_bytes(GIF + (b"0" * 4096 if len(calls) < 3 else b""))
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
 
@@ -1246,7 +1296,8 @@ class MainTests(unittest.TestCase):
 
             def runner(argv, **kwargs):
                 if argv[0] == "ffmpeg":
-                    conversions.append(argv)
+                    if argv[-1].endswith(".gif"):
+                        conversions.append(argv)
                     Path(argv[-1]).write_bytes(GIF)
                     return SimpleNamespace(returncode=0, stdout="", stderr="")
                 return FakeGh()(argv, **kwargs)
