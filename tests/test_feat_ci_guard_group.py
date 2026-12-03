@@ -280,8 +280,9 @@ class TheGuardGroupRunsOnItsMeasuredSize(unittest.TestCase):
     2026-11-01: "we should have resized a long-ass time ago." It takes the size .github/runners.json linux_sizes
     measured for it, with
     the Blacksmith outage guard the compile jobs use (tests/test_ci_linux_compile_runners.py), and as many workers
-    as the runner has cores, but no more than a worker per GiB of its memory: a slot that sees 96 threads under an
-    8 GiB memory.max ran 96 workers and cut its head pass at 900 s with 448 of 730 steps unrun (job 143801484064).
+    as the slot has cores, not the host: no more than a worker per CPU of its cgroup cpu.max quota and per GiB of its
+    memory. A slot that sees 96 threads under an 8 GiB memory.max ran 96 workers and cut its head pass at 900 s with
+    448 of 730 steps unrun (job 143801484064).
     Its passes end 3 minutes before the job's timeout-minutes; the deadline stayed at minute 22 when the timeout went
     from 25 to 35, so the head was cut with 13 minutes of the job unused."""
 
@@ -321,8 +322,8 @@ class TheGuardGroupRunsOnItsMeasuredSize(unittest.TestCase):
             with self.subTest(call=call):
                 self.assertIn('--jobs "$workers"', call)
                 self.assertNotIn("--jobs 8", call)
-        # getconf, not nproc: a mini (macOS) has no GNU coreutils. The cap is the cores; the count is the memory's.
-        self.assertIn('workers=$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job 1 '
+        # getconf, not nproc: a mini (macOS) has no GNU coreutils. The count is the slot's: cores, CPU quota, memory.
+        self.assertIn('workers=$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job 1 --cpu-quota '
                       '--max "$(getconf _NPROCESSORS_ONLN)")', run)
         self.assertIn("|| workers=$(getconf _NPROCESSORS_ONLN)", run)
         # The passes' deadline is the job's own timeout less 3 minutes, so the two cannot drift apart again.

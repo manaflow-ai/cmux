@@ -772,12 +772,14 @@ jobs:
           # 3 minutes are left for the post steps and the runner's clean-up. This was minute 22 of a 25-minute job; the
           # timeout went to 35 and the deadline stayed at 22, so 13 minutes of the job went unused while the head was cut.
           job_deadline=$(( ${GUARD_JOB_STARTED:-$step_started} + (35 - 3) * 60 ))
-          # A worker per GiB of the slot's memory, at most one per core. A cmux-linux slot can see every host thread
-          # under a small cgroup memory.max: a 96-thread slot capped at 8 GiB ran 96 workers, and its steps took a
-          # median 117 times as long as at 8 workers (job 143801484064: 448 of 730 steps had no head result at 900 s).
-          # 8 workers peak at about 3 GiB (run 46986938927). env -u: the script answers a set CARGO_BUILD_JOBS as is, and that
-          # is cargo's count, not this one.
-          workers=$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job 1 --max "$(getconf _NPROCESSORS_ONLN)") \
+          # A worker per core of the slot, not of the host: at most one per visible core, per CPU of the slot's cgroup
+          # cpu.max quota and per GiB of its memory.max. An elastic cmux-linux slot sees its host's 96 threads under a
+          # quota of a few CPUs and 8 GiB: 96 workers there cut the head at 900 s with 448 of 730 steps unrun (job
+          # 143801484064), and 16 steps red only from contention (timeouts, a hung-test watchdog; job 143866347887),
+          # each green at 8 workers (run 46999928417). 8 workers peak at about 3 GiB (run 46986938927). The quota is read
+          # once, after the checkouts: an elastic slot is resized to it a tick after it takes the job. env -u: the script
+          # answers a set CARGO_BUILD_JOBS as is, and that is cargo's count, not this one.
+          workers=$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job 1 --cpu-quota --max "$(getconf _NPROCESSORS_ONLN)") \
             && [ -n "$workers" ] || workers=$(getconf _NPROCESSORS_ONLN)
           # The base checkout is untracked in this workspace; the workload profile refuses a dirty checkout.
           echo "/.guard-base/" >> .git/info/exclude
