@@ -138,7 +138,7 @@ extension CloudMachineRequest {
     /// folder wants, within the plan (``chatFootprint``). `pick`: the size the person picked (``chatPick``).
     public init(startChatKey key: String, sizedFor pick: CloudWorkPick?, team: String?, size: CloudChatSize? = nil, diskMb: Int? = nil,
                 planMax: CloudChatSize? = nil, bytes: Int64? = nil, plan: CloudMoveCLI.StartChatPlan? = nil, environment: String? = nil,
-                footprint: CloudChatSize? = nil, pick: CloudChatSize? = nil) {
+                footprint: CloudChatSize? = nil, pick picked: CloudChatSize? = nil) {
         self.init()
         self.environment = environment
         autosize = pick?.autosize
@@ -146,7 +146,7 @@ extension CloudMachineRequest {
         chatDiskMb = diskMb
         (chatPlanMax, chatFolderBytes) = (planMax, bytes)
         chatFootprint = footprint
-        chatPick = pick
+        chatPick = picked
         idempotencyKey = key
         self.team = team
         wasSent = plan?.createSent ?? false
