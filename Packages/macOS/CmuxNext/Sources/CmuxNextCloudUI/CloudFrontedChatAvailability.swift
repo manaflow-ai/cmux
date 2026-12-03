@@ -93,10 +93,12 @@ public struct CloudFrontedChatAvailability {
     }
 
     /// Builds the notice view for `state`. `sight`: the machine's ended link connects again on its own while a notice of it is
-    /// in sight (told here), so the notice has no Reconnect; without it an ended link offers Reconnect (`onReconnect`).
+    /// in sight (told here). `refused`: its link was refused for good, the only ended link that offers Reconnect
+    /// (`onReconnect`); any other has no button (it reconnects on its own, or its machine is not live).
     public static func notice(
         for state: CloudFrontedChatUnavailableState,
         sight: (@MainActor (Bool) -> Void)? = nil,
+        refused: Bool = false,
         onResume: @escaping @MainActor () -> Void,
         onReconnect: @escaping @MainActor () -> Void,
         onNewTab: @escaping @MainActor () -> Void
@@ -108,10 +110,10 @@ public struct CloudFrontedChatAvailability {
             CloudFrontedChatNoticeView(message: "Resuming \(name)…")
         case .paused(let name):
             CloudFrontedChatNoticeView(message: "\(name) is paused", actionTitle: "Resume", onAction: onResume)
-        // retry-prompt-ok: only a link refused for good offers it (no new connect changes the refusal); the person clicks
-        // once they fixed what refused it. Any other ended link connects again on its own (CloudFrontedReconnect).
+        // retry-prompt-ok: only a link refused for good offers it (`refused`: no new connect changes the refusal); the person
+        // clicks once they fixed what refused it. Any other has none: it reconnects on its own, or its machine is not live.
         case .disconnected(let name):
-            CloudFrontedChatNoticeView(message: "Couldn't connect to \(name)", actionTitle: sight == nil ? "Reconnect" : nil, onAction: onReconnect)
+            CloudFrontedChatNoticeView(message: "Couldn't connect to \(name)", actionTitle: refused ? "Reconnect" : nil, onAction: onReconnect)
         case .chatEnded:
             CloudFrontedChatNoticeView(message: "This Cloud chat ended", actionTitle: "New Tab", onAction: onNewTab)
         case .machineDeleted:

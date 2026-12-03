@@ -2,6 +2,7 @@ import CmuxNextCloud
 import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextTabs
+import CmuxNextWakeupsTestSupport
 import Foundation
 import Testing
 @testable import CmuxNextApp
@@ -171,14 +172,41 @@ struct CloudFrontedChatsTests {
         #expect(fronts.cloudTabKeys(onMachine: "vm-3").isEmpty)
     }
 
-    @Test func anEndedLinkReconnectsQuietlyUntilCleared() {
-        let fronts = CloudFrontedChats()
+    @MainActor final class Counter { var count = 0 }
+
+    /// Waits until `count` timers sleep on `clock`, so an advance reaches each of them.
+    private static func sleepers(_ count: Int, on clock: ManualClock) async {
+        for _ in 0..<10_000 where clock.sleeperCount < count { await Task.yield() }
+    }
+
+    /// Lets a timer's main-actor action run after the clock moved.
+    private static func settle() async {
+        for _ in 0..<50 { await Task.yield() }
+    }
+
+    @Test func anEndedLinkReconnectsQuietlyUntilCleared() async throws {
+        let clock = ManualClock(), connects = Counter()
+        let fronts = CloudFrontedChats(clock: clock)
         #expect(fronts.reconnecting("vm-1") == nil)
         fronts.front(mac, with: front)
-        fronts.reconnect(machine: "vm-1") {}
-        let first = fronts.reconnecting("vm-1")
-        #expect(first?.showsNotice == false, "quiet until the shared bound")
-        fronts.reconnect(machine: "vm-1") {}
+        fronts.reconnect(machine: "vm-1") { connects.count += 1 }
+        let first = try #require(fronts.reconnecting("vm-1"))
+        #expect(!first.showsNotice, "quiet until the shared bound")
+        await Self.sleepers(2, on: clock) // the first attempt (1 s, jittered) and the quiet bound (10 s)
+        clock.advance(by: .seconds(2))
+        await Self.settle()
+        #expect(connects.count == 0, "an attempt due with no notice in sight connects nothing and pauses")
+        first.sight(true)
+        #expect(connects.count == 1, "a notice coming into sight connects at once")
+        await Self.sleepers(2, on: clock)
+        clock.advance(by: .seconds(3))
+        await Self.settle()
+        #expect(connects.count == 2, "each attempt schedules the next while the link stays down")
+        await Self.sleepers(2, on: clock)
+        clock.advance(by: .seconds(6))
+        await Self.settle()
+        #expect(first.showsNotice, "the failures lasted the shared bound")
+        fronts.reconnect(machine: "vm-1") { connects.count += 1 }
         #expect(fronts.reconnecting("vm-1") === first, "a redraw keeps its reconnect")
         fronts.clearAutoRetry(machine: "vm-1")
         #expect(fronts.reconnecting("vm-1") == nil)
@@ -251,5 +279,20 @@ struct CloudFrontedChatsTests {
         let connecting = CloudFrontedChatNoticeView(message: "Connecting to cloud-chats-7…")
         #expect(connecting.message == "Connecting to cloud-chats-7…")
         #expect(connecting.actionTitle == nil)
+
+        let ended = CloudFrontedChatAvailability.state(
+            machineName: "cloud-chats-7", hasSession: true, status: .running, resuming: false,
+            connected: false, linkEnded: true, liveTabMissing: false,
+            signedIn: true, restoring: false, listLoaded: true, listed: true
+        )
+        let reconnecting = CloudFrontedChatAvailability.notice(for: ended, sight: { _ in }, onResume: {}, onReconnect: {}, onNewTab: {})
+        #expect(reconnecting.actionTitle == nil, "an ended link connects again on its own: no Reconnect")
+        let notLive = CloudFrontedChatAvailability.notice(for: ended, onResume: {}, onReconnect: {}, onNewTab: {})
+        #expect(notLive.actionTitle == nil, "a machine that is not live has nothing to reconnect")
+        let refused = CloudFrontedChatAvailability.notice(
+            for: ended, refused: true, onResume: {}, onReconnect: { clicked += 1 }, onNewTab: {})
+        #expect(refused.actionTitle == "Reconnect", "only a link refused for good offers Reconnect")
+        refused.triggerAction()
+        #expect(clicked == 2)
     }
 }

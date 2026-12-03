@@ -35,6 +35,8 @@ public final class CloudFrontedChats {
     @ObservationIgnored public var reshow: @MainActor (_ mac: AgentTabKey, _ cloud: AgentTabKey) -> Void = { _, _ in }
     /// Each fronted machine whose ended link connects again on its own (``CloudFrontedReconnect``), until it is up.
     @ObservationIgnored private var reconnects: [String: CloudFrontedReconnect] = [:]
+    /// The clock the reconnects' backoff and quiet bound run on (a test's manual clock).
+    @ObservationIgnored private let clock: any Clock<Duration>
     /// Observes fronted Cloud machines' connection and live-tab-list changes to redraw fronted Mac tabs.
     @ObservationIgnored private var machineObserver: Task<Void, Never>?
     /// One-shot observer that prunes stale persisted fronts once this Mac's live tree loads.
@@ -46,7 +48,7 @@ public final class CloudFrontedChats {
     /// The Cloud chat each native New Tab page was opened from, by page tab: its picks open on that chat's machine (cmux#57249).
     @ObservationIgnored public var pageOrigins: [String: AgentTabKey] = [:]
 
-    public init() {}
+    public init(clock: any Clock<Duration> = ContinuousClock()) { self.clock = clock }
 
     public var isEmpty: Bool { fronts.isEmpty && making.isEmpty }
 
@@ -88,7 +90,7 @@ public final class CloudFrontedChats {
     /// Reconnect: Leo, 2026-11-22, "vacuous decisions like that should be just done".
     public func reconnect(machine: String, attempt: @escaping @MainActor () -> Void) {
         if let entry = reconnects[machine] { return entry.attempt(attempt) }
-        let entry = CloudFrontedReconnect()
+        let entry = CloudFrontedReconnect(clock: clock)
         reconnects[machine] = entry
         entry.attempt(attempt)
         entry.retry.failed()
@@ -180,8 +182,10 @@ public final class CloudFrontedChats {
 /// down only once the failures lasted the shared bound (``showsNotice``), with no button: it keeps trying.
 @MainActor
 public final class CloudFrontedReconnect {
-    let retry = AutoRetry(owner: "cloud.frontedChat.reconnect")
+    let retry: AutoRetry
     private var noticesInSight = 0
+
+    init(clock: any Clock<Duration>) { retry = AutoRetry(owner: "cloud.frontedChat.reconnect", clock: clock) }
 
     /// The failures lasted the shared bound: the notice says the link is down.
     public var showsNotice: Bool { retry.showsNotice }
