@@ -7,7 +7,7 @@ export RUSTFLAGS="${RUSTFLAGS:-} --cfg acpmux_tests_rest"
 out=$(mktemp)
 cargo test -p acpmux --lib -- \
   auto_session::import::folder_tests \
-  auto_session::runtime::chats_tests 2>&1 | tee "$out"
+  auto_session::runtime::chats::tests 2>&1 | tee "$out"
 for name in \
   a_plain_folder_handback_never_resurrects_or_overwrites \
   a_plain_folder_handback_retried_is_done_once \
