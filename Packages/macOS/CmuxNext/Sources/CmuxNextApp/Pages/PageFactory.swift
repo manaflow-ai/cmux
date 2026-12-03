@@ -242,7 +242,7 @@ struct PageFactory {
             }, defaultImage: { [weak services] in services?.settings.map { CloudNewWorkspaceSetting().defaultImage(in: $0.snapshot.root) } }) // rebuilt when stale
         provider.environments = environments
         let vault = SettingsVault(
-            available: { [weak services] in services.map { !$0.registry.disabledFeatures.contains(.cloud) && $0.cloud.mayCallCloud } ?? false },
+            available: { [weak services] in services.map { !$0.registry.disabledFeatures.contains(.cloud) && $0.cloud.mayCallCloud && $0.cloud.isSignedIn } ?? false },
             send: { [weak services] action, params in
                 guard let services, let connection = services.machines.local.connection,
                       let platform = services.cloud.configuration.artifactsAPIBaseURL() else { throw DaemonError.notConnected }

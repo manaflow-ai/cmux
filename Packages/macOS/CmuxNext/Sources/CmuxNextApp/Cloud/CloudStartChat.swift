@@ -403,7 +403,7 @@ extension CloudStartChat {
 
     @MainActor static func warmSpare(_ services: AppServices, size: CloudChatSize? = nil) {
         let cloud = services.cloud
-        guard !services.registry.disabledFeatures.contains(.cloud), cloud.mayCallCloud, let binary = cloud.move.cli, let platform = cloud.configuration.artifactsAPIBaseURL() else { return }
+        guard !services.registry.disabledFeatures.contains(.cloud), cloud.mayCallCloud, cloud.isSignedIn, let binary = cloud.move.cli, let platform = cloud.configuration.artifactsAPIBaseURL() else { return }
         CloudSpareWarm(auth: cloud.auth, cli: CloudMoveCLI(binary: binary), platform: platform, installIdentity: cloud.installIdentity).start(gate: cloud.spareReadiness.warmGate, size: size.flatMap { CloudNewWorkspaceSetting.machineShape(rawSize: $0.rawValue) } ?? services.settings.flatMap { CloudNewWorkspaceSetting().defaultMachineShape(in: $0.snapshot.root) }) { [weak cloud, account = cloud.account] machine, team in if let cloud, cloud.account == account { cloud.spareReadiness.prime(machine, team: team, dials: true) } } // the spare's team as the platform names it; the reserve and the wire read the install token's (the same team), so one link is held and dialed, and the claim's record takes it
     }
 

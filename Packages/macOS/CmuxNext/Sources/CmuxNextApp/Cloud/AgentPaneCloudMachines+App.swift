@@ -59,7 +59,7 @@ extension AgentPaneCloudMachines {
         // `cloud_handler_prewarm` (cmux-cloud-handlers `decide::prewarm`). This keeps the clock of each failure.
         let failures = AgentPaneCloudPrewarmFailures()
         prewarm = { [weak services] id in wake.input(machine: id)
-            guard let services else { return false }
+            guard let services, services.cloud.isSignedIn else { return false }
             let status = services.machines.cloud.first(where: { $0.machineID == id })?.effectiveStatus
             var facts = facts(id)
             if let ms = failures.sinceFailureMs(id) { facts["sinceFailureMs"] = ms }
