@@ -427,7 +427,10 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         .pagedIdentifier("home.list")
         .pagedProbe(listProbe)
         if hasHeader(tiles: tiles, searching: searching) {
-            list = list.pagedHeader { header(tiles: tiles, searching: searching) }
+            // Rig (I9-4 measurement): the header's input as its id, so a window move doesn't redraw or measure it.
+            let headerInput = tiles.map { "\($0.id)|\($0.name)|\(String(describing: $0.detail))|\($0.unread)|\($0.working)|\(String(describing: $0.bubble))|\($0.muted)" }.joined(separator: ";")
+                + "#\(searching)#\(String(describing: sources.creatingChief))#\(String(describing: sources.offCard))#\(String(describing: sources.cloudStatus))#\(String(describing: sources.changeError))#\(sources.cloudChiefs.count)#\(sources.isChanging)"
+            list = list.pagedHeader(id: headerInput) { header(tiles: tiles, searching: searching) }
         }
         if !footer.isEmpty {
             list = list.pagedFooter { footerView(footer) }
