@@ -111,6 +111,7 @@ python3 -I scripts/cmux-next/tests/test_check_v2_app_callers.py
 python3 -I scripts/cmux-next/tests/test_fetch_nightly_dmg.py
 python3 -I scripts/cmux-next/tests/test_herdr_sync.py
 python3 -I scripts/cmux-next/tests/test_hot_verify_ci.py
+python3 -I scripts/cmux-next/tests/test_look_flow.py
 python3 -I scripts/cmux-next/tests/test_motion_inventory.py
 python3 -I scripts/cmux-next/tests/test_renderer_rest.py
 python3 -I scripts/cmux-next/tests/test_rj_update.py
