@@ -178,6 +178,9 @@ def window_on_top_at(x, y):
     """The window a click at (x, y) points reaches: the frontmost visible one there (menu bar and status layers aside)."""
     for w in screen_windows():
         bx, by, bw, bh = w["bounds"]
+        # Notification Center keeps a display-sized window that passes clicks through outside its banners.
+        if w["owner"] == "Notification Center" and bw * bh >= 1000 * 600:
+            continue
         if 0 <= w["layer"] < 24 and w["alpha"] > 0 and bx <= x < bx + bw and by <= y < by + bh:
             return w
     return None
@@ -197,11 +200,16 @@ def real_click_element(element_id, tab):
         print(f"real click on #{element_id}: page gave no place (rect {rect!r}, area {area!r})", flush=True)
         return False
     r = json.loads(rect)
-    x, y = area[0] + r["x"] + r["width"] / 2, area[1] + r["y"] + r["height"] / 2
     front = bring_app_front()
     # A real click goes to whatever window is on top there: never into another app (on cmux-lawrence-2, 2026-12-02,
     # a cmux NIGHTLY window and a system memory dialog covered the test app, and the clicks went into the NIGHTLY).
-    top = window_on_top_at(x, y)
+    # The first point inside the element that the test app's window owns (a dialog can cover part of it).
+    top = None
+    for fx in (0.5, 0.8, 0.9, 0.2, 0.1):
+        x, y = area[0] + r["x"] + r["width"] * fx, area[1] + r["y"] + r["height"] / 2
+        top = window_on_top_at(x, y)
+        if top and top["pid"] == app.pid:
+            break
     if not top or top["pid"] != app.pid:
         print(f"real click on #{element_id} at ({x:.0f}, {y:.0f}): NOT SENT, the window on top there is "
               f"{(top or {}).get('owner')!r} pid {(top or {}).get('pid')} (front: {json.dumps(front)[:160]})", flush=True)
