@@ -83,17 +83,15 @@ public final class CloudFrontedChats {
         Set(fronts.values.lazy.filter { $0.machine == machine }.map(\.key))
     }
 
-    /// `machine`'s link ended on its connect number `connect` and nothing refused it for good: `attempt` connects again
-    /// on its own after the shared backoff (``CloudFrontedReconnect``), each failed connect counted once however often
-    /// its tab redraws. No Reconnect: Leo, 2026-11-22, "vacuous decisions like that should be just done".
-    public func reconnect(machine: String, failedConnect connect: Int, attempt: @escaping @MainActor () -> Void) {
-        let entry = reconnects[machine] ?? CloudFrontedReconnect()
+    /// `machine`'s link ended and nothing refused it for good: `attempt` connects again on its own after the shared
+    /// backoff (``CloudFrontedReconnect``) until the link is up. A redraw only hands it the newest `attempt`. No
+    /// Reconnect: Leo, 2026-11-22, "vacuous decisions like that should be just done".
+    public func reconnect(machine: String, attempt: @escaping @MainActor () -> Void) {
+        if let entry = reconnects[machine] { return entry.attempt(attempt) }
+        let entry = CloudFrontedReconnect()
         reconnects[machine] = entry
         entry.attempt(attempt)
-        if entry.counted != connect {
-            entry.counted = connect
-            entry.retry.failed()
-        }
+        entry.retry.failed()
     }
 
     /// `machine`'s reconnect while its link is down and connects again on its own; nil otherwise.
@@ -105,12 +103,18 @@ public final class CloudFrontedChats {
         reconnects.removeValue(forKey: machine)?.retry.stop()
     }
 
+    /// Ends the reconnect of each machine no Mac tab fronts any more.
+    private func dropUnfrontedReconnects() {
+        for machine in reconnects.keys where fronts(onMachine: machine).isEmpty { clearAutoRetry(machine: machine) }
+    }
+
     /// Drops persisted fronts for Mac tabs on `machine` that no longer exist in its live tree.
     @discardableResult
     public func pruneMissingMacTabs(machine: String, existing: (String) -> Bool) -> Int {
         let stale = fronts.keys.filter { $0.machine == machine && !existing($0.key) }
         guard !stale.isEmpty else { return 0 }
         for mac in stale { fronts.removeValue(forKey: mac) }
+        dropUnfrontedReconnects()
         persist()
         return stale.count
     }
@@ -148,10 +152,12 @@ public final class CloudFrontedChats {
     public func gone(_ tab: AgentTabKey) {
         if let front = fronts.removeValue(forKey: tab) {
             persist()
+            dropUnfrontedReconnects()
             closeCloud(front)
         } else if let mac = mac(showing: tab) {
             fronts[mac] = nil
             persist()
+            dropUnfrontedReconnects()
             reshow(mac, tab)
         }
     }
@@ -170,12 +176,11 @@ public final class CloudFrontedChats {
 }
 
 /// A fronted Cloud machine's ended link, connected again on its own: an ``AutoRetry`` (the shared jittered backoff,
-/// only while a notice of the machine is in sight) and the failed connect it counted last. Its notices say the link is
+/// only while a notice of the machine is in sight). Each attempt counts as failed until the link is up. Its notices say the link is
 /// down only once the failures lasted the shared bound (``showsNotice``), with no button: it keeps trying.
 @MainActor
 public final class CloudFrontedReconnect {
     let retry = AutoRetry(owner: "cloud.frontedChat.reconnect")
-    var counted: Int?
     private var noticesInSight = 0
 
     /// The failures lasted the shared bound: the notice says the link is down.
@@ -192,11 +197,15 @@ public final class CloudFrontedReconnect {
     /// What its notices tell their sight to (``sight(_:)``), holding it weakly.
     public var sightChanged: @MainActor (Bool) -> Void { { [weak self] visible in self?.sight(visible) } }
 
-    /// Its attempt: `connect` while a notice of the machine is in sight, else the reconnect pauses until one is.
+    /// Its attempt: `connect` while a notice of the machine is in sight, and the next attempt scheduled at once, so a
+    /// connect that fails late or never starts (refused while one runs) never ends the loop; the link coming up ends it
+    /// (``CloudFrontedChats/clearAutoRetry(machine:)``). With no notice in sight the reconnect pauses until one is.
     func attempt(_ connect: @escaping @MainActor () -> Void) {
         retry.setAttempt { [weak self] in
             guard let self else { return }
-            if noticesInSight > 0 { connect() } else { retry.setInSight(false) }
+            guard noticesInSight > 0 else { return retry.setInSight(false) }
+            connect()
+            retry.failed()
         }
     }
 }

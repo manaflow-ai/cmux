@@ -174,13 +174,17 @@ struct CloudFrontedChatsTests {
     @Test func anEndedLinkReconnectsQuietlyUntilCleared() {
         let fronts = CloudFrontedChats()
         #expect(fronts.reconnecting("vm-1") == nil)
-        fronts.reconnect(machine: "vm-1", failedConnect: 1) {}
+        fronts.front(mac, with: front)
+        fronts.reconnect(machine: "vm-1") {}
         let first = fronts.reconnecting("vm-1")
         #expect(first?.showsNotice == false, "quiet until the shared bound")
-        fronts.reconnect(machine: "vm-1", failedConnect: 1) {}
-        #expect(fronts.reconnecting("vm-1") === first, "a redraw of the same failure keeps its reconnect")
+        fronts.reconnect(machine: "vm-1") {}
+        #expect(fronts.reconnecting("vm-1") === first, "a redraw keeps its reconnect")
         fronts.clearAutoRetry(machine: "vm-1")
         #expect(fronts.reconnecting("vm-1") == nil)
+        fronts.reconnect(machine: "vm-1") {}
+        fronts.gone(mac)
+        #expect(fronts.reconnecting("vm-1") == nil, "a machine no Mac tab fronts any more stops reconnecting")
     }
 
     @Test func unavailableStateCoversEveryMachineCondition() {
