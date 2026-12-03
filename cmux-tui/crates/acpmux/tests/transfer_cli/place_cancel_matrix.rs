@@ -25,7 +25,7 @@
 //! Every cell prints `MATRIX <direction> <point> <after> <harness> <folder> green|red: why`; a
 //! test collects its red cells and asserts at the end.
 use super::place_duress::{
-    GITHUB, calls, die_and_restart, fake_cmux, git, moved_lines, repo, tally, verbs, wait_closed,
+    GITHUB, calls, die_and_restart, fake_cmux, git, moved_lines, repo, tally as raw_tally, verbs, wait_closed,
 };
 use super::session_move::prompt;
 use super::*;
@@ -116,7 +116,7 @@ if cmd and not any(f in args for f in ('-W', '-N', '-O', '-f')):
     with open(os.path.join(hooks, 'ssh.log'), 'a') as f:
         f.write(cmd[:200].replace('\n', ' ') + '\n')
 step = None
-if 'worktree add' in cmd or PLAIN in cmd or 'tar -xzf "$b" -C "$d"' in cmd:
+if 'worktree add' in cmd or 'read -r repo; read -r branch' in cmd or PLAIN in cmd or 'tar -xzf "$b" -C "$d"' in cmd:
     step = 'sync'
 elif 'the new worktree is at' in cmd:
     step = 'carry'
@@ -334,6 +334,13 @@ impl Rig {
     fn count(&self, verb: &str) -> usize {
         verbs(self.scratch.path()).iter().filter(|v| *v == verb).count()
     }
+}
+
+/// The conversation the chat holds: what was said and answered, not the move's bookkeeping lines.
+async fn tally(rpc: &mut Rpc, id: &str) -> BTreeMap<String, usize> {
+    let mut t = raw_tally(rpc, id).await;
+    t.retain(|k, _| k.starts_with("in/") || k.starts_with("out/"));
+    t
 }
 
 async fn status_on(rpc: &mut Rpc, id: &str) -> Option<String> {
@@ -621,7 +628,14 @@ async fn cell(c: Cell, n: usize) -> Result<(), String> {
         }
     }
     let _ = calls(rig.scratch.path());
-    if bad.is_empty() { Ok(()) } else { Err(bad) }
+    if bad.is_empty() {
+        return Ok(());
+    }
+    let ssh = std::fs::read_to_string(rig.hooks.join("ssh.log")).unwrap_or_default();
+    let ssh: Vec<&str> = ssh.lines().map(|l| &l[..l.len().min(90)]).collect();
+    let lines = moved_lines(&mut src, &id).await;
+    let lines = serde_json::to_string(&lines).unwrap_or_default();
+    Err(format!("{bad} || verbs {:?} || ssh {ssh:?} || lines {}", verbs(rig.scratch.path()), &lines[..lines.len().min(900)]))
 }
 
 async fn run(cells: Vec<Cell>, base: usize) {
