@@ -25,8 +25,8 @@ printf 'old run line\n' > "$log"
 # Through a pipe: the pipeline ends only once every writer closed it, the follow's awk too (it ends with its
 # tail), so its last flushed lines are in the file by now.
 out="$(cat "$work/out")"
-grep -qx 'reload-log: first line' <<<"$out" || { echo "FAIL: no first line: $out"; exit 1; }
-grep -qx 'reload-log: second line' <<<"$out" || { echo "FAIL: no second line: $out"; exit 1; }
-if grep -q 'old run line' <<<"$out"; then echo "FAIL: an earlier run's line showed: $out"; exit 1; fi
-[[ "$(grep -c '^reload-log: ' <<<"$out")" == 2 ]] || { echo "FAIL: lines shown more than once: $out"; exit 1; }
+grep -qx 'reload-log: first line' < <(printf '%s\n' "$out") || { echo "FAIL: no first line: $out"; exit 1; }
+grep -qx 'reload-log: second line' < <(printf '%s\n' "$out") || { echo "FAIL: no second line: $out"; exit 1; }
+if grep -q 'old run line' < <(printf '%s\n' "$out"); then echo "FAIL: an earlier run's line showed: $out"; exit 1; fi
+[[ "$(grep -c '^reload-log: ' < <(printf '%s\n' "$out"))" == 2 ]] || { echo "FAIL: lines shown more than once: $out"; exit 1; }
 echo "PASS split-spring follow-log: this run's lines stream prefixed, once; the tail ends with unfollow_log"

@@ -29,7 +29,8 @@ enum SidebarContextMenus {
             // The one-row menu is the person's arrangement (Settings > Menus); the selection menu is not arranged.
             let selection = ids.count > 1
             let all = selection ? ContextMenuCatalog.shared.selectionEntries(for: .workspaceRow) : registry.contextMenuEntries(for: .workspaceRow)
-            let entries = highlighted ? all : ContextMenuCatalog.removing(["notifications.dismissHighlight"], from: all)
+            // It acts on the right-clicked workspace only, so several selected rows' menu (whose More is this one's) has none.
+            let entries = highlighted && !selection ? all : ContextMenuCatalog.removing(["notifications.dismissHighlight"], from: all)
             let target = ActionTargetRef(kind: .workspace, id: first.rawValue)
             let menu = registry.makeContextMenu(for: .workspaceRow, target: target, entries: entries, customize: false)
             if let owner { registry.scopeMenuAction(menu, action: "notifications.dismissHighlight", toMachine: owner.machineID) }

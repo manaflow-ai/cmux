@@ -19,7 +19,8 @@ nothing in manaflow-ai; Leo, 2026-11-21: "the ci must flow") and never Blacksmit
 group. republish-nightly-deltas takes the signer only on nightly-next; classic and RC runs take the JIT VM
 (test_nightly_owned_minis_only.NIGHTLY_NEXT_ONLY_OWNED), as their release uploads may wait out the rate limit.
 Every Mac job (build, sign, notarize, verify, publish) runs on the mini. The light Linux jobs that hold no key
-(LINUX_POOL_JOBS) take cmux-linux, the one label of every own-branch Linux job, in this mode too.
+(LINUX_POOL_JOBS) take cmux-linux, the one label of every own-branch Linux job, in this mode too, except
+RESERVED_MEMORY_JOBS, whose rustc outgrows an elastic cmux-linux slot: the reserved nightly Linux label.
 The nightly visual gate needs a GUI session runner, which the mini has not, so it skips in this mode.
 """
 from __future__ import annotations
@@ -34,7 +35,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_nightly_never_blacksmith import JOBS, evaluate, parse_expression, sample  # noqa: E402
 from test_nightly_owned_minis_only import (HOSTED_DISPATCH_JOBS, HOSTED_LOOP_JOBS, HOSTED_PREFLIGHT_JOBS,  # noqa: E402
                                            HOSTED_RESTORE_JOBS, HOSTED_TAIL_JOBS,
-                                           JIT_LABEL, NIGHTLY_NEXT_ONLY_OWNED, NIGHTLY_PINNED_JOBS, hosted_route)
+                                           JIT_LABEL, NIGHTLY_NEXT_ONLY_OWNED, NIGHTLY_PINNED_JOBS,
+                                           RESERVED_MEMORY_JOBS, hosted_route)
 import workflow_jobs  # noqa: E402
 
 MINI, BUILDER, SIGN = "glaeda-nightly-mini", "glaeda-nightly-mini-builder", "glaeda-trusted-next-signing"
@@ -53,11 +55,11 @@ VISUAL_GATE = {"route-visual-gate-nightly"}
 # resolve-nightly-cmux-tui-client and published-build hold the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917),
 # so off their pinned first attempt they take the one mini, never cmux-linux, which pull request jobs share.
 LINUX_POOL_JOBS = {"prepare-nightly-variant-primary", "prepare-nightly-variant", "await-nightly-tree-marker",
-                   "check-nightly-app-store-shelf",
                    "check-nightly-webviews", "early-nightly-webviews"}
 # report-nightly-shelf-red holds issues: write, so it takes the nightly mini like the other nightly report jobs.
 # RFD 0021: the essential ones (test_nightly_owned_minis_only.NIGHTLY_PINNED_JOBS) take the nightly's reserved Linux
 # label on a first push, schedule or dispatch attempt, and cmux-linux on a rerun or loop retry, in this mode too.
+# test_nightly_owned_minis_only.RESERVED_MEMORY_JOBS take it on every attempt (docs/ci/nightly-workflow-notes.md#note-52).
 PINNED_LINUX = "cmux-gcp-nightly-x64"
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
 
@@ -80,6 +82,8 @@ def want(name: str, ref: str = "refs/heads/nightly-next", attempt: object = 2, f
         return BUILDER
     if name in NIGHTLY_PINNED_JOBS and first:
         return PINNED_LINUX
+    if name in RESERVED_MEMORY_JOBS:
+        return PINNED_LINUX  # its rustc outgrows an elastic cmux-linux slot: the reserved label on every attempt
     if name in LINUX_POOL_JOBS:
         return "cmux-linux"
     # A tail or loop job takes the JIT nightly label on every attempt (test_nightly_owned_minis_only.hosted_route).

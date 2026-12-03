@@ -64,7 +64,9 @@ use codex_trust::{
 };
 #[cfg(unix)]
 use message_hooks::hook_command_with;
-use message_hooks::{delivers_messages, hook_command, journal_hook_command};
+use message_hooks::{
+    delivers_messages, hook_command, journal_hook_command, tmux_only_hook_command,
+};
 use status_conflict::{conflict_row, ensure_replaceable_target};
 
 /// Codex's `hooks.state` event label for `event` (`PreToolUse` ->
