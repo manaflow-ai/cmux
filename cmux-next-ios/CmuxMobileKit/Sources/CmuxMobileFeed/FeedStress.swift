@@ -204,6 +204,11 @@ final class FeedStressRig {
                 // Live: after the coordinator loaded the account's Feed and the Mac's events.
                 return seedWhenLive(store: store, seed: seed)
             }
+            // More events than the window holds go to disk as in live mode (`LiveCoordinator`
+            // gives the store this run's spill), so a stress Feed past the window reads them back.
+            if count > FeedStore.memoryLimit {
+                store.useSpill(.forThisRun("feed-stress", scope: UUID().uuidString))
+            }
             store.replaceAll(seed)
             // As live mode: every change is saved (`LiveCoordinator.scheduleFeedSave`).
             let archive = FeedArchive(url: FileManager.default.temporaryDirectory.appending(path: "feed-stress.json"))
