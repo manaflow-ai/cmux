@@ -197,8 +197,7 @@ public final class ActionRegistry {
     @ObservationIgnored public var runObserver: (@MainActor (ActionID, ActionInvocation) -> Void)?
     /// The key window's claim on a run (``KeyWindowRoute``), asked first by `perform` and menu validation.
     @ObservationIgnored public var keyWindowRoute: (@MainActor (ActionID, ActionInvocation) -> KeyWindowRoute?)?
-    @ObservationIgnored public internal(set) var isCapturingRefusal = false
-    @ObservationIgnored var capturedRefusal: String?
+    @ObservationIgnored public internal(set) var isCapturingRefusal = false; @ObservationIgnored var capturedRefusal: String?
     /// The captured refusal said an explicit target names nothing.
     @ObservationIgnored var capturedRefusalIsNotFound = false
     /// A caller shows refusals itself (the palette): no beep, but unlike
