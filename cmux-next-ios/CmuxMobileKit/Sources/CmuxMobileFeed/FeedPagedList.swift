@@ -864,6 +864,9 @@ struct FeedEventsList<Header: View, Pill: View>: View {
             .pagedSwipeActions { [model] in model.swipeActions($0) }
             .pagedNewestIndicator(pill)
             .pagedProbe(probe)
+            // Back at the newest events, the store's window goes back to its size: events read back from disk
+            // while the reader was deep in history go back to disk (as the Feed's table did at its top).
+            .pagedOnAwayChange { [model] away in if !away { model.store.restoreWindow() } }
             .pagedIdentifier("feed.list")
         if let refresh { list = list.pagedRefresh(refresh) }
         return list.ignoresSafeArea(.keyboard)
