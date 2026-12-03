@@ -745,18 +745,25 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         if controller.newest.beyondWindow != beyondWindow { controller.newest.beyondWindow = beyondWindow }
         controller.setRefresh(refresh)
         // After every other setting (the sizing ahead reads the height cache and edit settings).
-        // Again when the model's sizing is no one's (another list over it took it, then went away).
-        if controller.preparesFor !== windowPrepare?.model || (windowPrepare.map { $0.owner() == nil } ?? false) {
+        // Again when the model's sizing is no one's (another list over it took it, then went away),
+        // and when the list starts or stops being able to size rows ahead: a list that can't (no
+        // height cache, list cells) gives the model no sizing at all, so its moves never wait.
+        let sizes = controller.sizesAhead
+        if controller.preparesFor !== windowPrepare?.model || controller.preparesSizes != sizes
+            || (sizes && (windowPrepare.map { $0.owner() == nil } ?? false)) {
             controller.detachPrepare?(controller)
             controller.detachPrepare = nil
             controller.reportScreenRows = nil
             controller.preparesFor = windowPrepare?.model
+            controller.preparesSizes = sizes
             if let windowPrepare {
-                controller.detachPrepare = windowPrepare.detach
                 controller.reportScreenRows = windowPrepare.screenRows
-                windowPrepare.attach(controller) { [weak controller] rows, done in
-                    guard let controller else { return done(false) }
-                    controller.premeasure(rows, done: done)
+                if sizes {
+                    controller.detachPrepare = windowPrepare.detach
+                    windowPrepare.attach(controller) { [weak controller] rows, done in
+                        guard let controller else { return done(false) }
+                        controller.premeasure(rows, done: done)
+                    }
                 }
             }
         }

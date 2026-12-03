@@ -11,7 +11,7 @@ import UIKit
 /// by no update.
 @MainActor
 @Suite(.serialized) struct PagedListWindowSizingTests {
-    struct Row: Identifiable, Equatable {
+    struct Row: Identifiable, Equatable, Sendable, Codable {
         let id: Int
         /// Text that wraps to a height of its own (one to several lines) instead of a fixed height.
         var long = false
@@ -203,8 +203,31 @@ import UIKit
         #expect(host.controller.premeasures == 0)
     }
 
+    /// A list that sizes rows ahead from its height cache gives its windowed model the sizing its
+    /// moves wait for; one that can't (no height cache, the grouped look's list cells) gives it
+    /// none, so the model's moves never wait on a sizing that always answers "not sized".
+    @Test(arguments: ["plain", "noCache", "grouped"])
+    func onlyAListThatSizesRowsAheadGivesTheModelItsSizing(_ kind: String) async {
+        let model = PagedListModel<Row>(direction: .down, memory: .window(300)) { _ in
+            PagedListPage(items: (0 ..< 1000).map { Row(id: $0) }, nextCursor: nil)
+        }
+        await model.loadFirst()
+        let list = PagedList(model) { RowView(row: $0) } empty: { Text("Nothing here") }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        switch kind {
+        case "noCache": window.rootViewController = UIHostingController(rootView: list.pagedCachesHeights(false))
+        case "grouped": window.rootViewController = UIHostingController(rootView: list.pagedAppearance(.insetGrouped))
+        default: window.rootViewController = UIHostingController(rootView: list)
+        }
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        #expect((model.prepare != nil) == (kind == "plain"), "\(kind): sizing given \(model.prepare != nil)")
+    }
+
     /// Sizing ahead takes only a frame's spare time: none in the frame after a late one, at most
-    /// what is left before the deadline after half a frame kept for the list, at most the slice.
+    /// what is left before the deadline less a reserve, at most the slice.
     @Test func sizingAheadTakesOnlyAFramesSpareTime() {
         let host = Host(rows: 0 ..< 10)
         defer { host.close() }
@@ -215,10 +238,12 @@ import UIKit
         }
         // An idle frame early on: the whole slice.
         #expect(budget(previous: 10 - frame, now: 0.001) == slice)
-        // Late into the frame: what is left before the half frame kept for the list.
-        #expect(abs(budget(previous: 10 - frame, now: frame / 2 - 0.002) - 0.002) < 1e-9)
+        // Late into the frame (its layout committed late): what is left before the deadline, less
+        // the reserve.
+        let late = frame - list.sizingReserve - 0.002
+        #expect(abs(budget(previous: 10 - frame, now: late) - 0.002) < 1e-9)
         // Past that: nothing.
-        #expect(budget(previous: 10 - frame, now: frame * 0.75) == 0)
+        #expect(budget(previous: 10 - frame, now: frame - list.sizingReserve / 2) == 0)
         // The frame after a late one (two frames since the last): nothing.
         #expect(budget(previous: 10 - 2 * frame, now: 0.001) == 0)
         // The first frame (no frame before it): the slice.
