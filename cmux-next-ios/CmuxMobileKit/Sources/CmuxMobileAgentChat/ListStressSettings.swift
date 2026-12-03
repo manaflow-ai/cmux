@@ -148,7 +148,7 @@ public struct ListStressSettings: Equatable, Sendable {
         exitsWhenDone = environment["CMUX_MOBILE_LIST_EXIT_WHEN_DONE"] == "1"
         largeDiff = environment["CMUX_MOBILE_LIST_LARGE_DIFF"] != "0"
         pans = environment["CMUX_MOBILE_LIST_PAN"] == "1"
-        waitsAtTop = environment["CMUX_MOBILE_LIST_TOP_WAIT"] == "1"
+        waitsAtTop = environment["CMUX_MOBILE_LIST_TOP_WAIT"] != "0"  // scratch: on for listperf
         wraps = environment["CMUX_MOBILE_LIST_WRAP"] == "1"
         splits = environment["CMUX_MOBILE_LIST_SPLIT"] == "1"
         holdX = environment["CMUX_MOBILE_LIST_HOLD_X"].flatMap(Double.init)
