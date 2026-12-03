@@ -598,6 +598,7 @@ private struct DeveloperSection: View {
     @AppStorage(DeveloperOptions.mockDataKey) private var mockData = false
     @AppStorage(DeveloperOptions.launchDemoKey) private var launchDemo = ""
     @AppStorage(DeveloperOptions.slowApprovalKey) private var slowApproval = false
+    @AppStorage(DeveloperOptions.tabHistoryStyleKey) private var tabHistoryStyle = "dock"
     @State private var launchedWithMock = DeveloperOptions.mockData
     /// The Cloud service this launch uses and where it came from (the tag's `CMUX_NEXT_CLOUD_BACKEND`,
     /// kept from an earlier launch, a rig's variable, or the build's own).
@@ -629,6 +630,16 @@ private struct DeveloperSection: View {
                 SettingsLabel("Demo at next launch", symbol: "play.rectangle")
             }
             .pickerStyle(.menu)
+            // Where a web tab's page back and forward live (Thumb Dock ships); Back leaves the tab in all but Today.
+            Picker(selection: $tabHistoryStyle) {
+                ForEach(DeveloperOptions.tabHistoryStyles, id: \.id) { style in
+                    Text(verbatim: style.title).tag(style.id)
+                }
+            } label: {
+                SettingsLabel(verbatim: "Tab History", symbol: "arrow.left.arrow.right")
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("settings.developer.tabHistoryStyle")
             HStack {
                 SettingsLabel("Service", symbol: "server.rack")
                 Spacer()
