@@ -397,6 +397,7 @@ public final class AgentChatStore {
         spill?.discard()
         for segment in newerSpills { segment.discard() }
         for window in subagentSpills.values { window.rows.discard() }
+        for window in subagentNewer.values { window.discard() }
     }
 
     // MARK: Derived state
@@ -1181,7 +1182,10 @@ public final class AgentChatStore {
             guard let index = subagents.firstIndex(where: { $0.id == id }) else { return }
             // A record that replays an item on disk is not added again at the end.
             if let window = subagentSpills[id], Self.replaysSpilledItem(update, window.ids) { return }
+            if let window = subagentNewer[id], Self.replaysSpilledItem(update, window.ids) { return }
             subagents[index].items.apply(update)
+            // Behind a reader's window, the newest rows past their keep go to the newer disk.
+            if subagentNewer[id]?.gapAfter != nil { trimSubagentNewest(id, index) }
             if case .toolCall(let call) = update { subagents[index].action = call.title }
             if case .toolCallUpdate(let call) = update, let title = call.title { subagents[index].action = title }
             // Past the window, the oldest rows go to disk. A trim that could not cut (a reader holds
@@ -1320,6 +1324,9 @@ public final class AgentChatStore {
         guard subagentWindowLimit != nil, let index = subagents.firstIndex(where: { $0.id == id }), subagents[index].items.count > keeping else { return 0 }
         if subagentWindowHeld(id) { return 0 }
         if subagentSpills[id]?.loading == true { return 0 }
+        // A reader's window (or its move under the older spill) is in place: the trim's cut over
+        // every item would take the shown ones and the newest past the newer disk.
+        if subagentNewer[id] != nil { return 0 }
         let items = subagents[index].items
         let cut = SubagentWindow.cut(items, keeping: keeping)
         guard cut > 0 else { return 0 }
@@ -1336,9 +1343,10 @@ public final class AgentChatStore {
     /// The reader neared the oldest row of subagent `id` shown: the newest page on disk goes back
     /// in front of it (the transcript keeps the reader's rows in place as it lands).
     func loadEarlierSubagentItems(_ id: String) {
-        guard let window = subagentSpills[id], window.items > 0, !window.loading else { return }
+        guard let window = subagentSpills[id], window.items > 0, !window.loading,
+              subagentNewer[id]?.draining != true else { return }
         window.loading = true
-        Task { @MainActor [weak self] in
+        window.task = Task { @MainActor [weak self] in
             let page = await window.rows.pop()
             self?.restoreSubagentItems(id, page)
         }
@@ -1364,6 +1372,300 @@ public final class AgentChatStore {
         let added = back.filter { !shown.contains($0.id) }
         guard !added.isEmpty else { return }
         subagents[index].items.insert(contentsOf: added, at: 0)
+    }
+
+    // MARK: Subagent reader windows (MEM-CAP, L7)
+    //
+    // The subagent transcript's twin of the chat's reader window: a reader far above a subagent's
+    // newest items holds the rows around the one they read; rows far below go to a newer spill (the
+    // newest rows, and every live item with what follows it, stay in memory behind them) and come
+    // back as they scroll down; rows far above go to the older spill as the trim puts them.
+    //
+    //   older spill | items shown (the reader's window) | newer spill | newest items (in memory, not shown)
+
+    /// Rows kept on each side of the reader's row after a trim, at least.
+    static let subagentSideKeep = 40
+    /// Rows kept in memory at the newest end while the reader is far above them.
+    static let subagentNewestKeep = SubagentWindow.pageRows
+    /// The most items a subagent holds while a reader moves through it with ``subagentSideKeep``
+    /// rows on each side, items per row taken as one (runs of calls hold more items, never more rows).
+    static var subagentRowsCap: Int {
+        2 * (subagentSideKeep + SubagentWindow.pageRows) + 1 + SubagentWindow.pageRows + max(subagentNewestKeep, SubagentWindow.limit)
+    }
+
+    /// Each subagent's newer rows on disk while a reader is far above them.
+    @ObservationIgnored private var subagentNewer: [String: SubagentNewer] = [:]
+    /// Makes a subagent's newer spill (tests put it in their own folder).
+    @ObservationIgnored var makeSubagentNewerSpill: @MainActor (String) -> RowSpill<[TurnItem]> = { _ in
+        .forThisRun("agent-subagent-newer", scope: UUID().uuidString, pageSize: SubagentWindow.pageRows, maxRows: 100_000)
+    }
+
+    /// Items of subagent `id` on its newer disk.
+    func subagentNewerItemsOnDisk(_ id: String) -> Int { subagentNewer[id]?.items ?? 0 }
+
+    /// Where subagent `id`'s shown items end while newer ones wait on disk (the last shown item).
+    private func subagentGapIndex(_ id: String, in items: [TurnItem]) -> Int? {
+        guard let after = subagentNewer[id]?.gapAfter else { return nil }
+        return items.lastIndex { $0.id == after }
+    }
+
+    /// Whether subagent `id`'s transcript shows its newest item (no reader's window hides it).
+    /// Observed through `subagents`, which every change of the window writes.
+    func subagentShowsNewest(_ id: String) -> Bool {
+        access(keyPath: \.subagents)
+        return subagentNewer[id]?.gapAfter == nil
+    }
+
+    /// Subagent `id` as its transcript shows it: its items up to the reader's window's end.
+    func subagentShown(_ id: String) -> AgentSubagent? {
+        guard var agent = subagent(id) else { return nil }
+        if let gap = subagentGapIndex(id, in: agent.items) { agent.items = Array(agent.items[...gap]) }
+        return agent
+    }
+
+    /// The rows of `items` and the item each starts at.
+    private static func subagentRows(_ items: [TurnItem]) -> (ids: [String], starts: [Int]) {
+        let built = TurnRowBuilder.rows(items, hidden: [], permissionTools: TurnRowBuilder.permissionTools(items))
+        return (built.rows.map(\.id), built.starts)
+    }
+
+    /// `items[range]` as rows' items, oldest first (`range` runs from a row start to a row start).
+    private static func rowItems(_ items: [TurnItem], _ range: Range<Int>, starts: [Int]) -> [[TurnItem]] {
+        let bounds = starts.filter { $0 > range.lowerBound && $0 < range.upperBound } + [range.upperBound]
+        var rows: [[TurnItem]] = []
+        var from = range.lowerBound
+        for end in bounds where end > from {
+            rows.append(Array(items[from..<end]))
+            from = end
+        }
+        return rows
+    }
+
+    /// Keeps subagent `id`'s window around the row `reading` (a `TurnRow` id): rows past the trigger
+    /// above it go to the older spill, completed rows past it below to the newer one, each side down
+    /// to `above`/`below` rows (at least ``subagentSideKeep``). Returns the items moved above and below.
+    @discardableResult
+    func keepSubagentWindow(_ id: String, reading: String, above keepAbove: Int = subagentSideKeep,
+                            below keepBelow: Int = subagentSideKeep) -> (older: Int, newer: Int) {
+        let keepAbove = max(keepAbove, Self.subagentSideKeep), keepBelow = max(keepBelow, Self.subagentSideKeep)
+        guard subagentWindowLimit != nil, let index = subagents.firstIndex(where: { $0.id == id }) else { return (0, 0) }
+        let older = subagentSpills[id], newerWindow = subagentNewer[id]
+        if older?.loading == true || newerWindow?.loading == true || newerWindow?.draining == true { return (0, 0) }
+        // Rows are made from the shown items alone: over the shown and the newest held behind the
+        // window together, a run of calls at the gap would join across it (its row then reached
+        // past the gap, and a spill took newest items with it, out of order).
+        let gap = subagentGapIndex(id, in: subagents[index].items)
+        var items = gap.map { Array(subagents[index].items[...$0]) } ?? subagents[index].items
+        var rows = Self.subagentRows(items)
+        guard var reader = rows.ids.firstIndex(of: reading) else { return (0, 0) }
+        let shownRows = rows.ids.count
+        var newer = 0
+        var boundary = gap == nil ? max(shownRows - Self.subagentNewestKeep, 0) : shownRows
+        // A live item stays in memory with every row after it; with no window yet, one above the
+        // reader stops it all (a jump must move every shown item to the older spill).
+        func row(of item: Int) -> Int { rows.starts.lastIndex { $0 <= item } ?? 0 }
+        if gap == nil, let live = items.firstIndex(where: SubagentWindow.isLiveItem) { boundary = min(boundary, row(of: live)) }
+        if boundary - (reader + 1) > keepBelow + SubagentWindow.pageRows {
+            var start = reader + 1 + keepBelow
+            let end = boundary < rows.starts.count ? rows.starts[boundary] : items.count
+            if let live = items[rows.starts[start]..<end].lastIndex(where: SubagentWindow.isLiveItem) { start = row(of: live) + 1 }
+            if start < boundary { newer = spillSubagentNewer(id, index, items, rows.starts, start..<boundary) }
+        }
+        // Above: the older trim, from the reader's row less `keepAbove`.
+        var moved = 0
+        if newer > 0 {
+            let gap = subagentGapIndex(id, in: subagents[index].items)
+            items = gap.map { Array(subagents[index].items[...$0]) } ?? subagents[index].items
+            rows = Self.subagentRows(items)
+            reader = rows.ids.firstIndex(of: reading) ?? reader
+        }
+        if reader > keepAbove + SubagentWindow.pageRows {
+            let cut = rows.starts[reader - keepAbove]
+            if !items[..<cut].contains(where: SubagentWindow.isLiveItem) {
+                moved = spillSubagentOlder(id, index, items, cut: cut)
+            }
+        }
+        return (moved, newer)
+    }
+
+    /// Moves rows `range` (by row index) of subagent `id` to its newer spill. Items moved.
+    private func spillSubagentNewer(_ id: String, _ index: Int, _ items: [TurnItem], _ starts: [Int], _ range: Range<Int>) -> Int {
+        guard range.lowerBound > 0, !range.isEmpty else { return 0 }
+        let from = starts[range.lowerBound]
+        let to = range.upperBound < starts.count ? starts[range.upperBound] : items.count
+        guard from < to, from > 0 else { return 0 }
+        let window = subagentNewer[id] ?? makeSubagentNewer(id)
+        subagentNewer[id] = window
+        // The row nearest the window first: a pop gives back the oldest first.
+        window.pushNearest(Self.rowItems(items, from..<to, starts: starts))
+        window.items += to - from
+        window.ids.formUnion(items[from..<to].map(\.id))
+        window.gapAfter = items[from - 1].id
+        subagents[index].items.removeSubrange(from..<to)
+        return to - from
+    }
+
+    /// A newer disk for subagent `id`: each segment in its own folder beside the one
+    /// `makeSubagentNewerSpill` names.
+    private func makeSubagentNewer(_ id: String) -> SubagentNewer {
+        // One base per window; each segment a folder of its own beside it, named for this window
+        // (a later window's segments never share a folder an earlier one's discard still resets).
+        let base = makeSubagentNewerSpill(id)
+        let window = UUID().uuidString
+        return SubagentNewer { n in
+            guard n > 1 else { return base }
+            let folder = base.directory.deletingLastPathComponent()
+                .appending(path: "\(base.directory.lastPathComponent)-\(window)-\(n)", directoryHint: .isDirectory)
+            return RowSpill(directory: folder, pageSize: base.pageSize, maxRows: base.maxRows)
+        }
+    }
+
+    /// A subagent that runs on while its reader is far above: the oldest of its newest rows past
+    /// ``subagentNewestKeep`` (completed, before any live item) go to a new segment at the end of
+    /// the newer disk, so it holds the cap however long it runs. Measured a page of items apart.
+    private func trimSubagentNewest(_ id: String, _ index: Int) {
+        guard let window = subagentNewer[id], !window.draining,
+              subagents[index].items.count > window.nextTrim,
+              let gap = subagentGapIndex(id, in: subagents[index].items) else { return }
+        let tail = Array(subagents[index].items[(gap + 1)...])
+        guard tail.count > Self.subagentNewestKeep + SubagentWindow.pageRows else { return }
+        let rows = Self.subagentRows(tail)
+        var endRow = rows.ids.count - Self.subagentNewestKeep
+        if let live = tail.firstIndex(where: SubagentWindow.isLiveItem) {
+            endRow = min(endRow, rows.starts.lastIndex { $0 <= live } ?? 0)
+        }
+        guard rows.ids.count > Self.subagentNewestKeep + SubagentWindow.pageRows, endRow > 0 else {
+            window.nextTrim = subagents[index].items.count + SubagentWindow.pageRows
+            return
+        }
+        let end = rows.starts[endRow]
+        window.pushNewest(Self.rowItems(tail, 0..<end, starts: rows.starts))
+        window.items += end
+        window.ids.formUnion(tail[..<end].map(\.id))
+        subagents[index].items.removeSubrange((gap + 1)..<(gap + 1 + end))
+        window.nextTrim = 0
+    }
+
+    /// Readers of `subagentShowsNewest` and `subagentShown` see a window change that wrote no item.
+    private func subagentWindowChanged() {
+        withMutation(keyPath: \.subagents) {}
+    }
+
+    /// Moves subagent `id`'s items before `cut` (a row start) to its older spill. Items moved.
+    private func spillSubagentOlder(_ id: String, _ index: Int, _ items: [TurnItem], cut: Int) -> Int {
+        guard cut > 0 else { return 0 }
+        let window = subagentSpills[id] ?? SubagentSpill(rows: makeSubagentSpill(id))
+        subagentSpills[id] = window
+        window.rows.push(SubagentWindow.rows(items, cut: cut).reversed())
+        window.items += cut
+        window.ids.formUnion(items[0..<cut].map(\.id))
+        subagents[index].items.removeFirst(cut)
+        return cut
+    }
+
+    /// The reader nears the bottom of subagent `id`'s shown rows: its newer page comes back.
+    func loadNewerSubagentItems(_ id: String) {
+        // (Only below a window: once a jump clears it, the newer disk is the move's alone.)
+        guard let window = subagentNewer[id], window.gapAfter != nil, window.items > 0, !window.loading, !window.draining else { return }
+        window.loading = true
+        window.task = Task { @MainActor [weak self] in
+            let page = await window.pop()
+            self?.restoreNewerSubagentItems(id, page)
+        }
+    }
+
+    /// `loadNewerSubagentItems`, returning once the page is in (tests).
+    func loadNewerSubagentItemsNow(_ id: String) async {
+        loadNewerSubagentItems(id)
+        await subagentNewer[id]?.task?.value
+    }
+
+    /// A page of newer rows (oldest first) goes back below subagent `id`'s shown items.
+    private func restoreNewerSubagentItems(_ id: String, _ page: [[TurnItem]]) {
+        guard let window = subagentNewer[id] else { return }
+        window.loading = false
+        window.task = nil
+        let back = page.flatMap { $0 }
+        window.items = page.isEmpty ? 0 : max(0, window.items - back.count)
+        window.ids.subtract(back.map(\.id))
+        defer { subagentWindowChanged() }
+        guard let index = subagents.firstIndex(where: { $0.id == id }),
+              let gap = subagentGapIndex(id, in: subagents[index].items) else {
+            // A page with no window to land under would be lost: loads run only below a window, and
+            // a jump waits for them (a window whose last item left memory is not that case).
+            assert(back.isEmpty || window.gapAfter != nil, "a newer subagent page landed after a jump cleared the window")
+            if window.items == 0, !window.draining { window.discard(); subagentNewer[id] = nil }
+            return
+        }
+        let present = Set(subagents[index].items.map(\.id))
+        let added = back.filter { !present.contains($0.id) }
+        subagents[index].items.insert(contentsOf: added, at: gap + 1)
+        if window.items == 0 {
+            window.discard()
+            subagentNewer[id] = nil
+        } else if let last = added.last {
+            window.gapAfter = last.id
+        }
+    }
+
+    /// Jump to the end over subagent `id`'s reader window: its shown items go to the older spill and
+    /// the newest show at once; the newer spill then moves under the older one, oldest first. False
+    /// while an older page is on its way back (the list asks again when it lands).
+    @discardableResult
+    func showNewestSubagentItems(_ id: String) async -> Bool {
+        // Every newer page on its way lands first, and an older one (disk reads): the move below and
+        // a load must never pop the newer disk at once.
+        while true {
+            if let load = subagentNewer[id], load.loading, let task = load.task { await task.value; continue }
+            if let older = subagentSpills[id], older.loading, let task = older.task { await task.value; continue }
+            break
+        }
+        guard let window = subagentNewer[id], window.gapAfter != nil,
+              let index = subagents.firstIndex(where: { $0.id == id }) else { return true }
+        if subagentSpills[id]?.loading == true { return false }
+        let items = subagents[index].items
+        // The gap is a row's last item: everything up to it goes, whole rows. (A gap no longer in
+        // memory hides nothing: the window just ends.)
+        if let gap = subagentGapIndex(id, in: items) { spillSubagentOlder(id, index, items, cut: gap + 1) }
+        window.gapAfter = nil
+        // The move is in place before anyone hears of the jump (an observer that asks for a newer
+        // page must find the newer disk taken).
+        defer { subagentWindowChanged() }
+        guard window.items > 0 else {
+            window.discard()
+            subagentNewer[id] = nil
+            return true
+        }
+        window.draining = true
+        window.task = Task { @MainActor [weak self] in
+            while true {
+                let page = await window.pop()
+                guard let self else { return }
+                if page.isEmpty { break }
+                let older = self.subagentSpills[id] ?? SubagentSpill(rows: self.makeSubagentSpill(id))
+                self.subagentSpills[id] = older
+                older.rows.push(page.reversed())
+                let moved = page.flatMap { $0 }
+                older.items += moved.count
+                older.ids.formUnion(moved.map(\.id))
+                window.items = max(0, window.items - moved.count)
+            }
+            guard let self else { return }
+            window.discard()
+            self.subagentNewer[id] = nil
+            self.subagentWindowChanged()
+            // Nobody reads above the end now: the window trims as it does at rest (no layout pass
+            // may come to ask for it).
+            if !self.subagentWindowHeld(id), self.subagentOverWindow(id) { self.trimSubagentWindow(id) }
+        }
+        return true
+    }
+
+    /// `showNewestSubagentItems` and the move under the older spill (tests).
+    func showNewestSubagentItemsNow(_ id: String) async {
+        let task = subagentNewer[id]
+        await showNewestSubagentItems(id)
+        await task?.task?.value
     }
 
     /// Whether `update` brings again an item that is on disk (a replay of the chat's log).

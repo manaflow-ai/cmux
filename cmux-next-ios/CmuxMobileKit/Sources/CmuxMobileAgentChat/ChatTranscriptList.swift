@@ -647,8 +647,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         paged.readAheadScreens = CGFloat(AgentChatStore.readAheadScreens)
         paged.loadMore = { [weak self] in self?.loadOlder() }
         paged.loadNewer = { [weak self] in
-            guard let self, self.source.pagesHistory else { return }
-            self.store.loadNewer()
+            guard let self else { return }
+            if let newer = self.source.newer { newer.load() } else if self.source.pagesHistory { self.store.loadNewer() }
         }
         collectionView.onLayout = { [weak self] in self?.laidOut() }
         lookup.showAll = { [weak self] id in self?.showAll(id) }
@@ -738,6 +738,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// place (PagedList); rows that leave or land below it move nothing in an `.up` list.
     func keepReaderWindow() {
         // The newer page is PagedList's to ask for (`newerEdge`, `loadNewer`), as the older one is.
+        if let newer = source.newer { keepSubagentWindow(newer); return }
         guard source.pagesHistory, loaded, !surface.holdsTranscript, collectionView.bounds.height > 0 else { return }
         guard !surface.following || !store.showsNewest else { store.newestSeen(); return }
         let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
@@ -753,6 +754,45 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let above = at - (index(at: max(0, top - reach)) ?? 0)
         let below = (index(at: top + collectionView.bounds.height + reach) ?? turns.count - 1) - at
         store.keepWindow(around: reading, above: above, below: below)
+    }
+
+    /// What the subagent window was last kept at (`ChatTranscriptSource.Newer.held`): it is kept
+    /// again only once rows came or went, not on every scroll step.
+    private var keptAtHeld: Int?
+
+    /// A subagent transcript's window (L7): the newer page reads as the reader nears the bottom of
+    /// the rows shown, and after rows came back (a page) the window is kept around the row read,
+    /// with every row within the read-ahead on each side.
+    private func keepSubagentWindow(_ newer: ChatTranscriptSource.Newer) {
+        guard loaded, collectionView.bounds.height > 0 else { return }
+        guard !surface.following || !newer.showsNewest() else { return }
+        let held = newer.held()
+        guard held != keptAtHeld else { return }
+        let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        guard let reading = layout.firstRow(below: top)?.id, let at = shownIDs.firstIndex(of: reading) else { return }
+        let reach = (paged.readAheadScreens + 1) * max(collectionView.bounds.height, 1)
+        func unit(_ id: String) -> String { String(id.split(separator: "#", maxSplits: 1).first ?? Substring(id)) }
+        func rowsBetween(_ from: Int, _ to: Int) -> Int {
+            guard from < to else { return 0 }
+            return Set(shownIDs[from..<to].map(unit)).count
+        }
+        let first = layout.firstRow(below: max(0, top - reach)).flatMap { shownIDs.firstIndex(of: $0.id) } ?? 0
+        let last = layout.firstRow(below: top + collectionView.bounds.height + reach).flatMap { shownIDs.firstIndex(of: $0.id) }
+            ?? shownIDs.count - 1
+        keptAtHeld = held
+        newer.keep(unit(reading), rowsBetween(first, at), rowsBetween(at + 1, last + 1))
+    }
+
+    /// Jump to the end of a subagent transcript over its reader window: the newest rows first.
+    func showNewestSubagentRows(then done: @escaping @MainActor () -> Void) -> Bool {
+        guard let newer = source.newer, !newer.showsNewest() else { return false }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await newer.showNewest()
+            self.reload()
+            done()
+        }
+        return true
     }
 
     /// Jump to latest over a reader's window: the newest turns show first (the shown ones go to the
@@ -788,7 +828,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// disk (PagedList then asks `loadNewer` as the reader nears the bottom, and turns read back
     /// there are not counted as new).
     private var newerEdge: PagedListEdge {
-        source.pagesHistory && !store.showsNewest ? .more : .end
+        if let newer = source.newer { return newer.showsNewest() ? .end : .more }
+        return source.pagesHistory && !store.showsNewest ? .more : .end
     }
 
     private var olderEdge: PagedListEdge {
@@ -1033,8 +1074,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 let pill = ChatRow(id: "subagent-of", turnID: "subagent-of", kind: .subagentOf(parent), gap: 0)
                 built.insert(ChatTurnRows(turnID: pill.turnID, rows: [pill], generation: Self.frameGeneration(pill)), at: 0)
             }
-            let footer = ChatRow(id: "subagent-footer", turnID: "subagent-footer", kind: .subagentFooter(frame.footer), gap: 18)
-            built.append(ChatTurnRows(turnID: footer.turnID, rows: [footer], generation: Self.frameGeneration(footer)))
+            // No state footer under a reader's window: its bottom is not the subagent's end.
+            if let state = frame.footer {
+                let footer = ChatRow(id: "subagent-footer", turnID: "subagent-footer", kind: .subagentFooter(state), gap: 18)
+                built.append(ChatTurnRows(turnID: footer.turnID, rows: [footer], generation: Self.frameGeneration(footer)))
+            }
         }
         var ids: [String] = []
         var seen: Set<String> = []
