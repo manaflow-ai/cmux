@@ -67,16 +67,48 @@ public final class AgentSessionDirectory {
         macID.isEmpty ? id : "\(macID)\u{1}\(id)"
     }
 
-    public func store(for summary: AgentSessionSummary) -> AgentChatStore {
+    /// Which kept chats were used most recently: past ``RecentChatCap/limit`` (pinned and on-screen
+    /// chats aside) the least recently used is let go, its source with it, so a link up re-reads a
+    /// few dozen chats, not every chat touched this launch. Its row stays; opening it loads it again.
+    @ObservationIgnored public private(set) var recency = RecentChatCap()
+    /// Chats pinned on the Mac (the workspace or the tab): kept whatever their recency.
+    @ObservationIgnored private var pinnedKeys: Set<String> = []
+
+    /// The cap on kept chats (tests set a small one).
+    public func setKeptLimit(_ limit: Int) {
+        recency = RecentChatCap(limit: limit)
+        for key in stores.keys { recency.touch(key) }
+        trimToRecent()
+    }
+
+    /// `pinned`: the chat is pinned on the Mac, so it stays loaded past the cap.
+    public func store(for summary: AgentSessionSummary, pinned: Bool = false) -> AgentChatStore {
         _ = generation
         let key = Self.key(id: summary.id, macID: summary.macID)
+        if pinned { pinnedKeys.insert(key) } else { pinnedKeys.remove(key) }
+        recency.touch(key)
         if let store = stores[key] { return store }
         let store = AgentChatStore(source: makeSource(summary))
         // Kept for the tab while the person is elsewhere: it spills and answers memory warnings
         // on its own, as the chat on screen does.
         store.boundsMemoryOffScreen()
         stores[key] = store
+        trimToRecent()
         return store
+    }
+
+    /// Lets go of the least recently used chats past the cap. A chat on screen, pinned, or holding
+    /// a draft that came back (``AgentChatStore/returnedDraft``) stays. No `generation` change: a
+    /// view still holding a dropped store keeps it until it goes, and nothing on screen re-reads.
+    private func trimToRecent() {
+        let drop = recency.evictions(kept: stores.keys) { [stores, pinnedKeys] key in
+            guard let store = stores[key] else { return false }
+            return pinnedKeys.contains(key) || store.isShown || store.returnedDraft != nil
+        }
+        for key in drop {
+            stores.removeValue(forKey: key)
+            recency.forget(key)
+        }
     }
 
     /// Every chat loaded in this launch (notification previews save their last messages).
@@ -90,13 +122,17 @@ public final class AgentSessionDirectory {
     /// Forgets the tab's store; the next `store(for:)` builds one from
     /// `makeSource` again (the tab's session changed on the Mac).
     public func invalidate(id: String, macID: String = "") {
-        guard stores.removeValue(forKey: Self.key(id: id, macID: macID)) != nil else { return }
+        let key = Self.key(id: id, macID: macID)
+        recency.forget(key)
+        guard stores.removeValue(forKey: key) != nil else { return }
         generation += 1
     }
 
     /// Sign-out: no account's chats stay in memory (notification previews save `loadedStores`, and a
     /// later sign-in must not meet a store bound to the old account's link).
     public func removeAll() {
+        recency.forgetAll()
+        pinnedKeys.removeAll()
         guard !stores.isEmpty else { return }
         stores.removeAll()
         generation += 1
@@ -108,7 +144,7 @@ public final class AgentSessionDirectory {
             cwd: workspace.directory, workspaceTitle: workspace.title, macName: macName, branch: workspace.branch,
             status: tab.agentStatus.map { $0 == .waiting ? .waiting : .running } ?? .idle,
             macID: workspace.macID
-        ))
+        ), pinned: workspace.isPinned || tab.isPinned)
     }
 }
 
