@@ -2572,6 +2572,11 @@ class PipelineTest(unittest.TestCase):
                 self.assertLessEqual(step.timeout, 360)
                 self.assertIn("tooling_steps.py route --workflow .github/workflows/cmux-next-guards.yml --job tooling-tests",
                               step.run)
+                # Its tt- commands run side by side (scripts/ci/tt_pool.sh), every one through the pool, and the
+                # pool's verdict is the step's: a shard run in a row ended the linux job past its bound.
+                self.assertIn(". scripts/ci/tt_pool.sh", step.run)
+                self.assertIn("tt_wait || status=1", step.run)
+                self.assertNotRegex(step.run, r"(?m)^if want tt-[\w-]+; then (?!tt_run )")
         # The job's base-red skip comes with them: while tooling-tests is red on the base, the linux job leaves
         # tooling-tests-N out of its run (not passed, so no skip is stored as a pass), and fails open.
         linux = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())["jobs"]["linux"]
