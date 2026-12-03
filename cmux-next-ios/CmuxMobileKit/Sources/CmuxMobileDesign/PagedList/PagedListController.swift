@@ -641,7 +641,16 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var sizingObserver: CFRunLoopObserver?
     /// The frame the display link last began (its start and deadline), still to be sliced.
     private var sizingFrame: (start: CFTimeInterval, deadline: CFTimeInterval)?
-    private lazy var sizingCell = PagedListCell(frame: .zero)
+    /// Hidden in the list (``measureAhead(_:width:textSize:)``): it inherits every trait a row on
+    /// screen has, so a row sized ahead has the height it shows at.
+    private lazy var sizingCell: PagedListCell = {
+        let cell = PagedListCell(frame: .zero)
+        cell.isHidden = true
+        cell.isUserInteractionEnabled = false
+        cell.accessibilityElementsHidden = true
+        collectionView.addSubview(cell)
+        return cell
+    }()
     /// The windowed model this list sizes rows ahead for (``PagedListModel/prepare``), how to take
     /// that from it, and where the rows on screen are reported.
     weak var preparesFor: AnyObject?
@@ -681,6 +690,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         restTimer?.invalidate()
         sizingLink?.invalidate()
         if let sizingObserver { CFRunLoopObserverInvalidate(sizingObserver) }
+        // A list gone mid-sizing: the model hears its rows weren't sized (its next list asks again).
+        if let sizingDone { RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { sizingDone(false) } } }
         // A list gone mid-scroll: the screen's completion still runs once (the row is no longer held).
         let ended = seek
         seek = nil
@@ -1102,9 +1113,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             }
             let spent = CACurrentMediaTime() - start
             // A row expected to overrun the budget waits for a frame with more to spare. One row goes
-            // anyway after 3 frames with some to spare but less than a row, or about half a second of
-            // frames with none: rows dearer than any frame's spare time still get sized.
-            let starved = sized == 0 && (budget > 0 && sizingStarved >= 3 || sizingStarved >= 30)
+            // anyway in a frame with some to spare after 3 that sized nothing: rows dearer than any
+            // frame's spare time still get sized. A frame with none sizes nothing (the move goes
+            // unsized at the window's end rather than adding to a busy frame).
+            let starved = sized == 0 && budget > 0 && sizingStarved >= 3
             if spent + sizingRowCost > budget, !starved { break }
             let rowStart = CACurrentMediaTime()
             let item = sizingQueue[sizingNext]
@@ -1165,14 +1177,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let table = HeightTable(size: textSize, narrowed: false)
         if keepHeight(of: item, table: table, width: width) { return }
         let cell = sizingCell
-        let traits = collectionView.traitCollection
+        // Its other traits are the list's (it is in it); the text size is the table's.
         cell.traitOverrides.preferredContentSizeCategory = textSize
-        cell.traitOverrides.displayScale = traits.displayScale
-        cell.traitOverrides.horizontalSizeClass = traits.horizontalSizeClass
-        cell.traitOverrides.verticalSizeClass = traits.verticalSizeClass
-        cell.traitOverrides.legibilityWeight = traits.legibilityWeight
-        cell.traitOverrides.layoutDirection = traits.layoutDirection
-        cell.traitOverrides.userInterfaceIdiom = traits.userInterfaceIdiom
         let row = row
         cell.contentConfiguration = UIHostingConfiguration { row(item) }.margins(.all, 0)
         // As the layout fits a row it hasn't sized: its estimate as the target, the width required.

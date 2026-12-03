@@ -725,7 +725,6 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         controller.listFooter = listFooter
         controller.listHeaderID = listHeaderID
         controller.listFooterID = listFooterID
-        // A windowed model's moves wait for the list to size the rows they bring (I9-4).
         controller.onSelect = onSelect
         controller.selectable = selectable
         controller.onAway = onAway

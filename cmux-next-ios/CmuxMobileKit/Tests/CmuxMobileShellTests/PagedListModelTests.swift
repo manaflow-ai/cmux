@@ -578,9 +578,10 @@ struct PagedListModelGuardTests {
         #expect(model.windowMoves == moves, "the move went before the sizing answered")
         answers.last?(true)
         await drain(model)
-        // 47 of the 50 ahead were sized; the 3 that shifted in are asked for, and the move goes.
-        #expect(asked.count == 3, "the rest were not asked for")
-        #expect(asked.last?.count == 50, "asked \(asked.last?.count ?? 0) rows (the list skips the ones it sized)")
+        // 47 of the 50 ahead were sized; the 3 that shifted in are asked for (all 50: the list skips
+        // the ones it sized), and the move goes (its new rows ahead are asked for once they land).
+        #expect(asked.count >= 3, "the rest were not asked for")
+        #expect(asked.count >= 3 && asked[2].count == 50, "asked \(asked.count >= 3 ? asked[2].count : 0) rows")
         #expect(model.windowMoves == moves + 1, "the move still waits with 3 rows unsized")
         #expect(model.preparedMoves == 2)
         #expect(model.valuesInMemory <= 200)
