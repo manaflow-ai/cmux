@@ -53,7 +53,15 @@ import UIKit
             holder.addSubview(controller.collectionView)
             window.makeKeyAndVisible()
             source = Source(rows: (0 ..< rows).map { Row(id: $0) })
-            model = PagedListModel(direction: .down, source: source, memory: .window(size))
+            // The spill's answers go to the main run loop: this test turns it from the main actor (a
+            // main-queue job), where Core Foundation doesn't drain the main queue, so the app's
+            // `DispatchQueue.main.async` never landed a read here (fleet 8a5ceca7: the reader waited
+            // at row 185 of 57...199 until the budget ran out).
+            model = PagedListModel(direction: .down, source: source, memory: .window(size), deliver: { answer in
+                let main = CFRunLoopGetMain()
+                CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue, answer)
+                CFRunLoopWakeUp(main)
+            })
             let model = model
             controller.onReading = { model.reading($0) }
             controller.loadMore = { Task { await model.loadMore() } }
@@ -73,8 +81,9 @@ import UIKit
             controller.update(items: model.items, edge: model.edge, newerEdge: model.newerEdge)
         }
 
-        /// One display frame: the model's disk reads land (the spill answers on the main queue, and
-        /// `loadMore`'s task runs there), the list shows its rows and lays out. The run loop turns
+        /// One display frame: the model's disk reads land (the spill answers on the main run loop,
+        /// ``Host/init``; `loadMore`'s task needs no turn here: the first page is the whole list),
+        /// the list shows its rows and lays out. The run loop turns
         /// here and the test never suspends, as in the other PagedList suites: an `await` per frame
         /// gave the main actor to the suites running beside it in a full kit run, about 4.7 s a step
         /// (fleet dac49ea1, ultra1-guest).

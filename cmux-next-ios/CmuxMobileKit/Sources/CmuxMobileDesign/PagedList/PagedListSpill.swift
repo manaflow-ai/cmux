@@ -2,42 +2,18 @@ import Foundation
 import os
 import Synchronization
 
-/// Runs `body` once on the main thread, at the next turn of the main run loop or of the main queue,
-/// whichever comes first. A spill's answer lands in a run loop turned from inside a main-queue job
-/// too: Core Foundation does not drain the main queue in a run loop nested in one (a test spinning
-/// `RunLoop.main` on the main actor), so a read answered by `DispatchQueue.main.async` alone never
-/// landed there (I13: the window test stood at the end of the rows in memory for 3 s, fleet 8a5ceca7).
-/// The app's run loop drains both; whichever runs first answers, the other does nothing.
-func pagedListOnMain(_ body: @escaping @MainActor @Sendable () -> Void) {
-    let once = PagedListOnce()
-    let run: @Sendable () -> Void = {
-        guard once.claim() else { return }
-        MainActor.assumeIsolated { body() }
-    }
-    let main = CFRunLoopGetMain()
-    CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue, run)
-    CFRunLoopWakeUp(main)
-    DispatchQueue.main.async(execute: run)
-}
-
-/// True the first time only.
-private final class PagedListOnce: Sendable {
-    private let ran = Mutex(false)
-
-    func claim() -> Bool {
-        ran.withLock { ran in
-            defer { ran = true }
-            return !ran
-        }
-    }
-}
-
 /// Where a bounded ``PagedListModel`` keeps the rows it holds out of memory (verify/paged-list.md,
 /// "Memory"): one append-only file per list in the app's caches, read back by offset through an
 /// index in memory (id → offset, length; a few dozen bytes a row). The file belongs to its model and
 /// goes with it. Every list's files together stay under ``PagedListSpillBudget/capBytes`` (1 GB by
 /// default); past it a row stays in memory instead, so nothing is ever lost. All file work runs in
 /// order on one serial queue, off the main thread: a write queued before a read is seen by it.
+/// How a spill's answer gets to the main thread: `DispatchQueue.main.async` (the default, the app's).
+/// A test whose body runs on the main actor turns the main run loop itself, where Core Foundation
+/// doesn't drain the main queue (a run loop nested in a main-queue job), so it passes one that posts
+/// to the main run loop instead (PagedListCodeScrollWindowTests).
+typealias PagedListDeliver = @Sendable (@escaping @Sendable () -> Void) -> Void
+
 final class PagedListSpill<Item: Codable & Sendable & Identifiable>: @unchecked Sendable where Item.ID: Sendable & Hashable {
     private struct Record {
         var offset: UInt64
@@ -57,8 +33,11 @@ final class PagedListSpill<Item: Codable & Sendable & Identifiable>: @unchecked 
     private let decoder = JSONDecoder()
     private static var log: Logger { Logger(subsystem: "dev.cmux.mobile", category: "PagedListSpill") }
 
-    init() {
+    private let deliver: PagedListDeliver
+
+    init(deliver: @escaping PagedListDeliver = { DispatchQueue.main.async(execute: $0) }) {
         url = PagedListSpillBudget.shared.directory.appendingPathComponent("\(UUID().uuidString).spill")
+        self.deliver = deliver
     }
 
     deinit {
@@ -115,7 +94,7 @@ final class PagedListSpill<Item: Codable & Sendable & Identifiable>: @unchecked 
                 }
             }
             let answer = found
-            pagedListOnMain { done(answer) }
+            deliver { MainActor.assumeIsolated { done(answer) } }
         }
     }
 
@@ -123,7 +102,7 @@ final class PagedListSpill<Item: Codable & Sendable & Identifiable>: @unchecked 
     func stats(_ done: @escaping @MainActor @Sendable (_ onDisk: Int, _ inOverflow: Int, _ fileBytes: Int) -> Void) {
         queue.async { [self] in
             let counts = (index.count, overflow.count, Int(end))
-            pagedListOnMain { done(counts.0, counts.1, counts.2) }
+            deliver { MainActor.assumeIsolated { done(counts.0, counts.1, counts.2) } }
         }
     }
 
