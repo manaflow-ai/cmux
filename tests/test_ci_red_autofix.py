@@ -345,6 +345,26 @@ class TriageTests(unittest.TestCase):
         self.assertEqual(out["action"], "report")
         self.assertIn("escape sequences", out["why"])
 
+    def test_triage_uses_executed_output_to_decide_whether_to_rerun(self):
+        header = (
+            "Build\tCompile\t2026-11-25T10:00:00.1Z ##[group]Run ./build.sh\n"
+            "Build\tCompile\t2026-11-25T10:00:00.2Z \x1b[36;1m"
+            "if [[ $status = 137 ]]; then echo 'killed by signal 9'; fi\x1b[0m\n"
+            "Build\tCompile\t2026-11-25T10:00:00.3Z ##[endgroup]\n"
+        )
+        job = {"id": 9, "name": "Build", "conclusion": "failure", "steps": []}
+        for message, want in (("Configuration rejected", "fix"), ("killed by signal 9", "rerun")):
+            with self.subTest(message=message):
+                annotation = f"##[error]{message}"
+                out, _ = self.run_triage({
+                    ("GET", "repos/o/r/actions/runs/7"): self.RUN,
+                    ("GET", "repos/o/r/actions/runs/7/jobs"): {"jobs": [job]},
+                    ("GET", "repos/o/r/actions/jobs/9/logs"):
+                        header + f"Build\tCompile\t2026-11-25T10:00:01Z {annotation}\n",
+                }, "")
+                self.assertEqual(out["action"], want)
+                self.assertEqual(out["jobs"][0]["excerpt"], [annotation])
+
     def test_stale_open_fix_is_refreshed_and_current_one_stops(self):
         # CodeRabbit 4691805846: a fix refused for a moved base is rebuilt on the new tip by the red's next run.
         report = {"target": "main", "existing": [{"number": 5, "state": "open", "url": "u", "sha": "c" * 40,

@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PATHS = (
     "docs/internal/machine-router.md",
     "docs/cloud-startup-latency.md",
+    "docs/cloud-startup-latency",
 )
 
 
