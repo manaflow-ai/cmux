@@ -144,7 +144,7 @@ enum EffectRenderer {
         let size = CGSize(width: 24, height: 24)
         let emitter = CAEmitterLayer()
         let colors = color.map { rgb in
-            [CGColor(srgbRed: CGFloat((rgb >> 16) & 0xFF) / 255, green: CGFloat((rgb >> 8) & 0xFF) / 255,
+            [CGColor(srgbRed: CGFloat((rgb >> 16) & 0xFF) / 255, green: CGFloat((rgb >> 8) & 0xFF) / 255, // colour-allow: the extension's own spark colour, not a theme colour
                      blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)]
         } ?? AppSceneParticlesNSView.defaultColors(.embers)
         ParticlePresets.configure(emitter, preset: .sparkles, colors: colors, size: size, down: host.isFlipped ? 1 : -1, burst: true)
@@ -177,12 +177,7 @@ enum EffectRenderer {
         guard let layer = host.layer else { return "not_visible" }
         // One at a time: a shake asked for while one plays is refused, never stacked.
         if layer.animation(forKey: shakeKey) != nil { return "rate_limited" }
-        let amplitude = 2 + 6 * intensity
-        let shake = CAKeyframeAnimation(keyPath: "transform.translation.x")
-        shake.values = [0, -amplitude, amplitude, -amplitude * 0.6, amplitude * 0.6, -amplitude * 0.25, 0]
-        shake.duration = 0.24
-        shake.isAdditive = true
-        shake.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        guard let shake = Motion.appScenes.shakeAnimation(amplitude: 2 + 6 * intensity) else { return "reduce_motion" }
         layer.add(shake, forKey: shakeKey)
         return nil
     }
