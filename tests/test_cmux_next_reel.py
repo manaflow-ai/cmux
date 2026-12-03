@@ -420,5 +420,43 @@ class RefusalTests(unittest.TestCase):
             self.assertTrue(json.loads((tmp / "out/reel.json").read_text())["treeTruncated"])
 
 
+class ListingTests(unittest.TestCase):
+    def test_the_listing_reads_only_the_wanted_folders_never_the_whole_branch(self):
+        # Runs 47165552366, 47179796371, 47184506219: the branch's recursive listing passed GitHub's
+        # 10 s limit (HTTP 500, "unexpected end of JSON input"), so every reel failed.
+        spec = importlib.util.spec_from_file_location("media_reel_listing", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        top = {"truncated": False, "tree": [
+            {"path": ".cmux-pr-media-retention.json", "type": "blob", "sha": "r"},
+            {"path": "11", "type": "tree", "sha": "s11"},
+            {"path": "22", "type": "tree", "sha": "s22"},
+            {"path": "99", "type": "tree", "sha": "s99"},
+            {"path": "nightly-next", "type": "tree", "sha": "snn"},
+        ]}
+        subtrees = {
+            "s11": {"truncated": False, "tree": [{"path": "aaaaaaaa", "type": "tree"},
+                                                 {"path": "aaaaaaaa/next-core-after/tour.mp4", "type": "blob"}]},
+            "s22": {"truncated": True, "tree": [{"path": "cccccccc/next-core-after/tour.mp4", "type": "blob"}]},
+        }
+        calls = []
+
+        def gh(args):
+            calls.append(args[1])
+            self.assertNotIn("pr-media?recursive", args[1])
+            if args[1] == "repos/manaflow-ai/cmux/git/trees/pr-media":
+                return json.dumps(top)
+            return json.dumps(subtrees[args[1].split("/")[-1].split("?")[0]])
+
+        args = module.argparse.Namespace(tree=None, repo="manaflow-ai/cmux")
+        with mock.patch.object(module, "gh", side_effect=gh):
+            tree = module.load_tree(args, {11, 22, 33})
+        self.assertEqual(calls, ["repos/manaflow-ai/cmux/git/trees/pr-media",
+                                 "repos/manaflow-ai/cmux/git/trees/s11?recursive=1",
+                                 "repos/manaflow-ai/cmux/git/trees/s22?recursive=1"])
+        self.assertTrue(tree["truncated"])
+        self.assertEqual([n["path"] for n in tree["tree"] if n["type"] == "blob"],
+                         ["11/aaaaaaaa/next-core-after/tour.mp4", "22/cccccccc/next-core-after/tour.mp4"])
+
 if __name__ == "__main__":
     unittest.main()
