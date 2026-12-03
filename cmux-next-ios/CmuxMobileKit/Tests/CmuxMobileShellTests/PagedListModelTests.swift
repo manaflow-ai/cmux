@@ -210,7 +210,9 @@ struct PagedListModelGuardTests {
             await drain(model)
         }
         #expect(model.total == 1000)
-        #expect(model.valuesInMemory <= 200, "\(model.valuesInMemory) values in memory with a window of 200")
+        // The rows shown and the rows read ahead of the reader together (I9-4).
+        let cap = 200
+        #expect(model.valuesInMemory <= cap, "\(model.valuesInMemory) values in memory with a window of 200")
         let onDisk = await withCheckedContinuation { done in model.spillStats { onDisk, _, _ in done.resume(returning: onDisk) } }
         #expect(onDisk >= 800, "only \(onDisk) rows on disk")
         // Back to the newest rows: read back from disk.
@@ -218,7 +220,7 @@ struct PagedListModelGuardTests {
         await drain(model)
         #expect(model.items.first?.id == 0, "the newest rows did not come back from disk")
         #expect(model.newerEdge == .end)
-        #expect(model.valuesInMemory <= 200)
+        #expect(model.valuesInMemory <= cap)
     }
 
     // PagedListSection lives in PagedListController.swift, which builds for iOS only.
@@ -252,13 +254,15 @@ struct PagedListModelGuardTests {
             worst = max(worst, model.valuesInMemory, sections().reduce(0) { $0 + $1.items.count })
         }
         #expect(model.total == total)
-        #expect(worst <= 300, "\(worst) rows held across the sections with a window of 300")
+        // The rows shown and the rows read ahead together (I9-4); the sections show only the rows shown.
+        let cap = 300
+        #expect(worst <= cap, "\(worst) rows held across the sections with a window of 300")
         // Deep in Recent: the first sections are on disk, not held beside the window.
         #expect(!sections().contains { $0.id == "needs" }, "Needs You stayed in memory while the reader was deep in Recent")
         model.showNewest()
         await drain(model)
         #expect(sections().first?.id == "needs", "Needs You did not come back from disk")
-        #expect(model.valuesInMemory <= 300)
+        #expect(model.valuesInMemory <= cap)
     }
 
     /// Sections from runs: consecutive rows with one key make one section; a key that comes back
@@ -274,25 +278,75 @@ struct PagedListModelGuardTests {
     #endif
 
     /// The list asks for the next rows on every scroll step near the edge: asking twice before the
-    /// first answer lands must not move the window twice, past the row being read.
+    /// first answer lands must not move the window twice, past the row being read. The window keeps
+    /// the reader in its middle, so a reader near the window's older end moves it toward the older
+    /// rows, and asking again moves nothing.
     @Test func askingTwiceMovesTheWindowOnce() async {
         let script = Script()
         script.pages["first"] = PagedListPage(items: Self.rows(0...399), nextCursor: nil)
         let model = PagedListModel<Row>(direction: .down, memory: .window(120)) { try await script.page($0) }
         await model.loadFirst()
-        model.reading(100)
+        // 90 rows shown of a window of 120 (30 read ahead), 0...89; a reader as far from their middle
+        // as the rows read ahead reach: the window moves by them (30...119).
+        let reader = 75
+        model.reading(reader)
         await drain(model)
-        #expect(model.items.contains { $0.id == 100 })
+        let half = (120 - PagedListMemory.readAhead(window: 120)) / 2
+        #expect(model.items.contains { $0.id == reader })
+        #expect(model.items.contains { $0.id == reader + half - 1 }, "the window did not move toward the older rows")
         await model.loadMore()
         await model.loadMore()
         await drain(model)
-        #expect(model.items.contains { $0.id == 100 }, "the window moved past the row being read")
-        #expect(model.items.contains { $0.id == 180 }, "the window did not move toward the older rows")
-        // Asked again with the rows back: the reader is already a quarter window from the newer side.
+        #expect(model.items.contains { $0.id == reader }, "the window moved past the row being read")
         let shown = model.items.map(\.id)
+        #expect(shown.firstIndex(of: reader) == half, "the reader is not in the window's middle: \(shown.first ?? -1)...\(shown.last ?? -1)")
+        // Asked again with the rows back: the window already keeps the reader in its middle.
         await model.loadMore()
         await drain(model)
         #expect(model.items.map(\.id) == shown, "asking again moved the window")
+    }
+
+    /// I9-4: a window that moves under a reader going row by row (a fast scroll) takes the rows it
+    /// reaches from the ones read ahead: every move lands whole at once, the rows that leave and the
+    /// rows that come in one update, with no row still on its way from disk (no edge spinning, no
+    /// second update when the disk answers). Both ways, past a turn. Memory stays within the window
+    /// and the rows read ahead.
+    @Test func aMovingWindowNeverWaitsOnTheDisk() async {
+        let script = Script()
+        script.pages["first"] = PagedListPage(items: Self.rows(0...1999), nextCursor: nil)
+        let model = PagedListModel<Row>(direction: .down, memory: .window(200)) { try await script.page($0) }
+        await model.loadFirst()
+        await drain(model)
+        let cap = 200
+        let span = 200 - PagedListMemory.readAhead(window: 200)
+        var waited: [Int] = []
+        func step(_ id: Int) async {
+            let moves = model.windowMoves
+            model.reading(id)
+            // The list asks for both ends on every scroll step while they are near (short rows, a
+            // tall screen): the reader's own direction holds.
+            await model.loadMore()
+            model.loadNewer()
+            if model.windowMoves != moves {
+                // The move's one update: whole, and nothing left to read for it.
+                if model.items.count != span || model.edge == .loading || model.newerEdge == .loading { waited.append(id) }
+                #expect(model.items.contains { $0.id == id }, "the window moved past the row being read, \(id)")
+            }
+            #expect(model.valuesInMemory <= cap, "\(model.valuesInMemory) values in memory at row \(id)")
+            // The time between two rows of a scroll: the reads ahead land.
+            await drain(model)
+        }
+        for id in 0 ..< 1500 { await step(id) }
+        let down = model.windowMoves
+        // A move each read-ahead's worth of rows (50), no more often: each one is a list update.
+        let every = PagedListMemory.readAhead(window: 200)
+        #expect(down >= 1300 / every && down <= 1500 / every, "the window moved \(down) times over 1500 rows")
+        // The reader turns back toward the newest rows: the rows ahead are on that side now.
+        for id in (0 ..< 1500).reversed() { await step(id) }
+        #expect(model.windowMoves > down, "the window did not follow the reader back")
+        #expect(waited.isEmpty, "moves that waited on the disk at rows \(waited.prefix(10))")
+        #expect(model.items.first?.id == 0)
+        #expect(model.lostRows == 0)
     }
 
     /// An edit that lands while the row's disk read runs is newer than what the read returns.
@@ -301,15 +355,305 @@ struct PagedListModelGuardTests {
         script.pages["first"] = PagedListPage(items: Self.rows(0...399), nextCursor: nil)
         let model = PagedListModel<Row>(direction: .down, memory: .window(120)) { try await script.page($0) }
         await model.loadFirst()
-        // No awaits from here: the read of rows 120...159 stays in flight.
-        model.reading(100)
-        model.update(Row(id: 150, text: "edited while read"))
-        // Row 150 leaves the window (its edit goes to disk), then comes back while the read still runs.
+        // No awaits from here. The window moves to 30...119 and reads 120...149 ahead: row 140's read
+        // stays in flight.
+        model.reading(75)
+        model.update(Row(id: 140, text: "edited while read"))
+        // Row 140 is held read ahead; the jump to the newest rows sends it (and its edit) to disk,
+        // then it comes into the window (60...149) while the first read still runs.
         model.showNewest()
-        model.reading(100)
+        model.reading(75)
+        model.reading(105)
         await drain(model)
         await drain(model)
-        #expect(model.items.first { $0.id == 150 }?.text == "edited while read", "the disk's older value replaced the edit")
+        #expect(model.items.first { $0.id == 140 }?.text == "edited while read", "the disk's older value replaced the edit")
+    }
+
+    /// The same edit to a row read ahead (not yet in the window): the read's older value is dropped
+    /// and the row read again, so the rows ahead are all there when the window moves to them.
+    @Test func anEditToARowReadAheadDuringItsReadWins() async {
+        let script = Script()
+        script.pages["first"] = PagedListPage(items: Self.rows(0...399), nextCursor: nil)
+        let model = PagedListModel<Row>(direction: .down, memory: .window(120)) { try await script.page($0) }
+        await model.loadFirst()
+        model.reading(75)
+        model.update(Row(id: 140, text: "edited while read"))
+        model.showNewest()
+        model.reading(75)
+        await drain(model)
+        await drain(model)
+        // Rows 120...149 are read ahead: the window takes them as it moves, 140 with its edit.
+        let moves = model.windowMoves
+        model.reading(105)
+        #expect(model.windowMoves == moves + 1)
+        #expect(model.edge != .loading, "the move waited on the disk for a row read ahead")
+        #expect(model.items.first { $0.id == 140 }?.text == "edited while read", "the disk's older value replaced the edit")
+    }
+
+    /// I9-4: with a list that sizes rows (``PagedListModel/prepare``), the rows read ahead are handed
+    /// to it once they have all landed, nearest the window first, and a move the reader is due
+    /// waits until it has sized them: the move's update then lays them out at known heights. A
+    /// reader that nears the window's end first moves it at once.
+    @Test func aMoveWaitsForTheListToSizeItsRows() async {
+        let script = Script()
+        script.pages["first"] = PagedListPage(items: Self.rows(0...1999), nextCursor: nil)
+        let model = PagedListModel<Row>(direction: .down, memory: .window(200)) { try await script.page($0) }
+        var asked: [[Int]] = []
+        var answer: (@MainActor (Bool) -> Void)?
+        model.prepare = { rows, done in
+            asked.append(rows.map(\.id))
+            answer = done
+        }
+        await model.loadFirst()
+        await drain(model)
+        // 150 shown (0...149), 150...199 read ahead and handed to the list.
+        #expect(asked == [Array(150 ..< 200)], "asked to size \(asked.map { "\($0.first ?? -1)...\($0.last ?? -1)" })")
+        let moves = model.windowMoves
+        // Past the point a move is due (125), 19 rows from the window's end: it waits.
+        model.reading(130)
+        #expect(model.windowMoves == moves, "the window moved before its rows were sized")
+        #expect(model.items.last?.id == 149)
+        model.reading(131)
+        #expect(model.windowMoves == moves)
+        // A row back (a fling's last row, a finger easing back) is no turn: the rows read ahead stay.
+        model.reading(130)
+        model.reading(131)
+        #expect(model.windowMoves == moves)
+        #expect(asked.count == 1, "a one-row jitter dropped the rows read ahead")
+        answer?(true)
+        #expect(model.windowMoves == moves + 1, "the window did not move once its rows were sized")
+        // By the rows read ahead (50...199), all in memory, though the reader went on while it waited.
+        #expect(model.items.first?.id == 50 && model.items.last?.id == 199)
+        #expect(model.edge != .loading, "the move waited on the disk")
+        #expect(model.preparedMoves == 1 && model.unpreparedMoves == 0)
+        #expect(model.valuesInMemory <= 200)
+        await drain(model)
+        // The next rows ahead are handed over in turn.
+        #expect(asked.count == 2 && asked.last?.first == 200, "the next rows ahead were not handed over: \(asked.count)")
+    }
+
+    /// A screen showing more rows than the window's middle leaves (a tall sheet of short rows): its
+    /// top row never strays far enough to move the window, so the list's ask at the window's end
+    /// moves it, by the rows read ahead. Before, the window stopped there for good, its edge spinning.
+    @Test func aTallScreenAtTheWindowsEndMovesItWhenTheListAsks() async {
+        let script = Script()
+        script.pages["first"] = PagedListPage(items: Self.rows(0...399), nextCursor: nil)
+        let model = PagedListModel<Row>(direction: .down, memory: .window(120)) { try await script.page($0) }
+        await model.loadFirst()
+        await drain(model)
+        // 90 shown (0...89), 30 rows on screen: the top row goes at most to 60.
+        model.screenRows = 30
+        for id in 0 ... 60 {
+            model.reading(id)
+            await model.loadMore()
+            await drain(model)
+        }
+        #expect(model.windowMoves > 0, "the window never moved under a screen at its end")
+        #expect((model.items.last?.id ?? 0) > 89, "the rows past the window never came: \(model.items.last?.id ?? -1)")
+        #expect(model.items.contains { $0.id == 60 }, "the window moved past the row being read")
+        #expect(model.valuesInMemory <= 120)
+    }
+
+    /// The same in both directions, with a screen of 30 and of 60 rows over a window of 120 (90
+    /// shown): every row on screen, the cut row above the reported one included, stays in the list
+    /// through the move (an `.up` list's screen runs from its top row toward the newer rows, a
+    /// `.down` list's toward the older). The move never brings the other end near: the list's asks
+    /// for both ends on every step after it move nothing more (a 60-row screen moved back and forth
+    /// for good). A 30-row screen then goes back to the newer rows by itself.
+    @Test(arguments: [(PagedListDirection.down, 30), (.down, 60), (.up, 30), (.up, 60)])
+    func aMoveAtTheWindowsEndKeepsEveryRowOnScreen(direction: PagedListDirection, rows: Int) async {
+        let script = Script()
+        script.pages["first"] = PagedListPage(items: Self.rows(0...399), nextCursor: nil)
+        let model = PagedListModel<Row>(direction: direction, memory: .window(120)) { try await script.page($0) }
+        await model.loadFirst()
+        await drain(model)
+        model.screenRows = rows
+        // The ids on screen with the reported (top) row `top`, with the cut row before it.
+        func screen(top: Int) -> [Int] { direction == .down ? Array(top - 1 ..< top + rows) : Array(top - rows + 1 ... top + 1) }
+        func check(_ shown: [Int], _ what: String) {
+            let held = Set(model.items.map(\.id))
+            let gone = shown.filter { $0 >= 0 && !held.contains($0) }
+            #expect(gone.isEmpty, "\(direction) \(rows) rows, \(what): rows on screen left the list: \(gone.prefix(5))")
+        }
+        // The screen at the window's older end (row 89).
+        let olderTop = direction == .down ? 90 - rows : 89
+        model.reading(olderTop)
+        await model.loadMore()
+        await drain(model)
+        #expect(model.windowMoves == 1, "\(direction) \(rows): no move toward the older rows")
+        #expect((model.items.map(\.id).max() ?? 0) > 89, "\(direction) \(rows): the rows past the window never came")
+        check(screen(top: olderTop), "older")
+        // The list asks for both ends on every step: nothing moves back.
+        for _ in 0 ..< 5 {
+            await model.loadMore()
+            model.loadNewer()
+            await drain(model)
+        }
+        #expect(model.windowMoves == 1, "\(direction) \(rows): the window moved \(model.windowMoves - 1) more times between its ends")
+        check(screen(top: olderTop), "after the asks")
+        guard rows == 30 else { return }
+        // Back to the window's newer end (row 30): the reader's own move.
+        let newerTop = direction == .down ? 30 : 30 + rows - 1
+        model.reading(newerTop)
+        await drain(model)
+        #expect(model.windowMoves == 2, "\(direction) \(rows): no move toward the newer rows")
+        #expect(model.items.contains { $0.id == 0 })
+        check(screen(top: newerTop), "newer")
+    }
+
+    /// A screen nearly as tall as the window has both ends near: the list's asks for both on every
+    /// step move nothing (each move would only bring the other end near). The window is off the
+    /// list's head, so both asks are live.
+    @Test func aScreenNearBothEndsMovesNothingWhenTheListAsksForBoth() async {
+        let script = Script()
+        script.pages["first"] = PagedListPage(items: Self.rows(0...399), nextCursor: nil)
+        let model = PagedListModel<Row>(direction: .down, memory: .window(120)) { try await script.page($0) }
+        await model.loadFirst()
+        await drain(model)
+        // Off the head first: a 1-row reader at 75 moves the window to 30...119.
+        model.reading(75)
+        await drain(model)
+        let moves = model.windowMoves
+        #expect(moves == 1 && model.items.first?.id == 30)
+        model.screenRows = 80
+        model.reading(36)
+        for _ in 0 ..< 10 {
+            await model.loadMore()
+            model.loadNewer()
+            await drain(model)
+        }
+        #expect(model.windowMoves == moves, "the window moved \(model.windowMoves - moves) times between its ends")
+    }
+
+    /// The margin a waiting move keeps is counted from the screen's leading row, not its top one:
+    /// with 20 rows on screen, a move due with the top row at 125 (the screen ending at 144, 5 rows
+    /// from the window's end) goes at once.
+    @Test func aWaitingMoveCountsItsMarginFromTheScreensLeadingRow() async {
+        let script = Script()
+        script.pages["first"] = PagedListPage(items: Self.rows(0...1999), nextCursor: nil)
+        let model = PagedListModel<Row>(direction: .down, memory: .window(200)) { try await script.page($0) }
+        model.prepare = { _, _ in }
+        await model.loadFirst()
+        await drain(model)
+        model.screenRows = 20
+        let moves = model.windowMoves
+        model.reading(125)
+        #expect(model.windowMoves == moves + 1, "the move waited with the screen at the window's end")
+    }
+
+    /// A live list (Home: a Chief that posts moves to the top, 10 times a second) shifts the rows
+    /// ahead by one with each move out of the window. The sizing running is not restarted for it:
+    /// what it sized counts, the rest is asked for once it answers, and the move that waits goes
+    /// once all but a few rows are sized (it measured none before: every move went unsized).
+    @Test func liveMovesDuringSizingDoNotRestartIt() async {
+        let script = Script()
+        script.pages["first"] = PagedListPage(items: Self.rows(0...399), nextCursor: nil)
+        let model = PagedListModel<Row>(direction: .down, memory: .window(200)) { try await script.page($0) }
+        var asked: [[Int]] = []
+        var answers: [@MainActor (Bool) -> Void] = []
+        model.prepare = { rows, done in
+            asked.append(rows.map(\.id))
+            answers.append(done)
+        }
+        await model.loadFirst()
+        await drain(model)
+        #expect(asked.count == 1)
+        // Off the head first (a move within the head's window shifts nothing ahead): 50...199,
+        // and 200...249 read ahead and handed over.
+        model.reading(130)
+        answers.last?(true)
+        await drain(model)
+        #expect(model.windowMoves == 1 && model.items.first?.id == 50)
+        #expect(asked.count == 2 && asked.last?.first == 200, "the next rows ahead were not handed over")
+        // Due again (index 130), 19 rows from the end: it waits.
+        model.reading(180)
+        let moves = model.windowMoves
+        #expect(moves == 1, "the move did not wait")
+        // Rows in the window move to the top while the sizing runs: each shifts the rows ahead by one.
+        for id in [60, 70, 80] {
+            model.receive([.move(id, after: nil)])
+            await drain(model)
+        }
+        #expect(asked.count == 2, "the sizing was asked again \(asked.count - 2) times while it ran")
+        #expect(model.windowMoves == moves, "the move went before the sizing answered")
+        answers.last?(true)
+        await drain(model)
+        // 47 of the 50 ahead were sized; the 3 that shifted in are asked for (all 50: the list skips
+        // the ones it sized), and the move goes (its new rows ahead are asked for once they land).
+        #expect(asked.count >= 3, "the rest were not asked for")
+        #expect(asked.count >= 3 && asked[2].count == 50, "asked \(asked.count >= 3 ? asked[2].count : 0) rows")
+        #expect(model.windowMoves == moves + 1, "the move still waits with 3 rows unsized")
+        #expect(model.preparedMoves == 2)
+        #expect(model.valuesInMemory <= 200)
+    }
+
+    /// A move that goes ahead unsized (the reader reached the window's end first) leaves the sizing
+    /// running for rows no longer ahead: the new rows ahead are asked for at once, not after it.
+    @Test func aSizingForRowsNoLongerAheadIsReplaced() async {
+        let script = Script()
+        script.pages["first"] = PagedListPage(items: Self.rows(0...1999), nextCursor: nil)
+        let model = PagedListModel<Row>(direction: .down, memory: .window(200)) { try await script.page($0) }
+        var asked: [[Int]] = []
+        var answers: [@MainActor (Bool) -> Void] = []
+        model.prepare = { rows, done in
+            asked.append(rows.map(\.id))
+            answers.append(done)
+        }
+        await model.loadFirst()
+        await drain(model)
+        #expect(asked.count == 1 && asked.first?.first == 150)
+        // Within the margin of the window's end, the sizing unanswered: the move goes unsized.
+        model.reading(140)
+        await drain(model)
+        #expect(model.unpreparedMoves == 1)
+        #expect(asked.count == 2, "the new rows ahead waited behind the sizing of rows no longer ahead")
+        #expect(asked.last?.first == 200, "asked for \(asked.last?.first ?? -1)...")
+        // The replaced sizing answering late counts for nothing.
+        answers.first?(true)
+        #expect(asked.count == 2)
+        // The current one answering lets the next move go sized.
+        answers.last?(true)
+        await drain(model)
+        model.reading(180)
+        await drain(model)
+        #expect(model.preparedMoves == 1, "the move after it went unsized")
+        #expect(model.valuesInMemory <= 200)
+    }
+
+    /// A list attached after the rows read ahead landed (a source with its first page on hand
+    /// stages them as the model is made) is asked to size them at once.
+    @Test func aListAttachedLaterIsAskedToSizeTheRowsAlreadyAhead() async {
+        let script = Script()
+        script.pages["first"] = PagedListPage(items: Self.rows(0...1999), nextCursor: nil)
+        let model = PagedListModel<Row>(direction: .down, memory: .window(200)) { try await script.page($0) }
+        await model.loadFirst()
+        await drain(model)
+        var asked: [[Int]] = []
+        model.prepare = { rows, _ in asked.append(rows.map(\.id)) }
+        #expect(asked == [Array(150 ..< 200)], "the rows already ahead were not handed to the list")
+    }
+
+    /// A move waiting for its rows' sizes goes ahead without them once the reader is within a
+    /// screen of the window's end (``PagedListModel/edgeMargin(_:)``): the reader never reaches an
+    /// edge that waits on the sizing.
+    @Test func aReaderNearTheWindowsEndMovesItWithoutWaiting() async {
+        let script = Script()
+        script.pages["first"] = PagedListPage(items: Self.rows(0...1999), nextCursor: nil)
+        let model = PagedListModel<Row>(direction: .down, memory: .window(200)) { try await script.page($0) }
+        var asked = 0
+        model.prepare = { _, _ in asked += 1 }
+        await model.loadFirst()
+        await drain(model)
+        #expect(asked == 1)
+        let moves = model.windowMoves
+        model.reading(130)
+        #expect(model.windowMoves == moves)
+        // 149 - 140 = 9 rows from the end: at most the margin (12).
+        model.reading(140)
+        #expect(model.windowMoves == moves + 1, "the reader reached the window's end with the move still waiting")
+        #expect(model.items.contains { $0.id == 140 } && model.items.contains { $0.id == 199 })
+        #expect(model.unpreparedMoves == 1)
+        #expect(model.edge != .loading, "the move waited on the disk")
     }
 
     @Test func anEditToARowOnDiskComesBackEdited() async {

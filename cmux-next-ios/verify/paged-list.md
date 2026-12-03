@@ -35,6 +35,7 @@ and footer the list layout's supplementaries: they scroll with the rows (PagedLi
 | `.pagedAppearance(.insetGrouped, minRowHeight:)` | The system's grouped rows, as a SwiftUI `Form` or a Settings page: list cells (rounded groups, system separators, the grouped cell background and its tap highlight), the system's row margins and a 44 pt minimum height, grouped header and footer text. The screen draws `bgGrouped` behind the list. `.plain` (the default) keeps the app's own rows: edge to edge, separators drawn by the row |
 | `.pagedSectionHeader { head in }` / `.pagedSectionFooter { head in }` | The screen's own views for headers and footers (default: the system's text for the list's look). A header is drawn again when its text or `info` changes; its height is kept like a row's |
 | `.pagedHeader { }` / `.pagedFooter { }` | A view above every section (Home's pinned tiles, an intro) or below them. Drawn again on each update; a height change above the reader moves nothing they read |
+| `.pagedHeader(id:) { }` / `.pagedFooter(id:) { }` | The same, with `id` saying what it draws (its input or a version): an update with the same `id` (a window move, a page) neither draws nor measures it again; its height is kept per `id`, width and text size (I9-4: Home's header measured 18 ms inside each window move) |
 | `.pagedSectionSpacing(pt)` | The gap above each section but the first (Workspaces: 4 pt) |
 | `.pagedOnSelect(selectable:) { item in }` | A tap selects a row (system highlight, then the action). `selectable` leaves out rows holding their own control (a Toggle, a Menu, a Picker). Rows get no environment from the screen, so a `NavigationLink` inside one doesn't push: push from the action with `navigationDestination(item:)` or a path |
 | `.pagedSwipeActions(allowsFullSwipe:) { item in [...] }` | Trailing swipe in any section; `[]` for a row with none. `PagedListAction(isEnabled: false)` shows grey and does nothing; a disabled first action is never the full swipe's. Never a leading swipe (the team sidebar's) |
@@ -124,10 +125,26 @@ spinner or Try Again. `PagedListNewestPill` is a ready-made one; no screen uses 
 
 `PagedListModel(direction:source:memory: .window(N))` (rows that are `Codable`) holds every row's id in
 order (`PagedListOrder`, a linked list: a change anywhere is O(1)) but only about N values, the rows
-around the reader (at least 120). As the reader moves, the window recenters on them (when they leave
-its middle half); values that leave go to the list's spill file (`PagedListSpill`, one append-only
-file in Caches, an index in memory, one serial queue off the main thread) and values that enter are
-read back from it. The list shows the contiguous run in memory and an edge (spinner) at a side still
+around the reader (at least 120). A quarter of them (`PagedListMemory.readAhead(window:)`, 50 of 200)
+are the rows just past the end of the rows shown that the reader heads to, read back from disk ahead of
+the reader, off the main thread, and held unshown; the list shows the rest (150 of 200), the reader in
+their middle. When the reader is as far from that middle as the rows read ahead reach, the rows shown
+move by that much (50 rows), taking the rows read ahead from memory: the rows that leave and the rows
+that come land in one update, with no disk read and no second update between, once per 50 rows read
+(I9-4; it was two updates per 50, the trim and then the rows read back). Under a `PagedList(model)` the
+list sizes the rows read ahead into its height cache once they land, in each frame's spare time only (after
+the frame's layout is committed, up to 1 ms before its deadline and at most 4 ms, nothing in the frame after a
+late one), a list that can't size rows ahead (no height cache, grouped or editable rows) gives the model no
+sizing to wait for, and a move that is due waits until they are all sized, so its update lays them out at known heights
+with no SwiftUI sizing inside it; a reader within a quarter of the read-ahead of the window's end (12 rows
+of 200, counted from the screen's leading row) moves it at once, sized or not, and a move never shifts by
+more than the rows read ahead. The list reports how many rows are on screen, and the window keeps the
+screen in its middle. A screen that shows more rows than the window's middle leaves can't stray far
+enough on its own, so the list's ask at the window's end (`loadMore`, `loadNewer`) moves the window then.
+A turn takes 12 rows back, so a row of jitter keeps the rows read ahead. At most N values are in memory,
+the rows read ahead included. Values that leave go to the list's spill file (`PagedListSpill`, one append-only
+file in Caches, an index in memory, one serial queue off the main thread), or stay as read-ahead rows
+when the reader turns back toward them. The list shows the contiguous run in memory and an edge (spinner) at a side still
 reading from disk, the same edge a page read shows. All lists' files share a 1 GB cap
 (`PagedListSpillBudget`); past it a row stays in memory, so nothing is lost. Files go with their model,
 and an earlier launch's files are deleted when the first windowed list is made. A live arrival beyond
@@ -135,9 +152,14 @@ the window counts toward the indicator's `unseen`; the jump brings the newest ro
 
 The window's own guards:
 
-- Reaching the window's end moves it around the row being read, which ends a quarter window from the
-  side the window leaves. Asking again, before or after the rows are back, moves nothing, and no move
-  starts while a disk read runs, so the window never passes the reader.
+- The window follows the row being read, which it keeps in its middle; reaching the window's end reads
+  ahead on that side and moves nothing more (with no reader reported, the end is taken as the reader).
+  Asking again, before or after the rows are back, moves nothing, and no move starts while the window
+  waits on a disk read, so the window never passes the reader. A scroll faster than the read-ahead
+  (more than the rows read ahead between two reported rows) reads the rest from disk as before:
+  that side's edge spins until they land.
+- Nothing the model publishes is set again unchanged: a call that changes nothing the list shows (a read
+  ahead landing, an edit to a row out of the window) costs the screen no update.
 - A row changed while its disk read runs keeps the change: the read's older value is dropped and the
   row read again. A list read again from its first page drops every older read's answer.
 - A row the disk cannot give back (a failed read, a damaged record) is dropped from the list once

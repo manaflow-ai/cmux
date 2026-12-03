@@ -167,8 +167,28 @@ public final class PagedListProbe {
     public var slid: ((_ frames: Int) -> Void)?
     /// Rows arrived at the newest end under a resting finger and wait for it to lift.
     public var held: ((_ rows: Int) -> Void)?
+    /// An update that changed the rows shown, and what it cost on the main thread (ms): the diff and
+    /// the anchor before UIKit's snapshot apply, the apply, the layout pass after it, and the
+    /// restore of the reader with the rest of the update (the bench's window-move measure, I9-4).
+    public var applied: ((_ timing: PagedListApplyTiming) -> Void)?
+    /// Main-thread time (ms) of the list's hosting and sizing work, by kind: `chrome.redraw` (the
+    /// list header and footer drawn again), `chrome.measure` (their SwiftUI sizing pass),
+    /// `row.configure` (a row hosted in a cell), `row.measure` (a row's SwiftUI sizing pass, no
+    /// height known); prefixed `u.` inside an update (its apply and layout pass). I9-4.
+    public var cost: ((_ kind: String, _ ms: Double) -> Void)?
 
     public init() {}
+}
+
+/// What one update of the rows shown cost on the main thread, in milliseconds (``PagedListProbe/applied``).
+public struct PagedListApplyTiming: Sendable {
+    /// Rows came or went (not only values or edges).
+    public var rowsChanged: Bool
+    public var diff: Double
+    public var snapshot: Double
+    public var layout: Double
+    public var restore: Double
+    public var total: Double { diff + snapshot + layout + restore }
 }
 
 /// The list's cell ids: one per row, the paging edges, and the list's own header and footer.
@@ -300,6 +320,8 @@ struct PagedListSizing {
     /// Every size the view gives the layout, with the attributes the layout had for it: UIKit may
     /// move the offset for it outside a layout pass (a cell it prepares ahead of the scroll).
     var sized: ((UICollectionViewLayoutAttributes, CGFloat) -> Void)?
+    /// The time (ms) a measure took, when the list's probe listens (``PagedListProbe/cost``).
+    var timed: ((Double) -> Void)?
 
     func fit(_ attributes: UICollectionViewLayoutAttributes, textSize: UIContentSizeCategory,
              measure: (UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
@@ -310,7 +332,9 @@ struct PagedListSizing {
             sized?(attributes, height)
             return fitted
         }
+        let start = timed == nil ? 0 : CACurrentMediaTime()
         let fitted = measure(attributes)
+        if let timed { timed((CACurrentMediaTime() - start) * 1000) }
         measured?(width, fitted.size.height, textSize)
         sized?(attributes, fitted.size.height)
         return fitted
@@ -449,6 +473,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// The views above and below every section; set before ``update(sections:edge:newerEdge:)``.
     var listHeader: (() -> AnyView)?
     var listFooter: (() -> AnyView)?
+    /// What the header and footer draw (``PagedList/pagedHeader(id:_:)``): while it is the same, they
+    /// are not drawn or measured again (nil: drawn again on each update, measured each time).
+    var listHeaderID: AnyHashable?
+    var listFooterID: AnyHashable?
     /// A tap on a row (nil: rows don't select; their own buttons take taps), and which rows take one.
     var onSelect: ((Item) -> Void)? {
         didSet { collectionView.allowsSelection = onSelect != nil }
@@ -578,6 +606,74 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// Rows SwiftUI measured, and (when set) which (tests: a row with a known height measures nothing).
     private(set) var rowMeasures = 0
     var measuredIDs: [Item.ID]?
+    /// Rows SwiftUI measured inside an update's own layout passes (tests: a window move whose rows
+    /// were sized ahead, ``premeasure(_:done:)``, measures none there).
+    private(set) var updateRowMeasures = 0
+    /// Rows sized ahead of an update (``premeasure(_:done:)``), and the list header or footer measures.
+    private(set) var premeasures = 0
+    private(set) var chromeMeasures = 0
+    /// The header's and footer's heights by what they draw (``listHeaderID``), width and text size:
+    /// an update with the same ones measures neither again. A few entries; cleared past that.
+    private var chromeHeights: [ChromeKey: CGFloat] = [:]
+    private struct ChromeKey: Hashable {
+        let id: CellID
+        let input: AnyHashable
+        let width: CGFloat
+        let textSize: UIContentSizeCategory
+    }
+    /// What each chrome cell drew last (``listHeaderID``): ``redrawChrome()`` skips the same again.
+    private var drawnChrome: [CellID: AnyHashable] = [:]
+    /// A header or footer whose id changed (``redrawChrome()``): reconfigured by the next update,
+    /// so the layout fits it again for the new id (a redraw of a visible cell alone asks for no fit
+    /// when the update changes nothing else). Kept until an update applies (one held away lands
+    /// when the list comes back).
+    private var rechromed: Set<CellID> = []
+    /// The rows ``premeasure(_:done:)`` sizes, a few per frame, and what it calls when it is done.
+    private var sizingQueue: [Item] = []
+    private var sizingNext = 0
+    private var sizingDone: (@MainActor (Bool) -> Void)?
+    /// The last frame ``sizeAhead(_:)`` saw (its `timestamp`), and what a row has cost so far (s).
+    private var sizingLastFrame: CFTimeInterval = 0
+    private var sizingRowCost: CFTimeInterval = 0
+    /// Frames in a row that sized nothing (too little time to spare for a row): after a few, one
+    /// row anyway, so rows dearer than any frame's spare time still get sized.
+    private var sizingStarved = 0
+    /// Frames ``premeasure(_:done:)`` has waited for a row on screen to take the width from.
+    private var sizingWaits = 0
+    private var sizingWidth: CGFloat = 0
+    private var sizingLink: CADisplayLink?
+    /// Runs each frame's slice once the frame's layout is committed (the run loop's wait after it).
+    private var sizingObserver: CFRunLoopObserver?
+    /// The frame the display link last began (its start and deadline), still to be sliced.
+    private var sizingFrame: (start: CFTimeInterval, deadline: CFTimeInterval)?
+    /// Hidden in the list (``measureAhead(_:width:textSize:)``): it inherits every trait a row on
+    /// screen has, so a row sized ahead has the height it shows at.
+    private lazy var sizingCell: PagedListCell = {
+        let cell = PagedListCell(frame: .zero)
+        cell.isHidden = true
+        cell.isUserInteractionEnabled = false
+        cell.accessibilityElementsHidden = true
+        collectionView.addSubview(cell)
+        return cell
+    }()
+    /// The windowed model this list sizes rows ahead for (``PagedListModel/prepare``), how to take
+    /// that from it, and where the rows on screen are reported.
+    weak var preparesFor: AnyObject?
+    /// Whether the list gave ``preparesFor`` its sizing (``sizesAhead`` when it attached).
+    var preparesSizes = false
+    /// Whether the list can size rows ahead at all: rows it lays out from its height cache.
+    var sizesAhead: Bool { cachesHeights && !usesListCells }
+    var detachPrepare: ((AnyObject) -> Void)?
+    var reportScreenRows: ((Int) -> Void)?
+    /// The most main-thread time ``premeasure(_:done:)`` takes in a frame (s). It takes less: it
+    /// runs after the frame's own layout is committed and takes only what is left before the
+    /// frame's deadline less ``sizingReserve``, none in the frame after a late one, and no row it
+    /// expects to overrun that.
+    static var sizingSlice: CFTimeInterval { 0.004 }
+    /// What sizing ahead leaves free before a frame's deadline (s).
+    static var sizingReserve: CFTimeInterval { 0.001 }
+    /// The list layout's estimate for a row it hasn't sized (`UICollectionLayoutListConfiguration`'s).
+    static var estimatedRowHeight: CGFloat { 44 }
     /// What the list holds back: the latest update while it is off screen, applied as it comes back
     /// (a hidden list is never diffed or laid out), and the latest reorder while the person scrolls,
     /// applied when it rests (``holdsReorders``).
@@ -597,6 +693,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     isolated deinit {
         // A controller gone with a reorder still held: its rest check stops with it.
         restTimer?.invalidate()
+        sizingLink?.invalidate()
+        if let sizingObserver { CFRunLoopObserverInvalidate(sizingObserver) }
+        // A list gone mid-sizing: the model hears its rows weren't sized (its next list asks again).
+        if let sizingDone { RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { sizingDone(false) } } }
         // A list gone mid-scroll: the screen's completion still runs once (the row is no longer held).
         let ended = seek
         seek = nil
@@ -747,7 +847,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         collectionView.scrollsToTop = direction == .down
 
         let rowCell = UICollectionView.CellRegistration<PagedListCell, Item.ID> { [weak self] cell, _, id in
-            self?.configure(cell, id)
+            guard let self else { return }
+            self.timed("row.configure") { self.configure(cell, id) }
         }
         let groupedCell = UICollectionView.CellRegistration<PagedListGroupedCell, Item.ID> { [weak self] cell, _, id in
             self?.configure(cell, id)
@@ -760,7 +861,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             cell.backgroundConfiguration = .clear()
         }
         let chromeCell = UICollectionView.CellRegistration<PagedListCell, CellID> { [weak self] cell, _, id in
-            self?.configureChrome(cell, id)
+            guard let self else { return }
+            self.timed("chrome.redraw") { self.configureChrome(cell, id) }
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { [weak self] view, indexPath, id -> UICollectionViewCell? in
             switch id {
@@ -835,6 +937,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         var sizing = PagedListSizing()
         sizing.sized = { [weak self] attributes, height in self?.rowSized(attributes, height) }
+        if probe?.cost != nil { sizing.timed = { [weak self] ms in self?.cost("row.measure", ms) } }
         if cachesHeights {
             sizing.knownHeight = { [weak self] width, size in
                 guard let self else { return nil }
@@ -848,6 +951,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             sizing.measured = { [weak self] width, height, size in
                 guard let self else { return }
                 self.rowMeasures += 1
+                if self.updating { self.updateRowMeasures += 1 }
                 self.measuredIDs?.append(id)
                 self.keep(textSize: size)
                 self.heightClock += 1
@@ -869,24 +973,263 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
 
     /// The list's own header or footer (``PagedList/pagedHeader(_:)``): measured each time, as it
-    /// can change from outside the rows.
+    /// can change from outside the rows, unless the screen says what it draws
+    /// (``PagedList/pagedHeader(id:_:)``): then its height is kept for that, the width and the text
+    /// size, and a window move, which changes none of them, measures nothing (I9-4).
     private func configureChrome(_ cell: PagedListCell, _ id: CellID) {
         guard let view = (id == .listHeader ? listHeader : listFooter)?() else { return }
+        let input = id == .listHeader ? listHeaderID : listFooterID
         cell.contentConfiguration = UIHostingConfiguration { view }.margins(.all, 0)
         cell.backgroundConfiguration = .clear()
+        drawnChrome[id] = input
         var sizing = PagedListSizing()
         sizing.sized = { [weak self] attributes, height in self?.rowSized(attributes, height) }
+        if probe?.cost != nil { sizing.timed = { [weak self] ms in self?.cost("chrome.measure", ms) } }
+        if let input {
+            // Every fit while the id holds: an update's layout fits the header again (Home measured
+            // 18 ms in each window move), and with an id its height is the id's, width's and text
+            // size's (``PagedList/pagedHeader(id:_:)``: what changes it goes in the id).
+            sizing.knownHeight = { [weak self] width, size in
+                self?.chromeHeights[ChromeKey(id: id, input: input, width: width, textSize: size)]
+            }
+        }
+        sizing.measured = { [weak self] width, height, size in
+            guard let self else { return }
+            self.chromeMeasures += 1
+            guard let input else { return }
+            if self.chromeHeights.count >= 8 { self.chromeHeights.removeAll() }
+            self.chromeHeights[ChromeKey(id: id, input: input, width: width, textSize: size)] = height
+        }
         cell.sizing = sizing
+    }
+
+    /// Reports `ms` of `kind` to the probe (``PagedListProbe/cost``), marked `u.` inside an update.
+    private func cost(_ kind: String, _ ms: Double) {
+        probe?.cost?(updating ? "u.\(kind)" : kind, ms)
+    }
+
+    /// Runs `work`, timed as `kind` when a probe listens.
+    private func timed(_ kind: String, _ work: () -> Void) {
+        guard probe?.cost != nil else { return work() }
+        let start = CACurrentMediaTime()
+        work()
+        cost(kind, (CACurrentMediaTime() - start) * 1000)
     }
 
     /// Draws the list's header or footer again (the screen drew new values into it): it resizes
     /// itself, and a change above the reader keeps what they read in place, as a row's does.
+    /// One the screen says draws the same as before (``listHeaderID``) is left as it is.
     func redrawChrome() {
         for id in [CellID.listHeader, .listFooter] {
+            let input = id == .listHeader ? listHeaderID : listFooterID
+            if let input, drawnChrome[id] == input { continue }
             guard let indexPath = dataSource.indexPath(for: id),
                   let cell = collectionView.cellForItem(at: indexPath) as? PagedListCell else { continue }
-            configureChrome(cell, id)
+            // A new id says the header draws something else: the update reconfigures it, and its fit
+            // measures it for the new id (its height for that id isn't kept).
+            if input != nil {
+                rechromed.insert(id)
+                continue
+            }
+            timed("chrome.redraw") { configureChrome(cell, id) }
         }
+    }
+
+    // MARK: Sizing rows ahead
+
+    /// Sizes `rows`, which a window move will bring into the list (``PagedListModel``'s rows read
+    /// ahead), into the height cache before the move applies: a few per frame, in the time each
+    /// frame has to spare after its own layout (at most ``sizingSlice``), then `done`. The move's update then lays them out
+    /// at their known heights, with no SwiftUI sizing pass inside it (I9-4). A new call replaces
+    /// the rows of one still running (its `done` never runs). `done(false)` (on the next run-loop
+    /// turn) when the list can't size rows itself (``sizesAhead``), later when no row on screen
+    /// gives it the width or the width changes.
+    func premeasure(_ rows: [Item], done: @escaping @MainActor (Bool) -> Void) {
+        sizingQueue = []
+        sizingNext = 0
+        sizingDone = nil
+        guard sizesAhead, !rows.isEmpty else {
+            stopSizing()
+            // The run loop's next turn (also in a nested run of it, where the main queue waits).
+            RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { done(false) } }
+            return
+        }
+        sizingQueue = rows
+        // No row on screen yet (the list's first update is still to come): taken on a later frame.
+        sizingWidth = rowWidth() ?? 0
+        sizingWaits = 0
+        sizingDone = done
+        guard sizingLink == nil else { return }
+        sizingLastFrame = 0
+        sizingStarved = 0
+        sizingFrame = nil
+        let link = CADisplayLink(target: PagedListFrameTick { [weak self] link in
+            self?.sizingFrame = (link.timestamp, link.targetTimestamp)
+            return self != nil
+        }, selector: #selector(PagedListFrameTick.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        sizingLink = link
+        // After Core Animation's commit of the frame (order 2,000,000), before the run loop waits.
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true,
+                                                          2_000_001) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, let frame = self.sizingFrame else { return }
+                self.sizingFrame = nil
+                self.sizeAhead(frame)
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        sizingObserver = observer
+    }
+
+    private func stopSizing() {
+        sizingLink?.invalidate()
+        sizingLink = nil
+        if let sizingObserver { CFRunLoopObserverInvalidate(sizingObserver) }
+        sizingObserver = nil
+        sizingFrame = nil
+    }
+
+    /// One frame's slice of ``premeasure(_:done:)``, after the frame's layout is committed: rows
+    /// while the frame has time to spare (``sizingBudget(frame:deadline:previousFrame:now:)``), so
+    /// sizing ahead never makes a frame late on its own.
+    private func sizeAhead(_ frame: (start: CFTimeInterval, deadline: CFTimeInterval)) {
+        let start = CACurrentMediaTime()
+        let budget = Self.sizingBudget(frame: frame.start, deadline: frame.deadline,
+                                       previousFrame: sizingLastFrame, now: start)
+        sizingLastFrame = frame.start
+        let textSize = collectionView.traitCollection.preferredContentSizeCategory
+        if sizingWidth == 0 {
+            guard let width = rowWidth() else {
+                sizingWaits += 1
+                // About two seconds with no row on screen: nothing to size for.
+                if sizingWaits > 120 { finishSizing(false) }
+                return
+            }
+            sizingWidth = width
+        }
+        // The width changed since: the rows would be sized for another layout.
+        if rowWidth().map({ $0 != sizingWidth }) ?? false {
+            finishSizing(false)
+            return
+        }
+        var sized = 0
+        let table = HeightTable(size: textSize, narrowed: false)
+        while sizingNext < sizingQueue.count {
+            // Rows kept already cost nothing: skipped whatever the budget (the model asks again for
+            // all the rows ahead, most of them sized).
+            if keepHeight(of: sizingQueue[sizingNext], table: table, width: sizingWidth) {
+                sizingNext += 1
+                continue
+            }
+            let spent = CACurrentMediaTime() - start
+            guard Self.sizesRow(spent: spent, budget: budget, rowCost: sizingRowCost,
+                                starvedFrames: sized == 0 ? sizingStarved : 0) else { break }
+            let rowStart = CACurrentMediaTime()
+            let item = sizingQueue[sizingNext]
+            sizingNext += 1
+            measureAhead(item, width: sizingWidth, textSize: textSize)
+            let cost = CACurrentMediaTime() - rowStart
+            // The cost of a row lately.
+            sizingRowCost = sizingRowCost == 0 ? cost : sizingRowCost * 0.75 + cost * 0.25
+            sized += 1
+        }
+        sizingStarved = sized == 0 ? sizingStarved + 1 : 0
+        if sized > 0, probe?.cost != nil { cost("row.premeasure", (CACurrentMediaTime() - start) * 1000) }
+        // About two seconds (at 120 Hz) with no time to spare: given up, the link stopped; the
+        // model's move goes unsized at the window's end and asks again with its next rows.
+        if sizingStarved > 240 { return finishSizing(false) }
+        guard sizingNext >= sizingQueue.count else { return }
+        finishSizing(true)
+    }
+
+    /// The time a frame that began at `frame` and is due at `deadline` can spare for sizing ahead,
+    /// `now` (after its layout is committed): none when the frame before (begun at `previousFrame`,
+    /// 0: none) ran late (the list is busy, a fling or a big update), else what is left before the
+    /// deadline less ``sizingReserve``, at most ``sizingSlice``.
+    static func sizingBudget(frame: CFTimeInterval, deadline: CFTimeInterval, previousFrame: CFTimeInterval,
+                             now: CFTimeInterval) -> CFTimeInterval {
+        let length = deadline - frame
+        guard length > 0 else { return sizingSlice }
+        if previousFrame > 0, frame - previousFrame > length * 1.5 { return 0 }
+        return min(sizingSlice, max(0, deadline - now - sizingReserve))
+    }
+
+    /// Whether `item`'s height at `width` is kept already; if so it is now recently used, so the
+    /// move's update still finds it kept.
+    private func keepHeight(of item: Item, table: HeightTable, width: CGFloat) -> Bool {
+        guard let known = heights[table]?[item.id], known.width == width, known.item == item else { return false }
+        heightClock += 1
+        heights[table]?[item.id]?.used = heightClock
+        return true
+    }
+
+    /// Stops sizing ahead for a model the list no longer sizes for: its answer would go nowhere.
+    func cancelSizing() {
+        stopSizing()
+        sizingQueue = []
+        sizingNext = 0
+        sizingDone = nil
+    }
+
+    /// Whether a frame with `budget` to spare, `spent` of it used, sizes one more row costing about
+    /// `rowCost`. A row expected to overrun the budget waits for a frame with more to spare, except
+    /// the first of a frame after 3 that sized nothing (`starvedFrames`), given half a row (at most
+    /// half a ``sizingSlice``) to spare: rows dearer than any frame's spare time still get sized. A
+    /// frame with none sizes nothing (the move goes unsized at the window's end rather than adding
+    /// to a busy frame).
+    static func sizesRow(spent: CFTimeInterval, budget: CFTimeInterval, rowCost: CFTimeInterval,
+                         starvedFrames: Int) -> Bool {
+        if spent + rowCost <= budget { return true }
+        return starvedFrames >= 3 && budget > 0 && budget >= min(rowCost, sizingSlice) / 2
+    }
+
+    private func finishSizing(_ sized: Bool) {
+        stopSizing()
+        sizingQueue = []
+        sizingNext = 0
+        let done = sizingDone
+        sizingDone = nil
+        done?(sized)
+        // Called after the frame's commit, before the run loop sleeps: a move it lets go (a new
+        // update) runs now, not on the next event.
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
+
+    /// Sizes `item` as its cell would at `width` (a cell off screen with the list's traits) and keeps
+    /// the height for that value, unless it is kept already.
+    private func measureAhead(_ item: Item, width: CGFloat, textSize: UIContentSizeCategory) {
+        let table = HeightTable(size: textSize, narrowed: false)
+        if keepHeight(of: item, table: table, width: width) { return }
+        let cell = sizingCell
+        // Its other traits are the list's (it is in it); the text size is the table's.
+        cell.traitOverrides.preferredContentSizeCategory = textSize
+        let row = row
+        cell.contentConfiguration = UIHostingConfiguration { row(item) }.margins(.all, 0)
+        // As the layout fits a row it hasn't sized: its estimate as the target, the width required.
+        let target = CGSize(width: width, height: Self.estimatedRowHeight)
+        cell.frame = CGRect(origin: .zero, size: target)
+        let fitted = cell.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+        // Not kept hosted: a row's appear and task effects are for rows the person reaches.
+        cell.contentConfiguration = nil
+        premeasures += 1
+        keep(textSize: textSize)
+        heightClock += 1
+        heights[table, default: [:]][item.id] = KnownHeight(width: width, height: fitted.height, item: item, used: heightClock)
+        boundHeights(at: table)
+    }
+
+    /// Where a cell is now (tests).
+    func indexPathForTest(_ id: CellID) -> IndexPath? { dataSource.indexPath(for: id) }
+
+    /// The width a row's cell has now: a row cell's on screen.
+    private func rowWidth() -> CGFloat? {
+        for indexPath in collectionView.indexPathsForVisibleItems {
+            guard case .row? = dataSource.itemIdentifier(for: indexPath),
+                  let width = collectionView.cellForItem(at: indexPath)?.bounds.width, width > 0 else { continue }
+            return width
+        }
+        return nil
     }
 
     /// A section's header or footer: the screen's view, or the system's text for the list's look.
@@ -1058,6 +1401,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         var newOrder: [Item.ID] = []
         var next: [Item.ID: Item] = [:]
         var changed: [CellID] = []
+        let timed = probe?.applied != nil
+        let started = timed ? CACurrentMediaTime() : 0
         querying += 1
         var stillQuerying = true
         defer { if stillQuerying { querying -= 1 } }
@@ -1101,6 +1446,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let heldNewest = newerEdge == .end
         edge = newEdge
         newerEdge = newNewerEdge
+        // Only a header or footer the list still has (one removed since is in no snapshot).
+        changed += rechromed.filter { $0 == .listHeader ? listHeader != nil : listFooter != nil }
+            .sorted { $0 == .listHeader && $1 != .listHeader }
+        rechromed = []
         guard newOrder != order || newShape != shape || !changed.isEmpty || !changedHeads.isEmpty
             || edgeChanged || newerEdgeChanged || !loaded else { return }
         let rowsChanged = newOrder != order || newShape != shape
@@ -1180,9 +1529,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // arrive at the newest end slide in on the list's spring below. A reorder at rest at the top
         // slides on the collection view's own move animation (the place is taken again after it).
         if slides { kept = nil }
+        let beforeApply = timed ? CACurrentMediaTime() : 0
         dataSource.apply(snapshot, animatingDifferences: slides)
         if !changedHeads.isEmpty { redrawHeads(Set(changedHeads)) }
+        let afterApply = timed ? CACurrentMediaTime() : 0
         collectionView.layoutIfNeeded()
+        let laidOut = timed ? CACurrentMediaTime() : 0
         arriving = false
         // Rows that came or went: put the reader back now, also mid-fling (an `.up` list's older page
         // lands above a reader who is still scrolling into it).
@@ -1226,6 +1578,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         if rowsChanged { reportShift(used, trail: landingTrail) }
         queueReadAhead()
+        if timed {
+            let now = CACurrentMediaTime()
+            probe?.applied?(PagedListApplyTiming(rowsChanged: rowsChanged, diff: (beforeApply - started) * 1000,
+                                                 snapshot: (afterApply - beforeApply) * 1000, layout: (laidOut - afterApply) * 1000,
+                                                 restore: (now - laidOut) * 1000))
+        }
         // A scroll the screen asked for whose row left the list ends here.
         if let seek, dataSource.indexPath(for: seek.id) == nil { endSeek(.notHeld) }
     }
@@ -1408,6 +1766,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private func report(_ id: Item.ID) {
         guard let onReading, id != lastReported else { return }
         lastReported = id
+        if let reportScreenRows {
+            let rows = collectionView.indexPathsForVisibleItems.count { indexPath in
+                if case .row? = dataSource.itemIdentifier(for: indexPath) { true } else { false }
+            }
+            reportScreenRows(rows)
+        }
         onReading(id)
     }
 
@@ -2466,6 +2830,16 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         guard onSelect != nil, case .row(let id)? = dataSource.itemIdentifier(for: indexPath), let item = items[id],
               selectable?(item) ?? true else { return nil }
         return item
+    }
+}
+/// A display link's target that holds its work weakly (``PagedListController/premeasure(_:done:)``):
+/// `step` answers false once its owner is gone, and the link stops.
+@MainActor
+private final class PagedListFrameTick: NSObject {
+    let step: (CADisplayLink) -> Bool
+    init(_ step: @escaping (CADisplayLink) -> Bool) { self.step = step }
+    @objc func tick(_ link: CADisplayLink) {
+        if !step(link) { link.invalidate() }
     }
 }
 #endif
