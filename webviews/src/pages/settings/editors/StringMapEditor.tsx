@@ -16,7 +16,10 @@ const VALUE_CHOICES: Readonly<Record<string, string>> = { "browser.siteEngines":
 function mapPlaceholders(key: string): { key?: string; value?: string } {
   if (key === "browser.siteEngines") return { key: t("settingsPage.hostPlaceholder") };
   if (key === "agentPane.savedPrompts")
-    return { key: t("settingsWindow.agentSkills.newCommand.name"), value: t("settingsWindow.agentSkills.newCommand.prompt") };
+    return {
+      key: t("settingsWindow.agentSkills.newCommand.name"),
+      value: t("settingsWindow.agentSkills.newCommand.prompt"),
+    };
   return {};
 }
 

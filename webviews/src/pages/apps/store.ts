@@ -701,7 +701,12 @@ export class AppsStore {
   // a native confirmation in the host. The page waits for the owner's answer and re-reads.
 
   install(app: string): Promise<void> {
-    return this.intent(AppsOps.install, { app, grant_optional: false });
+    // The card the person read (the open listing, else the list card's catalog row): the owner
+    // grants what it showed, and refuses the install if the app's scopes changed since.
+    const { detail, catalog } = this.snapshot;
+    const shown = detail?.id === app ? detail : catalog.find((row) => row.id === app);
+    const digest = shown?.scopes_digest;
+    return this.intent(AppsOps.install, { app, grant_optional: false, ...(digest ? { scopes_digest: digest } : {}) });
   }
 
   uninstall(app: string): Promise<void> {

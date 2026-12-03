@@ -1,5 +1,4 @@
 #if os(iOS)
-import CmuxMobileDiff
 import SwiftUI
 import UIKit
 
@@ -37,14 +36,9 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
     /// Whether Reduce Motion is on (tests set it).
     var reducesMotion: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
 
-    private let store: AgentChatStore
-    let subagentID: String
-
     init(store: AgentChatStore, subagentID: String, probe: FollowProbe? = nil, newRows: SubagentNewRows = SubagentNewRows()) {
         let source = ChatTranscriptSource.subagent(subagentID, store: store)
         let running = { source.runningTurn() != nil }
-        self.store = store
-        self.subagentID = subagentID
         self.running = running
         self.probe = probe
         self.newRows = newRows
@@ -57,11 +51,8 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
         let surface = AgentChatSurface()
         // Laid out at once by this host: nothing is built before the width comes.
         list = ChatTranscriptList(store: store, surface: surface, source: source, waitsForWidth: true)
-        // Opens on the end of a running subagent (following it), on the top of a finished one. A
-        // finished one whose start is on disk (`SubagentWindow`) opens on its end, as a chat opens
-        // on its newest turn: its top in memory is not its start, and older pages come back as the
-        // reader scrolls up.
-        follow = SubagentFollow(follows: running() || store.subagentItemsOnDisk(subagentID) > 0)
+        // Opens on the end of a running subagent (following it), on the top of a finished one.
+        follow = SubagentFollow(follows: running())
         super.init(nibName: nil, bundle: nil)
         list.scrollDelegate = self
         // A finished transcript opens at its top: its newest rows are not primed on the main thread.
@@ -92,23 +83,7 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
     private func syncFollowing() {
         let follows = follows
         if list.surface.following != follows { list.surface.following = follows }
-        // A reader away from the end reads older rows: none go to disk under them.
-        store.holdSubagentWindow(subagentID, by: self, !follow.follows)
         countUnseen()
-    }
-
-    /// Back on the end at rest, the pages the reader brought back go to disk again.
-    private func trimIfResting() {
-        guard follow.follows, !jumping, store.subagentOverWindow(subagentID) else { return }
-        let scrollView = list.collectionView
-        guard !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating else { return }
-        store.trimSubagentWindow(subagentID)
-    }
-
-    /// The transcript left the screen: it holds nothing, and what it brought back goes to disk.
-    func closed() {
-        store.holdSubagentWindow(subagentID, by: self, false)
-        if store.subagentOverWindow(subagentID) { store.trimSubagentWindow(subagentID) }
     }
 
     /// The pill's count: rows after the newest one the reader saw before leaving the end, cleared
@@ -204,10 +179,6 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
         if follows, !jumping, abs(scrollView.contentOffset.y - bottomOffset) > 0.5 {
             scrollView.contentOffset.y = bottomOffset
         }
-        // Not inside the layout pass: the trim changes the rows this pass lays out.
-        if follow.follows, store.subagentOverWindow(subagentID) {
-            Task { @MainActor [weak self] in self?.trimIfResting() }
-        }
         if let probe, follows {
             probe.sample(gap: max(0, scrollView.contentSize.height + scrollView.adjustedContentInset.bottom
                                       - (scrollView.contentOffset.y + scrollView.bounds.height)), grew: grew)
@@ -236,24 +207,17 @@ struct SubagentTranscriptRepresentable: UIViewControllerRepresentable {
     var probe: FollowProbe?
     /// The "↓ N new" pill's state, drawn by the screen.
     let newRows: SubagentNewRows
-    var openFile = OpenFileAction { _, _ in }
     /// A subagent row tapped in a nested-subagent card.
     let open: (String) -> Void
 
     func makeUIViewController(context: Context) -> SubagentTranscriptHost {
         let host = SubagentTranscriptHost(store: store, subagentID: subagentID, probe: probe, newRows: newRows)
-        host.list.context.openFile = openFile
         host.list.context.openSubagent = open
         return host
     }
 
     func updateUIViewController(_ host: SubagentTranscriptHost, context: Context) {
-        host.list.context.openFile = openFile
         host.list.context.openSubagent = open
-    }
-
-    static func dismantleUIViewController(_ host: SubagentTranscriptHost, coordinator: ()) {
-        host.closed()
     }
 }
 #endif

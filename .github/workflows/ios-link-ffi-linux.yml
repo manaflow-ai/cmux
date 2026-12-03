@@ -43,7 +43,8 @@ env:
 jobs:
   linkage:
     name: Swift to Rust FFI on Linux
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Why: needs Docker (container); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     timeout-minutes: 40
     container: public.ecr.aws/docker/library/swift:6.2-noble@sha256:d6f8f6112e9a63da0a4a151d6b93acd16699d35c0b82531ac1a245f5af210197
     defaults:
@@ -59,7 +60,9 @@ jobs:
         continue-on-error: true
         timeout-minutes: 3
         run: |
-          (apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates) >/dev/null 2>&1 || true
+          # Before the checkout, so not the apt-retry script: each apt-get is bounded at 40 s and a failed try (a mirror
+          # mid-sync) updates again, so both tries fit the step's 3 minutes (tests/test_ci_workflow_apt_mirror_sync.py).
+          for try in 1 2; do timeout 40 apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 40 apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git ca-certificates && break; [ "$try" = 2 ] || sleep 10; done >/dev/null 2>&1 || true
           git config --global --add safe.directory '*' 2>/dev/null || true
 
       - name: Checkout
@@ -116,7 +119,8 @@ jobs:
   # channel must answer. Leo, 11-27: "i mean we cant connect to phone anyways right now lol".
   pair-skew:
     name: iPhone link vs NIGHTLY Mac host
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Why: needs Docker (container); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     timeout-minutes: 40
     container: public.ecr.aws/docker/library/swift:6.2-noble@sha256:d6f8f6112e9a63da0a4a151d6b93acd16699d35c0b82531ac1a245f5af210197
     defaults:
@@ -132,7 +136,9 @@ jobs:
         continue-on-error: true
         timeout-minutes: 3
         run: |
-          (apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates) >/dev/null 2>&1 || true
+          # Before the checkout, so not the apt-retry script: each apt-get is bounded at 40 s and a failed try (a mirror
+          # mid-sync) updates again, so both tries fit the step's 3 minutes (tests/test_ci_workflow_apt_mirror_sync.py).
+          for try in 1 2; do timeout 40 apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 40 apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git ca-certificates && break; [ "$try" = 2 ] || sleep 10; done >/dev/null 2>&1 || true
           git config --global --add safe.directory '*' 2>/dev/null || true
 
       - name: Checkout

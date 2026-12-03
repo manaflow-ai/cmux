@@ -480,8 +480,7 @@ fn layout_commands(workspaces: usize) -> Vec<String> {
     column_commands(&session, &mut failures);
     tree_commands(&session, &mut failures);
     let Session { mux, root, .. } = session;
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(&root);
     failures
 }
@@ -536,8 +535,7 @@ fn a_layout_size_command_that_changes_the_columns_builds_the_indexes_again() {
         (screen.layout_columns.len(), screen.layout_column_projection_is_consistent())
     });
     let Session { mux: owner, root, .. } = session;
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     drop(owner);
     let _ = std::fs::remove_dir_all(&root);
 

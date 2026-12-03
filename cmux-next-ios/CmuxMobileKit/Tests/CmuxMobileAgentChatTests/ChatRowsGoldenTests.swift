@@ -46,14 +46,15 @@ import UIKit
     }
 
     /// Each row the list shows: its id, its kind and a hash of what it holds (its text, a tool's name
-    /// and state, its gap) and of the text it draws that depends on time (a tool's duration),
-    /// compared exactly. Left out of the first part only:
+    /// and state, its gap) and of the text it draws that depends on time (a tool's or a group's
+    /// duration), compared exactly. Left out of the first part only:
     /// the store stamps a tool call's start and end with the time it applied the record, and a
     /// thought gets a random id, both of which differ per run (the store has no clock seam).
     static func rows(_ list: ChatTranscriptList) -> String {
         shown(list).map { id in
             guard let row = list.row(id) else { return "\(id)|missing" }
             let held = withoutRunValues(String(reflecting: row.kind)) + " gap \(row.gap)"
+            // A thought's id is random per run: its row id says "uuid" in its place.
             return "\(withoutRunValues(id))|\(row.hostedReuseKey)|\(fnv(held + " drawn " + drawnTimes(row.kind)))"
         }.joined(separator: ";")
     }
@@ -109,16 +110,12 @@ import UIKit
         #expect(shown == Self.golden["window"], "CMUX_CHAT_ROWS window=\(store.turns.count) turns \(shown)")
     }
 
-    /// Read from the list by these same tests. First at the base (the pre-seam PR head 33ed6799,
-    /// feat-cmux-next 0ddeae6e): fleet step bf7445f4 (cmux23), equal row for row to the seam's
-    /// c45eb3c6 (an M4 Pro). The `actions` rows read again at 2ebc0c3f (fleet step 04658352,
-    /// cmux9s), after the merge of feat-cmux-next 5700025e: an actions row holds its whole turn, and
-    /// `AgentTurn` gained `localSend` (#57933) and `localKey` (#56958), nil on every turn here.
-    /// Every other row, and every row's id, kind and order, was as it was at 0ddeae6e. Read again on
-    /// 2026-11-28 after Aziz undid Leo's iPhone UI/UX PRs (cmux#66923): no "Worked for" fold
-    /// (#45282), so each turn's edit, thought and tool rows show in place of its `worked` row, and
-    /// the `actions` rows change with `AgentTurn` (no `localSend`, `localKey`). A thought's id is
-    /// random per run, so ids go through `withoutRunValues` like the rows' contents.
+    /// Read from the list by these same tests at the base, before the source seam: this file on
+    /// the 11-22 tree without #47189's list changes, on a simulator. This tree folds no finished
+    /// turn's work under "Worked for", so a finished turn's edit, thought and tool rows are rows of
+    /// their own (a thought's random id reads "uuid"); an actions row hashes its whole turn as this
+    /// tree's `AgentTurn` holds it. The `window` chat (turns with no work to fold) reads as it did
+    /// at feat-cmux-next 0ddeae6e apart from those actions rows.
     static let golden: [String: String] = [
         "open": [
             "session-start|other|1c4218c70a24b51c",

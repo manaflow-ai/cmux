@@ -78,9 +78,12 @@ extension CEFEngine {
     /// `none`, `creating`, `live`, `taken` or `closed` (`debug.cef`).
     public var spareWindowState: String { CEFRuntime.shared.spareWindow.state.rawValue }
 
+    /// `waiting` or `none`: the spare page made ahead (`debug.cef` `spare_page`, `debug.hibernation` `cef_spare_page`).
+    public var sparePageState: String { CEFRuntime.shared.spareWindow.pageState }
+
     /// The spare windows' `debug.cef` fields, as Foundation values:
     /// - `spare_window`: the web spare window's state (``spareWindowState``);
-    /// - `spare_page`: `waiting` or `none`, the spare page made ahead; `spare_pages_taken`: spare pages a new tab
+    /// - `spare_page`: ``sparePageState``; `spare_pages_taken`: spare pages a new tab
     ///   took in this process;
     /// - `spare_release`: `held`, `pending` (no web page is live; the quiet period runs) or `released` (the web spare
     ///   window and page closed while no web page is live);
@@ -91,7 +94,7 @@ extension CEFEngine {
     public var spareFields: [String: Any] {
         let runtime = CEFRuntime.shared
         let spare = runtime.spareWindow, reads = runtime.thawVisibilityReads
-        return ["spare_window": spare.state.rawValue, "spare_page": spare.pageState, "spare_pages_taken": spare.pagesTaken,
+        return ["spare_window": spare.state.rawValue, "spare_page": sparePageState, "spare_pages_taken": spare.pagesTaken,
                 "spare_release": spare.releaseState, "page_spare_window": runtime.pageSpareWindow?.state.rawValue ?? "none",
                 "page_placeholders_adopted": runtime.pageSpareWindow?.placeholdersAdopted ?? 0,
                 "thaw_visibility": ["reads": reads.reads, "views": reads.views]]

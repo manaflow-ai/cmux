@@ -65,7 +65,8 @@ struct CEFPermissionPrompts {
     private func ask(token: Int32, permissions: Int64, origin: String) {
         let runtime = tab.runtime
         guard let kind = Self.kind(of: permissions), let site = URL(string: origin).flatMap(PageInfoSite.origin(of:)) else {
-            return runtime.permissionContinue(token, .dismiss)
+            runtime.permissionContinue(token, .dismiss)
+            return
         }
         tab.pageInfoActivity.recordRequest(kind.siteKinds)
         Self.waiting.insert(token)
@@ -82,7 +83,8 @@ struct CEFPermissionPrompts {
                 // after an Allow (#66672), so macOS is asked first and the page refused until it is on.
                 guard gate.allowsScreenShare(pending: tab.pendingPrompts, notify: notify) else {
                     Self.waiting.remove(token)
-                    return runtime.permissionContinue(token, .deny)
+                    runtime.permissionContinue(token, .deny)
+                    return
                 }
                 // Sharing the screen is asked every time and never remembered for the site.
                 tab.enqueuePrompt(.permission(kind), origin: site) { response in
@@ -107,7 +109,17 @@ struct CEFPermissionPrompts {
         SitePermissionRequest(kind: kind, origin: site, store: tab.sitePermissions).decide(ask: ask) { [weak tab] outcome in
             guard outcome == .grant, let tab else {
                 Self.waiting.remove(token)
-                return runtime.permissionContinue(token, outcome)
+                runtime.permissionContinue(token, outcome)
+                return
+            }
+            // The Screen Sharing helper reads the location, under its own grant: its worker runs before Chromium hears
+            // the Allow (CEFPageCapture+Location.swift), and cmux never asks macOS for its own.
+            if kind == .location, runtime.stores.pageCapture.servesLocation {
+                runtime.stores.pageCapture.allowLocation(site: site, tab: tab) {
+                    guard Self.waiting.remove(token) != nil else { return false }
+                    return runtime.permissionContinue(token, .grant)
+                }
+                return
             }
             // A camera or microphone the site may use still needs macOS's grant for cmux.
             gate.prepareDevices(for: kind, pending: { [weak tab] in tab?.pendingPrompts ?? [] }, notify: notify) {
