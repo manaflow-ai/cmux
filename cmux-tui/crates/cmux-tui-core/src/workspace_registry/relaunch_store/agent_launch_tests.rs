@@ -298,3 +298,52 @@ fn a_launcher_that_runs_the_cli_by_name_is_kept() {
     let secret = strings(&["sr2", "--token=sk-ant-abcdefghijklmnop", "claude"]);
     assert!(agent_launch_from_job("claude", &secret, &[]).unwrap().wrapper.is_empty());
 }
+
+/// agy (`antigravity` in hooks) runs as `agy`; its launch keeps the flags a
+/// resume needs and drops the conversation it picked, the prompt and what
+/// starts no session (a1420, 2026-12-02).
+#[test]
+fn agy_keeps_its_flags_and_drops_conversation_prompt_and_new_project() {
+    let launch = agent_launch_from_job(
+        "antigravity",
+        &strings(&[
+            "/Users/a/.local/bin/agy",
+            "--dangerously-skip-permissions",
+            "--model",
+            "Gemini 4 Neon (High)",
+            "--conversation",
+            "old-id",
+            "--new-project",
+            "-i",
+            "fix the bug",
+            "--add-dir",
+            "/src",
+            "write tests",
+        ]),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        launch.args,
+        strings(&[
+            "--dangerously-skip-permissions",
+            "--model",
+            "Gemini 4 Neon (High)",
+            "--add-dir",
+            "/src"
+        ])
+    );
+    assert!(launch.env.is_empty());
+    assert!(
+        agent_launch_from_job("antigravity", &strings(&["agy", "--settings", "{\"k\":1}"]), &[])
+            .unwrap()
+            .args
+            .is_empty(),
+        "inline settings can hold a credential"
+    );
+    for run in [&["agy", "-p", "hi"][..], &["agy", "--print", "hi"], &["agy", "models"]] {
+        assert!(job_is_non_interactive("antigravity", &strings(run), &[]), "{run:?}");
+        assert!(agent_launch_from_job("antigravity", &strings(run), &[]).is_none(), "{run:?}");
+    }
+    assert!(!job_is_non_interactive("antigravity", &strings(&["agy", "fix it"]), &[]));
+}

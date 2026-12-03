@@ -928,3 +928,6 @@ fn a_respawned_terminal_offers_the_resume_command_a_person_set() {
     );
     assert!(cleared["command"].is_null(), "{cleared}");
 }
+
+#[path = "terminal_respawn_agy.rs"]
+mod agy;
