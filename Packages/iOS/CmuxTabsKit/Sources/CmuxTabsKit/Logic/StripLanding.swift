@@ -23,7 +23,7 @@ enum StripLivePages {
 /// landed on already a live page when the swipe began, and how long after the release it
 /// could be used. A tab whose live page is built only at the landing replaces the picture it
 /// slid in as, and that swap is the shift.
-struct StripLandingLog: Equatable, Sendable {
+struct StripLandingLog: Sendable {
     /// The live-page key of the New Tab page.
     static let newTabKey = "tabs.newTabPage"
 
