@@ -428,8 +428,11 @@ impl Mux {
         if let Some((_, end)) = self.output_store.stream_cursor(terminal_id) {
             return Ok(end);
         }
-        let snapshot =
-            self.workspace_registry.lock().unwrap().terminal_exit_snapshot(terminal_id.as_str())?;
+        let snapshot = self
+            .workspace_registry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .terminal_exit_snapshot(terminal_id.as_str())?;
         Ok(snapshot.map_or(0, |snapshot| snapshot.covered_through))
     }
 
