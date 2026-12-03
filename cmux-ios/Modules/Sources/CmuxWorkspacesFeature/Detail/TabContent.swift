@@ -161,6 +161,10 @@ public protocol TabContentProvider {
     func showsStaticCard(for tab: WorkspaceTab) -> Bool
     /// The tab closed: drop what was kept for it.
     func didClose(_ id: WorkspaceTab.ID)
+    /// Hands the content where its own failures go: one line when its Mac refused something the
+    /// content asked for ("Couldn't restart zsh."), which the screen shows as its toast. Called
+    /// when the screen appears. Default: the content reports none.
+    func reportsFailures(to show: @escaping @MainActor (String) -> Void)
     /// True when a drag that starts at `point` (in `window`'s coordinates) belongs to the content
     /// and must not start the swipe back to the list (a terminal's key bar: its keys scroll and
     /// repeat). Default: false.
@@ -184,6 +188,7 @@ extension TabContentProvider {
     public func gridScrollingChanged(_ scrolling: Bool) {}
     public func showsStaticCard(for tab: WorkspaceTab) -> Bool { false }
     public func didClose(_ id: WorkspaceTab.ID) {}
+    public func reportsFailures(to show: @escaping @MainActor (String) -> Void) {}
     public func excludesSwipeBack(at point: CGPoint, in window: UIWindow?) -> Bool { false }
 }
 

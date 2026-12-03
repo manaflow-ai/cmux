@@ -340,6 +340,7 @@ final class WorkspaceTabsSource<Provider: TabContentProvider>: TabsDataSource {
     }
 
     func screenAppeared() {
+        provider.reportsFailures { [weak self] line in self?.fail(UserFacingError(title: line, isRetryable: false)) }
         if let id = activeTabID, let tab = port.tab(id) { provider.willShow(tab, in: workspace, isNew: false) }
         provider.gridVisibilityChanged(gridShown && sceneActive)
     }

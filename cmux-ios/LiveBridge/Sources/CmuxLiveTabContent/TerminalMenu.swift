@@ -8,13 +8,26 @@ import CmuxWorkspacesFeature
 @MainActor
 enum TerminalMenu {
     /// - Parameters:
+    ///   - restartShell: for a tab whose shell ended and whose Mac lets this phone change its
+    ///     tabs, the Mac's Restart Shell Here; nil otherwise (no row).
+    ///   - showDevices: for a terminal on its Mac's session, opens Connected Devices; nil
+    ///     otherwise (no row).
     ///   - fitsToPhone: for a terminal on its Mac's session, whether its program resizes the Mac's
     ///     terminal to the phone; nil for a stand-in or a scripted terminal (no row).
     ///   - setFitToPhone: flips it for the program, and applies it to this tab now.
     static func actions(
-        model: TerminalModel, fitsToPhone: Bool?, setFitToPhone: @escaping @MainActor (Bool) -> Void
+        model: TerminalModel, restartShell: (@MainActor () -> Void)?, showDevices: (@MainActor () -> Void)?,
+        fitsToPhone: Bool?, setFitToPhone: @escaping @MainActor (Bool) -> Void
     ) -> [TabContentAction] {
         var actions: [TabContentAction] = []
+        // The Mac shows Restart Shell Here only on a tab whose shell ended.
+        if let restartShell {
+            actions.append(TabContentAction(title: ShellEnded.restartTitle, symbol: ShellEnded.restartSymbol, perform: restartShell))
+        }
+        // A Mac terminal: who shows it, the size each asks for, and the Mac's sizing policy.
+        if let showDevices {
+            actions.append(TabContentAction(title: "Connected Devices…", symbol: "laptopcomputer.and.iphone", perform: showDevices))
+        }
         // One tap away and remembered per program: on, the Mac's terminal resizes to the phone;
         // off, the Mac keeps its columns and the phone wraps the rows itself.
         if let fits = fitsToPhone {

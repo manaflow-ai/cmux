@@ -67,4 +67,14 @@ enum NewTaskWords {
     static func folderName(_ directory: String) -> String {
         directory == "~" ? "Home" : (directory as NSString).lastPathComponent
     }
+
+    /// An agent's name when the Mac sent none: "Claude" for `claude`, "Agent" for none.
+    static func agentTitle(_ agentID: String) -> String {
+        switch agentID {
+        case "": "Agent"
+        case "claude": "Claude"
+        case "codex": "Codex"
+        default: agentID.prefix(1).uppercased() + agentID.dropFirst()
+        }
+    }
 }

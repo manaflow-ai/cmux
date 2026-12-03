@@ -1,4 +1,5 @@
 import CmuxMobileArtifacts
+import CmuxMobileModel
 import CmuxMobileTerminal
 import CmuxMobileTransport
 import Foundation
@@ -56,6 +57,12 @@ protocol TerminalSource: AnyObject, Sendable {
     func reconnect(macID: String)
     /// The tab's shell ended on the Mac: the tab is listed, but nothing runs in it.
     func shellEnded(_ tab: WorkspaceTab, in workspace: Workspace) -> Bool
+    /// Whether the Mac lets this phone change the workspace's tabs (Restart Shell Here is one).
+    func canEditTabs(in workspace: Workspace) -> Bool
+    /// The Mac's Restart Shell Here. Nil: the Mac took it. Otherwise its reason, in words.
+    func restartShell(_ tab: WorkspaceTab, in workspace: Workspace) async -> String?
+    /// The Mac's terminal sizing policy (Connected Devices). Nil: no Mac to ask.
+    var sizing: (any TerminalSizingService)? { get }
     /// `handler` hears each terminal a Mac says drew output (tab id and Mac id; a nil tab: any
     /// terminal of that Mac may have).
     func observeOutput(_ handler: @escaping @MainActor (_ tabID: String?, _ macID: String) -> Void)

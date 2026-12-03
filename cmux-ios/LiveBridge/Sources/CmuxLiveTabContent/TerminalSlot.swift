@@ -25,16 +25,28 @@ struct TerminalSlotPage: View {
     let insets: EdgeInsets
     /// The page is settled full screen and takes input.
     let isInteractive: Bool
-    /// The tab's shell ended on the Mac.
-    let shellEnded: Bool
+    /// The tab's shell ended on the Mac: what the page says over the terminal. Nil: it runs.
+    let ended: ShellEnded?
 
     var body: some View {
         TerminalTabPage(host: slot.host, insets: insets, isInteractive: isInteractive)
             .id(ObjectIdentifier(slot.host))
             .overlay {
-                if shellEnded { ShellEndedNote() }
+                if let ended { ShellEndedNote(ended: ended) }
             }
     }
+}
+
+/// A terminal tab whose shell ended on its Mac, which keeps the tab.
+struct ShellEnded {
+    /// The Mac lets this phone change the workspace's tabs.
+    let canRestart: Bool
+    /// Asks the Mac to start the tab's shell again.
+    let restart: @MainActor () -> Void
+
+    /// The Mac's wording of the action (its button and its tab menu row).
+    static let restartTitle = "Restart Shell Here"
+    static let restartSymbol = "arrow.counterclockwise"
 }
 
 /// A terminal tab's card: the existing terminal card (the page's last frame with its newest rows
@@ -53,13 +65,20 @@ struct TerminalSlotCard: View {
     }
 }
 
-/// Over a terminal whose shell ended on the Mac: the Mac's own words for it.
+/// Over a terminal whose shell ended on the Mac: the Mac's own words for it, and its button that
+/// starts the shell again.
 private struct ShellEndedNote: View {
+    let ended: ShellEnded
+
     var body: some View {
-        Text("The shell ended.")
-            .font(.headline)
-            .padding(20)
-            .background(.regularMaterial, in: .rect(cornerRadius: 16))
-            .accessibilityIdentifier("terminal.shellEnded")
+        VStack(spacing: 12) {
+            Text("The shell ended.").font(.headline)
+            Button(ShellEnded.restartTitle, systemImage: ShellEnded.restartSymbol) { ended.restart() }
+                .buttonStyle(.borderedProminent)
+                .disabled(!ended.canRestart)
+        }
+        .padding(20)
+        .background(.regularMaterial, in: .rect(cornerRadius: 16))
+        .accessibilityIdentifier("terminal.shellEnded")
     }
 }

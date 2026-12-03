@@ -1,4 +1,5 @@
 import CmuxMobileArtifacts
+import CmuxMobileModel
 import CmuxMobileTerminal
 import Foundation
 
@@ -26,5 +27,8 @@ final class DemoTerminalSource: TerminalSource {
     func isLinkUp(macID: String) -> Bool { true }
     func reconnect(macID: String) {}
     func shellEnded(_ tab: WorkspaceTab, in workspace: Workspace) -> Bool { false }
+    func canEditTabs(in workspace: Workspace) -> Bool { false }
+    func restartShell(_ tab: WorkspaceTab, in workspace: Workspace) async -> String? { nil }
+    let sizing: (any TerminalSizingService)? = nil
     func observeOutput(_ handler: @escaping @MainActor (String?, String) -> Void) {}
 }

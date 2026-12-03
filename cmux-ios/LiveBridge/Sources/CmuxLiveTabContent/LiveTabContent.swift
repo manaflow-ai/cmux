@@ -1,6 +1,7 @@
 import CmuxDomain
 import CmuxLiveBridge
 import CmuxMobileDesign
+import CmuxMobileLive
 import CmuxMobileModel
 import CmuxMobileTerminal
 import CmuxWorkspacesFeature
@@ -21,6 +22,9 @@ public final class LiveTabContent: TabContentProvider {
     private let hosts: TerminalHosts
     private let cards: TerminalCardRefresh
     private let activity: TerminalAppActivity
+    private let devices = TerminalDevicesPresenter()
+    /// Where a refusal from a Mac goes (the screen's toast).
+    private var reportFailure: (@MainActor (String) -> Void)?
 
     /// Tabs of the signed-in account's Macs: each terminal attaches to its tab on its Mac.
     public convenience init(environment: LiveAppEnvironment) {
@@ -51,8 +55,25 @@ public final class LiveTabContent: TabContentProvider {
         guard tab.kind == .terminal else { return LiveTabPage(tab: tab, insets: context.safeAreaInsets) }
         return LiveTabPage(
             tab: tab, insets: context.safeAreaInsets, isInteractive: context.isInteractive,
-            slot: hosts.pageSlot(for: tab, in: workspace), shellEnded: source.shellEnded(tab, in: workspace)
+            slot: hosts.pageSlot(for: tab, in: workspace), ended: shellEnded(tab, in: workspace), devices: devices
         )
+    }
+
+    /// The tab's ended shell, with the Mac's way to start it again. Nil while the shell runs.
+    private func shellEnded(_ tab: CmuxDomain.WorkspaceTab, in workspace: CmuxDomain.Workspace) -> ShellEnded? {
+        guard source.shellEnded(tab, in: workspace) else { return nil }
+        return ShellEnded(canRestart: source.canEditTabs(in: workspace)) { [weak self] in
+            self?.restartShell(tab, in: workspace)
+        }
+    }
+
+    /// The Mac starts the tab's shell again; the tab turns live when the Mac's list says so.
+    private func restartShell(_ tab: CmuxDomain.WorkspaceTab, in workspace: CmuxDomain.Workspace) {
+        Task { [weak self, source] in
+            guard let reason = await source.restartShell(tab, in: workspace) else { return }
+            let notice = WorkspaceTabNotice(action: .other(verb: "restart", title: tab.title), macName: workspace.macName, reason: reason)
+            self?.reportFailure?(notice.text)
+        }
     }
 
     public func card(for tab: CmuxDomain.WorkspaceTab, in workspace: CmuxDomain.Workspace, insets: EdgeInsets) -> LiveTabCard {
@@ -77,11 +98,30 @@ public final class LiveTabContent: TabContentProvider {
         guard tab.kind == .terminal else { return [] }
         let model = hosts.host(for: tab, in: workspace).model
         let program = model.session.programName
+        let ended = shellEnded(tab, in: workspace)
         return TerminalMenu.actions(
-            model: model, fitsToPhone: hosts.isLive(tab.id) ? hosts.fitsToPhone(program) : nil
+            model: model, restartShell: ended?.canRestart == true ? ended?.restart : nil,
+            showDevices: showDevices(for: tab.id, model: model),
+            fitsToPhone: hosts.isLive(tab.id) ? hosts.fitsToPhone(program) : nil
         ) { [weak hosts] fit in
             hosts?.setFitToPhone(fit, program: program, tab: tab, in: workspace)
         }
+    }
+
+    /// Opens Connected Devices for a terminal that runs on its Mac's session. Nil for any other.
+    private func showDevices(for tabID: String, model: TerminalModel) -> (@MainActor () -> Void)? {
+        guard let live = model.session.underlyingSession as? DaemonTerminalSession, let macID = hosts.macID(tabID),
+              let service = source.sizing else { return nil }
+        return { [weak devices, weak live] in
+            guard let live else { return }
+            devices?.item = TerminalDevicesPresenter.Item(
+                tabID: tabID, live: live.sizing, macID: macID, surface: live.surface, service: service
+            )
+        }
+    }
+
+    public func reportsFailures(to show: @escaping @MainActor (String) -> Void) {
+        reportFailure = show
     }
 
     // MARK: The tabs' life
@@ -129,11 +169,13 @@ public struct LiveTabPage: View {
     let insets: EdgeInsets
     var isInteractive = false
     var slot: TerminalSlot?
-    var shellEnded = false
+    var ended: ShellEnded?
+    var devices: TerminalDevicesPresenter?
 
     public var body: some View {
-        if let slot {
-            TerminalSlotPage(slot: slot, insets: insets, isInteractive: isInteractive, shellEnded: shellEnded)
+        if let slot, let devices {
+            TerminalSlotPage(slot: slot, insets: insets, isInteractive: isInteractive, ended: ended)
+                .terminalDevicesSheet(devices, tabID: tab.id)
         } else {
             PendingTabPage(tab: tab, insets: insets)
         }

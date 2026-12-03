@@ -83,6 +83,17 @@ final class LiveTerminalSource: TerminalSource {
         current?.oldTab(tab.id, in: workspace)?.hasEndedShell ?? false
     }
 
+    func canEditTabs(in workspace: Workspace) -> Bool {
+        current?.canEditTabs(in: workspace) ?? false
+    }
+
+    func restartShell(_ tab: WorkspaceTab, in workspace: Workspace) async -> String? {
+        guard let current else { return "not connected" }
+        return await current.restartShell(tab.id, in: workspace)
+    }
+
+    var sizing: (any TerminalSizingService)? { current?.coordinator }
+
     func observeOutput(_ handler: @escaping @MainActor (String?, String) -> Void) {
         outputHandler = handler
         listeningTo = nil

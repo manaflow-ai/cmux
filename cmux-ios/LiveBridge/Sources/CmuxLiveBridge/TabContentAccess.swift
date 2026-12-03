@@ -30,6 +30,9 @@ package final class TabContentAccess {
         package let tabID: String
     }
 
+    /// The old per-Mac backend for what a tab's content asks its Mac to change (Restart Shell Here).
+    private lazy var backend = coordinator.map { MultiMacWorkspaceBackend(coordinator: $0) }
+
     private var outputObservers: [(owner: WeakOwner, handler: @MainActor (String?, String) -> Void)] = []
 
     private struct WeakOwner {
@@ -54,6 +57,27 @@ package final class TabContentAccess {
     /// The old layer's own value of a tab, as its Mac last listed it. Nil once the tab is gone.
     package func oldTab(_ id: CmuxDomain.WorkspaceTab.ID, in workspace: CmuxDomain.Workspace) -> CmuxMobileModel.WorkspaceTab? {
         store.workspaces.first { WorkspaceMapping.id($0) == workspace.id }?.tabs.first { $0.id == id }
+    }
+
+    /// Whether this phone may change the tabs of `workspace` on its Mac (the Mac's own answer).
+    package func canEditTabs(in workspace: CmuxDomain.Workspace) -> Bool {
+        backend?.canEditTabs(on: workspace.macID) ?? false
+    }
+
+    /// The Mac's Restart Shell Here, for a terminal tab whose shell ended: the Mac starts the
+    /// tab's shell again, and the tab is live once the Mac lists it so. Nil: the Mac took it.
+    /// Otherwise why not, in the old layer's words for a person.
+    package func restartShell(_ id: CmuxDomain.WorkspaceTab.ID, in workspace: CmuxDomain.Workspace) async -> String? {
+        guard let backend, let old = store.workspaces.first(where: { WorkspaceMapping.id($0) == workspace.id }),
+              let tab = old.tabs.first(where: { $0.id == id }) else {
+            return "not connected"
+        }
+        do {
+            try await backend.restartShell(tab, in: old)
+            return nil
+        } catch {
+            return CmuxMobileModel.UserFacingError.message(error)
+        }
     }
 
     /// `handler` hears each terminal a Mac says drew output (its old tab id and its Mac's id; a

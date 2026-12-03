@@ -63,6 +63,8 @@ let package = Package(
                 .product(name: "CmuxMobileModel", package: "CmuxMobileKit"),
                 // Attachment uploads.
                 .product(name: "CmuxMobileTransport", package: "CmuxMobileKit"),
+                // Connected Devices, the existing sheet a terminal's page menu opens.
+                .product(name: "CmuxMobileSettings", package: "CmuxMobileKit"),
                 // The kept-frame store and the reattach line's rules.
                 .product(name: "CmuxMobileWorkspaces", package: "CmuxMobileKit"),
             ],
