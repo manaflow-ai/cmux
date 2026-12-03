@@ -2166,7 +2166,10 @@ describe("clean-room provider key probe", () => {
         "file /home/cmux/.claude/.credentials.json: a Claude login file",
         "file /home/cmux/.claude/.credentials.json:1: an Anthropic OAuth token",
         "file /home/cmux/.claude/plugins/[a name]/README.md:1: MISTRAL_API_KEY",
+        "file /home/cmux/.claude/plugins/data/[a name]/[a name].txt:1: an OAuth refresh token",
+        "file /home/cmux/.claude/plugins/data/[a name]/skills/[a name].md:1: an OAuth refresh token",
         "file /home/cmux/.codex/.tmp/plugins/[a name]/[a name].json:1: an OAuth refresh token",
+        "file /home/cmux/.codex/.tmp/plugins/[a name]/[a name].md:1: an OAuth refresh token",
         "file /home/cmux/.codex/auth.json: a Codex login file",
         "file /home/cmux/.codex/auth.json:1: an OAuth refresh token",
         "file /home/cmux/[a name].txt:2: an AWS access key id",
@@ -2186,7 +2189,7 @@ describe("clean-room provider key probe", () => {
         "file /opt/[a name]/bin/[a name]: an OpenAI project key",
         "file /opt/[a name]/lib/[a name]/site-packages/[a name]/[a name].py:1: an OAuth refresh token",
       ]);
-      expect(keyProbeDetail(probe)).toStartWith("27 findings: ");
+      expect(keyProbeDetail(probe)).toStartWith("30 findings: ");
       expect(keyProbeDetail(probe)).toContain("4 key shapes in installed software, not counted");
       expect(keyProbeStatus(probe, true)).toBe("fail");
       expect(keyProbeStatus(probe, false)).toBe("skip");
