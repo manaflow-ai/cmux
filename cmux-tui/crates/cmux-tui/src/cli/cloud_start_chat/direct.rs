@@ -36,6 +36,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use cmux_cloud_start_core::create_flow;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -806,15 +807,14 @@ impl Cloud for Api {
         };
         let whole = match self.call::<PlaceWhole>(params.clone(), Some(key)) {
             Err(refused)
-                if cmux_cloud_start_core::create_flow::fallback_op(
-                    cmux_cloud_start_core::create_flow::PLACE_OP,
+                if create_flow::fallback_op(
+                    create_flow::PLACE_OP,
                     refused.get("code").and_then(Value::as_str).unwrap_or_default(),
                     refused.get("message").and_then(Value::as_str).unwrap_or_default(),
                 )
                 .is_some() =>
             {
-                // An API without server-owned placement ran nothing: the same key creates.
-                self.call::<CreateWhole>(params, Some(key))?
+                self.call::<CreateWhole>(params, Some(&create_flow::fallback_key(key)))?
             }
             answer => answer?,
         };

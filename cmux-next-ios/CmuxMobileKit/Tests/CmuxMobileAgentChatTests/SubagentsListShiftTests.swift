@@ -98,6 +98,7 @@ import UIKit
         let note = "row \(read) (now \(read + 1)) moved \(after - before) pt; worst \(worst) pt; the new row is \(height) pt"
         print("SUBAGENTS-SHIFT \(note)")
         Attachment.record(note, named: "subagents-shift.txt")
+        #expect(height >= 52 && height < 200, "the new row is a full row (\(height) pt)")
         #expect(abs(after - before) <= 0.5, "the row being read moved \(after - before) pt when a subagent started above it")
         #expect(worst <= 0.5, "the row being read moved up to \(worst) pt in a frame")
     }

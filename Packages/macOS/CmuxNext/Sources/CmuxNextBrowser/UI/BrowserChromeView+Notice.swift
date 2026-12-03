@@ -3,7 +3,7 @@ import CmuxNextDesign
 
 // A one-line notice over the bottom of the page (BrowserNoticeView). The
 // host decides when to show one; the chrome keeps at most one and removes it
-// when the user closes it.
+// when the user closes it or its time ends (BrowserNoticeView.shownDuration).
 extension BrowserChromeView {
     /// Shows `text` in a dismissible pill at the bottom of the page,
     /// replacing any notice already shown. It floats on the window's overlay
@@ -17,6 +17,8 @@ extension BrowserChromeView {
         let notice = currentNotice ?? makeNotice()
         notice.text = text
         notice.action = action
+        // Shown again, or replaced: its time starts over.
+        notice.restartTimer()
         syncPageOverlays()
     }
 
@@ -31,6 +33,7 @@ extension BrowserChromeView {
     public func hideNotice() {
         guard let notice = currentNotice else { return }
         notice.isDismissing = true
+        notice.stopTimer()
         pageOverlays.release(notice)
         Motion.overlays.animate(.fadeOut, in: notice, { notice.animator().alphaValue = 0 }, completion: { [weak self] in
             self?.pageOverlays.remove(notice)
@@ -58,8 +61,13 @@ extension BrowserChromeView {
     }
 
     private func makeNotice() -> BrowserNoticeView {
-        let notice = BrowserNoticeView()
+        let notice = BrowserNoticeView(clock: pageOverlays.clock)
         notice.onClose = { [weak self] in self?.closeNotice() }
+        // Its time ended: it goes as the close button does (from its tab too), unless another notice took its place since.
+        notice.onTimeout = { [weak self, weak notice] in
+            guard let self, let notice, currentNotice === notice else { return }
+            closeNotice()
+        }
         pageOverlays.add(notice)
         notice.alphaValue = 0
         syncPageOverlays()
