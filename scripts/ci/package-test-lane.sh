@@ -312,6 +312,7 @@ select_packages() {
     CmuxVNCWebRTC
     GlassHost
     CmuxLiveCode
+    CmuxAgentCursorKit
   )
 
   changed="$work/changed-files.txt"
