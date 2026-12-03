@@ -152,12 +152,18 @@ jobs:
             scripts/measure/first-run-setup-walk.swift
             scripts/measure/cu-driver-eval/tcc-grant.sh
             scripts/cmux-next/
+            scripts/select-ci-xcode.sh
+            scripts/ci/xcode-pins.txt
+            .xcode-version
             .gitmodules
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: first-run-decisions-app-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/app
+      # The walk compiles its Accessibility reader with `xcrun swiftc` on a VM without CuaDriver: the pool's pinned Xcode.
+      - name: Select Xcode
+        run: ./scripts/select-ci-xcode.sh
       - name: Walk first run to the composer
         id: walk
         run: |
@@ -217,6 +223,7 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             scripts/ci/pr_status.py
+            .gitmodules
             scripts/ci/job_deadline.py
           sparse-checkout-cone-mode: false
       - name: Put the count in the PR's status comment

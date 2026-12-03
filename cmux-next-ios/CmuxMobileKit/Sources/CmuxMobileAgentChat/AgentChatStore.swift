@@ -1393,6 +1393,16 @@ public final class AgentChatStore {
         return subagentWindowHeld(id)
     }
 
+    /// Subagent `id`'s older edge as a paged list draws it (``PagedListEdge``): `.more` while older
+    /// items wait on disk, `.loading` while a page of them is on its way back, `.end` once its first
+    /// item is in memory. The seam a ``PagedList`` `.up` transcript reads with
+    /// ``loadEarlierSubagentItems(_:)`` as its `loadMore`. Reading the spill never fails (a page it
+    /// cannot give back ends the edge), so there is no `.failed`.
+    func subagentOlderEdge(_ id: String) -> PagedListEdge {
+        guard let window = subagentSpills[id], window.items > 0 else { return .end }
+        return window.loading ? .loading : .more
+    }
+
     private func subagentWindowHeld(_ id: String) -> Bool {
         subagentHolders[id]?.contains { $0.owner != nil } == true
     }

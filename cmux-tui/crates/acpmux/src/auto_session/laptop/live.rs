@@ -16,14 +16,15 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cmux_cloud_api::auto_sessions::OwnerSignIn;
+// Each child ends with its handle (`cmux_process::Child`): no carrier or CLI call outlives it.
+use cmux_process::{Child, Command, Stdio};
 use futures::future::BoxFuture;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
@@ -53,6 +54,7 @@ enum Ask {
 /// The carrier of a chat that syncs now.
 struct Carrier {
     machine: String,
+    /// The carrier process: dropped while it runs (the worker ends with its scope), it ends it.
     child: Child,
     /// Ends the carrier's helper (its stderr and its token renewals).
     helper: CancellationToken,
@@ -152,15 +154,21 @@ async fn worker<S: OwnerSignIn + Send + Sync + 'static>(
 
 /// Ends the chat's sync and its carrier, when it has one.
 async fn stop<S>(inner: &Inner<S>, chat: &str, carrier: &mut Option<Carrier>) {
-    let Some(mut running) = carrier.take() else { return };
+    let Some(running) = carrier.take() else { return };
     let mut cmd = Command::new(&inner.cmux);
     cmd.args(["link", "live", "stop", "--chat", chat]);
     if let Err(error) = run(cmd, STOP_WAIT).await {
         tracing::warn!(session = %chat, "auto session: live sync did not stop: {error}");
     }
     running.helper.cancel();
-    let _ = running.child.start_kill();
-    let _ = tokio::time::timeout(STOP_WAIT, running.child.wait()).await;
+    // Gone before the next start for this chat takes its socket. Left unreaped (`exited_within`),
+    // so the drop then ends what is left of the group it leads, and reaps it.
+    let mut child = running.child;
+    let _ = tokio::task::spawn_blocking(move || {
+        let _ = child.kill();
+        let _ = child.exited_within(STOP_WAIT);
+    })
+    .await;
     tracing::info!(session = %chat, machine = %running.machine, "auto session: live sync stopped");
 }
 
@@ -190,11 +198,13 @@ async fn start<S: OwnerSignIn + Send + Sync + 'static>(
     cmd.env("CMUX_CLOUD_ACCESS_TOKEN", &signed.credential)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .stderr(Stdio::piped());
+    // Every early return below drops `child`, which ends the carrier.
     let mut child = cmd.spawn().map_err(|e| format!("carrier: {e}"))?;
     let stderr = child.stderr.take().ok_or("carrier: no stderr")?;
     let stdin = child.stdin.take().ok_or("carrier: no stdin")?;
+    let stderr = ChildStderr::from_std(stderr).map_err(|e| format!("carrier: {e}"))?;
+    let stdin = ChildStdin::from_std(stdin).map_err(|e| format!("carrier: {e}"))?;
     let mut lines = BufReader::new(stderr).lines();
     let ready = tokio::time::timeout(CARRIER_READY, async {
         while let Ok(Some(line)) = lines.next_line().await {
@@ -210,7 +220,7 @@ async fn start<S: OwnerSignIn + Send + Sync + 'static>(
     .await
     .unwrap_or_else(|_| Err("carrier: did not listen in time".to_owned()));
     if let Err(error) = ready {
-        let _ = child.start_kill();
+        let _ = child.kill();
         return Err(error);
     }
     let helper = CancellationToken::new();
@@ -231,7 +241,7 @@ async fn start<S: OwnerSignIn + Send + Sync + 'static>(
         .arg(&to.folder);
     if let Err(error) = run(cmd, START_WAIT).await {
         helper.cancel();
-        let _ = child.start_kill();
+        let _ = child.kill();
         return Err(error);
     }
     tracing::info!(session = %chat, machine = %to.machine, "auto session: live sync started");
@@ -250,7 +260,7 @@ async fn carrier_helper<S: OwnerSignIn + Send + Sync + 'static>(
     inner: Arc<Inner<S>>,
     chat: String,
     mut stdin: ChildStdin,
-    mut lines: tokio::io::Lines<BufReader<tokio::process::ChildStderr>>,
+    mut lines: tokio::io::Lines<BufReader<ChildStderr>>,
 ) {
     let mut every = tokio::time::interval(TOKEN_EVERY);
     every.tick().await;
@@ -275,18 +285,31 @@ async fn carrier_helper<S: OwnerSignIn + Send + Sync + 'static>(
     }
 }
 
-/// Runs one CLI call: ok when it exits 0 within `limit`.
+/// Runs one CLI call: ok when it exits 0 within `limit`. A call that does not end in time is
+/// ended with its handle (dropped here, or after the bounded wait).
 async fn run(mut cmd: Command, limit: Duration) -> Result<(), String> {
-    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
-    match tokio::time::timeout(limit, cmd.output()).await {
-        Err(_) => Err("cmux did not answer in time".to_owned()),
-        Ok(Err(error)) => Err(format!("cmux: {error}")),
-        Ok(Ok(out)) if out.status.success() => Ok(()),
-        Ok(Ok(out)) => {
-            let text = String::from_utf8_lossy(&out.stdout);
-            Err(text.lines().next().unwrap_or("cmux failed").chars().take(300).collect())
-        }
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let deadline = tokio::time::Instant::now() + limit;
+    let mut child = cmd.spawn().map_err(|e| format!("cmux: {e}"))?;
+    let stdout = child.stdout.take().ok_or("cmux: no stdout")?;
+    let mut stdout = ChildStdout::from_std(stdout).map_err(|e| format!("cmux: {e}"))?;
+    let mut out = Vec::new();
+    match tokio::time::timeout_at(deadline, stdout.read_to_end(&mut out)).await {
+        Err(_) => return Err("cmux did not answer in time".to_owned()),
+        Ok(Err(error)) => return Err(format!("cmux: {error}")),
+        Ok(Ok(_)) => {}
     }
+    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+    let status = tokio::task::spawn_blocking(move || child.wait_timeout(left))
+        .await
+        .map_err(|e| format!("cmux: {e}"))?
+        .map_err(|e| format!("cmux: {e}"))?
+        .ok_or("cmux did not answer in time")?;
+    if status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&out);
+    Err(text.lines().next().unwrap_or("cmux failed").chars().take(300).collect())
 }
 
 fn make_private_dir(dir: &Path) -> std::io::Result<()> {
