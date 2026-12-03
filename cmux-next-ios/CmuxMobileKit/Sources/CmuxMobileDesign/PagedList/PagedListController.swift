@@ -1,6 +1,4 @@
-        // The viewport's part with rows in it (not the insets above the first row or below the last).
-        let from = max(viewport.minY, 0), to = min(viewport.maxY, collectionView.contentSize.height)
-        guard top > from + 0.5 || bottom < to - 0.5,#if os(iOS)
+#if os(iOS)
 import SwiftUI
 import UIKit
 
