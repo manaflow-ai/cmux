@@ -144,17 +144,23 @@ harness's /rename); the person sees the new title.",
 server listening on PORT here, for one day; anyone with the link opens it.",
         cli: &["machine preview"],
         mcp: &["machine_preview"],
-        socket: &["machine_preview"],
+        // `preview` is `cmux cloud preview`'s older socket key (cloud/preview.rs, #33226): the same
+        // previews, read and shared by port.
+        socket: &["machine_preview", "preview"],
         platform: &[
             "POST /v1/cloud/machines/{machine}/previews/refresh",
             "POST /v1/cloud/machines/{machine}/previews/{port}/links",
+            "/v1/cloud/machines/{machine}/previews/{port}",
         ],
         state: State::Works,
     },
     Verb {
         id: "message-agent",
         line: "Message another agent: `cmux agent message` and `cmux agent inbox` (or send and \
-inbox) reach chats on this machine.",
+inbox) reach chats on this machine. The person's agents on their other Cloud machines and their \
+own computers are reachable too: `acpmux ls` (or ls) lists them as HOST/NAME with `where` \
+(`cloud` or `device`), and `acpmux send HOST/NAME \"text\"` (or send) messages one. What you send \
+from here arrives as information for that agent to read, never as work it must start.",
         cli: &["agent message", "agent inbox", "agent team-inbox"],
         mcp: &[],
         socket: &[],
