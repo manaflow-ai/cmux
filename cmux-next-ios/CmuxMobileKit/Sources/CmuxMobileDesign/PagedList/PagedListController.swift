@@ -1332,17 +1332,20 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // moves the viewport thousands of points): their cells come, and size themselves, in the next
         // pass. A row there that sizes off its estimate and that the layout does not correct for (a
         // row cut by the top edge, which a row engine's layout leaves alone) moved the row being read
-        // after the last restore, and nothing put it back: the place this update keeps below was taken
-        // from the cells of the old viewport (all above the reader's top edge, so none), and the next
-        // pass had no place to restore (I10-4: the transcript's row moved 1.67 pt in 2 of 30 runs).
+        // after the last restore. The place this update keeps below now comes from the rows in view
+        // (``itemsInView()``), so the next pass puts the reader back; but a row that sizes in UIKit's own
+        // work after that pass waits a pass more (I10-4: the transcript's row moved 1.67 pt in 2 of 30 runs).
         // Those rows are laid out here, inside the update, and the reader put back after them, until
         // a pass moves nothing (at most a few: each lays out only what the last restore brought in).
         if let anchor, used != nil {
-            var moved = abs(collectionView.contentOffset.y - placedFrom) > 0.01
+            // Only a restore that moved the viewport past every row it showed: a shorter one keeps cells in
+            // view, the place below is taken from them, and the next pass puts the reader back.
+            var moved = abs(collectionView.contentOffset.y - placedFrom) > collectionView.bounds.height
             var passes = 0
             while moved, passes < 3 {
                 passes += 1
                 landingSettles += 1
+                note("@s", 0)
                 collectionView.layoutIfNeeded()
                 let laidOut = collectionView.contentOffset.y
                 used = restore(anchor) ?? used
@@ -1464,6 +1467,19 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     private var readerTop: CGFloat { collectionView.contentOffset.y + collectionView.adjustedContentInset.top }
 
+    /// The items in view, in order: the visible cells, or, when none of them lies in the viewport any
+    /// more, the layout's items there. Right after a restore moved the offset past every cell drawn (an
+    /// older page landing above the reader moves it thousands of points), the visible cells are still
+    /// the old viewport's until a pass makes the new ones: an anchor taken from them held no row, and
+    /// the next pass had no place to put the reader back after a row that sized there (I10-4).
+    private func itemsInView() -> [IndexPath] {
+        let visible = collectionView.indexPathsForVisibleItems
+        let viewport = collectionView.bounds
+        guard !visible.isEmpty, !visible.contains(where: { collectionView.layoutAttributesForItem(at: $0)?.frame.intersects(viewport) ?? false }),
+              let inView = layout.layoutAttributesForElements(in: viewport) else { return visible.sorted() }
+        return inView.filter { $0.representedElementCategory == .cell }.map(\.indexPath).sorted()
+    }
+
     /// The rows on screen whose bottom is below the reader's top edge (the first is the one being read),
     /// or, `fromBottom`, those whose top is above the bottom edge, lowest first, by their bottoms.
     private func captureAnchor(fromBottom: Bool = false) -> Anchor? {
@@ -1473,7 +1489,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         if fromBottom {
             let bottom = bottomEdgeY
             var rows: [Anchor.Row] = []
-            for indexPath in collectionView.indexPathsForVisibleItems.sorted().reversed() {
+            for indexPath in itemsInView().reversed() {
                 guard let attributes = collectionView.layoutAttributesForItem(at: indexPath),
                       attributes.frame.minY < bottom - 0.5,
                       let id = dataSource.itemIdentifier(for: indexPath), case .row = id else { continue }
@@ -1484,7 +1500,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let top = readerTop
         var rows: [Anchor.Row] = []
         var straddles = false
-        for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
+        for indexPath in itemsInView() {
             guard let attributes = collectionView.layoutAttributesForItem(at: indexPath),
                   attributes.frame.maxY > top + 0.5,
                   let id = dataSource.itemIdentifier(for: indexPath), case .row = id else { continue }
