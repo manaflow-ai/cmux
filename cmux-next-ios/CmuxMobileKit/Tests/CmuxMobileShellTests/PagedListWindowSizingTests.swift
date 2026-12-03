@@ -1,0 +1,162 @@
+#if os(iOS) && DEBUG
+@testable import CmuxMobileDesign
+import SwiftUI
+import Testing
+import UIKit
+
+/// I9-4: what a windowed list's window move costs inside its update. Home measured 18 ms for its
+/// header and up to 17 ms for the rows the move brought, inside the update's layout pass. A header
+/// that says what it draws (``PagedList/pagedHeader(id:_:)``) is measured once across window
+/// moves; rows sized ahead of the move (``PagedListController/premeasure(_:done:)``) are measured
+/// by no update.
+@MainActor
+@Suite(.serialized) struct PagedListWindowSizingTests {
+    struct Row: Identifiable, Equatable {
+        let id: Int
+        /// 60, 80 or 100 pt: far from the layout's estimate, so a row it lays out unmeasured would move.
+        var height: CGFloat { 60 + CGFloat(id % 3) * 20 }
+    }
+
+    struct RowView: View {
+        let row: Row
+        var body: some View {
+            Text("Row \(row.id)").frame(maxWidth: .infinity, minHeight: row.height, maxHeight: row.height, alignment: .leading)
+        }
+    }
+
+    @MainActor final class Host {
+        let window: UIWindow
+        let controller: PagedListController<Row, RowView>
+        var list: UICollectionView { controller.collectionView }
+
+        init(rows: Range<Int>, header: Bool = false, headerID: AnyHashable? = nil) {
+            window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+            let root = UIViewController()
+            window.rootViewController = root
+            let holder = UIView(frame: CGRect(x: 0, y: 200, width: 402, height: 420))
+            root.view.addSubview(holder)
+            controller = PagedListController(direction: .down, row: { RowView(row: $0) }, edgeView: { _, _ in AnyView(EmptyView()) })
+            controller.animatesNewest = false
+            if header {
+                controller.listHeader = { AnyView(Color.blue.frame(height: 120)) }
+                controller.listHeaderID = headerID
+            }
+            controller.collectionView.frame = holder.bounds
+            holder.addSubview(controller.collectionView)
+            window.makeKeyAndVisible()
+            show(rows)
+        }
+
+        /// The list's update for the rows `rows`, as ``PagedListConfig/apply(to:)`` makes it.
+        func show(_ rows: Range<Int>) {
+            controller.redrawChrome()
+            controller.update(items: rows.map { Row(id: $0) }, edge: .end)
+            settle()
+        }
+
+        func settle() {
+            for _ in 0 ..< 6 {
+                list.layoutIfNeeded()
+                CATransaction.flush()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+        }
+
+        func scroll(toTopOf id: Int) {
+            list.layoutIfNeeded()
+            guard let indexPath = controller.indexPathForTest(.row(id)),
+                  let y = list.layoutAttributesForItem(at: indexPath)?.frame.minY else { return }
+            list.setContentOffset(CGPoint(x: 0, y: y - list.adjustedContentInset.top), animated: false)
+            settle()
+        }
+
+        func height(of id: Int) -> CGFloat {
+            guard let indexPath = controller.indexPathForTest(.row(id)) else { return -1 }
+            return list.layoutAttributesForItem(at: indexPath)?.frame.height ?? -1
+        }
+
+        /// Sizes `rows` ahead, as a windowed model asks before a move, and waits for it to finish.
+        func premeasure(_ rows: Range<Int>) -> Bool {
+            var finished = false
+            controller.premeasure(rows.map { Row(id: $0) }) { finished = true }
+            let deadline = Date().addingTimeInterval(5)
+            while !finished, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            return finished
+        }
+
+        func close() { window.isHidden = true }
+    }
+
+    /// Ten window moves under a header that says what it draws: measured once, at the first layout.
+    @Test func aHeaderWithTheSameInputIsMeasuredOnceAcrossWindowMoves() throws {
+        let host = Host(rows: 0 ..< 150, header: true, headerID: "tiles-1")
+        defer { host.close() }
+        let first = host.controller.chromeMeasures
+        try #require(first >= 1, "the header was never measured")
+        for move in 1 ... 10 {
+            host.show(move * 5 ..< 150 + move * 5)
+        }
+        #expect(host.controller.chromeMeasures == first, "the header measured \(host.controller.chromeMeasures - first) times more over 10 window moves")
+        // What it draws changed: drawn and measured again.
+        host.controller.listHeaderID = "tiles-2"
+        host.show(50 ..< 200)
+        #expect(host.controller.chromeMeasures > first, "a header whose input changed was not measured again")
+    }
+
+    /// The same moves under a header that doesn't say what it draws: drawn again on each update,
+    /// as before (the screen's view may have changed), so it is measured again.
+    @Test func aHeaderWithNoInputIsMeasuredAgainOnEachUpdate() throws {
+        let host = Host(rows: 0 ..< 150, header: true)
+        defer { host.close() }
+        let first = host.controller.chromeMeasures
+        try #require(first >= 1, "the header was never measured")
+        for move in 1 ... 10 {
+            host.show(move * 5 ..< 150 + move * 5)
+        }
+        #expect(host.controller.chromeMeasures > first, "a header that may have changed was not measured again")
+    }
+
+    /// The reader near the window's older end; the move drops 50 rows above and brings 50 below,
+    /// the first of them onto the screen. Unsized, the update measures them inside its layout pass;
+    /// sized ahead, it measures none, and they lay out at the heights their own measure gives.
+    @Test func aWindowMoveWhoseRowsWereSizedAheadMeasuresNoneInsideItsUpdate() throws {
+        // Unsized: the control, so the sized case below can't pass for want of a measure to skip.
+        let unsized = Host(rows: 0 ..< 150)
+        unsized.scroll(toTopOf: 145)
+        let before = unsized.controller.updateRowMeasures
+        unsized.controller.measuredIDs = []
+        unsized.show(50 ..< 200)
+        let measuredInside = unsized.controller.updateRowMeasures - before
+        let broughtMeasured = (unsized.controller.measuredIDs ?? []).filter { $0 >= 150 }
+        let expected = (150 ..< 160).map { unsized.height(of: $0) }
+        unsized.close()
+        try #require(measuredInside > 0 && !broughtMeasured.isEmpty, "the move's update measured none of the rows it brought: nothing to size ahead")
+
+        let host = Host(rows: 0 ..< 150)
+        defer { host.close() }
+        host.scroll(toTopOf: 145)
+        let sizedBefore = host.controller.premeasures
+        try #require(host.premeasure(150 ..< 200), "sizing the rows ahead never finished")
+        #expect(host.controller.premeasures - sizedBefore == 50, "sized \(host.controller.premeasures - sizedBefore) of 50 rows ahead")
+        host.controller.measuredIDs = []
+        host.show(50 ..< 200)
+        // Rows the move brought (150...199): none measured by SwiftUI, in the update or after it.
+        let brought = (host.controller.measuredIDs ?? []).filter { $0 >= 150 }
+        #expect(brought.isEmpty, "rows sized ahead were measured again: \(brought)")
+        let heights = (150 ..< 160).map { host.height(of: $0) }
+        #expect(heights == expected, "rows sized ahead lay out at \(heights), measured \(expected)")
+        #expect(zip(heights, (150 ..< 160).map { Row(id: $0).height }).allSatisfy { abs($0 - $1) < 0.5 },
+                "rows sized ahead lay out at \(heights)")
+    }
+
+    /// A list that can't size rows ahead (no height cache) answers at once, sizing nothing: the
+    /// model's move never waits on it.
+    @Test func aListWithNoHeightCacheSizesNothingAhead() throws {
+        let host = Host(rows: 0 ..< 150)
+        defer { host.close() }
+        host.controller.cachesHeights = false
+        #expect(host.premeasure(150 ..< 200), "the list never answered")
+        #expect(host.controller.premeasures == 0)
+    }
+}
+#endif
