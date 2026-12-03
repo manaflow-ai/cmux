@@ -80,6 +80,46 @@ fn set_stand(id: &str, stand: Option<Stand>) {
     };
 }
 
+/// A move in flight and its Cancel (`_acpmux/place_cancel`): the cancel is honoured at the
+/// next boundary where nothing has left this machine (the fresh machine made, the turn waited
+/// for, the folder's bulk copy), and answered with why when the chat is frozen already.
+struct Cancel {
+    asked: std::sync::atomic::AtomicBool,
+    wake: tokio::sync::Notify,
+}
+
+impl Cancel {
+    fn asked(&self) -> bool {
+        self.asked.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    /// The reason a cancelled move ends with.
+    fn stop(&self) -> Result<(), String> {
+        if self.asked() { Err(CANCELLED.to_owned()) } else { Ok(()) }
+    }
+}
+
+/// What a cancelled move's failed line and `place_get` say.
+const CANCELLED: &str = "you cancelled the move; the chat stays here";
+
+fn cancels() -> &'static Mutex<BTreeMap<String, Arc<Cancel>>> {
+    static CANCELS: std::sync::OnceLock<Mutex<BTreeMap<String, Arc<Cancel>>>> =
+        std::sync::OnceLock::new();
+    CANCELS.get_or_init(Default::default)
+}
+
+fn cancel_of(id: &str) -> Arc<Cancel> {
+    let cancel = Arc::new(Cancel {
+        asked: std::sync::atomic::AtomicBool::new(false),
+        wake: tokio::sync::Notify::new(),
+    });
+    cancels().lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_owned(), cancel.clone());
+    cancel
+}
+
+fn cancel_done(id: &str) {
+    cancels().lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+}
+
 fn ids_of(params: &Value) -> Result<(Vec<String>, bool), RpcError> {
     if let Some(list) = params.get("sessionIds").and_then(Value::as_array) {
         let ids: Vec<String> = list.iter().filter_map(Value::as_str).map(str::to_owned).collect();
@@ -288,12 +328,14 @@ async fn one(
     let wait = plan.state == State::AfterTurn;
     let owner = hub.clone();
     let (early_tx, early_rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+    let cancel = cancel_of(&id);
     owner.scope.spawn_named(
         "place-move",
         Box::pin(async move {
-            let outcome = run_move(&hub, &mut record, wait).await;
+            let outcome = run_move(&hub, &mut record, wait, &cancel).await;
             let _ = early_tx.send(outcome.clone());
             finish(&hub, &record, outcome).await;
+            cancel_done(&record.session_id);
         }),
     );
     // A move the target turns away (an older build refusing a guarded move, say) answers within
@@ -306,20 +348,38 @@ async fn one(
 
 /// Runs the move: for Cloud starts its fresh machine first (unless `p` names it already, a move
 /// taken up again), waits out a running turn, stores the pin and writes the line, then moves
-/// (`acpmux session move`, or for Cloud `cmux move`). Each step is saved in `p` first.
-async fn run_move(hub: &Arc<Hub>, p: &mut Pending, wait: bool) -> Result<(), String> {
+/// (`acpmux session move`, or for Cloud `cmux move`). Each step is saved in `p` first. A Cancel
+/// ([`cancel`]) ends it at the next boundary where nothing has left this machine: after the fresh
+/// machine is made (it is not abandoned half made; `finish` pauses it), while the turn is waited
+/// for, before the move line, and during the move until the chat freezes.
+async fn run_move(
+    hub: &Arc<Hub>,
+    p: &mut Pending,
+    wait: bool,
+    cancel: &Cancel,
+) -> Result<(), String> {
     let id = p.session_id.clone();
     let session = hub.resolve(&id).map_err(|e| e.message)?;
+    let moved = |outcome: Result<(), String>| {
+        // A kill that lost the race: the chat left, so the move happened.
+        if outcome.is_err() && session.read_meta(|m| m.status) == SessionStatus::Closed {
+            return Ok(());
+        }
+        outcome
+    };
     match p.to.clone() {
         PlaceMode::Machine { id: machine } => {
-            between_turns(&session, &id, wait).await?;
+            cancel.stop()?;
+            between_turns(&session, &id, wait, cancel).await?;
             begin(hub, &session, p, &machine, None)?;
-            session_move(&id, &machine, p.cwd.clone()).await
+            moved(session_move(&id, &machine, p.cwd.clone(), Some((cancel, &session))).await)
         }
         _ => {
             let machine = match p.machine.clone() {
                 Some(machine) => machine,
-                // Started now, mid-turn too: the machine boots while the turn runs.
+                // Started now, mid-turn too: the machine boots while the turn runs. A Cancel
+                // asked meanwhile waits for it to be made, then pauses it: a create killed
+                // half way could leave a machine no one knows the id of.
                 None => {
                     let machine = pm::machine_of(&cmux(&pm::cloud_new_words(), MOVE_LIMIT).await?)
                         .map_err(|e| format!("its Cloud machine did not start: {e}"))?;
@@ -329,11 +389,58 @@ async fn run_move(hub: &Arc<Hub>, p: &mut Pending, wait: bool) -> Result<(), Str
                     machine
                 }
             };
-            between_turns(&session, &id, wait).await?;
+            cancel.stop()?;
+            between_turns(&session, &id, wait, cancel).await?;
             begin(hub, &session, p, "Cloud", Some(&machine))?;
-            cmux(&pm::cloud_move_words(&id, &machine), MOVE_LIMIT).await.map(|_| ())
+            let words = pm::cloud_move_words(&id, &machine);
+            moved(cmux_until(&words, MOVE_LIMIT, Some((cancel, &session))).await.map(|_| ()))
         }
     }
+}
+
+/// `_acpmux/place_cancel {sessionId}`: stops the chat's move in flight. Honoured while nothing
+/// has left this machine (the fresh machine starting, the wait for the turn, the folder's bulk
+/// copy): the chat stays and runs here, the move's fresh machine is paused, one line says the
+/// move was cancelled. Answered with why when there is no move, or when the chat is frozen for
+/// it already (the move runs out, as the app's Cancel past the copy does).
+pub(super) async fn cancel(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
+    let (ids, single) = ids_of(params)?;
+    let mut chats = Vec::new();
+    for key in &ids {
+        let session = match hub.resolve(key) {
+            Ok(s) => s,
+            Err(e) => {
+                chats.push(refused(key, &PlaceMode::Auto, e.message));
+                continue;
+            }
+        };
+        let id = session.read_meta(|m| m.id.clone());
+        let mode = hub.place_mode_of(&session);
+        let running = cancels().lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned();
+        let Some(running) = running else {
+            chats.push(chat(
+                &id,
+                State::Pinned,
+                &mode,
+                &[],
+                Some("this chat has no move to cancel".into()),
+            ));
+            continue;
+        };
+        if session.moving().is_some() {
+            let why = "the chat is frozen for the move: it runs out, and lands there";
+            chats.push(chat(&id, State::Moving, &mode, &[], Some(why.into())));
+            continue;
+        }
+        running.asked.store(true, std::sync::atomic::Ordering::SeqCst);
+        running.wake.notify_one();
+        let state = stand_of(&id).map_or(State::Pinned, |s| match s {
+            Stand::AfterTurn => State::AfterTurn,
+            _ => State::Moving,
+        });
+        chats.push(chat(&id, state, &mode, &[], Some("cancelling: the chat stays here".into())));
+    }
+    Ok(reply(chats, single))
 }
 
 /// The move starts: saved as moving, the pin stored (it travels with the chat), the line written.
@@ -418,8 +525,10 @@ async fn resume_one(hub: &Arc<Hub>, mut p: Pending) {
         Stage::Waiting => {
             set_stand(&id, Some(Stand::AfterTurn));
             saved_peers_up(hub).await;
-            let outcome = run_move(hub, &mut p, true).await;
+            let cancel = cancel_of(&id);
+            let outcome = run_move(hub, &mut p, true, &cancel).await;
             finish(hub, &p, outcome).await;
+            cancel_done(&id);
         }
         Stage::Starting => {
             finish(hub, &p, Err("this machine stopped while its Cloud machine started".into()))
@@ -457,6 +566,7 @@ async fn between_turns(
     session: &crate::hub::Session,
     id: &str,
     waited: bool,
+    cancel: &Cancel,
 ) -> Result<(), String> {
     let started = tokio::time::Instant::now();
     let mut waited = waited;
@@ -466,8 +576,10 @@ async fn between_turns(
             return Err(format!("its turn did not end within {}s", TURN_WAIT.as_secs()));
         }
         waited = true;
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        cancel.stop()?;
+        let _ = tokio::time::timeout(Duration::from_millis(500), cancel.wake.notified()).await;
     }
+    cancel.stop()?;
     if waited {
         set_stand(id, Some(Stand::Moving));
     }
@@ -496,20 +608,95 @@ fn move_line(
 
 /// One `cmux --json` step ([`pm::step_answer`]), bounded by `limit`.
 async fn cmux(words: &[String], limit: Duration) -> Result<Value, String> {
+    cmux_until(words, limit, None).await
+}
+
+/// [`cmux`], ended by a Cancel while the chat is not frozen yet (`stoppable`).
+async fn cmux_until(
+    words: &[String],
+    limit: Duration,
+    stoppable: Option<(&Cancel, &crate::hub::Session)>,
+) -> Result<Value, String> {
     let bin = crate::login_env::cmux_cli();
     let mut command = tokio::process::Command::new(bin);
-    command.args(words).stdin(std::process::Stdio::null()).kill_on_drop(true);
+    command.args(words);
     let step = words.iter().take(2).cloned().collect::<Vec<_>>().join(" ");
-    let out = match tokio::time::timeout(limit, command.output()).await {
+    let out = match output_until(command, limit, stoppable).await {
         Ok(Ok(out)) => out,
         Ok(Err(e)) => return Err(format!("could not run cmux {step}: {e}")),
-        Err(_) => return Err(format!("cmux {step} ran past {}s", limit.as_secs())),
+        Err(Stop::Past) => return Err(format!("cmux {step} ran past {}s", limit.as_secs())),
+        Err(Stop::Cancelled) => return Err(CANCELLED.to_owned()),
     };
     pm::step_answer(
         out.status.success(),
         &String::from_utf8_lossy(&out.stdout),
         &String::from_utf8_lossy(&out.stderr),
     )
+}
+
+enum Stop {
+    Past,
+    Cancelled,
+}
+
+/// `command`'s output in a process group of its own, so a stop ends it and whatever it started
+/// (`cmux move` runs `acpmux session move`). `stoppable`: a Cancel asked while the chat is not
+/// frozen kills the group; one asked after is not honoured (the move runs out).
+async fn output_until(
+    mut command: tokio::process::Command,
+    limit: Duration,
+    stoppable: Option<(&Cancel, &crate::hub::Session)>,
+) -> Result<std::io::Result<std::process::Output>, Stop> {
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .process_group(0);
+    let child = match command.spawn() {
+        Ok(child) => child,
+        Err(e) => return Ok(Err(e)),
+    };
+    let group = child.id().and_then(|pid| i32::try_from(pid).ok());
+    let kill = || {
+        if let Some(group) = group {
+            // SAFETY: killpg only sends a signal; the group is this child's own.
+            unsafe { libc::killpg(group, libc::SIGKILL) };
+        }
+    };
+    let wait = child.wait_with_output();
+    tokio::pin!(wait);
+    let deadline = tokio::time::sleep(limit);
+    tokio::pin!(deadline);
+    loop {
+        let woken = async {
+            match stoppable {
+                Some((cancel, _)) => cancel.wake.notified().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            out = &mut wait => return Ok(out),
+            () = &mut deadline => {
+                kill();
+                return Err(Stop::Past);
+            }
+            () = woken => {
+                let Some((cancel, session)) = stoppable else { continue };
+                if !cancel.asked() {
+                    continue;
+                }
+                if session.moving().is_some() {
+                    // Frozen meanwhile: the move runs out; the ask is not honoured.
+                    cancel.asked.store(false, std::sync::atomic::Ordering::SeqCst);
+                    continue;
+                }
+                kill();
+                let _ = (&mut wait).await;
+                return Err(Stop::Cancelled);
+            }
+        }
+    }
 }
 
 /// Why a wake's move (`wake_move.rs`, RFD 0181 B6) moved the chat, on its move line.
@@ -529,7 +716,7 @@ pub(super) async fn move_for_wake(
     let move_id = uuid::Uuid::now_v7().to_string();
     let was = hub.place_mode_of(session);
     move_line(hub, session, to, None, WAKE_WHY, &move_id, &was);
-    let outcome = match tokio::time::timeout(limit, session_move(&id, to, None)).await {
+    let outcome = match tokio::time::timeout(limit, session_move(&id, to, None, None)).await {
         Ok(outcome) => outcome,
         Err(_) => Err(format!("the move ran past {}s", limit.as_secs())),
     };
@@ -540,22 +727,26 @@ pub(super) async fn move_for_wake(
 }
 
 /// `acpmux session move` of the chat to `to`.
-async fn session_move(id: &str, to: &str, cwd: Option<String>) -> Result<(), String> {
+async fn session_move(
+    id: &str,
+    to: &str,
+    cwd: Option<String>,
+    stoppable: Option<(&Cancel, &crate::hub::Session)>,
+) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut command = tokio::process::Command::new(exe);
     command
         .args(["--json", "session", "move", id, "--machine", to, "--carry-changes"])
         .env("ACPMUX_HOME", crate::config::home())
-        .env("ACPMUX_SOCKET", crate::config::socket_path())
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true);
+        .env("ACPMUX_SOCKET", crate::config::socket_path());
     if let Some(cwd) = cwd {
         command.arg("--cwd").arg(cwd);
     }
-    let out = match tokio::time::timeout(MOVE_LIMIT, command.output()).await {
+    let out = match output_until(command, MOVE_LIMIT, stoppable).await {
         Ok(Ok(out)) => out,
         Ok(Err(e)) => return Err(format!("could not run the move: {e}")),
-        Err(_) => return Err(format!("the move ran past {}s", MOVE_LIMIT.as_secs())),
+        Err(Stop::Past) => return Err(format!("the move ran past {}s", MOVE_LIMIT.as_secs())),
+        Err(Stop::Cancelled) => return Err(CANCELLED.to_owned()),
     };
     if out.status.success() {
         return Ok(());

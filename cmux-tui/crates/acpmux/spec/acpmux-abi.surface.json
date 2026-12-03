@@ -19106,6 +19106,12 @@
         "nullable": true
       }
     },
+    "request:_acpmux/place_cancel": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/place_chat": {
       "/*untyped*": {
         "ty": "json",
@@ -40025,6 +40031,12 @@
       }
     },
     "response:_acpmux/place": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/place_cancel": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true
