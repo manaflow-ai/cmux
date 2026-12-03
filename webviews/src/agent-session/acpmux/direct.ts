@@ -607,6 +607,8 @@ const baseModel = (model: string | undefined) => model?.replace(/\[1m\]$/i, "");
 type PromptIndexRead = {
   sessionId: string;
   generation: number;
+  /// The seq its pages read back from: it names the prompts before it (from `olderCursor` while read in part).
+  before: number;
   /// As columns (promptHeads.ts).
   heads?: PromptHeads;
   failed?: boolean;
@@ -8283,8 +8285,21 @@ export class AcpmuxDirectClient {
 
   /// Keeps `heads` (a shed's prompts) on the rail as earlier ones (`shownEarlierPrompts`): a seq already kept keeps its
   /// head, with this one's reply when it had none (`PromptHeads.merged`).
+  /// Only where each prompt is (seq, time, promptId, `others`) stays: its text and reply head are the daemon's to
+  /// name on the rail's ask (`loadPromptIndex`, `earlierUnnamed`), as an opened chat's older prompts are. Their
+  /// text was 4.9 MB a grown chat at 100k rows (bench/chat-100k-flat.bench.ts grown x5, HEAP_RETAINERS).
   private shedHeld(heads: readonly PromptHead[]): void {
-    if (heads.length > 0) this.shedPrompts = PromptHeads.merged(this.shedPrompts, heads);
+    if (heads.length > 0)
+      this.shedPrompts = PromptHeads.merged(
+        this.shedPrompts,
+        heads.map(({ seq, at, promptId, others }) => ({
+          seq,
+          at,
+          text: "",
+          ...(promptId ? { promptId } : {}),
+          ...(others ? { others } : {}),
+        })),
+      );
     this.shedPromptsVersion += 1;
   }
 
@@ -16956,12 +16971,21 @@ export class AcpmuxDirectClient {
     if (kept && kept.heads === heads && kept.before === before && kept.shed === this.shedPromptsVersion)
       return kept.list;
     // Prompts a window shed from its top (`shedWindowTop`) that the index, read at open, lacks.
-    const list =
+    const merged =
       this.shedPrompts.length === 0
         ? PromptHeads.before(heads, before)
         : heads.length === 0
           ? PromptHeads.before(this.shedPrompts, before)
           : PromptHeads.merged(heads, PromptHeads.heads(this.shedPrompts), -Infinity, before);
+    // Shed prompts the index does not name carry no text (`shedHeld`): the rail asks for them (`loadPromptIndex`).
+    const named = current && !index.failed && index.heads ? index : undefined;
+    const shed = this.shedPrompts;
+    const unnamed =
+      shed.length > 0 &&
+      (!named ||
+        this.shedPastIndex(named) ||
+        (named.olderCursor !== undefined && PromptHeads.seq(shed, 0) < named.olderCursor));
+    const list = unnamed && merged.length > 0 ? { ...merged, unnamed: true as const } : merged;
     this.earlierShown = { heads, before, list, shed: this.shedPromptsVersion };
     return list;
   }
@@ -17028,10 +17052,18 @@ export class AcpmuxDirectClient {
     if (!index || index.sessionId !== sessionId || index.generation !== this.selectionGeneration)
       return this.readPromptIndex(sessionId, this.firstSeq);
     if (index.read) return index.read;
+    // Prompts a shed let go of since the index was read sit past its `before`: read again from the held rows' start.
+    if (!index.failed && this.shedPastIndex(index)) return this.readPromptIndex(sessionId, this.firstSeq, index.tries);
     if (!index.failed && index.olderCursor === undefined) return Promise.resolve(index.heads !== undefined);
     if (Date.now() < index.retryAt) return Promise.resolve(false);
     if (!index.failed && index.olderCursor !== undefined) return this.readPromptIndexRest(index);
     return this.readPromptIndex(sessionId, this.firstSeq, index.tries);
+  }
+
+  /// Whether a shed prompt (`shedPrompts`, unnamed) is at or past where `index` read back from.
+  private shedPastIndex(index: PromptIndexRead): boolean {
+    const shed = this.shedPrompts;
+    return shed.length > 0 && PromptHeads.seq(shed, shed.length - 1) >= index.before;
   }
 
   /// The open's read of the prompt index: its newest page only. A 12,500-turn chat's whole index was 25-50 reads
@@ -17041,7 +17073,7 @@ export class AcpmuxDirectClient {
   private readPromptIndex(sessionId: string, before: number, tries = 0): Promise<boolean> {
     const generation = this.selectionGeneration;
     this.promptIndex?.cancel?.();
-    const entry: PromptIndexRead = { sessionId, generation, tries: tries + 1, retryAt: 0, pages: [] };
+    const entry: PromptIndexRead = { sessionId, generation, before, tries: tries + 1, retryAt: 0, pages: [] };
     this.promptIndex = entry;
     const { read, settle } = settler();
     entry.read = read;
