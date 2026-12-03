@@ -74,17 +74,28 @@ class FakeScroller extends FakeNode {
   readonly spacer = new FakeNode();
   readonly thread = new FakeNode();
   readonly ownerDocument = Object.assign(new FakeTarget(), { body: {}, defaultView: new FakeTarget() });
-  clientHeight = 400;
+  /// Not shown (`display: none`): no box, an offset that reads 0 and takes no write. The offset it had
+  /// is back when it shows again.
+  hidden = false;
   writes = 0;
   private top = 0;
+  private view = 400;
+  get clientHeight() {
+    return this.hidden ? 0 : this.view;
+  }
+  set clientHeight(value: number) {
+    this.view = value;
+  }
   get scrollHeight() {
-    return Math.round(parseFloat(this.spacer.style.height ?? "0") || 0);
+    return this.hidden ? 0 : Math.round(parseFloat(this.spacer.style.height ?? "0") || 0);
   }
   get scrollTop() {
+    if (this.hidden) return 0;
     this.top = Math.max(0, Math.min(this.top, this.scrollHeight - this.clientHeight));
     return this.top;
   }
   set scrollTop(value: number) {
+    if (this.hidden) return;
     this.writes += 1;
     this.top = value;
   }
@@ -159,7 +170,17 @@ export function makeRig(given: Partial<ListInput> & { rows: readonly AcpmuxRow[]
   let frame: ListFrame | undefined;
   let renders = 0;
   const events = { nearTop: [] as boolean[], placed: [] as number[] };
-  engine.listen({ nearTop: (rising) => events.nearTop.push(rising), placed: (top) => events.placed.push(top) });
+  /// What an ask for older history returns: a read that settles, or nothing.
+  const older: { read?: () => Promise<void> } = {};
+  engine.listen({
+    nearTop: (rising) => {
+      events.nearTop.push(rising);
+      return older.read?.();
+    },
+    placed: (top) => events.placed.push(top),
+  });
+  const observed = (entries: { target: unknown; contentRect?: { height: number } }[]) =>
+    (engine as unknown as { observed(entries: unknown[]): void }).observed(entries);
   /// One React render and commit: the frame's rows mount, report, and the engine adopts the frame.
   const commit = () => {
     renders += 1;
@@ -234,15 +255,23 @@ export function makeRig(given: Partial<ListInput> & { rows: readonly AcpmuxRow[]
       const row = mounted.get(id);
       if (!row) return;
       row.node.height = height;
-      (engine as unknown as { observed(entries: { target: unknown }[]): void }).observed([{ target: row.node }]);
+      observed([{ target: row.node }]);
     },
+    /// The pane is hidden or shown again, and the scroller's size report says so.
+    show(shown: boolean) {
+      const revision = engine.getRevision();
+      scroller.hidden = !shown;
+      observed([{ target: scroller, contentRect: { height: scroller.clientHeight } }]);
+      if (engine.getRevision() !== revision) render();
+    },
+    older,
     setHeight(id: string, height: number) {
       heights.set(id, height);
     },
     /// The reader scrolls by `delta` px. A wheel is heard before its scroll, as on the page.
     scroll(delta: number, wheel = true) {
       const revision = engine.getRevision();
-      if (wheel) scroller.dispatch("wheel", { deltaY: delta });
+      if (wheel) scroller.dispatch("wheel", { deltaY: delta, deltaX: 0 });
       scroller.readerScroll(delta);
       engine.scrolled();
       if (engine.getRevision() !== revision) render();

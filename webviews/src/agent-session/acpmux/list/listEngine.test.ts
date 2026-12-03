@@ -88,6 +88,51 @@ describe("following", () => {
     expect(rig.scroller.scrollTop).toBe(END);
   });
 
+  test("a wheel tick up that scrolls nothing follows again: a scroller inside a row took it", () => {
+    const rows = makeRows(100);
+    const rig = makeRig({ rows });
+    rig.render();
+    rig.scroller.dispatch("wheel", { deltaY: -40, deltaX: 0 });
+    expect(rig.engine.following).toBe(false);
+    // Two frames with no scroll event.
+    rig.advance(16);
+    rig.advance(16);
+    expect(rig.engine.following).toBe(true);
+    rig.update({ rows: [...rows, ...makeRows(1, 100)] });
+    expect(rig.scroller.scrollTop).toBe(END + 58);
+  });
+
+  test("a wheel tick up whose scroll comes stays stopped", () => {
+    const rig = makeRig({ rows: makeRows(100) });
+    rig.render();
+    rig.scroll(-40);
+    rig.advance(16);
+    rig.advance(16);
+    expect(rig.engine.following).toBe(false);
+    expect(rig.scroller.scrollTop).toBe(END - 40);
+  });
+
+  test("a sideways swipe keeps following", () => {
+    const rig = makeRig({ rows: makeRows(100) });
+    rig.render();
+    rig.scroller.dispatch("wheel", { deltaY: -0.5, deltaX: 30 });
+    expect(rig.engine.following).toBe(true);
+  });
+
+  test("a pane hidden while rows arrive shows again at its end, following", () => {
+    const rows = makeRows(100);
+    const rig = makeRig({ rows });
+    rig.render();
+    rig.show(false);
+    rig.update({ rows: [...rows, ...makeRows(5, 100)] });
+    // Shown again, the scroller has the offset it was hidden at.
+    rig.show(true);
+    expect(rig.scroller.scrollTop).toBe(END + 5 * 58);
+    expect(rig.engine.following).toBe(true);
+    rig.scroll(0, false);
+    expect(rig.engine.following).toBe(true);
+  });
+
   test("a wheel tick down keeps following", () => {
     const rig = makeRig({ rows: makeRows(100) });
     rig.render();
@@ -122,7 +167,10 @@ describe("the reader scrolled up", () => {
     });
     const before = visible.map((id) => rig.screenY(id));
     rig.update({ rows: [...rows, ...makeRows(3, 100)] });
-    rig.resize("row-99", 300);
+    // A mounted row under the view's foot.
+    const under = rig.mountedIds().find((id) => rig.screenY(id)! > 400)!;
+    expect(under).toBeDefined();
+    rig.resize(under, 300);
     expect(visible.map((id) => rig.screenY(id))).toEqual(before);
     expect(rig.scroller.writes).toBe(writes);
   });
@@ -162,21 +210,39 @@ describe("the reader scrolled up", () => {
     expect(rig.scroller.scrollTop).toBe(END - 1000 + 40 * 58);
   });
 
-  test("content that gets shorter above the view keeps the reader's place, though the browser clamps the offset first", () => {
+  test("rows that leave above the view keep the reader's place, though the browser clamps the offset first", () => {
     const rows = makeRows(100);
     const rig = makeRig({ rows });
-    rig.setHeight("row-80", 1500);
     rig.render();
-    // 150 px over the end, in the rows under the tall one.
     rig.scroll(-150);
     expect(rig.engine.following).toBe(false);
-    const before = rig.screenY("row-95");
-    // The tall row folds to 50 px. React's commit shortens the content, so the browser clamps the
-    // offset to the new end before the engine's pass reads it.
-    rig.setHeight("row-80", 50);
-    rig.update({ rows: rows.map((row) => (row.id === "row-80" ? { ...row, version: 2 } : row)) });
+    const before = rig.screenY("row-97");
+    // Ten rows above the view leave. React's commit shortens the content by 580 px, so the browser
+    // clamps the offset to the new end (4835) before the engine's pass reads it.
+    rig.update({ rows: [...rows.slice(0, 60), ...rows.slice(70)] });
     expect(rig.engine.following).toBe(false);
-    expect(rig.screenY("row-95")).toBe(before);
+    expect(rig.screenY("row-97")).toBe(before);
+    expect(rig.scroller.scrollTop).toBe(END - 150 - 580);
+  });
+
+  test("the row that held the reader's place leaves: the view stays, and holds as rows above change", () => {
+    const { rig, rows } = scrolledUp();
+    // The view's top is in row 75, which holds the place.
+    const before = rig.screenY("row-78");
+    rig.update({ rows: rows.filter((row) => row.id !== "row-75") });
+    expect(rig.screenY("row-78")).toBe(before);
+    const above = rig.mountedIds().find((id) => rig.screenY(id)! + 50 < -60)!;
+    rig.resize(above, 300);
+    expect(rig.screenY("row-78")).toBe(before);
+  });
+
+  test("after a fling up, Jump to latest mounts the rows near the end only", () => {
+    const { rig } = scrolledUp();
+    for (let step = 0; step < 20; step += 1) rig.scroll(-120);
+    rig.engine.pin();
+    rig.render();
+    // The view and a viewport and a half above it: 1,000 px of 58 px rows.
+    expect(rig.mountedIds().length).toBeLessThan(22);
   });
 
   test("Jump to latest goes back to the end and follows", () => {
@@ -222,6 +288,49 @@ describe("the reader scrolled up", () => {
     rig.scroll(-100);
     expect(rig.events.nearTop.length).toBe(2);
   });
+
+  test("older history is asked for again on the next visit to the top", () => {
+    const rig = makeRig({ rows: makeRows(100), loadsOlder: true });
+    rig.render();
+    rig.scroll(-(END - 2000));
+    expect(rig.events.nearTop.length).toBe(1);
+    rig.scroll(1000);
+    rig.scroll(-1000);
+    expect(rig.events.nearTop.length).toBe(2);
+  });
+
+  test("a read of older history that brought no page is asked for again while the view stays near the top", async () => {
+    const rig = makeRig({ rows: makeRows(100), loadsOlder: true });
+    rig.older.read = () => Promise.resolve();
+    rig.render();
+    rig.scroll(-(END - 2000));
+    expect(rig.events.nearTop.length).toBe(1);
+    // While the read is out, nothing asks again.
+    rig.scroll(-100);
+    expect(rig.events.nearTop.length).toBe(1);
+    await Promise.resolve();
+    await Promise.resolve();
+    rig.advance(400);
+    expect(rig.events.nearTop.length).toBe(1);
+    rig.advance(200);
+    expect(rig.events.nearTop.length).toBe(2);
+  });
+
+  test("a page that lands is followed by the ask for the next one, with no scroll", async () => {
+    const rows = makeRows(100);
+    const rig = makeRig({ rows, loadsOlder: true });
+    let settle = () => {};
+    rig.older.read = () => new Promise<void>((done) => (settle = done));
+    rig.render();
+    rig.scroll(-(END - 500));
+    expect(rig.events.nearTop.length).toBe(1);
+    rig.update({ rows: [...makeRows(10, 1000), ...rows] });
+    expect(rig.events.nearTop.length).toBe(1);
+    settle();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(rig.events.nearTop.length).toBe(2);
+  });
 });
 
 describe("a row the reader opens something in", () => {
@@ -237,6 +346,39 @@ describe("a row the reader opens something in", () => {
     rig.advance(500);
     rig.resize("row-99", 60);
     expect(rig.engine.following).toBe(false);
+    expect(rig.screenY("row-97")).toBe(before);
+  });
+
+  test("shows Jump to latest when its motion is over, with nothing else to run a pass", () => {
+    const rig = makeRig({ rows: makeRows(100) });
+    rig.render();
+    rig.engine.holdRow("row-97");
+    rig.resize("row-97", 2000);
+    expect(rig.frame.behind).toBe(false);
+    rig.advance(500);
+    expect(rig.engine.following).toBe(false);
+    expect(rig.frame.behind).toBe(true);
+  });
+
+  test("goes on following a reply that grows under it, when what it opened changed no height", () => {
+    const rig = makeRig({ rows: makeRows(100) });
+    rig.render();
+    rig.engine.holdRow("row-97");
+    rig.resize("row-99", 90);
+    expect(rig.scroller.scrollTop).toBe(END + 40);
+    rig.advance(500);
+    expect(rig.engine.following).toBe(true);
+    rig.resize("row-99", 130);
+    expect(rig.scroller.scrollTop).toBe(END + 80);
+  });
+
+  test("a reply that grew under it first: the row then holds from where it is", () => {
+    const rig = makeRig({ rows: makeRows(100) });
+    rig.render();
+    rig.engine.holdRow("row-97");
+    rig.resize("row-99", 90);
+    const before = rig.screenY("row-97");
+    rig.resize("row-97", 400);
     expect(rig.screenY("row-97")).toBe(before);
   });
 

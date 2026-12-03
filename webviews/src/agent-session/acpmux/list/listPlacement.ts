@@ -68,8 +68,9 @@ export type Placement = {
 };
 
 /**
- * Places `rows`. A placement of the same rows keeps its index and reads only `changed`; one of rows
- * that start with the last placement's keeps that start. Each costs O(changed rows x log rows).
+ * Places `rows`. A placement of the same rows keeps its index and reads only `changed` (the rows whose
+ * height was read since `previous`); one of rows that start with the last placement's keeps that start,
+ * up to the first changed row. Each costs O(changed rows x log rows).
  */
 export function placeList(
   rows: readonly AcpmuxRow[],
@@ -90,6 +91,8 @@ export function placeList(
       // A row after the kept ones can change the last drawn kept rows' height (a reply's action row,
       // a status edge): two drawn rows back are placed again.
       let kept = keptPrefix(previous.rows, rows);
+      // A kept row whose height was read since is placed again too.
+      for (const index of changed ?? []) kept = Math.min(kept, index);
       const before = previous.layout.geometry;
       for (let drawn = 0; kept > 0 && drawn < 2;) {
         kept -= 1;
