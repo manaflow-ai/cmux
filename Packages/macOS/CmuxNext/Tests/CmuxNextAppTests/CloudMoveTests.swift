@@ -685,7 +685,9 @@ struct CloudMoveTests {
             // The chat's folder, as this Mac's acpmux reports it for the chat's session.
             services.agentTabs.localSessionHost = SessionFolderHost(folder: project.path)
             return await send(["action": .string(action), "cli": .bool(true), "origin": .string("cli"), "wait": .bool(true),
-                        "caller": .object(["agent_session": .string("chat-live")]), "args": .object(["machine": .string(Self.machineID)])])
+                        "caller": .object(["agent_session": .string("chat-live")]),
+                        // Only `cloud move` takes a machine; `cloud bring-back` refuses any argument it lacks.
+                        "args": .object(action == "cloud move" ? ["machine": .string(Self.machineID)] : [:])])
         }
 
         /// The chat's page's tool cards as the page gets them (its `toolCards` event), once there are
