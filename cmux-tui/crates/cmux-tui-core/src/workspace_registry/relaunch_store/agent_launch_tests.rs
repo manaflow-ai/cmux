@@ -298,3 +298,91 @@ fn a_launcher_that_runs_the_cli_by_name_is_kept() {
     let secret = strings(&["sr2", "--token=sk-ant-abcdefghijklmnop", "claude"]);
     assert!(agent_launch_from_job("claude", &secret, &[]).unwrap().wrapper.is_empty());
 }
+
+/// agy (`antigravity` in hooks) runs as `agy`; its launch keeps the flags a
+/// resume needs and drops the conversation it picked, the prompt and what
+/// starts no session (a1420, 2026-12-02).
+#[test]
+fn agy_keeps_its_flags_and_drops_conversation_prompt_and_new_project() {
+    let launch = agent_launch_from_job(
+        "antigravity",
+        &strings(&[
+            "/Users/a/.local/bin/agy",
+            "--dangerously-skip-permissions",
+            "--model",
+            "Gemini 4 Neon (High)",
+            "--conversation",
+            "old-id",
+            "--new-project",
+            "-i",
+            "fix the bug",
+            "--add-dir",
+            "/src",
+            "write tests",
+        ]),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        launch.args,
+        strings(&[
+            "--dangerously-skip-permissions",
+            "--model",
+            "Gemini 4 Neon (High)",
+            "--add-dir",
+            "/src"
+        ])
+    );
+    assert!(launch.env.is_empty());
+    assert!(
+        agent_launch_from_job("antigravity", &strings(&["agy", "--settings", "{\"k\":1}"]), &[])
+            .unwrap()
+            .args
+            .is_empty(),
+        "inline settings can hold a credential"
+    );
+    for run in [&["agy", "-p", "hi"][..], &["agy", "--print", "hi"], &["agy", "models"]] {
+        assert!(job_is_non_interactive("antigravity", &strings(run), &[]), "{run:?}");
+        assert!(agent_launch_from_job("antigravity", &strings(run), &[]).is_none(), "{run:?}");
+    }
+    assert!(!job_is_non_interactive("antigravity", &strings(&["agy", "fix it"]), &[]));
+}
+
+/// Codex takes its reasoning effort only as inline configuration
+/// (`-c model_reasoning_effort=xhigh`). That one key, with a plain effort
+/// word, is kept so a resume runs on the same effort; any other `-c` value
+/// can hold a credential and is still dropped.
+#[test]
+fn codex_keeps_its_reasoning_effort_and_drops_other_inline_configuration() {
+    let codex = agent_launch_from_job(
+        "codex",
+        &strings(&[
+            "codex",
+            "-m",
+            "gpt-5.5",
+            "-c",
+            "model_reasoning_effort=xhigh",
+            "--config=model_reasoning_effort=\"high\"",
+            "-cmodel_reasoning_effort=low",
+            "-c",
+            "model_reasoning_effort=$(curl x)",
+            "-c",
+            "model_reasoning_effort=xhigh;env.TOKEN=1",
+            "-c",
+            "mcp_servers.x.env={API=\"1\"}",
+        ]),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        codex.args,
+        strings(&[
+            "-m",
+            "gpt-5.5",
+            "-c",
+            "model_reasoning_effort=xhigh",
+            "--config=model_reasoning_effort=\"high\"",
+            "-cmodel_reasoning_effort=low",
+        ])
+    );
+}
