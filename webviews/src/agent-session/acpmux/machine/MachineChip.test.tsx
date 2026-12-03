@@ -143,6 +143,7 @@ async function hover(element: HTMLElement) {
       element.dispatchEvent(new view.PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
     for (const type of ["mouseover", "mouseenter", "mousemove"])
       element.dispatchEvent(new view.MouseEvent(type, { bubbles: true }));
+    // timeout: a test's wait for the tooltip; past it the test's own assertion fails.
     const deadline = Date.now() + 5000;
     while (!document.querySelector('[role="tooltip"]') && Date.now() < deadline)
       await new Promise((resolve) => setTimeout(resolve, 0));
