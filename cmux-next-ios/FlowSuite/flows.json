@@ -90,6 +90,16 @@
       ]
     },
     {
+      "id": "chat-dock-drawn-hit",
+      "title": "A tap during the keyboard's slide lands on the chat composer where it is drawn, not on the control under the finger at the slide's end",
+      "source": ["pr:52553"],
+      "kit": ["CmuxMobileAgentChatTests/ChatDockDrawnHitTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift"
+      ]
+    },
+    {
       "id": "compile-app-and-tests",
       "title": "The app, its UI tests, the kit tests and the mobile-link Rust build on the PR merged into today's base",
       "source": ["regression:4", "regression:5", "regression:7", "regression:15"],
