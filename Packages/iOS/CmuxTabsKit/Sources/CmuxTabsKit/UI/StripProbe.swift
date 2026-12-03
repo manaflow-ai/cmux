@@ -37,7 +37,7 @@ struct StripProbeMount: ViewModifier {
     func body(content: Content) -> some View {
         if StripProbe.shared != nil {
             content
-                .onAppear { StripProbe.note { log, _ in log.mounted(id) } }
+                .onAppear { StripProbe.note { log, now in log.mounted(id, at: now) } }
                 .onDisappear { StripProbe.note { log, _ in log.unmounted(id) } }
         } else {
             content

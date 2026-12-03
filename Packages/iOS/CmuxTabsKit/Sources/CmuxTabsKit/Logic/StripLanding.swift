@@ -37,14 +37,61 @@ struct StripLandingLog: Sendable {
     }
 
     private(set) var landings: [Landing] = []
+
+    /// A kind picked in the New Tab menu, and what followed: the tab it opened, when its page was
+    /// on screen, and when the backend's tab took that tab's views over (`TabsKitTab.viewID`).
+    struct Pick: Codable, Equatable, Sendable {
+        var option: String
+        var from: String?
+        var pickedAt: Double
+        /// The tab it opened (its id then; a local id when it opened before the backend made it).
+        var opened: String?
+        /// From the pick to the opened tab active, and to its page mounted.
+        var activeMs: Double?
+        var mountedMs: Double?
+        /// The backend's tab that took the opened tab's views over, and when.
+        var bound: String?
+        var boundMs: Double?
+        /// The opened tab's page left the screen after it opened (rebuilt): the bind moved something.
+        var pageRebuilt = false
+    }
+    private(set) var picks: [Pick] = []
     private(set) var live: Set<String> = []
     private var liveAtSwipeStart: Set<String>?
     private var releasedAt: Double?
     /// A landing on New Tab with no page of its own: it waits for the tab it made.
     private var waitingNewTab: (releasedAt: Double?, liveBefore: Bool)?
 
-    mutating func mounted(_ id: String) { live.insert(id) }
-    mutating func unmounted(_ id: String) { live.remove(id) }
+    mutating func mounted(_ id: String, at time: Double = 0) {
+        live.insert(id)
+        if let i = picks.indices.last, picks[i].opened == id, picks[i].mountedMs == nil {
+            picks[i].mountedMs = (time - picks[i].pickedAt) * 1000
+        }
+    }
+    mutating func unmounted(_ id: String) {
+        live.remove(id)
+        if let i = picks.indices.last, picks[i].opened == id { picks[i].pageRebuilt = true }
+    }
+
+    /// A kind was picked in the New Tab menu over tab `from`.
+    mutating func newTabPicked(_ option: String, from: String?, at time: Double) {
+        picks.append(Pick(option: option, from: from, pickedAt: time))
+    }
+
+    /// Tab `id` became active. `viewID`: its views' identity; a tab that took over the views of
+    /// the tab a pick opened is that pick's bind.
+    mutating func activated(_ id: String, viewID: String, at time: Double) {
+        guard let i = picks.indices.last else { return }
+        if picks[i].opened == nil, id != picks[i].from {
+            picks[i].opened = id
+            picks[i].activeMs = (time - picks[i].pickedAt) * 1000
+            // Its page was already up (a live neighbour, or built in this same update).
+            if live.contains(id) { picks[i].mountedMs = picks[i].activeMs }
+        } else if let opened = picks[i].opened, picks[i].bound == nil, id != opened, viewID == opened {
+            picks[i].bound = id
+            picks[i].boundMs = (time - picks[i].pickedAt) * 1000
+        }
+    }
 
     /// The strip started to move (a drag) or to slide to a tapped chip.
     mutating func swipeBegan() {
@@ -99,8 +146,8 @@ struct StripLandingLog: Sendable {
     var json: String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        struct Out: Codable { var landings: [Landing]; var live: [String] }
-        let data = (try? encoder.encode(Out(landings: landings, live: live.sorted()))) ?? Data()
+        struct Out: Codable { var landings: [Landing]; var live: [String]; var picks: [Pick] }
+        let data = (try? encoder.encode(Out(landings: landings, live: live.sorted(), picks: picks))) ?? Data()
         return String(data: data, encoding: .utf8) ?? "{}"
     }
 }
