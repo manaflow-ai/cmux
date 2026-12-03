@@ -119,6 +119,10 @@ class NameMerges(unittest.TestCase):
 
     def test_a_crate_built_from_a_sibling_folder_names_its_merges(self):
         # cmux-tui-lib compiles cmux-tui's sources, so clippy names them crates/cmux-tui-lib/../cmux-tui/src/...
+        # and the hits count under the -lib crate's row.
+        row = {lint: 0 for lint in self.ratchet.LINTS}
+        row["indexing_slicing"] = 1
+        (self.tmp / "baseline.json").write_text(json.dumps({"crates": {"alpha-lib": row}}))
         code, err, _ = self.run_ratchet("--name-merges", self.since, file_name="crates/alpha-lib/../alpha/src/lib.rs")
         self.assertEqual(code, 1, err)
         self.assertIn(f"{self.first[:12]} acpmux: first landing (#101)", err)
