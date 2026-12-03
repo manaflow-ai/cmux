@@ -10,7 +10,8 @@ on every tick a GitHub read was refused, because the checkout held post_merge_ba
 
 This reads every non-cone sparse-checkout list in .github/workflows, follows each listed top-level
 scripts/ci script's sibling imports transitively, and names each sibling the list neither names nor
-covers with a pattern (`/scripts/ci/*.py`, `scripts/ci/`). An import inside `try:` that catches
+covers with a pattern (`/scripts/ci/*.py`, `scripts/ci/`; a later `!pattern` uncovers, as in git). A
+script matched by a glob (`scripts/ci/post_merge*.py`) is followed like a named one. An import inside `try:` that catches
 ImportError (or a parent of it) has a fallback and is not counted. A listed script missing from this
 checkout (one taken from another branch) is skipped: list its directory (`/scripts/ci/*.py`) instead.
 """
@@ -42,25 +43,25 @@ def sparse_lists(text: str) -> list[tuple[int, list[str]]]:
     return found
 
 
+def _matches(path: str, raw: str) -> bool:
+    pattern = raw.lstrip("/")
+    if pattern.endswith("/"):
+        return path.startswith(pattern)
+    if "/" in pattern:
+        # Anchored: `*` does not cross a slash; a directory named without its slash covers what is under it.
+        return (fnmatch.fnmatchcase(path, pattern) and path.count("/") == pattern.count("/")) \
+            or path.startswith(pattern + "/")
+    return fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], pattern)
+
+
 def covered(path: str, patterns: list[str]) -> bool:
-    """Whether a non-cone (gitignore-style) pattern list checks out repo path `path`."""
+    """Whether a non-cone (gitignore-style) pattern list checks out repo path `path`: the last match wins."""
+    result = False
     for raw in patterns:
-        if raw.startswith("!"):
-            continue
-        pattern = raw.lstrip("/")
-        if pattern.endswith("/"):
-            if path.startswith(pattern):
-                return True
-            continue
-        if "/" in pattern.rstrip("/"):
-            # Anchored: `*` does not cross a slash.
-            if fnmatch.fnmatchcase(path, pattern) and path.count("/") == pattern.count("/"):
-                return True
-            if path.startswith(pattern.rstrip("/") + "/"):  # a directory named without its slash
-                return True
-        elif fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], pattern):
-            return True
-    return False
+        negated = raw.startswith("!")
+        if _matches(path, raw[1:] if negated else raw):
+            result = not negated
+    return result
 
 
 def _handler_catches(handler: ast.ExceptHandler) -> bool:
@@ -105,8 +106,10 @@ def offenders(workflows: Path, root: Path) -> list[str]:
     for workflow in sorted(workflows.glob("*.y*ml")):
         text = workflow.read_text(encoding="utf-8")
         for line, patterns in sparse_lists(text):
-            todo = [p.lstrip("/").rsplit("/", 1)[-1][:-3] for p in patterns
-                    if re.fullmatch(rf"/?{SCRIPTS}/[^/*?\[]+\.py", p)]
+            # Every top-level script the list checks out, whether named or matched by a glob.
+            todo = [name for name in sorted(siblings) if covered(f"{SCRIPTS}/{name}.py", patterns)]
+            if not todo or len(todo) == len(siblings):
+                continue  # nothing of scripts/ci, or all of it: no sibling can be missing
             seen: set[str] = set()
             while todo:
                 name = todo.pop()

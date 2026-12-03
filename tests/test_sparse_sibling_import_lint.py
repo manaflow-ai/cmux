@@ -67,6 +67,16 @@ class LintTests(unittest.TestCase):
             with self.subTest(patterns=patterns):
                 self.assertEqual(self.check(patterns, self.SCRIPTS), (0, ""))
 
+    def test_a_negated_pattern_uncovers_a_sibling(self):
+        code, out = self.check("/scripts/ci/*.py\n!/scripts/ci/github_refusal.py", self.SCRIPTS)
+        self.assertEqual(code, 1)
+        self.assertIn("which imports github_refusal", out)
+
+    def test_a_script_listed_by_a_glob_is_followed(self):
+        code, out = self.check("scripts/ci/ti*.py", self.SCRIPTS)
+        self.assertEqual(code, 1)
+        self.assertIn("lists scripts/ci/tick.py, which imports github_refusal", out)
+
     def test_a_sibling_of_a_sibling_counts(self):
         scripts = {"tick.py": "import a\n", "a.py": "import b\n", "b.py": ""}
         code, out = self.check("scripts/ci/tick.py\nscripts/ci/a.py", scripts)
