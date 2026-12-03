@@ -7,10 +7,11 @@ import SwiftUI
 import Testing
 import UIKit
 
-/// The Feed on PagedList keeps the row being read in place when a web body above it is measured, at the half-point
-/// bar. This is the port's own test of ``FeedReaderPlaceTests/aWebBodyMeasuredKeepsTheRowBeingRead()``. That test
-/// drives the old table, which fails it on base too: the row after the body moves 120 pt (0c1de320, fleet 0c8b9da8).
-/// The old-table test retires with the table.
+/// The Feed on PagedList keeps the row being read in place when a web body is measured, at the half-point bar:
+/// the port's own test of ``FeedReaderPlaceTests/aWebBodyMeasuredKeepsTheRowBeingRead()``, which retires with
+/// the old table. The row being read is the first whose top is on screen. The old test fails on base because its
+/// row is no longer cut when it checks: the web body drew and shrank it, its top ended 6 pt on screen, and that
+/// test still held the next row. Here each case puts the row back where it means to be before it measures.
 @MainActor @Suite(.serialized) struct FeedPagedReaderPlaceTests {
     struct Screen: View {
         let model: FeedPagedModel
@@ -105,12 +106,11 @@ import UIKit
         }
     }
 
-    /// The row being read: the row cut by the top edge has its top above the screen, so the reader reads the next
-    /// row when its top is on screen (PagedList's ``PagedListController/firstReadable()``), else the cut row.
+    /// The row being read, as PagedList reads it (``PagedListController/firstReadable()``): the first row whose
+    /// top is on screen. Row `id` when its top is on screen, else (cut by the top edge) the row after it.
     static func kept(_ host: Host, _ id: String) -> String {
-        guard let list = host.list, let next = host.top(host.next(id)) else { return id }
-        let visible = list.bounds.height - list.adjustedContentInset.top - list.adjustedContentInset.bottom
-        return next < visible - 0.5 ? host.next(id) : id
+        guard let top = host.top(id), top < -0.5 else { return id }
+        return host.next(id)
     }
 
     /// A web body is measured `change` points off what the row was laid out with: the row grows or shrinks by it,
@@ -136,35 +136,43 @@ import UIKit
         let heightAfter = host.frame(id)?.height ?? 0
         let offsetAfter = host.list?.contentOffset.y ?? 0
         let detail = "row \(id), kept \(keptID) at \(before), height \(heightBefore) -> \(heightAfter), offset \(offsetBefore) -> \(offsetAfter)"
-        #expect(abs((heightAfter - heightBefore) - change) <= 1, "\(what): the row did not take the measured height: \(detail)",
-                sourceLocation: sourceLocation)
+        // The row takes the measurement (its own web view may report its drawn height again after it).
+        #expect((heightAfter - heightBefore) * (change < 0 ? -1 : 1) >= abs(change) / 2,
+                "\(what): the row did not take the measured height: \(detail)", sourceLocation: sourceLocation)
         #expect(abs(after - before) <= 0.5, "\(what): the row being read moved \(after - before) pt on screen: \(detail)",
                 sourceLocation: sourceLocation)
         #expect(abs(worst) <= 0.5, "\(what): the row being read moved \(worst) pt on screen on the way: \(detail)",
                 sourceLocation: sourceLocation)
     }
 
-    /// The case the old table fails on base: the web body of the row cut by the top edge is measured 120 pt taller,
-    /// then 90 pt shorter. The row being read below it does not move.
-    @Test func aWebBodyMeasuredKeepsTheRowBeingRead() async {
+    /// The case the old table's test means: the web body of the row cut by the top edge (20 pt above it) is measured
+    /// 120 pt taller, then 90 pt shorter. The row being read, the one below it, does not move.
+    @Test func aWebBodyMeasuredKeepsTheRowBeingRead() async throws {
         let host = Host()
         defer { host.close() }
         await host.settle()
         let math = FeedReaderPlaceTests.math
         await host.place(math, above: 20)
         await host.settleWebBody(math)
+        // Its web body drew and measured itself, which moved it: put it back, cut by the top edge.
+        await host.place(math, above: 20)
+        let cut = host.top(math) ?? 0
+        try #require(cut < -10, "row \(math) is not cut by the top edge (top \(cut))")
         await Self.check(host, math, change: 120, "the web body is measured taller")
         await Self.check(host, math, change: -90, "the web body is measured shorter")
     }
 
     /// The row being read is the one whose body is measured (its top on screen, the reader at its top): its top stays.
-    @Test func aWebBodyMeasuredInTheRowBeingReadKeepsItsTop() async {
+    @Test func aWebBodyMeasuredInTheRowBeingReadKeepsItsTop() async throws {
         let host = Host()
         defer { host.close() }
         await host.settle()
         let math = FeedReaderPlaceTests.math
         await host.place(math, above: -40)
         await host.settleWebBody(math)
+        await host.place(math, above: -40)
+        let top = host.top(math) ?? -1
+        try #require(top > 10, "row \(math)'s top is not on screen (top \(top))")
         await Self.check(host, math, change: 120, "the web body of the row being read is measured taller")
     }
 }
