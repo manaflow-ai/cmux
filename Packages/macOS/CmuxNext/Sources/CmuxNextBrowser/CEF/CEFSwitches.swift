@@ -141,7 +141,7 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         // frees almost nothing for it to return between passes. (Chromium 154's disk-space poll,
         // every 5 s, has no feature gate: no switch turns it off.)
         result.append(Self.memoryReclaimerInterval)
-        result.append(Self.youngGeneration)
+        // result.append(Self.youngGeneration) // A/B experiment (not for merge): default V8 young generation
         // A page draws when it has a frame, not when the display asks (`CEFFramePacing`): off by
         // default, since it also lets an animating page draw frames the display never shows.
         if noFrameRateLimit { result.append(contentsOf: CEFFramePacing.switches) }
