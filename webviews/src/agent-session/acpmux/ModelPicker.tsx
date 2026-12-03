@@ -135,8 +135,11 @@ function quickSections(
   const { latest, older } = sectionsFor(entry, lang);
   const all = groupChoices([...latest, ...older], model).filter(usable);
   const { shown, more } = relevantModelSections(all, entry?.top, model);
-  // A harness's own menu may name a line's older version first: each line lists newest first.
-  return { shown: [...newestFirst(shown, choiceName)], more: [...newestFirst(more, choiceName)] };
+  // A harness's own menu keeps its order (relevantModels.ts); the rest lists each line newest first.
+  return {
+    shown: entry?.top ? shown : [...newestFirst(shown, choiceName)],
+    more: [...newestFirst(more, choiceName)],
+  };
 }
 
 const choiceName = (choice: { name: string }) => choice.name;
@@ -189,9 +192,9 @@ function sectionsFor(
     ];
   });
   const curated = curatedSections(modelSections(choices, entry.name), entry.top);
-  // Each line newest first in its places (modelRank.ts): a curated menu may list Fable 5.1 before 5.2.
+  // Each line newest first in its places (modelRank.ts), but a harness's own menu keeps its order.
   const sections = {
-    latest: [...newestFirst(curated.latest, choiceName)],
+    latest: entry.top ? curated.latest : [...newestFirst(curated.latest, choiceName)],
     older: [...newestFirst(curated.older, choiceName)],
   };
   choiceCache.set(entry, { lang, sections });
@@ -209,8 +212,9 @@ function shownSections(
   const runs = sections.older.find((choice) => choice.id === model);
   if (!runs) return sections;
   return {
-    // The running older model joins its line's places, newest first (modelRank.ts).
-    latest: [...newestFirst([...sections.latest, runs], choiceName)],
+    // The running older model joins its line's places, newest first (modelRank.ts), unless the
+    // harness's own menu sets the order.
+    latest: entry?.top ? [...sections.latest, runs] : [...newestFirst([...sections.latest, runs], choiceName)],
     older: sections.older.filter((choice) => choice !== runs),
   };
 }

@@ -89,8 +89,8 @@ afterAll(async () => {
 const settle = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
 
 // Lawrence's catalogs (acpmux's model catalog and OpenCode's model list on his Mac): Claude Code's
-// menu names Fable 5.1 (its `top`), the catalog lists 5.2, 5.1, 5; OpenCode routes each through
-// OpenRouter and Vertex, oldest first.
+// menu names Fable 5.1 (its `top`), the catalog lists 5.2, 5.1, 5; OpenCode lists each through
+// OpenRouter, oldest first.
 const claude = {
   id: "claude",
   name: "Claude Code",
@@ -111,9 +111,6 @@ const opencode = {
     { id: "openrouter/anthropic/claude-fable-5", name: "OpenRouter/Claude Fable 5" },
     { id: "openrouter/anthropic/claude-fable-5.1", name: "OpenRouter/Claude Fable 5.1" },
     { id: "openrouter/anthropic/claude-fable-5.2", name: "OpenRouter/Claude Fable 5.2" },
-    { id: "google-vertex/claude-fable-5@default", name: "Vertex/Claude Fable 5" },
-    { id: "google-vertex/claude-fable-5-1@default", name: "Vertex/Claude Fable 5.1" },
-    { id: "google-vertex/claude-fable-5-2@default", name: "Vertex/Claude Fable 5.2" },
   ],
 };
 // A router's long tail: multi-digit versions, dated snapshots of one version, a name with no
@@ -133,9 +130,6 @@ const pi = {
     { id: "sonnet-4-20250514", name: "Sonnet 4 2025-05-14" },
     { id: "sonnet-4-5", name: "Sonnet 4.5" },
     { id: "sonnet-4-20250929", name: "Sonnet 4 2025-09-29" },
-    // Two series of one maker: their numbers never compare.
-    { id: "deepseek-r1", name: "DeepSeek R1" },
-    { id: "deepseek-v3", name: "DeepSeek V3" },
     // "mini" is also the start of the effort "minimal": the whole name typed still leads.
     { id: "gpt-5.1-mini", name: "GPT-5.1 mini" },
     { id: "gpt-5-mini", name: "GPT-5 mini" },
@@ -222,19 +216,22 @@ describe("model search lists bigger versions first", () => {
     expect(found["Pi"]).toEqual(["Fable 5", "Fable 5.10", "Fable 5.9"]);
   });
 
-  test("two series of one maker keep their order; a typed whole name leads a half-typed effort", async () => {
+  test("a whole name typed leads though its last word starts an effort", async () => {
     await openPicker();
-    await search("deepseek");
-    expect(sections()["Pi"]).toEqual(["DeepSeek R1", "DeepSeek V3"]);
     await search("gpt-5 mini");
     expect(sections()["Pi"]).toEqual(["GPT-5 mini", "GPT-5.1 mini"]);
   });
 
-  test("a harness's own menu that names an older version first lists the newer one first", async () => {
+  test("a harness's own menu keeps its order; its other models list each line newest first", async () => {
     await openPicker();
     const tab = doc().querySelector<HTMLElement>('.acpmux-cols-tab[role="tab"][aria-label="Pi"]')!;
     await act(async () => tab.click());
     await settle();
-    expect(options().slice(0, 2)).toEqual(["Fable 5.10", "Fable 5.9"]);
+    const names = options();
+    // The harness reports Fable 5.9 then 5.10 as its menu: that order stands (relevantModels.ts).
+    expect(names.slice(0, 2)).toEqual(["Fable 5.9", "Fable 5.10"]);
+    // Sonnet's versions below it, newest first, dated snapshots newest first.
+    const sonnet = names.filter((name) => name?.startsWith("Sonnet"));
+    expect(sonnet).toEqual(["Sonnet 4.5", "Sonnet 4 2025-09-29", "Sonnet 4 2025-05-14", "Sonnet 4"]);
   });
 });

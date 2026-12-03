@@ -1,5 +1,14 @@
 import { expect, test } from "bun:test";
-import { effortWords, fitsQuery, matchingModels, narrows, parseQuery } from "./modelQuery";
+import {
+  effortWords,
+  fitsQuery,
+  matchingModels,
+  narrows,
+  parseQuery,
+  settledWords,
+  type ParsedQuery,
+} from "./modelQuery";
+import { matchStrength, newestFirstBySection } from "./modelRank";
 import { ModelSearchIndex } from "./modelSearch";
 
 type Model = { id: string; name: string; efforts?: string[]; fast?: boolean };
@@ -25,15 +34,27 @@ const entries: Entry[] = [
 ];
 const efforts = effortWords(entries.flatMap((entry) => entry.models));
 // The full pass the picker made before the index: matchingModels over every model, with its
-// fallback for an effort word still being typed.
-const full = (query: string) =>
-  matchingModels(
+// fallback for an effort word still being typed, then each harness's rows in the picker's order
+// (modelRank.ts) by the words they were found with.
+const full = (query: string) => {
+  const parsed = parseQuery(query, efforts);
+  const fits = ({ model, entry }: { model: Model; entry: Entry }, words: ParsedQuery) =>
+    fitsQuery(model, entry.name, words);
+  const found = matchingModels(
     entries.flatMap((entry) => entry.models.map((model) => ({ model, entry }))),
-    parseQuery(query, efforts),
-    ({ model, entry }, parsed) => fitsQuery(model, entry.name, parsed),
+    parsed,
+    fits,
+  );
+  const words = found[0] && !fits(found[0], parsed) ? settledWords(parsed) : parsed.words;
+  return newestFirstBySection(
+    found,
+    (row) => row.entry,
+    (row) => row.model.name,
+    (row) => matchStrength(row.model.name, words),
   ).map(({ model }) => model.id);
+};
 
-test("the index finds what a full pass finds, in catalog order, however the query was reached", () => {
+test("the index finds what a full pass finds, in the same order, however the query was reached", () => {
   const index = new ModelSearchIndex(
     entries,
     (entry) => entry.models,
