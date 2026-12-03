@@ -210,8 +210,8 @@ struct CloudMove {
         guard !folder.isTooBroad else { throw Failure(message: CloudMoveStrings.homeFolder) }
         progress.enter(.folder) // the toast names a step from here on, not just its headline
         _ = await cli.startChatPreflight(local: folder.root) // the copy's estimate and decision (whole, first pass, seed) before any machine is picked or made; never refuses (cmux-tui sync_cli/estimate.rs)
-        try place.advance(session, "machine")
-        let machine = try await self.machine(invocation, progress: progress) { await CloudChatPick(work: services.work).read(folder: chat, tab: tab) }
+        try place.advance(session, "machine"); let hold = CloudMoveHold(services.cloud.startGate); defer { hold.end() } // its machine skips the automatic update (a daemon restart) to the first turn's end
+        let machine = try await self.machine(invocation, progress: progress, hold: hold) { await CloudChatPick(work: services.work).read(folder: chat, tab: tab) }
         services.cloud.chatMoves.reach(tab: tab.id, machine: machine.machineID) // its sidebar row goes there now
         let name = machine.machine.title, again = CloudMoveRetries.Retry.move(machineID: machine.machineID)
         place.target(session, to: name)
@@ -273,7 +273,7 @@ struct CloudMove {
         let shown = CloudMoveRetries.Shown(session: movedSession, harness: record.harness, machineID: machine.machineID, folder: remote.chat,
                                            name: Self.movedName(workspace, folder: chat), key: moved.transferID ?? movedSession)
         services.cloud.moveRetries[tab.id] = .show(shown); await carryGitHub
-        try await finish(shown, on: machine, tab: tab, progress: progress, credential: credential)
+        try await finish(shown, on: machine, tab: tab, progress: progress, credential: credential, hold: hold)
         return name
     }
 
@@ -287,18 +287,18 @@ struct CloudMove {
             if services.cloud.hasLoadedCurrentMachines { throw Failure(message: CloudMoveStrings.machineDeleted) }
             throw Failure(message: CloudMoveStrings.noSuchMachine(shown.machineID), retry: retry)
         }
-        let machine: CloudMachineSession
+        let machine: CloudMachineSession, hold = CloudMoveHold(services.cloud.startGate); defer { hold.end() }
         do {
-            machine = try await Self.connected(session, invocation)
+            machine = try await Self.connected(session, invocation, hold: hold)
         } catch let failure as Failure {
             throw Failure(message: failure.message, retry: retry)
         }
-        try await finish(shown, on: machine, tab: tab, progress: progress)
+        try await finish(shown, on: machine, tab: tab, progress: progress, hold: hold)
         return machine.machine.title
     }
 
     /// Opens the moved chat's tab on `machine`, then closes this Mac's tab, whose chat closed with the move.
-    private func finish(_ shown: CloudMoveRetries.Shown, on machine: CloudMachineSession, tab: TabModel, progress: CloudMoveProgress, credential: CloudAgentCredential? = nil) async throws {
+    private func finish(_ shown: CloudMoveRetries.Shown, on machine: CloudMachineSession, tab: TabModel, progress: CloudMoveProgress, credential: CloudAgentCredential? = nil, hold: CloudMoveHold? = nil) async throws {
         services.cloud.place.step(shown.session, "attach")
         progress.enter(.tab, name: machine.machine.title)
         do {
@@ -309,7 +309,7 @@ struct CloudMove {
         } catch {
             throw Failure(message: CloudMoveStrings.tabFailed(machine.machine.title, CloudStrings.errorText(error)), retry: .show(shown))
         }
-        services.cloud.place.step(shown.session, "release")
+        services.cloud.place.step(shown.session, "release"); hold?.land(machine.machineID)
         do {
             try await services.daemon.connection?.closeTabs([tab.surface], endTerminals: false, reason: .sessionEnd)
         } catch {
@@ -352,7 +352,7 @@ struct CloudMove {
 
     /// The machine the chat moves to, connected, never `except` (the one it leaves); a new one is sized for the chat (`pick`).
     /// `progress` says which it reaches.
-    func machine(_ invocation: ActionInvocation, except: String? = nil, progress: CloudMoveProgress? = nil,
+    func machine(_ invocation: ActionInvocation, except: String? = nil, progress: CloudMoveProgress? = nil, hold: CloudMoveHold? = nil,
                  pick: () async -> CloudWorkPick?) async throws -> CloudMachineSession {
         let machines = services.machines
         let named = invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue
@@ -361,7 +361,7 @@ struct CloudMove {
             let id = named.hasPrefix("machine:") ? String(named.dropFirst("machine:".count)) : named
             guard let session = try await services.cloud.confirm.session(id, unread: { Failure(message: $0, retry: .move(machineID: id)) }) else { throw Failure(message: CloudMoveStrings.noSuchMachine(id), retry: .move(machineID: id)) }
             progress?.reaching(session.machine)
-            return try await Self.connected(session, invocation)
+            return try await Self.connected(session, invocation, hold: hold)
         }
         // No machine named: a new one, never one of the person's others (an old paused one may run an image the
         // carrier refuses, 409 cloud.carrier.image_unsupported, and its resume alone takes about 70 s).
@@ -379,7 +379,7 @@ struct CloudMove {
             services.cloud.logger.error("cloud move: its VM did not start: \(CloudStrings.errorText(error), privacy: .public)")
             throw Failure(message: CloudMoveStrings.vmCouldNotStart(cause: cause))
         }
-        return try await Self.connected(created, invocation)
+        return try await Self.connected(created, invocation, hold: hold)
     }
 
     /// The Cloud API's answer on the link, read now and never kept: the machine takes the chat only on
@@ -388,10 +388,10 @@ struct CloudMove {
         (await session.appLink.ownerLink == nil ? "none" : "owner", nil)
     }
 
-    static func connected(_ session: CloudMachineSession, _ invocation: ActionInvocation) async throws -> CloudMachineSession {
+    static func connected(_ session: CloudMachineSession, _ invocation: ActionInvocation, hold: CloudMoveHold? = nil) async throws -> CloudMachineSession {
         // A paused machine (idle auto-pause) resumes on this attach; a live one connects; a pause or resume in flight is
         // waited out (Rust's settle, ask-259986a6c4). A record that may be stale (paused behind the app) is read again first.
-        try await CloudHandlers.requireAttachableState(session, waitingOutResume: CloudStartSession.connectWait)
+        hold?.hold(session.machineID); try await CloudHandlers.requireAttachableState(session, waitingOutResume: CloudStartSession.connectWait) // held before the connect, whose handshake offers the update
         // A new machine that still binds: the app link's connect waits in the Cloud app server until it runs
         // (cloud.machine.upsert or its own read of that machine), never a list read from here.
         if session.daemon.connection == nil {

@@ -190,14 +190,14 @@ struct CloudBringBack {
             if services.cloud.hasLoadedCurrentMachines { throw Failure(message: CloudMoveStrings.machineDeleted, retry: pinned.map { _ in again }) }
             throw Failure(message: CloudMoveStrings.noSuchMachine(entry.machineID), retry: again)
         }
-        let name = machine.machine.title
+        let name = machine.machine.title, hold = CloudMoveHold(services.cloud.startGate); defer { hold.end() } // its machines skip the automatic update (a daemon restart) to the move's end, the target's to the first turn's
         // A pin stays through every stop until its transfer is settled. A move to another machine never reads this folder.
         guard toMachine || FileManager.default.fileExists(atPath: entry.localRoot) else {
             throw Failure(message: CloudBringBackStrings.noFolder(entry.localRoot), retry: pinned.map { _ in again })
         }
         // A connect's stop names its own machine; this run's Retry (a kept pin above all) stays.
         let connected = { [again] (session: CloudMachineSession) async throws -> CloudMachineSession in
-            do { return try await CloudMove.connected(session, invocation) } catch let failure as Failure { throw Failure(message: failure.message, retry: again) }
+            do { return try await CloudMove.connected(session, invocation, hold: hold) } catch let failure as Failure { throw Failure(message: failure.message, retry: again) }
         }
         try place.advance(flow, "machine")
         progress.reaching(machine.machine)
@@ -241,7 +241,7 @@ struct CloudBringBack {
         var target = pending
         // A stop while a new target connects names this run's Retry, never that machine: nothing was copied there yet.
         if toMachine, target == nil {
-            do { target = try await CloudMove(services: services).machine(invocation, except: entry.machineID, progress: progress) { nil } } catch let failure as Failure {
+            do { target = try await CloudMove(services: services).machine(invocation, except: entry.machineID, progress: progress, hold: hold) { nil } } catch let failure as Failure {
                 throw Failure(message: failure.message, retry: again)
             }
         }
@@ -290,7 +290,7 @@ struct CloudBringBack {
         }
         place.step(flow, "commit", kept: ("carry", moved.phases))
         if let target, let landing {
-            progress.enter(.tab, name: target.machine.title)
+            progress.enter(.tab, name: target.machine.title); hold.land(target.machineID) // committed: the chat runs there
             return try await landed(on: target, landing, session: session, entry: entry, key: moved.transferID, tab: tab)
         }
         // The move committed: from here Retry only opens the chat's tab on this Mac. The ledger
