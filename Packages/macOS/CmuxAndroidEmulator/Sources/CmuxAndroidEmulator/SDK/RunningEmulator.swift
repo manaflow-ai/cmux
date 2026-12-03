@@ -28,7 +28,7 @@ public struct RunningEmulator: Sendable, Equatable, Identifiable, Codable {
 
     /// Parses one discovery file. Returns nil when it lacks a gRPC port (gRPC disabled).
     static func parse(discoveryFile text: String, pid: Int32) -> RunningEmulator? {
-        let values = KeyValueINI.parse(text)
+        let values = KeyValueINI(text)
         guard let grpc = values["grpc.port"].flatMap(Int.init),
               let console = values["port.serial"].flatMap(Int.init),
               pid > 0,

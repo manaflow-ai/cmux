@@ -56,11 +56,11 @@ public struct AndroidVirtualDevice: Sendable, Equatable, Identifiable, Codable {
             .compactMap { entry -> AndroidVirtualDevice? in
                 let id = String(entry.dropLast(4))
                 let pointer = (try? String(contentsOf: avdHome.appending(path: entry), encoding: .utf8))
-                    .map(KeyValueINI.parse) ?? [:]
+                    .map(KeyValueINI.init) ?? KeyValueINI()
                 let directory = pointer["path"].map { URL(fileURLWithPath: $0) }
                     ?? avdHome.appending(path: "\(id).avd")
                 let config = (try? String(contentsOf: directory.appending(path: "config.ini"), encoding: .utf8))
-                    .map(KeyValueINI.parse) ?? [:]
+                    .map(KeyValueINI.init) ?? KeyValueINI()
                 guard FileManager.default.fileExists(atPath: directory.path) else { return nil }
                 let api = config["image.sysdir.1"].flatMap(Self.apiLevel(fromSystemImagePath:))
                     ?? pointer["target"].map { $0.replacingOccurrences(of: "android-", with: "") }
@@ -94,17 +94,18 @@ public struct AndroidVirtualDevice: Sendable, Equatable, Identifiable, Codable {
     }
 }
 
-/// `key=value` files used by the emulator (AVD config, discovery files).
-enum KeyValueINI {
-    static func parse(_ text: String) -> [String: String] {
-        var result: [String: String] = [:]
+/// A parsed `key=value` file used by the emulator (AVD config, discovery files).
+struct KeyValueINI {
+    private var values: [String: String] = [:]
+
+    init(_ text: String = "") {
         for line in text.split(whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard !trimmed.isEmpty, !trimmed.hasPrefix("#"), let eq = trimmed.firstIndex(of: "=") else { continue }
             let key = trimmed[..<eq].trimmingCharacters(in: .whitespaces)
-            let value = trimmed[trimmed.index(after: eq)...].trimmingCharacters(in: .whitespaces)
-            result[key] = value
+            values[key] = trimmed[trimmed.index(after: eq)...].trimmingCharacters(in: .whitespaces)
         }
-        return result
     }
+
+    subscript(key: String) -> String? { values[key] }
 }
