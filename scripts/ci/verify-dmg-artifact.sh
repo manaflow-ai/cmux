@@ -83,7 +83,7 @@ fi
 if [ "$REQUIRE_STAPLED_APP" = online ]; then
   assessment="$("$SPCTL_TOOL" -a -vv --type execute "$APP" 2>&1)" || { printf '%s\n' "$assessment"; exit 1; }
   printf '%s\n' "$assessment"
-  grep -Fq 'source=Notarized Developer ID' <<<"$assessment" \
+  grep -Fq 'source=Notarized Developer ID' < <(printf '%s\n' "$assessment") \
     || { echo "Gatekeeper accepted $APP, but not as notarized (an app without its own ticket must be)" >&2; exit 1; }
 else
   "$SPCTL_TOOL" -a -vv --type execute "$APP"

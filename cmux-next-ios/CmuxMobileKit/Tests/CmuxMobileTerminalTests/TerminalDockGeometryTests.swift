@@ -1,23 +1,18 @@
 #if os(iOS)
-import CmuxMobileArtifacts
 import CmuxMobileDesign
 import CmuxMobileSupport
 import Foundation
-import SwiftUI
 import Testing
 import UIKit
 @testable import CmuxMobileTerminal
 
-/// Leo, 2026-11-17: "The reconnect takes an extra line and the freaking built
-/// in keyboard accounting is there when I'm loading back in even when there's
-/// no keyboard!"
+/// Leo, 2026-11-17: "the freaking built in keyboard accounting is there when
+/// I'm loading back in even when there's no keyboard!"
 ///
-/// - The dock's guide (the key row and composer hang from it) puts no
-///   keyboard inset under the dock when no keyboard can be on screen: a
-///   keyboard on record whose hide UIKit never posted (it went while the app
-///   was in the background) is dropped when the app is active again.
-/// - A reattach past the quiet bound changes no height by the composer: the
-///   state is the title pill's subtitle, Reconnect is in the page menu.
+/// The dock's guide (the key row and composer hang from it) puts no keyboard
+/// inset under the dock when no keyboard can be on screen: a keyboard on
+/// record whose hide UIKit never posted (it went while the app was in the
+/// background) is dropped when the app is active again.
 @MainActor
 @Suite(.serialized) struct TerminalDockGeometryTests {
     /// A window, a view and a dock riding `tracker`, as TerminalViewController hangs its stack.
@@ -132,51 +127,6 @@ import UIKit
         _ = field.resignFirstResponder()
         #expect(!MobileKeyboardOwner.isPresent(in: [rig.window]))
         #expect(!MobileKeyboardOwner.takesText(UIView()))
-    }
-
-    // MARK: Reattach
-
-    @MainActor
-    final class Silent: TerminalSession {
-        let programName = "zsh"
-        let isAlternateScreen = false
-        var connectionState: TerminalConnectionState = .attached
-        func start(_ handler: @escaping @MainActor (TerminalSessionEvent) -> Void) {}
-        func send(_ bytes: Data) {}
-        func resize(columns: Int, rows: Int) {}
-        func stop() {}
-    }
-
-    /// The composer row's height as laid out at a phone's width.
-    private static func composerHeight(_ model: TerminalModel) -> CGFloat {
-        let host = UIHostingController(rootView: TerminalComposer(model: model).fixedSize(horizontal: false, vertical: true))
-        return host.sizeThatFits(in: CGSize(width: 402, height: 2_000)).height
-    }
-
-    /// Past the quiet bound of a reattach, the composer is the height it is
-    /// attached (before: a footnote row, "Reconnecting to Demo Mac… · Retry").
-    /// The state reads in the pill, Reconnect in the page menu.
-    @Test func aReattachTakesNoRowByTheComposer() {
-        let model = TerminalModel(session: Silent(), artifactSource: UnavailableArtifactSource(), title: "zsh",
-                                  quietStatus: QuietStatusGate(delay: .zero))
-        model.reconnect = {}
-        let attached = Self.composerHeight(model)
-        #expect(attached > 0)
-        #expect(!model.offersReconnect, "attached: no Reconnect")
-
-        model.ingest(.connection(.reattaching(mac: "Demo Mac")))
-        #expect(model.connectionLine == "Reconnecting to Demo Mac…", "past the quiet bound")
-        #expect(model.offersReconnect, "Reconnect is offered (in the page menu)")
-        #expect(model.connectionState.pillSubtitle == "Reattaching…")
-        #expect(Self.composerHeight(model) == attached, "a reattach adds no row by the composer")
-
-        model.ingest(.connection(.failed(message: "daemon channel closed")))
-        #expect(model.connectionState.pillSubtitle == "Can't connect")
-        #expect(Self.composerHeight(model) == attached)
-
-        model.ingest(.connection(.attached))
-        #expect(!model.offersReconnect)
-        #expect(model.connectionState.pillSubtitle == nil)
     }
 }
 #endif

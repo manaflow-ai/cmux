@@ -210,7 +210,7 @@ echo "PERF-IDLE-LOAD daemon $(uptime | sed 's/.*load averages*: //')"
 # One daemon per count: bench-scale makes every workspace (one terminal each)
 # before its first step, so a single run with several counts measures the
 # largest count at every step.
-IFS=, read -r -a daemon_counts <<< "$counts"
+IFS=, read -r -a daemon_counts < <(printf '%s\n' "$counts")
 for n in "${daemon_counts[@]}"; do
   python3 cmux-tui/scripts/bench-scale.py --bin "$tui" --counts "$n" --busy-fraction 0 \
     --per-workspace 1 --fill sequential --idle-seconds "$measure" --settle-seconds-min 15 \
@@ -231,11 +231,11 @@ PY
 
 # One app run, or one per runs= entry (NAME/SETTINGS/AGENT_STATE, comma-separated), each a fresh launch of the
 # same build on the same Mac; a run's sample labels are NAME/LABEL. An entry's SETTINGS replace settings=.
-if [[ -n "$runs" ]]; then IFS=, read -r -a run_list <<< "$runs"; else run_list=(""); fi
+if [[ -n "$runs" ]]; then IFS=, read -r -a run_list < <(printf '%s\n' "$runs"); else run_list=(""); fi
 for run in "${run_list[@]}"; do
   run_name="" run_args=()
   if [[ -n "$run" ]]; then
-    IFS=/ read -r run_name run_settings run_state <<< "$run"
+    IFS=/ read -r run_name run_settings run_state < <(printf '%s\n' "$run")
     [[ -n "${run_settings:-}" ]] && run_args+=(--config "$(settings_from_paths "$run_settings")")
     [[ -n "${run_state:-}" ]] && run_args+=(--agent-report "$run_state")
   else
@@ -290,7 +290,7 @@ PY
 fi
 if [[ -n "$axes" ]]; then
   # One fresh app per axis, so each starts from an idle launch (0 items).
-  IFS=, read -r -a axis_list <<< "$axes"
+  IFS=, read -r -a axis_list < <(printf '%s\n' "$axes")
   axis_reports=()
   for axis in "${axis_list[@]}"; do
     echo "PERF-IDLE-LOAD axis-$axis $(uptime | sed 's/.*load averages*: //')"
