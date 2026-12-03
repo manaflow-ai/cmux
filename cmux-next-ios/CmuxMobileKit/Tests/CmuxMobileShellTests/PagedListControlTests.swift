@@ -190,6 +190,29 @@ import UIKit
         #expect(abs(frame.minY - host.topEdge) <= 0.5, "row 40's top is at \(frame.minY)")
     }
 
+    /// A completion that asks again from a path that interrupted it (a finger, the newest-rows jump)
+    /// is refused: the finger or the jump owns the offset (review r3 of #73117, M1).
+    @Test func aScrollAskedFromAnInterruptingFingerIsRefused() {
+        let host = Host()
+        var first: [PagedListScrollResult] = [], retry: [PagedListScrollResult] = []
+        host.control.scrollTo(150, at: .top, animated: true) { result in
+            first.append(result)
+            host.control.scrollTo(150, at: .top, animated: false) { retry.append($0) }
+        }
+        host.list.tracksInTests = true
+        let before = host.list.contentOffset.y
+        host.controller.scrollViewWillBeginDragging(host.list)
+        #expect(first == [.interrupted])
+        #expect(retry == [.interrupted], "a retry under the finger was not refused")
+        #expect(!host.controller.isSeeking)
+        #expect(abs(host.list.contentOffset.y - before) <= 0.5, "the offset moved under the finger")
+        // Under a resting finger a jump is refused too.
+        var jump: [PagedListScrollResult] = []
+        host.control.scrollTo(30, at: .top, animated: false) { jump.append($0) }
+        #expect(jump == [.interrupted])
+        host.list.tracksInTests = false
+    }
+
     /// A list released mid-scroll still runs the completion, once.
     @Test func aListReleasedMidScrollEndsItsScroll() {
         var results: [PagedListScrollResult] = []
