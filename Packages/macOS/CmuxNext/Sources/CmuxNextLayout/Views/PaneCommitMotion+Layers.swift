@@ -48,28 +48,44 @@ extension PaneCommitMotion {
     /// pane's edge is there, strips of the pane's own ground fill the room beside and below the content, inside the
     /// pane's moving clip, so no pixel of the window's backdrop and none of another pane shows there. A pane that
     /// comes has none (it has no room at its start), and a content that keeps its own old picture needs none.
+    ///
+    /// A pane whose clip moves (an unzoom's pane under its last frame, a pane whose clip still moves from an act before)
+    /// has the strips in its clip, under its content and its last frame (`zPosition` -1): the clip's inset and corners cut
+    /// them. On the host's layer they drew over the clip, so over an unzoom's last frame now that it is in the clip, and
+    /// square to the host's edge, a padding outside the outline.
     func showGround(beside change: Change) {
         let id = ObjectIdentifier(change.host)
-        guard !change.comes, holds[id] == nil, let layer = change.host.layer, let color = change.host.content.paneGroundColor else { return }
+        guard !change.comes, holds[id] == nil, let host = change.host.layer, let color = change.host.content.paneGroundColor else { return }
+        let clip = change.host.clipView.layer
+        let inClip = clip.map { clip in moved.contains { $0.layer === clip } } ?? false
+        let layer = inClip ? clip ?? host : host
         // A second act while the strips show keeps the largest room that the pane showed in this motion.
         let had = grounds[id]?.extent ?? .zero
         let extent = CGSize(width: max(had.width, change.old.width), height: max(had.height, change.old.height))
-        let new = change.new.size
+        // In the host: from the pane's new edges. In the clip (its coordinates less its bounds origin): from the clip's
+        // new edges, where the content ends, by as much.
+        let new = change.new.size, room = CGSize(width: extent.width - new.width, height: extent.height - new.height)
+        let edge = inClip ? change.host.clipView.bounds.size : new
         var rects: [CGRect] = []
-        if extent.width > new.width {
-            rects.append(CGRect(x: new.width, y: 0, width: extent.width - new.width, height: max(extent.height, new.height)))
+        if room.width > 0 {
+            rects.append(CGRect(x: edge.width, y: 0, width: room.width, height: edge.height + max(0, room.height)))
         }
-        if extent.height > new.height {
-            rects.append(CGRect(x: 0, y: new.height, width: new.width, height: extent.height - new.height))
+        if room.height > 0 {
+            rects.append(CGRect(x: 0, y: edge.height, width: edge.width, height: room.height))
         }
-        for strip in Self.strips(of: layer) { strip.removeFromSuperlayer() }
+        for strip in Self.strips(of: host) + (clip.map(Self.strips(of:)) ?? []) { strip.removeFromSuperlayer() }
         grounds[id] = rects.isEmpty ? nil : (layer: layer, extent: extent)
         for rect in rects {
             let strip = CALayer()
             strip.name = Self.groundName
             strip.backgroundColor = color
             strip.frame = rect
-            layer.addSublayer(strip)
+            if inClip {
+                strip.zPosition = -1
+                layer.insertSublayer(strip, at: 0)
+            } else {
+                layer.addSublayer(strip)
+            }
         }
     }
 

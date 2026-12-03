@@ -263,6 +263,12 @@ final class PaneCommitMotion {
         CATransaction.setDisableActions(true)
         dropLastFrame() // a second act in an unzoom's time: no old picture shows over a new layout
         keepUnder(leaving)
+        // The panes under the one pane that moves over them: a zoom's covered panes, an unzoom's others, a close's
+        // panes taken out when one neighbour takes their room. Several moving panes have no one hole: those show as before.
+        // Cut before the moves: a pane that an act before cut and that moves now loses that cut first, so its clip's
+        // rounded mask (`PaneCommitMotion+ClipMask`) can go on.
+        let others = act == .unzoom ? coming + staying.map(\.host).filter { $0 !== changes[0].host } : leaving
+        cut(act != .split && changes.count == 1 ? others : [], by: changes[0], act.spring)
         for change in changes {
             // Before its layers move: a terminal keeps its last whole picture from this frame to the motion's end.
             if let rider = change.host.content.paneCommitMotionRider, riding[ObjectIdentifier(rider)] == nil {
@@ -271,18 +277,15 @@ final class PaneCommitMotion {
             }
             guard let layer = change.host.layer else { continue }
             move(layer, act.spring, origin: change.origin, size: change.size)
-            showGround(beside: change)
             moveRing(of: change, act.spring)
             moveClip(of: change, act.spring, showsOldPicture: act == .unzoom && last?.host === change.host)
+            // After the clip's move: a clip that moves takes the ground strips in, under its content.
+            showGround(beside: change)
         }
-        // The panes under the one pane that moves over them: a zoom's covered panes, an unzoom's others, a close's
-        // panes taken out when one neighbour takes their room. Several moving panes have no one hole: those show as before.
-        let others = act == .unzoom ? coming + staying.map(\.host).filter { $0 !== changes[0].host } : leaving
         if act == .unzoom {
             // The others: the panes that come back, or, in a zoom's move, the panes that it still kept under.
             closeOver(changes[0], last: last, others: others, act.spring)
         }
-        cut(act != .split && changes.count == 1 ? others : [], by: changes[0], act.spring)
         for view in screen.dividerViews.values where !view.isHidden {
             guard let layer = view.layer else { continue }
             let new = layer.frame

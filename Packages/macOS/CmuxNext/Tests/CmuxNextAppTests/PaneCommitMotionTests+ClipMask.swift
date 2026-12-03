@@ -14,7 +14,8 @@ import Testing
 ///   the content's shape at rest: its content area rounded as the content rounds it, the tab strip square. Each part
 ///   goes with the clip, so at the start, at each quarter and at the end the rounded area is where the outline is.
 /// - An unzoom's last frame showed in its host, cut only by the host's square edge, a padding outside the shrinking
-///   outline at the moving edges. It now shows in the clip, which moves with the pane, its inset and its corners.
+///   outline at the moving edges. It now shows in the clip, which moves with the pane, its inset and its corners, over
+///   the ground strips beside the content, which are in the clip too.
 extension PaneCommitMotionTests {
     /// The tab strip of the content here.
     nonisolated static let stripHeight: CGFloat = 28
@@ -126,6 +127,9 @@ extension PaneCommitMotionTests {
         try #require(!Self.inFlight(screen), "SETUP: the zoom does not rest")
         let area = PaneContentAreaView(frame: content.bounds), picture = Picture(frame: content.bounds)
         area.autoresizingMask = [.width, .height]
+        // The area's own ground: the pane shows it in strips beside its content while it gets smaller.
+        area.wantsLayer = true
+        area.layer?.backgroundColor = NSColor.systemTeal.cgColor
         picture.autoresizingMask = [.width, .height]
         area.addSubview(picture)
         content.addSubview(area)
@@ -144,6 +148,13 @@ extension PaneCommitMotionTests {
             let want = CGRect(x: padding, y: padding, width: size.width - 2 * padding, height: size.height - 2 * padding)
             #expect(Commit.near(inner.rect(at: part), want), "at \(part) of the unzoom its clip is \(inner.rect(at: part)), not its pane's rect less the padding: \(want)")
         }
+        // The ground strips beside the content are in the clip, under the last frame: on the host's layer they drew over
+        // the clip, over the last frame, square to the host's edge.
+        try #require(host.content.paneGroundColor != nil, "SETUP: the unzoom's content has no ground")
+        let grounds = ((layer.sublayers ?? []) + (clip.sublayers ?? [])).filter { $0.name == PaneCommitMotion.groundName }
+        try #require(!grounds.isEmpty, "SETUP: the unzoom shows no ground beside its content")
+        let over = grounds.filter { $0.superlayer !== clip || $0.zPosition >= (last.layer?.zPosition ?? 0) }
+        #expect(over.isEmpty, "\(over.count) ground strips draw over the unzoom's last frame or outside its clip: \(over.map(\.frame))")
         if header > 0 {
             try Self.expectRoundedMovingClip(of: host, "the pane that unzooms")
         } else {
