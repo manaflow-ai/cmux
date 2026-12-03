@@ -772,6 +772,10 @@ path = "tests/test_merged_before_compile.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_merged_compile_gate.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_migrate_journey_key.py"
 lane = "linux-guard"
 

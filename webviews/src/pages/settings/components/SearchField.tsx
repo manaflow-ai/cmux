@@ -16,10 +16,13 @@ export function SearchField({
   query,
   onQuery,
   onSubmit,
+  onRest,
 }: {
   query: string;
   onQuery: (query: string) => void;
   onSubmit: () => void;
+  /** The field lost focus: the page keeps the search in its URL. */
+  onRest?: () => void;
 }) {
   const searchId = useId();
   // `app.keyStyle` (the page's rows, SettingsApp): Vim's Esc and Emacs' Ctrl-G give the keyboard
@@ -46,6 +49,7 @@ export function SearchField({
           aria-label={t("settingsPage.search")}
           spellCheck={false}
           onChange={(event) => onQuery(event.currentTarget.value)}
+          onBlur={onRest}
           onKeyDown={(event) => {
             styleKeys(event);
             if (event.defaultPrevented) return;

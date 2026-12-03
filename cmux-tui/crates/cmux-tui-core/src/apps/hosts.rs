@@ -703,10 +703,16 @@ impl Supervisor {
         }
         let host = inner.hosts.get_mut(key).expect("host");
         let inventory = stream == super::subscriptions::INVENTORY_STREAM;
+        let typing = stream == super::subscriptions::TERMINAL_INPUT_STREAM;
         let liveness = Out::StreamLiveness { key: key.clone(), sub, stream: stream.clone() };
         host.subs.insert(sub, stream);
         if inventory {
             return vec![];
+        }
+        // Fed by the person-typing signal, not the daemon's change events: it counts keys only
+        // while an app listens.
+        if typing {
+            return vec![Out::InputDemand];
         }
         if inner.events_started {
             return vec![liveness];
@@ -883,6 +889,13 @@ impl Supervisor {
         let inner = self.inner.lock().unwrap();
         self.signals_pushed_locked(&inner, stream);
         Self::publish_stream_locked(&inner, stream, body);
+    }
+
+    /// Publishes `body` to `stream`'s readable subscribers; true when at least one heard it
+    /// (`terminal.input` disarms its signal after a window no app heard).
+    pub fn publish_heard(&self, stream: &str, body: Value) -> bool {
+        let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Self::publish_stream_locked(&inner, stream, body) > 0
     }
 }
 
