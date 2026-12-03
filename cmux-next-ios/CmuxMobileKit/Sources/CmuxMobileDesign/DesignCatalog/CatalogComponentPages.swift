@@ -519,7 +519,7 @@ struct CatalogChipsPage: View {
                     StateCell(state: "\(Int(size)) pt", t: t, alignment: .center) { CmuxSpinner(size: size, tint: t.label2) }
                 }
                 StateCell(state: "static", t: t, alignment: .center) {
-                    CmuxSpinner(size: 20, tint: t.label2).environment(\.accessibilityReduceMotion, true)
+                    CmuxSpinner(size: 20, tint: t.label2).environment(\.cmuxSpinnerDrawsStill, true)
                 }
             }
         }
