@@ -165,8 +165,13 @@ if (!("Element" in scope)) {
   // The perf budgets that count (element children under one element, live intervals) in every page
   // a browser test opens, failing the file above test/perf-budget-baseline.tsv
   // (support/perfBudgetGate.ts). A file that opens no browser never sees it.
-  const { installPerfBudgetGate } = await import("./support/perfBudgetGate");
-  installPerfBudgetGate([chromium, webkit, firefox]);
+  // Only under `bun test`: the gate registers afterEach, which throws in a plain script
+  // (scripts/cloud-ergonomics.ts, cmuxterm-hq's cloud-ergonomics-linux probe, runs this preload as one and
+  // wrote no report from 2026-12-01 on). A script opens no test page, so there is nothing for it to judge.
+  if (process.env.NODE_ENV === "test") {
+    const { installPerfBudgetGate } = await import("./support/perfBudgetGate");
+    installPerfBudgetGate([chromium, webkit, firefox]);
+  }
 }
 
 // The chunks a page fetches once it is idle after its first frame (src/lazyChunk.ts: the facts hover
