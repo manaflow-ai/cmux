@@ -108,8 +108,10 @@ final class FeedHoldInteractionsUITests: XCTestCase {
     }
 
     @MainActor private func dismiss(_ selection: XCUIElement, in app: XCUIApplication) {
-        // A tap elsewhere clears the selection (and opens nothing).
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        // A tap elsewhere clears the selection (and opens nothing): the navigation bar under its title.
+        // Not the bar's top edge (y 0.08): on the iOS 27 simulator a tap there scrolls the list to
+        // the top, and the selection, carried off screen with its row, stayed live.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.115)).tap()
         XCTAssertTrue(waitGone(selection), "a tap outside clears the selection\n\(app.debugDescription)")
         let menu = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Look Up'")).firstMatch
         XCTAssertTrue(waitGone(menu), "the edit menu closes with it\n\(app.debugDescription)")
