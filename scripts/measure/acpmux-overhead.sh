@@ -347,7 +347,12 @@ PY
   exit "$status"
 fi
 [[ -n "$before" ]] && run before "$work/before/acpmux"
-run after "$work/after/acpmux"
+# The daemon's log of the after side: its pool and spare lines say why a session/new started cold
+# (the parity red's cold-start gap, ACPMUX-START-POOL).
+BENCH_KEEP_LOG="$work/daemon-after.log" run after "$work/after/acpmux"
+if [[ -f "$work/daemon-after.log" ]]; then
+  grep -i -E 'spare|pool|claim|warming' "$work/daemon-after.log" | tail -n 80 | cut -c1-400 | sed 's/^/ACPMUX-OVERHEAD-POOLLOG /' || true
+fi
 [[ -n "$before" ]] && run before-again "$work/before/acpmux"
 echo "ACPMUX-OVERHEAD-LOAD end $(sysctl -n vm.loadavg)"
 python3 -I - "$work/after.json" "$guard_ms" scripts/measure/acpmux-overhead-budgets.json <<'PY' || status=1
