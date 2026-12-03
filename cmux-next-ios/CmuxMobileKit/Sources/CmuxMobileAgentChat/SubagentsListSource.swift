@@ -99,9 +99,13 @@ final class LiveRowsSource<Row: Identifiable & Hashable & Codable & Sendable>: P
         if seen == nil { seen = Set(all.map(\.id)) }
         var start = 0
         if let cursor {
-            if let lastPage, lastPage.id == cursor, all.indices.contains(lastPage.index), all[lastPage.index].id == cursor {
+            // A page goes on after the last row the list holds, not after the cursor it kept: a
+            // diff takes the held rows past an unread one off the run's end (``diff()``), and they
+            // must come back with this page.
+            let after = listed.last ?? cursor
+            if let lastPage, lastPage.id == after, all.indices.contains(lastPage.index), all[lastPage.index].id == after {
                 start = lastPage.index + 1
-            } else if let at = all.firstIndex(where: { $0.id == cursor }) {
+            } else if let at = all.firstIndex(where: { $0.id == after }) {
                 start = at + 1
             } else if let lastPage {
                 // The row the last page ended on is gone: read on from where it was (rows read
@@ -122,10 +126,8 @@ final class LiveRowsSource<Row: Identifiable & Hashable & Codable & Sendable>: P
     func changes() -> AsyncStream<[PagedListChange<Row>]> {
         let (stream, continuation) = AsyncStream.makeStream(of: [PagedListChange<Row>].self)
         if seen == nil { seen = Set(rows().map(\.id)) }
-        // What changed since the rows were read (the first page is read as the screen is made, a
-        // frame or more before its task follows the rows).
-        let since = diff()
-        if !since.isEmpty { continuation.yield(since) }
+        // The first look's diff is what changed since the rows were read (the first page is read
+        // as the screen is made, a frame or more before its task follows the rows).
         watching = true
         watch(continuation)
         continuation.onTermination = { [weak self] _ in
@@ -136,17 +138,18 @@ final class LiveRowsSource<Row: Identifiable & Hashable & Codable & Sendable>: P
 
     private func watch(_ continuation: AsyncStream<[PagedListChange<Row>]>.Continuation) {
         guard watching else { return }
-        withObservationTracking {
-            _ = rows()
+        // The diff's own read of the rows is what is observed, so each change builds them once
+        // (reading them again only to observe built every row twice per change).
+        let changes = withObservationTracking {
+            diff()
         } onChange: { [weak self] in
-            // Called before the change lands: diff once it has, later in this turn.
+            // Called before the change lands: look again once it has, later in this turn.
             Task { @MainActor [weak self] in
                 guard let self, self.watching else { return }
-                let changes = self.diff()
-                if !changes.isEmpty { continuation.yield(changes) }
                 self.watch(continuation)
             }
         }
+        if !changes.isEmpty { continuation.yield(changes) }
     }
 
     /// What changed for the rows the list holds since the last look, in the order the list applies
@@ -213,6 +216,8 @@ struct LiveRowsOrder {
 
     func contains(_ id: String) -> Bool { members.contains(id) }
     func before(_ id: String) -> String? { prev[id] }
+    /// The last id (nil: none).
+    var last: String? { tail }
 
     func all() -> [String] {
         var out: [String] = []

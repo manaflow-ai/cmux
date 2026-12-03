@@ -39,10 +39,14 @@ struct SubagentUnseen: Equatable {
             // window) keeps the count as it was.
             for (k, id) in seen.reversed().enumerated() {
                 guard let at = rows.lastIndex(where: { Self.key($0.id) == id }) else { continue }
-                let newest = at + k
-                count = max(0, rows.count - 1 - newest)
-                // Count from the row now in the newest seen's place on, so the next update finds it.
-                if k > 0, newest < rows.count {
+                // The k seen rows after it are gone: the rows now in their places (at most k, as
+                // many as there are) stand for them. Fewer than k there means some were removed (a
+                // removed answer merges the call runs around it), not replaced.
+                let newest = min(at + k, rows.count - 1)
+                count = rows.count - 1 - newest
+                // Count from the row now in the newest seen's place on, so the next update finds it:
+                // re-keyed now, a row that arrives after a removal is past it and counts.
+                if k > 0 {
                     seen = Array(rows[max(0, newest + 1 - Self.remembered)...newest].map { Self.key($0.id) })
                 }
                 break

@@ -182,9 +182,13 @@ final class WorkspacePickerSource: PagedListSource {
         if seen == nil { seen = Set(all.map(\.id)) }
         var start = 0
         if let cursor {
-            if let lastPage, lastPage.id == cursor, all.indices.contains(lastPage.index), all[lastPage.index].id == cursor {
+            // A page goes on after the last row the list holds, not after the cursor it kept: a
+            // diff takes the held rows past an unread one off the run's end (``diff()``), and they
+            // must come back with this page.
+            let after = listed.last ?? cursor
+            if let lastPage, lastPage.id == after, all.indices.contains(lastPage.index), all[lastPage.index].id == after {
                 start = lastPage.index + 1
-            } else if let at = all.firstIndex(where: { $0.id == cursor }) {
+            } else if let at = all.firstIndex(where: { $0.id == after }) {
                 start = at + 1
             } else if let lastPage {
                 // The row the last page ended on is gone: read on from where it was (rows read
@@ -297,6 +301,8 @@ private struct IDOrder {
 
     func contains(_ id: String) -> Bool { members.contains(id) }
     func before(_ id: String) -> String? { prev[id] }
+    /// The last id (nil: none).
+    var last: String? { tail }
 
     func all() -> [String] {
         var out: [String] = []
