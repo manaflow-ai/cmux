@@ -1673,6 +1673,11 @@ impl Brain {
         self.clock = clock;
     }
 
+    /// Red-test stub: the fix reads this clock.
+    pub fn set_sleep_clock(&mut self, clock: Arc<dyn Fn() -> u64 + Send + Sync>) {
+        let _ = clock;
+    }
+
     /// Caps the subagents at work at once (None: no cap, the default).
     pub fn set_max_live(&mut self, limit: Option<usize>) {
         self.max_live = limit;

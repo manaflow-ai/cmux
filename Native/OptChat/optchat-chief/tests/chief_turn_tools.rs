@@ -922,3 +922,159 @@ fn turn_tools_send_says_queued_and_tells_a_later_refusal() {
     h.agents.release();
     h.settle_posts();
 }
+
+/// A wake run that ends with the Chief's own `sleep` succeeded: the cancel
+/// that ends it is the Chief's. On 2026-12-02 turn 57418 (a follow-up run)
+/// ended with sleep(300) and its row said failed, "the turn stopped early
+/// (cancelled)".
+#[test]
+fn turn_tools_a_wake_run_ended_by_sleep_is_recorded_as_succeeded() {
+    let mut h = Harness::new(endless_first_turn());
+    let files = Arc::new(
+        optchat_chief::memory_files::MemoryFiles::open_in(&h.dir.path().join("optchat")).unwrap(),
+    );
+    h.brain.set_memory_files(files.clone());
+    h.agents.hold(true);
+    h.connect();
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.sleep(SleepCall {
+            seconds: 300,
+            note: Some("check the restart test".into()),
+            until: None,
+        })
+    })
+    .expect("sleep answers");
+    let at = h.brain.pending_wakes()[0].at_ms;
+    h.brain.fire_wakes_at(at);
+    while h.agents.inner.lock().unwrap().prompts.is_empty() {
+        h.poll_step();
+    }
+    let sp = spawner(&h);
+    run(&mut h, move || sp.send(send("The restart test passed."))).expect("send answers");
+    let sp = spawner(&h);
+    let answer = run(&mut h, move || {
+        sp.sleep(SleepCall {
+            seconds: 600,
+            note: Some("look again".into()),
+            until: None,
+        })
+    })
+    .expect("sleep answers");
+    assert!(answer.contains("the turn ends now"), "{answer}");
+    h.agents.hold(false);
+    h.settle_posts();
+    let runs = files.wake_runs(5).unwrap();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0].outcome, "send", "{runs:?}");
+    assert_eq!(runs[0].state, "succeeded", "{runs:?}");
+    assert!(runs[0].reason.is_empty(), "{runs:?}");
+}
+
+/// The Chief's `sleep(300)` wake, set at 20:44:21 on 2026-12-02, came at
+/// 20:52:26, 3 min late: the lid closed at 20:45:20 and opened at 20:52:26.
+/// Its note said "the host was not running", though the host ran the whole
+/// time. A wake late because the Mac slept says the Mac was asleep.
+#[test]
+fn turn_tools_a_wake_the_mac_slept_through_says_the_mac_was_asleep() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let mut h = Harness::new(default_script());
+    let slept = Arc::new(AtomicU64::new(0));
+    let clock = slept.clone();
+    h.brain
+        .set_sleep_clock(Arc::new(move || clock.load(Ordering::SeqCst)));
+    h.connect();
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.sleep(SleepCall {
+            seconds: 300,
+            note: Some("verify the restart test".into()),
+            until: None,
+        })
+    })
+    .expect("sleep answers");
+    let at = h.brain.pending_wakes()[0].at_ms;
+    // Asleep for 7 min, waking 3 min after the wake was due.
+    slept.store(7 * 60_000, Ordering::SeqCst);
+    h.brain.fire_wakes_at(at + 3 * 60_000);
+    h.settle_posts();
+    let last =
+        serde_json::to_string(h.agents.inner.lock().unwrap().prompts.last().unwrap()).unwrap();
+    assert!(last.contains("[wake] verify the restart test"), "{last}");
+    assert!(last.contains("3 min late: this Mac was asleep from "), "{last}");
+    assert!(!last.contains("not running"), "{last}");
+}
+
+/// A wake late while the Mac was awake and the host ran (its loop held up)
+/// never says the host was not running.
+#[test]
+fn turn_tools_a_wake_late_with_the_host_running_does_not_say_it_was_not_running() {
+    let mut h = Harness::new(default_script());
+    h.brain.set_sleep_clock(Arc::new(|| 0));
+    h.connect();
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.sleep(SleepCall {
+            seconds: 300,
+            note: Some("look at the build".into()),
+            until: None,
+        })
+    })
+    .expect("sleep answers");
+    let at = h.brain.pending_wakes()[0].at_ms;
+    h.brain.fire_wakes_at(at + 3 * 60_000);
+    h.settle_posts();
+    let last =
+        serde_json::to_string(h.agents.inner.lock().unwrap().prompts.last().unwrap()).unwrap();
+    assert!(last.contains("3 min late: "), "{last}");
+    assert!(!last.contains("not running"), "{last}");
+    assert!(!last.contains("asleep"), "{last}");
+}
+
+/// The host's own loop (`Brain::run`) fires a due wake from its timer with no
+/// other input: the timer that counts sleep (sleep_clock.rs) sends the tick.
+#[test]
+fn turn_tools_the_brain_loop_fires_a_due_wake_from_its_own_timer() {
+    let mut h = Harness::new(default_script());
+    h.connect();
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.sleep(SleepCall {
+            seconds: 1,
+            note: Some("the timer fired".into()),
+            until: None,
+        })
+    })
+    .expect("sleep answers");
+    let Harness {
+        brain,
+        rx,
+        agents,
+        dir,
+        chat,
+        owner,
+        tx,
+    } = h;
+    // The loop runs until the test process ends (the brain holds its own
+    // sender, so its channel never closes).
+    std::thread::spawn(move || brain.run(rx));
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let fired = agents
+            .inner
+            .lock()
+            .unwrap()
+            .prompts
+            .iter()
+            .any(|p| serde_json::to_string(p).unwrap().contains("[wake] the timer fired"));
+        if fired {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the loop did not fire the due wake"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop((dir, chat, owner, tx));
+}
