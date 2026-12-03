@@ -145,7 +145,7 @@ extension PaneCommitMotionTests {
         #expect(inner.moves, "the clip of the pane that unzooms has no move: it cuts the last frame at its small rect from the first frame")
         for part in [0, 0.25, 0.5, 0.75, 1] as [CGFloat] {
             let size = pane.rect(at: part).size
-            let want = CGRect(x: padding, y: padding, width: size.width - 2 * padding, height: size.height - 2 * padding)
+            let want = CGRect(x: Self.padding, y: Self.padding, width: size.width - 2 * Self.padding, height: size.height - 2 * Self.padding)
             #expect(Commit.near(inner.rect(at: part), want), "at \(part) of the unzoom its clip is \(inner.rect(at: part)), not its pane's rect less the padding: \(want)")
         }
         // The ground strips beside the content are in the clip, under the last frame: on the host's layer they drew over
