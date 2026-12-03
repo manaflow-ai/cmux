@@ -20,6 +20,12 @@
       "serves": ["ubuntu-*", "macos-*", "windows-*"],
       "what": "GitHub-hosted images: forks' runs, provenance, the overflow switch's hosted Linux."
     },
+    "vm-host-runner": {
+      "kind": "runner-set",
+      "serves": ["cmux-lawrence-2"],
+      "what": "The macOS VM matrix host's persistent runner registration (nightly.yml macos-matrix-nightly); the host details are kept in the maintainers' notes.",
+      "runs_on": ["owned Mac: the runner's launchd agent on the VM host"]
+    },
     "glaeda-minis": {
       "kind": "runner-set",
       "serves": ["glaeda-*"],

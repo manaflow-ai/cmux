@@ -354,6 +354,57 @@ final class PagedListUITests: XCTestCase {
         attach(app, "agentchats-empty-after-pull")
     }
 
+    /// CHATS-LIVE: the list follows the Mac while it is open. A chat that starts working shows its
+    /// Working dot, then Needs you, without a pull; chats started on the Mac above a reader who
+    /// scrolled down are counted on the "N new" pill, and the rows being read stay where they are
+    /// (SH-11); the pill takes the reader to them.
+    @MainActor func testAgentChatsFollowsTheMacWhileOpen() {
+        let app = launch("agentchats:live")
+        let list = app.collectionViews["agentChats.list"]
+        let first = app.descendants(matching: .any)["agentChats.row.chat-0"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "no chats")
+        settle(first)
+        attach(app, "agentchats-live-before")
+        app.buttons["agentChats.gallery.work"].tap()
+        waitFor("chat-0's Working dot", timeout: 5) { first.label.contains("Working") }
+        attach(app, "agentchats-live-working")
+        app.buttons["agentChats.gallery.work"].tap()
+        waitFor("chat-0's Needs you dot", timeout: 5) { first.label.contains("Needs you") }
+        attach(app, "agentchats-live-needs-you")
+
+        // Away from the top: chats started on the Mac land above, counted.
+        for _ in 0..<2 { drag(app, list: list, by: -420) }
+        settle(list.cells.firstMatch)
+        // A row in the middle of the screen, from one snapshot.
+        var middle: String?
+        if let snapshot = try? list.snapshot() {
+            let band = list.frame.insetBy(dx: 0, dy: 120)
+            func walk(_ element: XCUIElementSnapshot) {
+                if middle == nil, element.identifier.hasPrefix("agentChats.row."), band.contains(element.frame) { middle = element.identifier }
+                element.children.forEach(walk)
+            }
+            walk(snapshot)
+        }
+        guard let middle else { return XCTFail("no chat row in the middle of the screen") }
+        let reading = app.descendants(matching: .any)[middle]
+        settle(reading)
+        let top = reading.frame.minY
+        for _ in 0..<3 { app.buttons["agentChats.gallery.new"].tap() }
+        let pill = app.buttons["agentChats.newPill"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 10), "no new-chats pill")
+        waitFor("3 new chats", timeout: 10) { pill.label == "3 new chats" }
+        settle(reading)
+        XCTAssertEqual(reading.frame.minY, top, accuracy: 0.5, "chats started on the Mac moved the row being read")
+        record("agentchats-live", "{\"readerShift\":\(abs(reading.frame.minY - top))}")
+        attach(app, "agentchats-live-pill")
+        pill.tap()
+        let newest = app.descendants(matching: .any)["agentChats.row.chat-new-3"]
+        waitFor("the newest chat", timeout: 5) { newest.exists && newest.isHittable }
+        settle(newest)
+        attach(app, "agentchats-live-jumped")
+        waitFor("the pill to go", timeout: 3) { !pill.exists }
+    }
+
     // MARK: Changes while the reader holds still mid-list
 
     /// Each change the list can get while someone reads the middle of it, none of which may move a
@@ -540,8 +591,8 @@ final class PagedListUITests: XCTestCase {
 
     /// A held drag of `dy` points (negative moves content up: toward the bottom of the list).
     @MainActor
-    private func drag(_ app: XCUIApplication, by dy: CGFloat) {
-        let list = app.collectionViews["lab.list"]
+    private func drag(_ app: XCUIApplication, list: XCUIElement? = nil, by dy: CGFloat) {
+        let list = list ?? app.collectionViews["lab.list"]
         let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: dy < 0 ? 0.8 : 0.15))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)), withVelocity: .slow,
                     thenHoldForDuration: 0.3)
