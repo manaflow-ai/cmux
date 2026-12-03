@@ -7,8 +7,8 @@ name: Agent turn overhead (staging Cloud VM)
 # vm:new with the agent test account, never Leo's login)".
 #
 # Two jobs, so the measured commit's code never runs beside the account's secrets:
-# - build: the measured ref is data. Its release acpmux and the bench binary are built on Linux (the runner, Rust
-#   and cache steps of cmux-tui-spec.yml's acpmux-tests job) and handed on as an artifact.
+# - build: the measured ref is data. Its release acpmux and the bench binary are built on Linux (the Rust and
+#   cache steps of cmux-tui-spec.yml's acpmux-tests job) and handed on as an artifact.
 # - cloud: scripts from this workflow's own ref only. It signs in the way cloud-journey.ts does (Stack password
 #   sign-in, CMUX_DOGFOOD_STACK_EMAIL/_PASSWORD in cmux-next-vm-image-dev, as cloud-journey-pr.yml and
 #   cloud-rd-link-readback.yml), makes a machine, puts both binaries on it in fs/write pieces (cloud-devloop.ts
@@ -16,9 +16,10 @@ name: Agent turn overhead (staging Cloud VM)
 #   the runner. The machine is deleted in an always() step; its `cmux-test-` name also has the platform delete it
 #   6 hours on if that step never runs (as cloud-state-latency.ts names its machine).
 #
-# Manual only: dispatch it with `ref` set to a pull request's head to measure that head. A pull request does not start
-# it (a pull request workflow into feat-cmux-next is a pr-router.yml callee, tests/test_ci_pr_plan_shadow.py). The push
-# below only registers the file for dispatch (tests/test_ci_workflows_registered.py); both jobs skip it. Nothing gates on it.
+# Manual only: dispatch it with `ref` set to a same-repository pull request's head to measure that head. A pull
+# request does not start it (a pull request workflow into feat-cmux-next is a pr-router.yml callee,
+# tests/test_ci_pr_plan_shadow.py). The push below only registers the file for dispatch
+# (tests/test_ci_workflows_registered.py); both jobs skip it. Nothing gates on it.
 on:
   push:
     branches: [feat-cmux-next]
@@ -41,7 +42,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: agent-turn-cloud-${{ github.event.pull_request.number || github.run_id }}
+  group: agent-turn-cloud-${{ github.run_id }}
   cancel-in-progress: false
 
 env:
@@ -51,8 +52,10 @@ env:
 jobs:
   build:
     if: github.event_name == 'workflow_dispatch'
-    # The persistent Linux pool: no secret here, and the measured ref is only built (it runs on the Cloud machine).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    # An ephemeral fleet Linux VM, one label, no variable (linux-pickers-gone; carries #72377). Not a cmux-linux slot:
+    # the measured ref's build scripts and proc macros run here, and acpmux's release rustc outgrows a slot's 14 GiB
+    # (cmux-tui-spec.yml's acpmux-tests notes). No secret here; the binaries run only on the Cloud machine.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: RUNNER_POOLS.linux_8, the label both jobs ran on 2026-12-01 (linux-pickers-gone)
     timeout-minutes: 40
     outputs:
       glibc: ${{ steps.build.outputs.glibc }}
@@ -77,7 +80,7 @@ jobs:
       # The measured ref, as data: built here, run only on the Cloud machine.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ inputs.ref || github.sha }}
           path: measured
           persist-credentials: false
           submodules: false

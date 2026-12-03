@@ -12,7 +12,6 @@
   "jobs": {
     "accounts-nightly-probe.yml:probe": {"class": "mac-run-product", "warm": [], "exempt": "downloads and exercises the published signed NIGHTLY app; compiles no app or package"},
     "agent-pane-acpmux-cache.yml:save": {"class": "linux-rust", "warm": ["actions-cache"]},
-    "agent-turn-cloud.yml:build": {"class": "linux-rust", "warm": ["actions-cache"]},
     "app-store-shelf-cargo-seed.yml:seed": {"class": "linux-rust", "warm": ["actions-cache"]},
     "auto-journey.yml:nightly-journal-recovery": {"class": "mac-build", "warm": [], "exempt": "verifies and unpacks the published numbered NIGHTLY app and drives its recovery with Bun from source; compiles no app or package"},
     "cas-replay.yml:a1": {"class": "linux-rust", "warm": ["actions-cache"]},
