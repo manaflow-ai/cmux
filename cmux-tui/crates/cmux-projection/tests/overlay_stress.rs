@@ -784,11 +784,12 @@ fn one_directory_under_racing_creates_renames_and_deletes() {
             let by_ino = overlay.getattr(attr.ino).unwrap_or_else(|error| {
                 panic!(
                     "{name}: lookup gave ino {} ({:?}, upper {}) and getattr of it fails {error}; \
-                     lookup again: {:?}",
+                     lookup again: {:?}; tables: {}",
                     attr.ino,
                     attr.kind,
                     attr.upper,
-                    overlay.lookup(dir, name)
+                    overlay.lookup(dir, name),
+                    overlay.explain(attr.ino, &format!("{DIR}/{name}"))
                 )
             });
             assert_eq!(by_ino.kind, attr.kind);

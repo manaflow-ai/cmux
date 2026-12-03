@@ -2166,6 +2166,20 @@ impl Overlay {
         }
     }
 
+    /// What the tables say about `ino` and `path`, for a test that finds them disagreeing.
+    #[doc(hidden)]
+    pub fn explain(&self, ino: u64, path: &str) -> String {
+        let inner = self.lock();
+        let disk: Vec<_> = inner.by_upper.iter().filter(|(_, at)| **at == ino).collect();
+        format!(
+            "paths[ino]={:?} inos[path]={:?} dead={} disk={disk:?} head_len={}",
+            inner.paths.get(&ino),
+            inner.inos.get(path),
+            inner.dead.contains(&ino),
+            self.manifest.head_len()
+        )
+    }
+
     /// Whether [`Overlay::seal`] was called.
     #[must_use]
     pub fn is_sealed(&self) -> bool {
