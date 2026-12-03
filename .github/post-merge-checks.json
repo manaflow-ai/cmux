@@ -330,7 +330,7 @@
     },
     "static-analysis-daily.yml": {
       "kind": "publish",
-      "why": "a push of its own file only registers this dispatch-only issue filer (main dispatches it each night); its job skips a push"
+      "why": "a push of its own file only registers this dispatch-only issue filer (a person dispatches it; main's nightly dispatcher is #47406); its job skips a push"
     },
     "web-bundle-matrix.yml": {
       "kind": "check",

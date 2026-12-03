@@ -36,7 +36,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: static-analysis-daily
+  # The registration push keys on its sha, so it never takes the place of a dispatch waiting for the nightly run.
+  group: static-analysis-daily${{ github.event_name == 'push' && format('-{0}', github.sha) || '' }}
   cancel-in-progress: false
 
 env:
