@@ -662,6 +662,7 @@ energy_table=(
   "idle-home-5000   home    idle        -     LIST_COUNT=5000 LIST_PASSES=0"
   "idle-ws-10000    workspaces idle     -     LIST_COUNT=10000 LIST_PASSES=0"
   "scroll-ws-10000  workspaces scroll   120   LIST_COUNT=10000 LIST_PASSES=1 LIST_SPEED=8000"
+  "scroll-ws-500-live8 workspaces scroll - LIST_COUNT=500 LIST_LIVE_HZ=8 LIST_PASSES=8"
   "idle-chat-400    chat    idle        -     LIST_COUNT=400 LIST_PASSES=0"
   "tabs-10          tabs    idle        -     LIST_COUNT=10 LIST_PASSES=0"
   "hidden-terminals-4 terminals stream -    LIST_COUNT=4 LIST_STREAM=1 LIST_PASSES=0"
