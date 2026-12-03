@@ -302,7 +302,7 @@ import UIKit
         let measuredInEdit = host.controller.rowMeasures - measures
         // What the edit of 170 rows cost on the main thread, and how many rows its pass measured
         // (the rows read back below the viewport are not laid out until they near it).
-        print("PLEDIT k=170 ms=\(String(format: "%.2f", ms)) measured=\(measuredInEdit) cells=\(host.list.visibleCells.count)")
+        Attachment.record("PLEDIT k=170 ms=\(String(format: "%.2f", ms)) measured=\(measuredInEdit) cells=\(host.list.visibleCells.count)", named: "pledit-new.txt")
         let after = try #require(host.top(100))
         host.settle()
         let settled = try #require(host.top(100))
@@ -318,6 +318,42 @@ import UIKit
         #expect(abs(settled - before) <= 0.5, "row 100 moved \(settled - before) pt after the move")
         #expect(host.rows(inSection: "b").first == 90)
         #expect(host.rows(inSection: "b").suffix(100) == Array(5000 ..< 5100))
+    }
+
+    /// A window move whose 100 arriving rows have known heights (rows the list showed before, or a
+    /// model that sized them ahead): the edit measures none, and its cost is the edit alone, attached
+    /// to the run (`pledit-known.txt`) and bounded by a 60 Hz frame.
+    @Test func aWindowMoveOfRowsWithKnownHeightsMeasuresNothing() throws {
+        let host = Host()
+        let back = (0 ..< 100).map { Row(id: 5000 + $0) }
+        host.b += back
+        host.show()
+        host.settle()
+        // Read down through the rows that will come back, so each has its height.
+        for id in stride(from: 5000, through: 5099, by: 8) { host.place(id) }
+        host.place(100)
+        let before = try #require(host.top(100))
+        // The window leaves them, then comes back with them.
+        host.b.removeAll { $0.id >= 5000 }
+        host.show()
+        host.settle()
+        let full = host.controller.fullApplies
+        let edits = host.controller.membershipApplies
+        let measures = host.controller.rowMeasures
+        host.b += back
+        let start = CACurrentMediaTime()
+        host.show()
+        let ms = (CACurrentMediaTime() - start) * 1000
+        let measured = host.controller.rowMeasures - measures
+        let after = try #require(host.top(100))
+        host.settle()
+        let cost = "k=100 edit \(String(format: "%.2f", ms)) ms, \(measured) rows measured"
+        #expect(host.controller.fullApplies == full, "the move took the full path (\(cost))")
+        #expect(host.controller.membershipApplies == edits + 1, "\(cost)")
+        #expect(measured == 0, "\(cost)")
+        #expect(abs(after - before) <= 0.5, "row 100 moved \(after - before) pt (\(cost))")
+        #expect(ms <= 16.7, "\(cost)")
+        Attachment.record("PLEDIT \(cost)", named: "pledit-known.txt")
     }
 
     /// The same move as the window leaves the newest rows: the newer edge's spinner section appears
