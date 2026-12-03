@@ -750,6 +750,30 @@ class UploadTests(unittest.TestCase):
         uploaded = subprocess.run(["git", "hash-object", "--stdin"], input=PNG, capture_output=True, check=True)
         self.assertNothingWritten(clone, uploaded.stdout.decode().strip())
 
+    def test_a_replaced_files_old_blob_is_in_the_scratch_dir_when_the_push_runs(self):
+        # A push over https sends a thin pack whatever --no-thin says (git's remote helper drops the option), and a
+        # thin pack deltas a replaced file against its old blob. 2026-12-02, cmux#72362's --force upload failed
+        # "could not fetch 60776025... from promisor remote". (file:// honors --no-thin, so the push is watched.)
+        origin = Origin(self, existing=["15277/shot.png"])
+        clone = origin.root / "cache" / "o_r.git"
+        old = origin.blob("15277/shot.png")
+        real_git = MODULE.MediaBranch.git
+        seen = []
+
+        def git_watching(store, *args, objects=None, **kwargs):
+            if args[0] == "push":
+                seen.append(subprocess.run(["git", "-C", str(store.dir), "cat-file", "-e", old],
+                                           env={**os.environ, "GIT_NO_LAZY_FETCH": "1", **(objects or {})},
+                                           capture_output=True).returncode)
+            return real_git(store, *args, objects=objects, **kwargs)
+
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(MODULE.MediaBranch, "git", git_watching):
+            MODULE.put_files("o/r", "pr-media", {"15277/shot.png": written(scratch, "shot.png", PNG),
+                                                 "15277/new.png": written(scratch, "new.png", GIF)}, "m", checked=True)
+        self.assertEqual(seen, [0])
+        self.assertEqual(origin.files()["15277/shot.png"], PNG)
+        self.assertNothingWritten(clone, old)  # fetched into the scratch dir only, gone with it
+
     def assertNothingWritten(self, clone, blob):
         """No loose object (an upload's would be), no scratch dir, and the uploaded blob is not there."""
         loose = [path for path in (clone / "objects").glob("[0-9a-f][0-9a-f]/*")]
