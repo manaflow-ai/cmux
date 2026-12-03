@@ -24,7 +24,7 @@ if [[ "$(uname)" == Darwin && ! -d "/Applications/Google Chrome.app" ]]; then
   bunx playwright install chromium
 fi
 status=0
-IFS=, read -r -a list <<<"$arms"
+IFS=, read -r -a list < <(printf '%s\n' "$arms")
 for arm in "${list[@]}"; do
   echo "== chat-pages-reshow: arm $arm, $count chats x $turns turns"
   case "$arm" in

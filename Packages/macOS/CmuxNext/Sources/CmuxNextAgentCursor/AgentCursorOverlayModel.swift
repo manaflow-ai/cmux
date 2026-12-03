@@ -12,9 +12,8 @@ public enum AgentCursorLeaseState: Sendable, Equatable {
 /// call `leaseDidChange`.
 @MainActor
 public final class AgentCursorOverlayModel: AgentCursorRendering {
-    /// The resting heading of the arrow (tip up-left): the direction from its
-    /// tip to its body's center, 63° below the x axis for the leaning arrow
-    /// (``AgentCursorLayer/arrowPath``), so a glide turns it along travel.
+    /// The heading every plan carries. The shared cursor never turns (as on
+    /// the desktop), so it is a constant: the old arrow's resting heading.
     public static let restingHeading = 63 * Double.pi / 180
 
     /// A move this soon (ms) after the session's previous move is a sample
@@ -114,17 +113,17 @@ public final class AgentCursorOverlayModel: AgentCursorRendering {
             } else if let from = cursor.point {
                 var plan: GlidePlan?
                 if from != target {
-                    plan = motion.plan(fromX: from.x, fromY: from.y, toX: target.x, toY: target.y, endHeading: Self.restingHeading)
+                    plan = motion.codexPlan(fromX: from.x, fromY: from.y, toX: target.x, toY: target.y, endHeading: Self.restingHeading)
                 }
                 if let drop, drop != target {
-                    let carry = motion.plan(fromX: target.x, fromY: target.y, toX: drop.x, toY: drop.y, endHeading: Self.restingHeading)
+                    let carry = motion.codexPlan(fromX: target.x, fromY: target.y, toX: drop.x, toY: drop.y, endHeading: Self.restingHeading)
                     if plan == nil { plan = carry } else { plan?.samples += carry.samples }
                 }
                 if let plan { host.apply(.glide(session: session, plan: plan)) }
             } else {
                 host.apply(.place(session: session, point: target))
                 if let drop, drop != target {
-                    host.apply(.glide(session: session, plan: motion.plan(
+                    host.apply(.glide(session: session, plan: motion.codexPlan(
                         fromX: target.x, fromY: target.y, toX: drop.x, toY: drop.y, endHeading: Self.restingHeading
                     )))
                 }

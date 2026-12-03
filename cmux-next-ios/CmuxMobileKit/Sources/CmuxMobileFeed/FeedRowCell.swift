@@ -2,7 +2,6 @@
 import CmuxAgentQuestion
 import CmuxSpinner
 import OSLog
-import Synchronization
 import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileMarkdown
@@ -44,10 +43,6 @@ protocol FeedRowCellDelegate: AnyObject {
 final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegate,
     UIContextMenuInteractionDelegate {
     static let reuseID = "FeedRowCell"
-    #if DEBUG
-    /// Feed row cells alive: the table's own, its reuse queue's, and any an accessibility walk built and keeps.
-    nonisolated static let alive = Atomic<Int>(0)
-    #endif
 
     weak var delegate: FeedRowCellDelegate?
     private(set) var layout: FeedRowLayout?
@@ -113,6 +108,14 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         body.addSubview(view)
         made.insert("web")
         return view
+    }()
+    private lazy var webPlaceholder: UILabel = {
+        let label = UILabel()
+        label.numberOfLines = 0
+        body.addSubview(label)
+        made.insert("webPlaceholder")
+        FeedRowCell.drawAsync(label)
+        return label
     }()
     private lazy var fade: FeedFadeView = {
         let view = FeedFadeView()
@@ -192,18 +195,12 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         return selection
     }()
 
-    /// A permission card's command block shows (tests: a reused cell shows only its own row's parts).
-    var showsCommandBlock: Bool { made.contains("command") && !command.isHidden && command.superview != nil }
-
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         #if DEBUG
         let t0 = CACurrentMediaTime()
         defer { FeedCellTiming.log("init", t0) }
         #endif
         super.init(style: style, reuseIdentifier: reuseIdentifier)
-        #if DEBUG
-        Self.alive.add(1, ordering: .relaxed)
-        #endif
         selectionStyle = .none
         backgroundColor = .cmuxMobileBackground
         contentView.clipsToBounds = true
@@ -214,7 +211,6 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
 
         avatar.backgroundColor = .cmuxMobileSurfaceRaised
         avatar.layer.cornerRadius = 20
-        avatar.layer.cornerCurve = .continuous
         avatar.isAccessibilityElement = false
         avatarGlyph.contentMode = .center
         avatarGlyph.tintColor = .label
@@ -293,18 +289,11 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         FeedRowCell.drawAsync(contentView)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: FeedRowCell, _: UITraitCollection) in
             cell.unread.layer.borderColor = UIColor.cmuxMobileBackground.resolvedColor(with: cell.traitCollection).cgColor
-            if let current = cell.current { cell.applyAvatar(current.harness, host: current.opensTerminal && AgentAvatarMark.terminalShapeEnabled ? .terminal : .chat) }
         }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    #if DEBUG
-    deinit {
-        Self.alive.subtract(1, ordering: .relaxed)
-    }
-    #endif
 
     private func makeComposer() -> UIView {
         let composer = UIView()
@@ -332,8 +321,7 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
     override func prepareForReuse() {
         super.prepareForReuse()
         selection.end()
-        // A parked cell holds no web view (the list grants one again when the row shows on screen).
-        setWebDemand(.none, mayTake: false)
+        if made.contains("web") { web.release() }
         resignQuestionOther()
         if composerText.value?.isFirstResponder == true { composerText.value?.resignFirstResponder() }
     }
@@ -346,10 +334,7 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
     var shownRead: Bool? { current?.isRead }
     private(set) var timeDrawnAt: CFTimeInterval = 0
 
-    /// Binds the row to `layout`. A web body shows its native fallback until the list says the row needs a
-    /// web view (`setWebDemand`): this never takes one, so a cell made off screen (an accessibility walk, a
-    /// sizing pass, a prefetch, the warm-up) never starts a WebContent process.
-    func apply(_ layout: FeedRowLayout, item shown: FeedItem?) {
+    func apply(_ layout: FeedRowLayout, item shown: FeedItem?, settled: Bool) {
         #if DEBUG
         let t0 = CACurrentMediaTime()
         defer { FeedCellTiming.log("apply \(layout.key.item.id)", t0) }
@@ -368,7 +353,8 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
 
         avatar.frame = layout.avatar
         avatarGlyph.frame = avatar.bounds
-        applyAvatar(item.harness, host: item.opensTerminal && AgentAvatarMark.terminalShapeEnabled ? .terminal : .chat)
+        avatarGlyph.image = UIImage(systemName: Self.avatarSymbol(item.harness),
+                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 40 * 0.42, weight: .medium))
         unread.isHidden = item.isRead
         unread.accessibilityElementsHidden = item.isRead
         unread.frame = CGRect(x: layout.avatar.maxX - 9 + 2, y: layout.avatar.minY - 2, width: 9, height: 9)
@@ -390,16 +376,11 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
             chip.isHidden = true
         }
 
-        applyBody(layout.body)
+        applyBody(layout.body, settled: settled)
         applyAnswer(layout)
         applyErrorAndReplies(layout)
         applyComposer(layout)
         applyFooter(layout)
-    }
-
-    /// The row is its stack's newest event (`FeedStacks`): its fold line follows with no divider between them.
-    var leadsStack = false {
-        didSet { if leadsStack != oldValue { divider.isHidden = leadsStack } }
     }
 
     /// The minute changed: only the time label moves.
@@ -415,15 +396,10 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         unread.accessibilityElementsHidden = item.isRead
     }
 
-    /// How much the row's web body needs a web view, and whether it may take one now; only the list sets them
-    /// (`syncWebBodies`), from where the row is and whether the Feed is settled.
-    func setWebDemand(_ demand: WebMarkdownRenderer.Demand, mayTake: Bool) {
-        // A row with no web body has no host to tell.
-        guard made.contains("web") else { return }
-        // Order matters: a host that may not take one is told so before it is told it needs one.
-        if !mayTake { web.mayTake = false }
-        web.demand = demand
-        if mayTake { web.mayTake = true }
+    /// The Feed stopped scrolling: web bodies render now.
+    func scrollSettled() {
+        guard let layout else { return }
+        applyBody(layout.body, settled: true)
     }
 
     private func applyHeader(_ layout: FeedRowLayout) {
@@ -466,15 +442,13 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         time.frame = CGRect(x: source.frame.maxX + 4, y: frame.minY, width: timeWidth, height: line)
     }
 
-    private func applyBody(_ part: FeedRowLayout.Body) {
+    private func applyBody(_ part: FeedRowLayout.Body, settled: Bool) {
         body.frame = part.frame
         let full = CGRect(x: 0, y: 0, width: part.frame.width, height: part.fullHeight)
         inlineText.isHidden = true
         if made.contains("markdown") { markdown.isHidden = true }
-        if case .web = part.content {} else if made.contains("web") {
-            web.clear()
-            web.isHidden = true
-        }
+        if made.contains("web") { web.isHidden = true }
+        if made.contains("webPlaceholder") { webPlaceholder.isHidden = true }
         switch part.content {
         case .inline(let text):
             inlineText.isHidden = false
@@ -485,11 +459,16 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
             markdown.frame = full
             markdown.apply(native)
         case .web(let source, let height, let placeholder):
-            // The body's text stands in at the web body's height until a web view the list lets the row
-            // hold has drawn it.
-            web.frame = full
-            web.isHidden = false
-            web.show(source, contentHeight: height, fallback: placeholder)
+            if settled || (made.contains("web") && web.isShowing) {
+                web.frame = full
+                web.isHidden = false
+                web.show(source, contentHeight: height)
+            } else {
+                // While the Feed moves, the body's text stands in at the web view's height.
+                webPlaceholder.isHidden = false
+                webPlaceholder.attributedText = placeholder
+                webPlaceholder.frame = full
+            }
         }
         let fades = part.overflowing && part.frame.height < part.fullHeight
         if fades || made.contains("fade") {
@@ -680,14 +659,6 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         composerText.value?.becomeFirstResponder()
     }
 
-    #if DEBUG
-    /// DEBUG: the open reply field (its capsule), for the list's frame recorder; nil when no reply is open.
-    var shownComposer: UIView? { composerMade && !composer.isHidden ? composer : nil }
-    #endif
-
-    /// The reply field has the keyboard.
-    var replyFocused: Bool { composerText.value?.isFirstResponder == true }
-
     private func applyFooter(_ layout: FeedRowLayout) {
         let styles = NativeTextStyles(category: traitCollection.preferredContentSizeCategory)
         let font = styles.font(.footnote)
@@ -858,16 +829,15 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         return text
     }
 
-    /// The sender's avatar (`AgentAvatarMark`): the agent's own mark on a circle tinted with its
-    /// color, or a symbol on the raised gray circle. The images are drawn once per harness and
-    /// shared, so a row only reads the cache.
-    /// A terminal agent's event (`FeedItem.opensTerminal`) sits in a rounded square, a chat's in a circle.
-    private func applyAvatar(_ harness: String, host: AgentAvatarHost) {
-        let scale = traitCollection.displayScale
-        let rendered = AgentAvatarMark.rendered(harness: harness, side: 40, scale: scale)
-        avatar.layer.cornerRadius = AgentAvatarMark.cornerRadius(side: 40, host: host)
-        avatar.backgroundColor = rendered.fill
-        avatarGlyph.image = rendered.glyph(dark: traitCollection.userInterfaceStyle == .dark)
+    static func avatarSymbol(_ harness: String) -> String {
+        switch harness {
+        case "claude": "asterisk"
+        case "codex": "chevron.left.forwardslash.chevron.right"
+        case "cursor": "cursorarrow.rays"
+        case "gemini": "sparkles"
+        case "terminal": "terminal"
+        default: "sparkle"
+        }
     }
 
     private static let fullDate: DateFormatter = {
@@ -898,8 +868,6 @@ final class FeedLazyBox<Value: AnyObject> {
 
 /// The iMessage-style quote (QuoteBubble): a caption, the bubble with its tail, a thread line for an agent's ask.
 final class FeedQuoteView: UIView {
-    /// Bubble paths computed, not taken from the cache (tests).
-    static var bubblesMade = 0
     private let caption = UILabel()
     private let bubble = CAShapeLayer()
     private let text = UILabel()
@@ -974,29 +942,7 @@ final class FeedQuoteView: UIView {
 
     /// A 16 pt rounded rect and the tail (BubbleTail) in one path, the tail at the bottom-leading
     /// corner (bottom-trailing for your own message, mirrored).
-    /// A quote's bubble for its size: the union with the tail is a boolean path operation (~1 ms
-    /// on a quoted row's every apply, profile 8a637e86), and a Feed shows a few sizes again and again.
     static func bubblePath(_ rect: CGRect, outgoing: Bool) -> CGPath {
-        let key = BubbleKey(width: Int((rect.width * 4).rounded()), height: Int((rect.height * 4).rounded()), outgoing: outgoing)
-        if rect.origin == .zero, let path = bubbles[key] { return path }
-        let path = makeBubblePath(rect, outgoing: outgoing)
-        guard rect.origin == .zero else { return path }
-        if bubbles.count >= 256 { bubbles.removeAll(keepingCapacity: true) }
-        bubbles[key] = path
-        return path
-    }
-
-    struct BubbleKey: Hashable {
-        var width: Int
-        var height: Int
-        var outgoing: Bool
-    }
-
-    /// Bubbles made, by size (`bubblePath`), and how many were made (tests).
-    private static var bubbles: [BubbleKey: CGPath] = [:]
-
-    static func makeBubblePath(_ rect: CGRect, outgoing: Bool) -> CGPath {
-        bubblesMade += 1
         let body = UIBezierPath(roundedRect: rect, cornerRadius: 16).cgPath
         let box = CGRect(x: -6, y: rect.height - 18 + 1, width: 22, height: 18)
         let w = box.width, h = box.height

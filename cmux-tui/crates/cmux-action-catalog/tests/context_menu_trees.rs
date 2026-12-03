@@ -185,8 +185,17 @@ fn workspace_menus_are_one_level_deep_with_a_flat_more() {
         }
     }
     let shown = context_menus::referenced_ids(&menu.entries);
+    // #67066 cut More to a fixed list and Dismiss Highlight fell out of the menu, though the
+    // sidebar keeps it while a row rings: it is in More again, before Mute/Unmute Notifications.
+    let at = listed.iter().position(|id| *id == "notifications.dismissHighlight");
+    assert!(at.is_some(), "Dismiss Highlight is not in WORKSPACE_MORE: {listed:?}");
+    assert_eq!(at.map(|i| listed.get(i + 1)), Some(Some(&"notifications.toggleWorkspaceMute")));
+    assert!(
+        !menu.entries.contains(&Entry::Action("notifications.dismissHighlight")),
+        "the top level grew"
+    );
     assert!(!shown.contains(&"notifications.setWorkspaceSound"), "Notification Sound is back");
-    assert!(!shown.iter().any(|id| *id == "workspace.closeAll"), "Close All is back");
+    assert!(!shown.contains(&"workspace.closeAll"), "Close All is back");
 }
 
 /// A debug-build-only action places itself in no menu, so Release and Debug builds share one tree.
