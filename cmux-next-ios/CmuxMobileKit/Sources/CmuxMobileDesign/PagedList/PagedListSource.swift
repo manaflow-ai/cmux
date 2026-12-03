@@ -14,6 +14,10 @@ public enum PagedListChange<Item: Identifiable & Sendable>: Sendable where Item.
     case remove([Item.ID])
     /// A row moved right after (older than) `after`, or to the newest end (nil).
     case move(Item.ID, after: Item.ID?)
+    /// The older edge changed outside a page read (a window that grew past the rows it sent as
+    /// changes, or one read again from the start): more rows follow, read with `cursor`, or (nil)
+    /// none do.
+    case olderEdge(cursor: String?)
 }
 
 /// Where a ``PagedListModel`` reads from: pages by cursor and, for a live list, its changes. Screens
@@ -34,9 +38,19 @@ public protocol PagedListSource<Item>: AnyObject {
     /// refresh does. Nil (the default) for a source that reads over the network: the first page
     /// loads from the screen's `.task`.
     func firstPageNow() -> PagedListPage<Item>?
+    /// The row the reader is on (the list reports it as it scrolls), for a source that reads
+    /// around the reader (a window it pages against a Mac). Nothing by default.
+    func reading(_ id: Item.ID?)
+    /// A first-page read while rows show (a refresh, a screen shown again): a source that keeps
+    /// what it served and brings its changes through ``changes()`` checks it in place and returns
+    /// true, and the model reads no first page over the rows. False (the default): the model reads
+    /// the first page with ``page(after:)``.
+    func refreshInPlace() async throws -> Bool
 }
 
 extension PagedListSource {
     public func changes() -> AsyncStream<[PagedListChange<Item>]> { AsyncStream { $0.finish() } }
     public func firstPageNow() -> PagedListPage<Item>? { nil }
+    public func reading(_ id: Item.ID?) {}
+    public func refreshInPlace() async throws -> Bool { false }
 }

@@ -14,8 +14,8 @@
 //! - the reader's rows never left.
 //!
 //! The daemon's chunk hashes, digests and chunk cut are also compared with the phone's directly.
-//! Transcripts (requests, replies and the state after each) are recorded with
-//! `PAGING_RECORD_DIR=dir` and replayed by `transcripts_replay_to_the_same_state`.
+//! Transcripts (requests, replies and the state after each) are kept beside the Swift adapter's
+//! tests, which replay them too; `transcripts_are_current` says how to record them again.
 
 // The daemon's file compiles its own tests in too ("../../../../../cmux-tui/crates/cmux-tui-core/src/server/list_window_tests.rs"
 // and "../../../../../cmux-tui/crates/cmux-tui-core/src/server/list_window_chunk_tests.rs"), so a change to any of
@@ -623,34 +623,56 @@ fn transcript(steps: Vec<Value>) -> Value {
     })
 }
 
-/// Writes the transcripts to `PAGING_RECORD_DIR` when it is set (`PAGING_RECORD_DIR=dir cargo test
-/// -p cmux-mobile-paging --test daemon_parity record`): one compact line a step.
+/// The transcripts' folder: the Swift adapter's tests replay the same files
+/// (`CmuxMobilePagingTests`), so both sides read one copy.
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../CmuxMobileKit/Tests/CmuxMobilePagingTests/Fixtures")
+}
+
+/// A scenario's transcript as it is written: one compact line a step.
+fn transcript_text(steps: &[Value]) -> String {
+    let Value::Object(mut head) = transcript(Vec::new()) else { unreachable!() };
+    head.remove("steps");
+    let lines: Vec<String> = steps.iter().map(Value::to_string).collect();
+    let head = Value::Object(head).to_string();
+    format!("{},\n\"steps\": [\n{}\n]}}\n", &head[..head.len() - 1], lines.join(",\n"))
+}
+
+/// The recorded transcripts are what the phone and the daemon do now. A change to either that
+/// moves them (an intended one) records them again: `PAGING_RECORD_DIR=<that folder> cargo test -p
+/// cmux-mobile-paging --test daemon_parity transcripts_are_current`, then the Swift replay checks
+/// the adapter against the new ones.
 #[test]
-fn record_transcripts() {
-    let Some(dir) = std::env::var_os("PAGING_RECORD_DIR") else { return };
-    let dir = PathBuf::from(dir);
-    std::fs::create_dir_all(&dir).expect("a directory");
+fn transcripts_are_current() {
+    let dir = std::env::var_os("PAGING_RECORD_DIR").map(PathBuf::from);
     for (name, steps) in scenarios() {
-        let Value::Object(mut head) = transcript(Vec::new()) else { unreachable!() };
-        head.remove("steps");
-        let lines: Vec<String> = steps.iter().map(Value::to_string).collect();
-        let head = Value::Object(head).to_string();
-        let text = format!("{},\n\"steps\": [\n{}\n]}}\n", &head[..head.len() - 1], lines.join(",\n"));
-        std::fs::write(dir.join(format!("{name}.json")), text).expect("written");
+        let text = transcript_text(&steps);
+        let file = format!("{name}.json");
+        if let Some(dir) = &dir {
+            std::fs::create_dir_all(dir).expect("a directory");
+            std::fs::write(dir.join(&file), &text).expect("written");
+            continue;
+        }
+        // The budget scenario is too large to keep (about 1 MB); it replays in memory below.
+        let Ok(kept) = std::fs::read_to_string(fixtures().join(&file)) else { continue };
+        assert!(
+            kept == text,
+            "{file} is not what the phone and the daemon do now; record it again (see this test)"
+        );
     }
 }
 
 /// Every scenario, recorded and read back through its JSON, replays to the same state; so do
-/// the transcripts in `tests/transcripts/` (recorded by `record_transcripts`) and in
-/// `cmux-tui/spec/fixtures/list-window/` (recorded on the daemon's side).
+/// the kept transcripts and any the daemon's side records in `cmux-tui/spec/fixtures/list-window/`.
 #[test]
 fn transcripts_replay_to_the_same_state() {
     for (name, steps) in scenarios() {
         let text = transcript(steps).to_string();
         replay(Path::new(name), &serde_json::from_str(&text).expect("json"));
     }
-    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let dirs = [here.join("tests/transcripts"), here.join("../../../../cmux-tui/spec/fixtures/list-window")];
+    let daemon_side =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../cmux-tui/spec/fixtures/list-window");
+    let dirs = [fixtures(), daemon_side];
     let mut replayed = 0;
     for dir in dirs {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };

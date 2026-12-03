@@ -117,6 +117,9 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
 
     @ObservationIgnored private var loader: Loader
     @ObservationIgnored private var changeStream: (() -> AsyncStream<[PagedListChange<Item>]>)?
+    /// The source's ``PagedListSource/reading(_:)`` and ``PagedListSource/refreshInPlace()``.
+    @ObservationIgnored private var sourceReading: ((Item.ID?) -> Void)?
+    @ObservationIgnored private var refreshInPlace: (() async throws -> Bool)?
     /// The older edge as the source has it (``edge`` adds the window's own).
     @ObservationIgnored private var sourceEdge: PagedListEdge = .more
     @ObservationIgnored private var cursor: String?
@@ -176,7 +179,15 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
             guard let source else { throw CancellationError() }
             return try await source.page(after: cursor)
         }
+        attach(source)
+    }
+
+    /// Takes `source`'s changes, its reading and in-place refresh hooks, and the first page it
+    /// holds.
+    private func attach<Source: PagedListSource>(_ source: Source) where Source.Item == Item {
         changeStream = { [weak source] in source?.changes() ?? AsyncStream { $0.finish() } }
+        sourceReading = { [weak source] id in source?.reading(id) }
+        refreshInPlace = { [weak source] in try await source?.refreshInPlace() ?? false }
         start(with: source.firstPageNow())
     }
 
@@ -233,6 +244,14 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         if order.isEmpty { phase = .loading } else { refreshing = true }
         defer { if run == generation { refreshing = false } }
         do {
+            if !order.isEmpty, let refreshInPlace, try await refreshInPlace() {
+                // The source checked the rows shown in place; its changes come through its stream.
+                guard run == generation else { return }
+                phase = .loaded
+                refreshFailure = nil
+                rebuild()
+                return
+            }
             let page = try await loader(nil)
             guard run == generation else { return }
             let fresh = Self.unique(page.items)
@@ -338,6 +357,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     /// The row being read (the list reports it as the reader scrolls): a windowed model keeps it in
     /// the middle half of its window, reading rows back from disk ahead of the reader.
     public func reading(_ id: Item.ID?) {
+        sourceReading?(id)
         guard windowSize != nil, id != reader else { return }
         reader = id
         guard let id, let size = windowSize, let at = windowIDs.firstIndex(of: id) else { return }
@@ -417,6 +437,13 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
             case .move(let id, let after):
                 guard order.contains(id) else { continue }
                 if let after { order.insert(id, after: after) } else { order.insertAtHead(id) }
+            case .olderEdge(let next):
+                // A page read running now answers with its own cursor, which is newer.
+                guard sourceEdge != .loading else { continue }
+                cursor = next
+                usedCursors = []
+                emptyPages = 0
+                sourceEdge = next == nil ? .end : .more
             }
         }
         spill?.remove(removed)
@@ -599,8 +626,7 @@ extension PagedListModel where Item: Codable {
             guard let source else { throw CancellationError() }
             return try await source.page(after: cursor)
         }
-        changeStream = { [weak source] in source?.changes() ?? AsyncStream { $0.finish() } }
-        start(with: source.firstPageNow())
+        attach(source)
     }
 }
 

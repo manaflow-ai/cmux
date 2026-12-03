@@ -17,6 +17,7 @@ let package = Package(
         .library(name: "CmuxMobileDiff", targets: ["CmuxMobileDiff"]),
         .library(name: "CmuxMobileAgentChat", targets: ["CmuxMobileAgentChat"]),
         .library(name: "CmuxMobileFeed", targets: ["CmuxMobileFeed"]),
+        .library(name: "CmuxMobilePaging", targets: ["CmuxMobilePaging"]),
         .library(name: "CmuxMobileAuth", targets: ["CmuxMobileAuth"]),
         .library(name: "CmuxMobileOnboarding", targets: ["CmuxMobileOnboarding"]),
         .library(name: "CmuxMobileSettings", targets: ["CmuxMobileSettings"]),
@@ -114,6 +115,12 @@ let package = Package(
             // Kept row heights, keyed by row and content (ChatRowHeightMemory): Rust's RowLayoutMemory.
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
         ], resources: [.process("Resources")]),
+        // The phone's paging core over PagedList (PagedWindowSource): what a window reads and how a reply
+        // changes the rows are Rust's (cmux-mobile-paging through CmuxMobileLinkFFI); this is the glue.
+        .target(name: "CmuxMobilePaging", dependencies: [
+            "CmuxMobileDesign",
+            .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
+        ]),
         .target(name: "CmuxMobileFeed", dependencies: [
             .product(name: "CmuxSpinner", package: "CmuxSpinner"),
             "CmuxMobileDesign", "CmuxMobileModel", "CmuxMobileMarkdown", "CmuxMobileAgentChat",
@@ -300,6 +307,10 @@ let package = Package(
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
         ]),
         .testTarget(name: "CmuxMobileBrowserStreamTests", dependencies: ["CmuxMobileBrowserStream", "CmuxMobileTransport"]),
+        .testTarget(name: "CmuxMobilePagingTests", dependencies: [
+            "CmuxMobilePaging", "CmuxMobileDesign",
+            .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
+        ], resources: [.copy("Fixtures")]),
         .testTarget(name: "CmuxMobileWorkspacesTests", dependencies: [
             "CmuxMobileWorkspaces", "CmuxMobileModel", "CmuxMobileAgentChat", "CmuxMobileDesign", "CmuxMobileBrowserStream", "CmuxMobileTransport",
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
