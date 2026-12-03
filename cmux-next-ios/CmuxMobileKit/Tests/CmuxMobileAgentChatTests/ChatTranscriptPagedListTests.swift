@@ -71,6 +71,27 @@ import UIKit
         #expect(transcript.controller.transcriptList.layout.link != nil)
     }
 
+    /// Re-review of #73143: a replaced session (a replay rebuilt from its start, the same turn ids)
+    /// redraws its shown rows. It had just dropped their native layouts, so a reconfigure dequeued a
+    /// SwiftUI cell for a row on screen as a native one, which UIKit throws on. They get new cells, and
+    /// every shown row draws the new store's content.
+    @Test func aReplacedSessionWithTheSameTurnsRedrawsWithNewCells() throws {
+        let transcript = try transcript()
+        defer { transcript.window.isHidden = true }
+        let list = transcript.controller.transcriptList
+        let shown = list.visibleRowIDs
+        try #require(!shown.isEmpty)
+        let replay = AgentChatStore(source: SmoothChatTests.Silent())
+        replay.nextFrame = nil
+        replay.apply(.batch((0..<60).flatMap { SmoothChatTests.turn($0) }))
+        list.show(store: replay)
+        transcript.settle()
+        #expect(!list.visibleRowIDs.isEmpty, "the replayed session shows rows")
+        for id in list.visibleRowIDs {
+            #expect(list.cell(for: id) != nil, "row \(id) on screen has a cell")
+        }
+    }
+
     @Test func anOlderPageAboveAReaderMovesNothingTheyRead() throws {
         let transcript = try transcript(turns: 30 ..< 90, earlier: true)
         defer { transcript.window.isHidden = true }
