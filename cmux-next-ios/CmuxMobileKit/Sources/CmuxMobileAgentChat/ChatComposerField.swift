@@ -148,6 +148,12 @@ final class ChatComposerTextView: ComposerReturnTextView {
     /// (`GestureConflictUITests`, 3 of 7 red with a `.began` claim).
     @MainActor static var isScrollingDraft = false
 
+    /// This field set `isScrollingDraft` for the touch on it. A field that leaves the window
+    /// mid-touch (its chat replaced, its screen popped from outside) may never hear the touch end,
+    /// so it gives the claim back there; otherwise swipe-down would keep the keyboard up until the
+    /// next touch on a composer.
+    private var holdsDraftClaim = false
+
     private lazy var touchDown = ChatDraftTouchObserver(owner: self)
 
     init() {
@@ -156,24 +162,30 @@ final class ChatComposerTextView: ComposerReturnTextView {
         addGestureRecognizer(touchDown)
     }
 
-    fileprivate func touchLanded() {
+    func touchLanded() {
         Self.isScrollingDraft = ChatDraftDragClaim.textOwnsDrag(
             contentHeight: contentSize.height, visibleHeight: bounds.height,
             offsetFromTop: contentOffset.y + adjustedContentInset.top)
+        holdsDraftClaim = Self.isScrollingDraft
     }
 
     fileprivate func touchLifted() {
         // The draft's scroll outlives the touch's other recognizers: the claim lasts until it ends.
-        if panGestureRecognizer.state != .began, panGestureRecognizer.state != .changed { Self.isScrollingDraft = false }
+        if panGestureRecognizer.state != .began, panGestureRecognizer.state != .changed { releaseDraftClaim() }
     }
 
     @objc private func draftPan(_ pan: UIPanGestureRecognizer) {
         switch pan.state {
         case .ended, .cancelled, .failed:
-            Self.isScrollingDraft = false
+            releaseDraftClaim()
         default:
             break
         }
+    }
+
+    private func releaseDraftClaim() {
+        Self.isScrollingDraft = false
+        holdsDraftClaim = false
     }
 
     @available(*, unavailable)
@@ -181,6 +193,7 @@ final class ChatComposerTextView: ComposerReturnTextView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window == nil, holdsDraftClaim { releaseDraftClaim() }
         guard window != nil, focusWhenInWindow else { return }
         focusWhenInWindow = false
         becomeFirstResponder()

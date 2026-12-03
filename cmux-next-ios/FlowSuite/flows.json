@@ -376,7 +376,7 @@
       "id": "composer-draft-scroll-gestures",
       "title": "A drag through a long composer draft scrolls the draft and keeps the keyboard up; at the draft's top or on a short draft the swipe lowers the keyboard; the back swipe stays off text being edited",
       "source": ["pr:55894", "pr:52373"],
-      "kit": ["CmuxMobileAgentChatTests/ChatDraftDragClaimTests"],
+      "kit": ["CmuxMobileAgentChatTests/ChatDraftDragClaimTests", "CmuxMobileAgentChatTests/ChatDraftClaimLifetimeTests"],
       "ui": ["GestureConflictUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposerField.swift",

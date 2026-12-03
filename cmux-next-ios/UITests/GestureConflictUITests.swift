@@ -60,6 +60,19 @@ final class GestureConflictUITests: XCTestCase {
         attach(app, "short-after-swipe")
     }
 
+    /// The same in the agent chat as a workspace tab, where the bottom stack's drag is the only
+    /// swipe-down path: the touch observer on the text must not hold it back.
+    @MainActor
+    func testWorkspaceChat_ComposerShortDraft_SwipeDown_LowersKeyboard() {
+        let app = launch(demo: "kbd-tab")
+        let field = openChatComposer(app)
+        field.typeText("short")
+        let start = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 140)))
+        expect(app.keyboards.firstMatch, "exists == false", "a swipe down on a short draft lowers the keyboard")
+        attach(app, "tab-short-after-swipe")
+    }
+
     /// The third cell: a long draft scrolled back to its top has nothing left to scroll down to,
     /// so the next swipe down lowers the keyboard (the text keeps every drag until then).
     @MainActor
