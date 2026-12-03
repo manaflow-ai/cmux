@@ -190,8 +190,8 @@ public struct CloudChatEnv {
             String(localized: "cloudStart.chatEnv.vaultOff", defaultValue: "Cloud can't keep \(names.joined(separator: ", ")) off the machine yet, so nothing was sent. Turn it off in Cloud options and send again.", bundle: .localizedModule)
         }
 
-        // retry-prompt-ok: the start card's Retry sends the chat again (its agent turn, on a billed Cloud machine); the
-        // person picks that or a start without the variables
+        // retry-prompt-ok: the card offers a real choice, not a bare retry: send the variables again or start the chat
+        // without them (whether it may run without them is the person's call)
         static var failed: String {
             String(localized: "cloudStart.envDeliveryFailed", defaultValue: "Cloud couldn't deliver your environment variables to the machine. Retry, or start without them.", bundle: .localizedModule)
         }
