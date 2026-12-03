@@ -147,6 +147,11 @@ public protocol TabsDataSource: AnyObject, Observable {
     var supportsReordering: Bool { get }
     /// A dragged card moved to `index` in `tabs`: reorder `tabs`.
     func moveTab(_ id: TabsKitTab.ID, to index: Int)
+    /// The stack `id` belongs to (a Mac pane's tabs), or nil. Stacks of two
+    /// or more tabs show folded in the grid as one card in a glass
+    /// encasement with a chevron that opens them in place (`TabsKitStack`).
+    /// Default: none.
+    func stack(of id: TabsKitTab.ID) -> TabsKitStack?
     /// A short message the kit shows as a glass toast at the top (a tab that
     /// could not be created, a step that failed). Set it when `createTab`
     /// returns nil so the user learns why; the grid stays as it was.
@@ -202,6 +207,7 @@ extension TabsDataSource {
     public func setPinned(_ ids: [TabsKitTab.ID], _ pinned: Bool) {}
     public func links(for ids: [TabsKitTab.ID]) -> [URL] { [] }
     public func moveTab(_ id: TabsKitTab.ID, to index: Int) {}
+    public func stack(of id: TabsKitTab.ID) -> TabsKitStack? { nil }
     public var notice: String? { nil }
     public func clearNotice() {}
 }
@@ -218,6 +224,9 @@ extension EnvironmentValues {
     /// The host moves the whole screen in a navigation transition (a swipe back): the accessory
     /// keeps the keyboard height it last rode until this goes false, so it slides with the page.
     @Entry public var tabsKitHoldsKeyboard: Bool = false
+    /// Whether the grid groups a stack's tabs (`TabsDataSource.stack(of:)`) into one card. Off:
+    /// every tab is its own card, as without stacks.
+    @Entry public var tabsKitStacksEnabled: Bool = true
 }
 
 /// Where and how a tab's live page is shown.
