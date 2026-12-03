@@ -789,6 +789,7 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
 
     #if DEBUG
     @ObservationIgnored private var tracedOffset: CGFloat?
+    @ObservationIgnored private var lastRestTrace: CFTimeInterval = 0
 
     /// DEBUG: an offset move of more than 2 pt while the person does not move the list goes to the trace with
     /// who made it (the Feed's own frames and PagedList's, from the call stack): a list at rest moved only by
@@ -797,6 +798,12 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
         let y = list.contentOffset.y
         defer { tracedOffset = y }
         guard let was = tracedOffset, abs(y - was) > 2, !list.isTracking, !list.isDecelerating else { return }
+        // The call stack costs milliseconds: never for a rig's display link moving the list every frame
+        // (listperf measured it as the Feed's own cost), and at most four a second otherwise.
+        guard FeedStressRig.shared.config.autoscrollPasses == nil else { return }
+        let now = CACurrentMediaTime()
+        guard now - lastRestTrace > 0.25 else { return }
+        lastRestTrace = now
         let who = Thread.callStackSymbols.dropFirst(3).compactMap { frame -> String? in
             for name in ["PagedList", "Feed", "UICollectionView", "UIScrollView", "Accessibility", "AX"] where frame.contains(name) {
                 return String(frame.split(separator: " ").dropFirst(3).first ?? "").prefix(90).description
