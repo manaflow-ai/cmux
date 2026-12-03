@@ -7,7 +7,7 @@ import Testing
 /// of buttons, i feel like i have to click twice for it to actually work"); a press in a window
 /// behind another app or another cmux main window, or under a sheet or a modal session, keeps
 /// AppKit's activate-only first click.
-@MainActor @Suite(.closesItsWindows)
+@MainActor @Suite(.closesItsWindows, .inTreePagesOff)
 struct FirstClickPolicyTests {
     private let policy = FirstClickPolicy()
 

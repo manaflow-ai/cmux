@@ -10,7 +10,7 @@ import Testing
 /// typing during page loads never flashes or loses keys, and the address
 /// rules match Chromium's `AutocompleteInput` / `url_fixer`.
 @MainActor
-@Suite(.closesItsWindows)
+@Suite(.closesItsWindows, .inTreePagesOff)
 struct OmnibarChromeParityTests {
     // MARK: Fixtures
 

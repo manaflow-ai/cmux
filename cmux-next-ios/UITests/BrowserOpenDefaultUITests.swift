@@ -13,8 +13,8 @@ final class BrowserOpenDefaultUITests: XCTestCase {
         app.launchArguments += ["-cmux-mobile-tab", "settings", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.browserOpenDefault", "automatic"]
         app.launch()
-        // Mock data's first run: the intro, then "Choose a space" and what setup still asks.
-        app.passFirstRunSetup()
+        let choose = app.scrollViews["setup.teams.choose"]
+        if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
         let row = app.buttons["settings.browser.row"]
         for _ in 0..<6 where !row.isHittable { app.swipeUp() }
         XCTAssertTrue(row.waitForExistence(timeout: 20), "Browser row\n\(app.debugDescription)")

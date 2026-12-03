@@ -66449,10 +66449,23 @@
             },
             {
               "enabled_when" : "can_perform",
+              "id" : "notifications.dismissHighlight",
+              "kind" : "action",
+              "order" : 9,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
+              "enabled_when" : "can_perform",
               "id" : "notifications.toggleWorkspaceMute",
               "kind" : "action",
               "label" : "Mute\/Unmute Notifications",
-              "order" : 9,
+              "order" : 10,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66465,7 +66478,7 @@
               "enabled_when" : "can_perform",
               "id" : "workspace.toggleKeepAwake",
               "kind" : "action",
-              "order" : 10,
+              "order" : 11,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66478,7 +66491,7 @@
               "enabled_when" : "can_perform",
               "id" : "workspace.hibernate",
               "kind" : "action",
-              "order" : 11,
+              "order" : 12,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66489,13 +66502,13 @@
             },
             {
               "kind" : "separator",
-              "order" : 12
+              "order" : 13
             },
             {
               "enabled_when" : "can_perform",
               "id" : "reconnectWorkspace",
               "kind" : "action",
-              "order" : 13,
+              "order" : 14,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66506,24 +66519,11 @@
             },
             {
               "kind" : "separator",
-              "order" : 14
+              "order" : 15
             },
             {
               "enabled_when" : "can_perform",
               "id" : "palette.closeOtherWorkspaces",
-              "kind" : "action",
-              "order" : 15,
-              "visible_when" : {
-                "debug_only" : false,
-                "feature" : null,
-                "requires" : [
-
-                ]
-              }
-            },
-            {
-              "enabled_when" : "can_perform",
-              "id" : "palette.closeWorkspacesBelow",
               "kind" : "action",
               "order" : 16,
               "visible_when" : {
@@ -66536,7 +66536,7 @@
             },
             {
               "enabled_when" : "can_perform",
-              "id" : "workspace.archiveOtherWorkspaces",
+              "id" : "palette.closeWorkspacesBelow",
               "kind" : "action",
               "order" : 17,
               "visible_when" : {
@@ -66549,7 +66549,7 @@
             },
             {
               "enabled_when" : "can_perform",
-              "id" : "reopenClosedWorkspace",
+              "id" : "workspace.archiveOtherWorkspaces",
               "kind" : "action",
               "order" : 18,
               "visible_when" : {
@@ -66561,14 +66561,27 @@
               }
             },
             {
+              "enabled_when" : "can_perform",
+              "id" : "reopenClosedWorkspace",
+              "kind" : "action",
+              "order" : 19,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
               "kind" : "separator",
-              "order" : 19
+              "order" : 20
             },
             {
               "enabled_when" : "can_perform",
               "id" : "customize.open",
               "kind" : "action",
-              "order" : 20,
+              "order" : 21,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,

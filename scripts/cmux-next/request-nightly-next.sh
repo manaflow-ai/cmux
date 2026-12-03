@@ -321,7 +321,7 @@ if refs="$(origin_refs)"; then
       refs/tags/nightly-next) [[ -n "$published" ]] || published="$oid" ;;
       'refs/tags/nightly-next^{}') published="$oid" ;;  # an annotated tag's commit
     esac
-  done <<<"$refs"
+  done < <(printf '%s\n' "$refs")
 else
   promoted_unknown=1
 fi
@@ -565,6 +565,21 @@ precheck() { # <sha>
   return 3
 }
 
+# ffi_pin_current <sha>: 0 when <sha>'s pinned CCmuxAppFFI carries every FFI source the app calls, by the same
+# check the nightly's Release build runs first (check_app_ffi_ops.py --check-modified, app-build-release.sh), so a
+# nightly never starts on a commit that check refuses. nightly-next runs 47028487595 and 47031237654 (2026-12-03)
+# failed there, on 5c0bdb194 and 03479e0e7: pinned to 03991e99a9f4 while #72870 and #73303 had changed
+# cmux-cloud-start-core, and the re-pin had not landed. A commit without the checker or the pin has nothing to check.
+ffi_pin_current() { # <sha>
+  ffi_pin_reason=""
+  local checker="$repo_root/scripts/cmux-next/check_app_ffi_ops.py" out
+  [[ -f "$checker" ]] || return 0
+  git cat-file -e "$1:Packages/macOS/CmuxNext/app-ffi-pin.json" 2>/dev/null || return 0
+  out="$(python3 -I "$checker" --repo "$repo_root" --rev "$1" --check-modified --report --max-findings 1 2>&1)" && return 0
+  ffi_pin_reason="its app FFI pin lags its FFI sources ($(grep -m1 '^app-ffi-op-pin: pin=' < <(printf '%s\n' "$out") || echo 'check_app_ffi_ops.py --check-modified failed'); first: $(grep -m1 -E '^red: |^app-ffi-op-pin: [a-z]' < <(printf '%s\n' "$out") | grep -v '^app-ffi-op-pin: pin=' || echo none))"
+  return 1
+}
+
 # request <sha>: 0 = requested or already on nightly-next, 1 = not promotable
 # (no gate, stale strings), 2 = the dispatch itself failed (an API error) or
 # the promoting run has no node to check the strings with (the caller exits 1).
@@ -580,6 +595,12 @@ request() { # <sha>
   fi
   if ! has_notary_gate "$1"; then
     echo "not promoting ${1:0:12}: its nightly.yml has no NIGHTLY_NEXT_NOTARY_PAUSED gate"
+    return 1
+  fi
+  # The app FFI pin, before the precheck: the nightly's own op-pin guard (app-build-release.sh) refuses a commit
+  # whose pinned CCmuxAppFFI lags the FFI sources its Swift calls, after a Mac mini's checkout and setup.
+  if ! ffi_pin_current "$1"; then
+    echo "not promoting ${1:0:12}: $ffi_pin_reason; an older commit whose pin carries its FFI sources is promoted, and the re-pin (app-ffi-release.yml, docs/ci/app-ffi-release.md) makes a later one promotable"
     return 1
   fi
   # The precheck, before anything that costs more (the strings check checks out a worktree).
@@ -706,7 +727,7 @@ request_tree_pending() {
   # The whole file first: `git show | grep -q` fails under pipefail on an early match.
   local workflow
   workflow="$(git show "$sha:.github/workflows/nightly.yml" 2>/dev/null)" || return 1
-  grep -qxE '[[:space:]]*NIGHTLY_NEXT_TREE_AT_INSTALL: v1[[:space:]]*' <<<"$workflow" || return 1
+  grep -qxE '[[:space:]]*NIGHTLY_NEXT_TREE_AT_INSTALL: v1[[:space:]]*' < <(printf '%s\n' "$workflow") || return 1
   tip_key="$(python3 "$repo_root/scripts/ci/cmux_tui_tree_key.py" --version v2 "$sha" 2>/dev/null)" || return 1
   bash "$script_dir/pin-cmux-tui.sh" verify-key "$tip_key" >/dev/null 2>&1 || verify=$?
   (( verify == 1 )) || return 1
@@ -858,7 +879,7 @@ if ! resolved="$(env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY CMUX_TUI_TREE_DISPA
   fi
   exit 0
 fi
-key="$(sed -n 's/^key=//p' <<<"$resolved" | head -1)"
+key="$(sed -n 's/^key=//p' < <(printf '%s\n' "$resolved") | head -1)"
 [[ "$key" =~ ^[0-9a-f]{40}$ ]] || { printf '%s\n' "$resolved" >&2; echo "error: the resolver printed no tree key" >&2; exit 1; }
 
 # The tree's daemon tests are not awaited (2026-10-28, tree-commit-marker.sh's
@@ -962,8 +983,8 @@ while read -r run_sha; do
       quarantined_list=""
     fi
   fi
-  if held_by="$(grep -m1 "^$run_sha " <<<"$quarantined_list")"; then
-    read -r _ q_culprit q_pusher <<<"$held_by"
+  if held_by="$(grep -m1 "^$run_sha " < <(printf '%s\n' "$quarantined_list"))"; then
+    read -r _ q_culprit q_pusher < <(printf '%s\n' "$held_by")
     echo "not promoting ${run_sha:0:12}: quarantined since direct push $q_culprit by $q_pusher failed the direct-push gates; a later push that passes them (a fix or a revert) is promoted"
     continue
   fi

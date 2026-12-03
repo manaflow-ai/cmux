@@ -1166,6 +1166,7 @@
             "rows" : [
               "browser.defaultEngine",
               "browser.siteEngines",
+              "browser.learnedWebKitSites",
               "browser.newTabPage"
             ],
             "title" : {
@@ -113907,6 +113908,148 @@
       "title" : {
         "key" : "settings.browser.siteEngines",
         "text" : "Site Engines"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        [
+
+        ],
+        [
+          "localhost",
+          "*.example.com"
+        ]
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : [
+
+      ],
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.engine",
+        "text" : "Engine"
+      },
+      "help" : {
+        "key" : "settings.browser.learnedWebKitSites.help",
+        "text" : "Sites whose protected audio or video did not play in Chromium. They open in WebKit. Remove one to try Chromium again."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "browser.learnedWebKitSites",
+      "keywords" : [
+        "drm",
+        "widevine",
+        "protected media",
+        "learned",
+        "webkit"
+      ],
+      "kind" : "host_list",
+      "page_hidden" : false,
+      "path" : [
+        "browser",
+        "learnedWebKitSites"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "localhost",
+        [
+          1
+        ]
+      ],
+      "section" : "browser",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:browser.learnedWebKitSites"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.browser.learnedWebKitSites",
+        "text" : "Sites Moved to WebKit"
       },
       "validation" : "portable"
     },

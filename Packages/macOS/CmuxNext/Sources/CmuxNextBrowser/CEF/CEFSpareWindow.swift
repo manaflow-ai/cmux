@@ -144,6 +144,8 @@ final class CEFSpareWindow {
     /// Spare pages a new tab took in this runtime (`debug.cef` `spare_pages_taken`); a page the take refused
     /// (navigated or moved by an extension) is no take.
     private(set) var pagesTaken = 0
+    /// cmux pages that took the placeholder as their own browser (`CEFPaneHost.adoptPlaceholder`, `debug.cef`).
+    var placeholdersAdopted = 0
 
     /// Starts the spare window: true when it started. Chromium must run, no
     /// untaken spare may exist, and no other Chromium window may be on its

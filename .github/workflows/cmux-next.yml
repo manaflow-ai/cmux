@@ -435,6 +435,7 @@ on:
       - scripts/ghostty-zig-version.sh
       - scripts/cmux-next/cef-license/LICENSE.txt
       - scripts/ci/macho_minos.py
+      - scripts/ci/macos-floor/swift-exports-14.bin
       - scripts/ci/macos-floor/swift-exports-15.bin
       - scripts/ci/cmux_tui_tree_key.py
       - scripts/ci/lib/signing-runtime-guard.sh
@@ -1873,6 +1874,9 @@ jobs:
         run: |
           python3 -I scripts/cmux-next/tests/test_check_appkit_init_traps.py
           python3 -I scripts/cmux-next/check-appkit-init-traps.py --root "$GITHUB_WORKSPACE"
+          # macOS 14.0 sends -addChildWindow:ordered: a nil child; a nonnull Swift override ended the app at launch.
+          python3 -I scripts/cmux-next/tests/test_check_appkit_nil_arguments.py
+          python3 -I scripts/cmux-next/check-appkit-nil-arguments.py --root "$GITHUB_WORKSPACE"
 
       # Why: 2026-11-24-checks-34.md, note-141
       - name: Tests inject their notification center
@@ -4357,9 +4361,16 @@ jobs:
         timeout-minutes: 40
         working-directory: Packages/macOS/CmuxNext
         env:
-          CMUX_NEXT_TEST_HANG_SECONDS: "900"
+          CMUX_NEXT_TEST_HANG_SECONDS: "300"
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "1"
+          CMUX_TUI_TREE_WAIT_SECONDS: "0"
         run: bash -e ../../../scripts/ci/cmux-next-steps/swift-test-cloud-bring-back.sh
+
+      # Why: 2026-12-02-cloud-bring-back-no-verdict.md
+      - name: CloudBringBack cases gave no verdict
+        if: ${{ !cancelled() && env.CLOUD_BRING_BACK_NO_VERDICT != '' && steps.reuse.outputs.hit != 'true' }}
+        timeout-minutes: 1
+        run: echo "::error title=CloudBringBack no verdict::$CLOUD_BRING_BACK_NO_VERDICT"; exit 1
 
       # Why: 2026-11-24-swift-test-10.md, note-233
       - name: Run the commit-boundary audit in its own process

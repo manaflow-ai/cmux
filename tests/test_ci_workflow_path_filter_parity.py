@@ -111,13 +111,28 @@ PUSH_ONLY_PATTERNS: dict[str, tuple[str, frozenset[str], str]] = {
             # requests admit them through scripts/ci/** and scripts/cmux-next/**, which pushes do not take.
             "scripts/ci/cmux_tui_tree_key.py", "scripts/ci/fleet-rust-cache.sh",
             "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/macho_minos.py",
-            "scripts/ci/macos-floor/swift-exports-15.bin",
+            "scripts/ci/macos-floor/swift-exports-14.bin", "scripts/ci/macos-floor/swift-exports-15.bin",
             "scripts/ci/swift_incremental_diagnostics.py", "scripts/cmux-next/cef-license/LICENSE.txt",
             "scripts/cmux-next/cmux-tui-tree-inputs.txt",
         }),
         "base pushes also compile for the nightly release inputs, so a nightly repair "
         "earns its Release compile before promotion; the base-red classifier runs "
         "only on pushes",
+    ),
+    # #71268 (hq#44000): journey-staging builds cmux-tui and Ghostty and the promote jobs run the release scripts,
+    # push-only jobs, so a fix to one re-runs them on the base. backend_push_scope.py (the push run's scope step)
+    # and api_workerd_key.py are there because tests/test_ci_backend_push_scope.py holds every script a job runs;
+    # scripts/ci/backend_push_scope.py skips the Worker shards when only these change.
+    "backend.yml": (
+        "paths",
+        frozenset({
+            "cmux-tui/**", "ghostty", "ghostty-next", "scripts/ci/api_workerd_key.py",
+            "scripts/ci/backend_push_scope.py", "scripts/ci/cargo-mem-env.sh", "scripts/cmux-next/release/**",
+        }),
+        "the staging journey and the production promote run on base pushes only and build from cmux-tui, Ghostty, "
+        "cargo-mem-env.sh and the release scripts, and the push-scope test holds every script a job runs "
+        "(backend_push_scope.py, api_workerd_key.py); a pull request runs no staging deploy, so these would start "
+        "the Worker tests for nothing (#71268)",
     ),
 }
 

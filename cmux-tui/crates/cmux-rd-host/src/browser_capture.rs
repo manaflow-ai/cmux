@@ -42,6 +42,8 @@
 //!     "browser":B,"origin":"https://..","not_after_ms":T,"token":"<64 hex>","fps":F,"max_width":W}}
 //!     -> {"started":{"id":N,"width":W,"height":H}}, then frames on the frame port
 //!   {"stop":{"id":N}} -> {"stopped":{"id":N}}
+//!   location_open, location_close, location_watch, location_unwatch and
+//!   {"request_permission":{"kind":"location"}}: pages' location (src/browser_location.rs)
 //! Worker to app, unasked: {"ended":{"id":N,"reason":".."}} (the capture ended by itself).
 //! Any refusal or failure: {"error":{"id":N,"of":"<the line's verb>" (both when the line had an
 //! id),"code":"..","message":".."}}; codes: peer_refused, hello_required, bad_request,
@@ -50,6 +52,7 @@
 //! `sources` never reads as the end of a capture with the same number, nor a failed `start` as an
 //! answer to a `sources`.
 
+use crate::browser_location::PageLocation;
 use crate::mac::frame_port::{FrameInfo, FramePort, SendError};
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
@@ -92,15 +95,18 @@ pub fn run(args: &[String]) -> i32 {
         return 2;
     }
     let out = Arc::new(Out);
+    let lines = out.clone();
+    let location = PageLocation::new(Arc::new(move |line: &Value| lines.line(line)));
     let peer = match peer::verify(libc::STDIN_FILENO) {
         Ok(peer) => peer,
         Err(e) => {
             eprintln!("cmux-screen-sharing {MODE}: refused: {e}");
-            out.error(None, "peer_refused", &e);
+            out.error("peer_refused", &e);
             return EXIT_REFUSED;
         }
     };
-    let mut worker = Worker { out, peer, consent: None, frames: None, streams: HashMap::new() };
+    let mut worker =
+        Worker { out, peer, consent: None, frames: None, streams: HashMap::new(), location };
     let code = worker.serve();
     worker.stop_all();
     code
@@ -118,9 +124,10 @@ impl Out {
         let _ = stdout.write_all(text.as_bytes()).and_then(|()| stdout.flush());
     }
 
-    /// An error that answers no request (a line with no id, or none to read).
-    fn error(&self, id: Option<u64>, code: &str, message: &str) {
-        self.answer_error("", id, code, message);
+    /// An error that answers no request (a line with no id, or none to read): no id, so no request
+    /// waits on it (a request's error is ``Out::answer_error``, which names it).
+    fn error(&self, code: &str, message: &str) {
+        self.answer_error("", None, code, message);
     }
 
     /// An error answering the request `of` (the line's verb) with `id`: both go in when it had one.
@@ -170,7 +177,7 @@ impl Consent {
 
     /// Ok once per valid token; the reason otherwise.
     pub fn check(&mut self, ask: &Ask<'_>, now_ms: u64) -> Result<(), &'static str> {
-        if !matches!(ask.kind, "display" | "window") {
+        if !matches!(ask.kind, "display" | "window" | "location") {
             return Err("unknown capture kind");
         }
         if ask.grant.len() != 32
@@ -296,6 +303,8 @@ struct Worker {
     consent: Option<Consent>,
     frames: Option<Arc<FramePort>>,
     streams: HashMap<u64, Stream>,
+    /// Pages' location sessions and the helper's CoreLocation while one is open.
+    location: PageLocation,
 }
 
 impl Worker {
@@ -311,7 +320,7 @@ impl Worker {
             match read {
                 Ok(0) => return 0,
                 Ok(n) if n > MAX_LINE => {
-                    self.out.error(None, "bad_request", "the line is too long");
+                    self.out.error("bad_request", "the line is too long");
                     return 2;
                 }
                 Ok(_) => {}
@@ -323,7 +332,7 @@ impl Worker {
             // The app's end was last used by the process the start-up check accepted (module doc).
             if let Err(e) = self.peer.same(libc::STDIN_FILENO) {
                 eprintln!("cmux-screen-sharing {MODE}: refused: {e}");
-                self.out.error(None, "peer_refused", &e);
+                self.out.error("peer_refused", &e);
                 return EXIT_REFUSED;
             }
             if let Some(code) = self.handle(line.trim_end()) {
@@ -337,14 +346,14 @@ impl Worker {
         let value: Value = match serde_json::from_str(line) {
             Ok(value) => value,
             Err(e) => {
-                self.out.error(None, "bad_request", &format!("not JSON: {e}"));
+                self.out.error("bad_request", &format!("not JSON: {e}"));
                 return None;
             }
         };
         let Some((verb, body)) =
             value.as_object().filter(|o| o.len() == 1).and_then(|o| o.iter().next())
         else {
-            self.out.error(None, "bad_request", "a line is one object with one key");
+            self.out.error("bad_request", "a line is one object with one key");
             return None;
         };
         let id = body.get("id").and_then(Value::as_u64);
@@ -355,11 +364,21 @@ impl Worker {
             self.out.answer_error(verb, id, "hello_required", "the first line must be hello");
             return Some(2);
         }
+        if let Some(consent) = self.consent.as_mut() {
+            if self.location.handle(verb, body, consent, now_ms()) {
+                return None;
+            }
+        }
         match verb.as_str() {
             "permissions" => self.permissions(),
             "request_permission" => {
                 if body.get("kind").and_then(Value::as_str) != Some("screen") {
-                    self.out.answer_error(verb, id, "bad_request", "kind must be screen");
+                    self.out.answer_error(
+                        verb,
+                        id,
+                        "bad_request",
+                        "kind must be screen or location",
+                    );
                 } else {
                     if let Err(e) =
                         crate::permissions::request(crate::permissions::Grant::ScreenRecording)
@@ -378,7 +397,7 @@ impl Worker {
                     }
                     self.out.line(&json!({ "stopped": { "id": id } }));
                 }
-                None => self.out.error(None, "bad_request", "stop needs an id"),
+                None => self.out.error("bad_request", "stop needs an id"),
             },
             other => {
                 self.out.answer_error(other, id, "bad_request", &format!("unknown line {other}"))
@@ -389,32 +408,28 @@ impl Worker {
 
     fn hello(&mut self, body: &Value) -> Option<i32> {
         if self.consent.is_some() {
-            self.out.error(None, "bad_request", "hello comes once");
+            self.out.error("bad_request", "hello comes once");
             return Some(2);
         }
         let hello: Hello = match Hello::deserialize(body) {
             Ok(hello) => hello,
             Err(e) => {
-                self.out.error(None, "bad_request", &format!("hello: {e}"));
+                self.out.error("bad_request", &format!("hello: {e}"));
                 return Some(2);
             }
         };
         if hello.version != VERSION {
-            self.out.error(
-                None,
-                "bad_request",
-                &format!("version {} is not {VERSION}", hello.version),
-            );
+            self.out.error("bad_request", &format!("version {} is not {VERSION}", hello.version));
             return Some(2);
         }
         let Some(key) = hex32(&hello.key) else {
-            self.out.error(None, "bad_request", "the key is not 64 hex digits");
+            self.out.error("bad_request", "the key is not 64 hex digits");
             return Some(2);
         };
         match FramePort::connect(&hello.frames) {
             Ok(port) => self.frames = Some(Arc::new(port)),
             Err(e) => {
-                self.out.error(None, "frames_unavailable", &e);
+                self.out.error("frames_unavailable", &e);
                 return Some(1);
             }
         }
@@ -428,7 +443,7 @@ impl Worker {
             Ok(granted) => {
                 self.out.line(&json!({ "permissions": { "screen_recording": granted } }))
             }
-            Err(e) => self.out.error(None, "capture_failed", &e.to_string()),
+            Err(e) => self.out.error("capture_failed", &e.to_string()),
         }
     }
 
@@ -481,6 +496,15 @@ impl Worker {
             not_after_ms: start.not_after_ms,
             token: &start.token,
         };
+        // A location grant (src/browser_location.rs) never starts a screen capture.
+        if !matches!(ask.kind, "display" | "window") {
+            return self.out.answer_error(
+                "start",
+                id,
+                "bad_request",
+                "kind must be display or window",
+            );
+        }
         let Some(consent) = self.consent.as_mut() else {
             return self.out.answer_error(
                 "start",
@@ -550,6 +574,7 @@ impl Worker {
         for (_, mut stream) in self.streams.drain() {
             stream.end();
         }
+        self.location.end();
     }
 }
 
@@ -839,13 +864,19 @@ mod peer {
     }
 
     impl Peer {
-        /// The line just read came from the accepted process.
+        /// The app's end of the pair was last used by the accepted process: `LOCAL_PEERTOKEN` names
+        /// the last process to send or receive on it, not the writer of the line just read, so this
+        /// refuses a line another process wrote only while the app has not used its end since (a
+        /// second line behind close-on-exec; module doc, SECURITY).
         pub(super) fn same(&self, fd: RawFd) -> Result<(), String> {
             let (pid, version) = identity(&audit_token(fd)?);
             if (pid, version) == (self.pid, self.version) {
                 Ok(())
             } else {
-                Err(format!("a line came from pid {pid}, not the app (pid {})", self.pid))
+                Err(format!(
+                    "pid {pid}, not the app (pid {}), used the app's end of the channel last",
+                    self.pid
+                ))
             }
         }
     }
