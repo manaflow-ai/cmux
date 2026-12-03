@@ -82,7 +82,7 @@ extension ShellModel {
         // attached (and on each tree change), and the
         // route's budget still ends the wait.
         if route.mac != nil, live == nil, !mockMode, !reviewDemo, auth.isSignedIn, !NotificationRouter.shared.isExpired() {
-            tab = .feed
+            tab = routeFallbackTab
             return false
         }
         if let link = route.link { return openLink(link) } // ShellModel+Links.swift
@@ -102,16 +102,16 @@ extension ShellModel {
         )
         switch target {
         case .wait:
-            tab = .feed
+            tab = routeFallbackTab
             return false
         case .feed:
-            tab = .feed
-            toast = NotificationTarget.fallbackToast(route, macName: macName(route.mac))
+            tab = routeFallbackTab
+            toast = NotificationTarget.fallbackToast(route, macName: macName(route.mac), feedEnabled: feedEnabled)
         case .workspace(let id, _) where store.workspace(id: id) == nil:
             // Defensive only: `decide` read this same store a moment ago on the
             // main actor. Should it ever be gone, the Feed, never a wait.
-            tab = .feed
-            toast = NotificationTarget.fallbackToast(route, macName: macName(route.mac))
+            tab = routeFallbackTab
+            toast = NotificationTarget.fallbackToast(route, macName: macName(route.mac), feedEnabled: feedEnabled)
         default:
             open(target: target)
         }
@@ -127,8 +127,14 @@ extension ShellModel {
             // Chief, or another conversation of the Mac's Home list.
             homePath = NavigationPath(chiefConversation: conversationID)
         case .chat(let destination):
-            tab = .feed
-            feedPath = [destination]
+            if feedEnabled {
+                tab = .feed
+                feedPath = [destination]
+            } else {
+                // No Feed in this build: the chat opens on Home, which shows agent chats too.
+                tab = .home
+                homePath = NavigationPath([destination])
+            }
         case .workspace(let id, let tabID):
             guard let workspace = store.workspace(id: id) else { return }
             if let tabID { store.requestOpen(tabID: tabID, in: workspace.id) }
@@ -148,9 +154,14 @@ extension ShellModel {
             tab = .workspaces
             workspacesPath = []
         case .wait, .feed:
-            tab = .feed
+            tab = routeFallbackTab
         }
     }
+
+    /// Where a tapped notification that names no screen still open lands, and where a route
+    /// waits for its Mac: the Feed, or Home (the app's default screen) in a build without it
+    /// (``FeedGate``).
+    var routeFallbackTab: RootTab { feedEnabled ? .feed : .home }
 
     func macName(_ id: String?) -> String? {
         guard let id else { return nil }
@@ -162,11 +173,13 @@ extension NotificationTarget {
     /// Said when a tap that named a chat, workspace or tab settles for the Feed
     /// (the screen is gone, its Mac is offline, or its tree never came): the
     /// person sees why the exact screen did not open. Nil when the Feed is what
-    /// the notification points at.
-    static func fallbackToast(_ route: NotificationRoute, macName: String?) -> CmuxMobileToast? {
+    /// the notification points at. A build without the Feed (``FeedGate``) lands
+    /// on Home and never names the Feed.
+    static func fallbackToast(_ route: NotificationRoute, macName: String?, feedEnabled: Bool = FeedGate.feedEnabled) -> CmuxMobileToast? {
         guard route.kind != "chief", route.sessionID != nil || route.workspaceID != nil || route.tabID != nil else { return nil }
         let mac = macName ?? String(localized: "your Mac")
-        return CmuxMobileToast(symbol: "exclamationmark.circle", text: String(localized: "Couldn't open that on \(mac). Showing the Feed."))
+        let text = feedEnabled ? String(localized: "Couldn't open that on \(mac). Showing the Feed.") : String(localized: "Couldn't open that on \(mac).")
+        return CmuxMobileToast(symbol: "exclamationmark.circle", text: text)
     }
 }
 #endif

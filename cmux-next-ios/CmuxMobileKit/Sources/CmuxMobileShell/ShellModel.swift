@@ -22,9 +22,21 @@ import UIKit
 private let theme = CmuxMobileTheme.standard
 private let shellLog = Logger(subsystem: "dev.cmux.mobile", category: "shell")
 
-/// Root tabs. Exactly four; there is no Search tab.
+/// Root tabs: Home, Workspaces, Feed, Settings; there is no Search tab. The Feed is a DEV
+/// build's only (``FeedGate``): a Release build shows the other three.
 enum RootTab: String, Hashable, CaseIterable {
     case home, workspaces, feed, settings
+
+    /// The tabs the bar shows, in order.
+    static func shown(feedEnabled: Bool) -> [RootTab] {
+        feedEnabled ? allCases : allCases.filter { $0 != .feed }
+    }
+
+    /// `tab`, or Home (the first tab) where this build has no such tab: a saved or requested
+    /// Feed in a build without it.
+    static func available(_ tab: RootTab, feedEnabled: Bool) -> RootTab {
+        tab == .feed && !feedEnabled ? .home : tab
+    }
 }
 
 /// Shell-level state and actions shared by the tabs and the sidebar.
@@ -48,8 +60,14 @@ final class ShellModel {
     /// The backend with no live data.
     private let offlineCreation: any WorkspaceCreationBackend
 
+    /// Whether this build has the Feed tab (``FeedGate``; a test names it).
+    let feedEnabled: Bool
+
     var tab: RootTab = .home {
         didSet {
+            // A build without the Feed never selects it, whoever asks (a notification, a demo,
+            // a saved tab): Home instead, so the screen is never blank.
+            if !feedEnabled, tab == .feed { tab = .home; return }
             updateInteractiveOpen()
             updateShownMacs()
         }
@@ -141,7 +159,9 @@ final class ShellModel {
         let surface: Int
     }
 
-    init(store: AppStore, auth: CmuxMobileAuthModel, settings: SettingsStore, sidebar: SidebarModel, lastOpen: LastOpenMemory = .standard) {
+    init(store: AppStore, auth: CmuxMobileAuthModel, settings: SettingsStore, sidebar: SidebarModel, lastOpen: LastOpenMemory = .standard,
+         feedEnabled: Bool = FeedGate.feedEnabled) {
+        self.feedEnabled = feedEnabled
         self.lastOpen = lastOpen
         self.store = store
         self.auth = auth

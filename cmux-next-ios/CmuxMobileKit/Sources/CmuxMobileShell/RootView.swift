@@ -769,7 +769,7 @@ struct ShellView: View {
                 if store.macLinkDiagnostics[mac.id] != detail { store.macLinkDiagnostics[mac.id] = detail }
             }
             #endif
-            if let tab = options.initialTab.flatMap(RootTab.init(rawValue:)) { shell.tab = tab }
+            if let tab = options.initialTab.flatMap(RootTab.init(rawValue:)) { shell.tab = RootTab.available(tab, feedEnabled: shell.feedEnabled) }
             if let page = options.settingsPage.flatMap(SettingsRoute.init(name:)) {
                 shell.tab = .settings
                 shell.settingsPath = [page]
@@ -912,7 +912,8 @@ private struct NotificationRouteObserver: ViewModifier {
                 if let route = NotificationRouter.shared.pending, shell.open(route) { NotificationRouter.shared.opened() }
             }
             .onChange(of: shell.tab) { _, tab in
-                if tab != .feed { NotificationRouter.shared.userNavigated() }
+                // A route waits on the Feed (Home without it): going elsewhere drops it.
+                if tab != shell.routeFallbackTab { NotificationRouter.shared.userNavigated() }
             }
     }
 }
@@ -1076,7 +1077,8 @@ private struct LiveCallHost: ViewModifier {
     }
 }
 
-/// Exactly four tabs: Home, Workspaces, Feed, Settings. The selected tab is
+/// Home, Workspaces, Feed, Settings; the Feed only in a DEV build
+/// (``FeedGate``, ``ShellModel/feedEnabled``). The selected tab is
 /// `label` (neutral accent), never blue. The bar stays fully visible while
 /// content scrolls: it never minimizes to the selected tab's pill. Whether it
 /// shows at all is ``ShellModel/showsTabBar(on:)``, set here on each tab's
@@ -1100,14 +1102,16 @@ struct ShellTabs: View {
                     .modifier(TabBarProbeHost())
             }
             .badge(shell.store.attentionCount)
-            Tab("Feed", systemImage: "bubble.left.and.text.bubble.right", value: RootTab.feed) {
-                FeedTabContent(shell: shell)
-                    .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.feedPath.isEmpty,
-                                   started: { shell.startedTask($0) })
-                    .modifier(TabBarVisibility(shell: shell, tab: .feed))
-                    .modifier(TabBarProbeHost())
+            if shell.feedEnabled {
+                Tab("Feed", systemImage: "bubble.left.and.text.bubble.right", value: RootTab.feed) {
+                    FeedTabContent(shell: shell)
+                        .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.feedPath.isEmpty,
+                                       started: { shell.startedTask($0) })
+                        .modifier(TabBarVisibility(shell: shell, tab: .feed))
+                        .modifier(TabBarProbeHost())
+                }
+                .badge(FeedStore.shared.needsYouCount)
             }
-            .badge(FeedStore.shared.needsYouCount)
             Tab("Settings", systemImage: "gearshape", value: RootTab.settings) {
                 SettingsScreen(
                     auth: shell.auth,

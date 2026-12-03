@@ -1,4 +1,5 @@
 import CmuxMobileDesign
+import CmuxMobileModel
 import Foundation
 import Observation
 
@@ -423,7 +424,9 @@ public final class CloudMachinesModel {
             restore()
         } catch let failure as AccountCloud.Failure where failure.code == "approval.pending" {
             restore()
-            notice = String(localized: "Approve it in your Feed to finish.")
+            // The request waits in the Feed; a build without it (FeedGate) points at the Mac app's.
+            notice = FeedGate.feedEnabled ? String(localized: "Approve it in your Feed to finish.")
+                : String(localized: "Approve it in cmux on your Mac to finish.")
         } catch {
             restore()
             failure = Self.message(error)

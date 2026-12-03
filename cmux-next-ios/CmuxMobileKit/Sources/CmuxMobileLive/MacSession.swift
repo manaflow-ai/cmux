@@ -91,13 +91,15 @@ final class MacSession {
         weak var session: DaemonTerminalSession?
     }
 
-    init(macID: String, name: String, link: LinkController, deviceID: String, deviceName: String, feedStore: FeedStore) {
+    init(macID: String, name: String, link: LinkController, deviceID: String, deviceName: String, feedStore: FeedStore,
+         feedEnabled: Bool = FeedGate.feedEnabled) {
         self.macID = macID
         self.name = name
         self.link = link
         workspaces = WorkspaceSync(deviceID: deviceID, deviceName: deviceName)
         feed = LiveFeed(store: feedStore, hub: nil, place: { _ in nil })
         feed.macID = macID.isEmpty ? nil : macID
+        feed.cards = feedEnabled
         terminalFeed = TerminalFeed(store: feedStore)
         needsYou = MacNeedsYouFeed(store: feedStore)
         creation = LiveWorkspaceCreationBackend(sync: workspaces, link: link, acpmux: nil)
