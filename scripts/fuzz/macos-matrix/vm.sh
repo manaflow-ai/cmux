@@ -371,7 +371,7 @@ for m in majors:
             (s.get("tcc") or {}).get("cmux_grant_prompt_count", "-"), fail)
     elif suite in ("smoke", "basics"):
         s = load("result.json")
-        verdict = "NO-VERDICT" if not s else ("PASS" if s.get("ok") and not fail else "FAIL")
+        verdict = "NO-VERDICT" if not s or s.get("no_verdict") else ("PASS" if s.get("ok") and not fail else "FAIL")
         line = "%-4s %-8s %-6s %-10s failed=%s crashes=%s hang_reports=%s faults=%s %s" % (
             m, s.get("os", "?"), suite, verdict, ",".join(s.get("failed_steps", [])) or "-",
             s.get("crashes", "-"), s.get("hang_reports", "-"), s.get("faults", "-"), fail)

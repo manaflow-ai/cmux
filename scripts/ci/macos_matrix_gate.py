@@ -9,6 +9,10 @@ place a test can run on Linux.
   macos_matrix_gate.py failed --matrix matrix.json
       Print the majors whose verdict is FAIL (comma-separated, "-" for none): the ones a second attempt
       runs again.
+  macos_matrix_gate.py no-verdict --majors 26,27 --reason TEXT
+      Print a matrix.json whose rows are NO-VERDICT (a lane that left no matrix.json).
+  macos_matrix_gate.py merge --out FILE MATRIX.json...
+      Write the union of the lanes' matrix.json rows to FILE.
   macos_matrix_gate.py verdict --dir DIR --majors 14,15 [--summary FILE]
       Read DIR/attempt-N/matrix.json and print pass, fail or cannot-run for the whole matrix. A major is
       a fail only when its last attempt is a FAIL (a check failed or a crash report); a NO-VERDICT (no
@@ -79,6 +83,12 @@ def main(argv: list[str]) -> int:
     p.add_argument("--cached-file", type=Path, required=True)
     p = sub.add_parser("failed")
     p.add_argument("--matrix", type=Path, required=True)
+    p = sub.add_parser("no-verdict")
+    p.add_argument("--majors", required=True)
+    p.add_argument("--reason", required=True)
+    p = sub.add_parser("merge")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("matrices", type=Path, nargs="+")
     p = sub.add_parser("verdict")
     p.add_argument("--dir", type=Path, required=True)
     p.add_argument("--majors", required=True)
@@ -87,6 +97,13 @@ def main(argv: list[str]) -> int:
     if args.command == "majors":
         ok, skipped = majors(args.images, args.host_os, args.cached_file.read_text().splitlines())
         print(",".join(ok) or "-", ",".join(skipped) or "-")
+    elif args.command == "no-verdict":
+        print(json.dumps({m: {"verdict": "NO-VERDICT", "failure": args.reason} for m in args.majors.split(",") if m}))
+    elif args.command == "merge":
+        rows: dict = {}
+        for path in args.matrices:
+            rows.update(json.loads(path.read_text()))
+        args.out.write_text(json.dumps(rows, indent=1))
     elif args.command == "failed":
         print(",".join(failed(args.matrix)) or "-")
     else:

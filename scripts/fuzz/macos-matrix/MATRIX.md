@@ -100,8 +100,11 @@ vm.sh --majors 14,15,26,27 --suite basics nightly          # the newest NIGHTLY 
 vm.sh --majors 14 --suite basics cmux-nightly-next.dmg     # a DMG, .app or .zip
 ```
 
-Results of 2026-12-02 (NIGHTLY 4700024674801, a Release build, on a macOS 27.0.1 host): every check passed on
-14.8.7, 15.7.7 and 26.6.2; see the 27.2 row in the pull request notes.
+Results of 2026-12-02 (NIGHTLY 4700024674801, a Release build, on cmux-lawrence-2, a macOS 27.0.1 host): every
+check passed, with no crash report, on 14.8.7 (23J520), 15.7.7 (24G720), 26.6.2 (25G83) and 27.2 (26B123). Each
+launch took about 30 s in the VM; Cmd+Q, Cmd+Q quit every time. The gate run on 14, 15 and 26 together (two
+lanes) passed and left no VM or process behind. A harness fault (OCR, VNC, a CLI reply) with no failed check
+and no crash report is NO-VERDICT, never FAIL (`harness_error` in result.json).
 
 ### The nightly gate
 

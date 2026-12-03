@@ -10,6 +10,7 @@ files vm.sh writes, and check that both pre-publish verify paths of nightly.yml 
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -75,6 +76,17 @@ class GateDecisionsTest(unittest.TestCase):
         self.attempt(2, {"15": row("PASS")})
         self.assertEqual(tool("failed", "--matrix", str(self.dir / "attempt-2/matrix.json")), "-")
 
+    def test_a_lane_without_a_verdict_never_hides_the_other_lanes_fail(self) -> None:
+        """Lane b left no matrix.json (cut, or vm.sh died): its majors are NO-VERDICT, and lane a's FAIL holds."""
+        (self.dir / "attempt-1").mkdir()
+        (self.dir / "attempt-1/matrix-a.json").write_text(json.dumps({"14": row("PASS"), "15": row("FAIL", ["launch"], 1)}))
+        (self.dir / "attempt-1/matrix-b.json").write_text(tool("no-verdict", "--majors", "26,27", "--reason", "cut"))
+        tool("merge", "--out", str(self.dir / "attempt-1/matrix.json"),
+             str(self.dir / "attempt-1/matrix-a.json"), str(self.dir / "attempt-1/matrix-b.json"))
+        self.assertEqual(self.verdict("14,15,26,27"), "fail")
+        rows = json.loads((self.dir / "attempt-1/matrix.json").read_text())
+        self.assertEqual(rows["27"]["verdict"], "NO-VERDICT")
+
     def test_majors_are_the_cached_pins_the_host_can_run(self) -> None:
         images = json.loads(IMAGES.read_text())["images"]
         by_major = {i["major"]: i for i in images}
@@ -113,6 +125,34 @@ class GateWiringTest(unittest.TestCase):
     def test_the_one_job_gates_before_the_sparkle_key(self) -> None:
         steps, names, index = self.gate("nightly-next-one", "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg")
         self.assertLess(index, names.index("Refuse stray processes before the Sparkle key"))
+
+    def test_the_recovered_build_is_gated_before_its_tested_digests(self) -> None:
+        steps, names, index = self.gate("verify-recovered-nightly-next", "recovered/${CHANNEL_DMG_PREFIX}-arm64.dmg")
+        self.assertLess(index, names.index("Upload tested DMG digests"))
+        self.assertIn("verify-recovered-nightly-next", self.jobs["publish-nightly"]["needs"])
+
+    def test_the_evidence_is_uploaded_whatever_the_verdict(self) -> None:
+        for job in ("nightly-next-one", "verify-final-dmg-nightly", "verify-recovered-nightly-next"):
+            steps = self.jobs[job]["steps"]
+            names = [s.get("name") for s in steps]
+            upload = steps[names.index("Upload macOS matrix evidence")]
+            self.assertIn("always()", upload["if"], job)
+            self.assertIn("macos-matrix", upload["with"]["path"], job)
+            self.assertLess(names.index(STEP), names.index("Upload macOS matrix evidence"), job)
+
+    def test_the_gate_fits_inside_its_step(self) -> None:
+        """The gate's own bound ends before the step's timeout, so a slow VM is a cannot-run, never a cut step;
+        with CI_NIGHTLY_MINI set and without it (the verify jobs' timeouts depend on it)."""
+        def both(value) -> tuple[int, int]:  # (with the variable set, without it)
+            text = str(value)
+            if text.isdigit():
+                return int(text), int(text)
+            set_, unset = re.search(r"&&\s*(\d+)\s*\|\|\s*(\d+)", text).groups()
+            return int(set_), int(unset)
+        for job in ("nightly-next-one", "verify-final-dmg-nightly", "verify-recovered-nightly-next"):
+            step = next(s for s in self.jobs[job]["steps"] if s.get("name") == STEP)
+            for seconds, minutes in zip(both(step["env"]["NIGHTLY_MATRIX_SECONDS"]), both(step["timeout-minutes"])):
+                self.assertLessEqual(seconds + 300, minutes * 60, job)
 
     def test_the_verify_job_gates_before_the_tested_digests(self) -> None:
         steps, names, index = self.gate("verify-final-dmg-nightly", "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg")

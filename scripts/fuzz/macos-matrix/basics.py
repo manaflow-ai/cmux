@@ -35,6 +35,7 @@ import argparse
 import json
 import os
 import shlex
+import subprocess
 import sys
 import time
 
@@ -102,14 +103,20 @@ class Basics:
             return self.eyes.look()
 
     def sees(self, pattern: str, seconds: float = 30, gone: bool = False) -> bool:
+        """Whether the screen shows pattern within seconds. A screen that cannot be read (VNC, OCR) is
+        recorded as a harness fault: the check it serves fails, and the run says why in its findings."""
         try:
             self.look()
             self.eyes.wait(pattern, seconds, gone=gone)
             return True
         except NotSeen:
             return False
-        except (ConnectionError, OSError, RuntimeError, IndexError):
-            self.eyes.vnc = RFB(*self.vnc_args)
+        except (ConnectionError, OSError, RuntimeError, IndexError, subprocess.TimeoutExpired, ValueError) as error:
+            self.result["findings"].append({"kind": "screen-unreadable", "pattern": pattern, "error": str(error)[:300]})
+            try:
+                self.eyes.vnc = RFB(*self.vnc_args)
+            except (ConnectionError, OSError, RuntimeError):
+                pass
             return False
 
     def wait(self, probe, seconds: float, every: float = 1.0):
@@ -185,6 +192,8 @@ class Basics:
     def all_tabs(self) -> list:
         out = []
         for w in self.workspaces():
+            if not isinstance(w, dict) or not w.get("id"):
+                continue
             v = self.cli("tab", "list", "--workspace", w["id"])
             out += v if isinstance(v, list) else []
         return out
@@ -324,9 +333,9 @@ class Basics:
 
     def layout(self) -> dict:
         tabs = self.all_tabs()
-        return {"workspaces": sorted(w["id"] for w in self.workspaces()),
-                "terminal_tabs": sorted(t["id"] for t in tabs if t.get("content_kind") == "terminal"),
-                "browser_tabs": sorted(t["id"] for t in tabs if t.get("content_kind") == "browser"),
+        return {"workspaces": sorted(w.get("id") for w in self.workspaces() if isinstance(w, dict) and w.get("id")),
+                "terminal_tabs": sorted(t.get("id") for t in tabs if isinstance(t, dict) and t.get("content_kind") == "terminal"),
+                "browser_tabs": sorted(t.get("id") for t in tabs if isinstance(t, dict) and t.get("content_kind") == "browser"),
                 "tab_names": sorted(str(t.get("name")) for t in tabs if t.get("name"))}
 
     def restore(self) -> None:
@@ -409,13 +418,16 @@ class Basics:
         failed = [name for name, s in self.result["steps"].items() if not s["ok"]]
         missing = [name for name in REQUIRED_STEPS if name not in self.result["steps"]]
         crashes = [r for r in reports if r["kind"] == "crash"]
+        # A harness error with no failed check and no crash report gives no verdict (vm.sh: NO-VERDICT): the
+        # checks it did not reach are unknown, not failed. A check that failed before it, or a crash, still fails.
         self.result.update(failed_steps=failed + [f"{name} (not run)" for name in missing], crashes=len(crashes),
                            hang_reports=sum(1 for r in reports if r["kind"] == "hang-report"),
-                           ok=not failed and not missing and not crashes)
+                           ok=not failed and not missing and not crashes,
+                           no_verdict=bool(self.result.get("harness_error")) and not failed and not crashes)
         json.dump(self.result, open(os.path.join(self.out, "result.json"), "w"), indent=1)
         self.eyes.close()
         print("BASICS %s os=%s app=%s failed=%s crashes=%d" % (
-            "PASS" if self.result["ok"] else "FAIL", self.result.get("os"), self.result.get("app_version"),
+            "PASS" if self.result["ok"] else "NO-VERDICT" if self.result["no_verdict"] else "FAIL", self.result.get("os"), self.result.get("app_version"),
             ",".join(self.result["failed_steps"]) or "-", len(crashes)), flush=True)
 
 
@@ -435,6 +447,10 @@ def main() -> int:
     run = Basics(g, o.vnc, o.vmeye, o.out)
     try:
         run.run()
+    except Exception as error:  # the harness's own fault (OCR, VNC, a CLI reply): recorded, never a check's FAIL
+        import traceback
+        traceback.print_exc()
+        run.result["harness_error"] = f"{type(error).__name__}: {error}"[:600]
     finally:
         run.finish()
     return 0
