@@ -24,6 +24,7 @@ on:
       - "tests/test_check_concurrency_generic_deinit.py"
       - "tests/test_check_concurrency_pipe_reads.py"
       - "tests/test_check_concurrency_caller_isolated.py"
+      - "tests/test_check_concurrency_app_opens.py"
       - "scripts/cmux-next/caller_isolation.py"
       - "scripts/cmux-next/caller-isolated-blocking-pending.json"
       - "scripts/ci/crash-class-gate.sh"
@@ -49,6 +50,7 @@ on:
       - "tests/test_check_concurrency_generic_deinit.py"
       - "tests/test_check_concurrency_pipe_reads.py"
       - "tests/test_check_concurrency_caller_isolated.py"
+      - "tests/test_check_concurrency_app_opens.py"
       - "scripts/cmux-next/caller_isolation.py"
       - "scripts/cmux-next/caller-isolated-blocking-pending.json"
       - "scripts/ci/crash-class-gate.sh"
@@ -99,7 +101,10 @@ jobs:
             tests/test_check_concurrency_generic_deinit.py
             tests/test_check_concurrency_pipe_reads.py
             tests/test_check_concurrency_caller_isolated.py
+            tests/test_check_concurrency_app_opens.py
             tests/test_check_bridge_on_main.py
+            tests/git_fixture_env.py
+            tests/fleet_test_host.py
             .gitmodules
           sparse-checkout-cone-mode: false
 
@@ -123,6 +128,12 @@ jobs:
       - name: Caller-isolated blocking rule tests
         if: ${{ !cancelled() }}
         run: python3 -I tests/test_check_concurrency_caller_isolated.py
+
+      # The workspace app-open rule is red on an NSWorkspace open with a named app or an app launch outside
+      # NSWorkspace+Background.swift (cmux#73000's review) and green on its test-gated helpers.
+      - name: Workspace app-open rule tests
+        if: ${{ !cancelled() }}
+        run: python3 -I tests/test_check_concurrency_app_opens.py
 
       # The bridge-on-main rules are red on cmux#59531's shape (fileRoot to a welcome op, reached per sidebar
       # row) and green on cmux#60927's. The tree-wide ratchet runs with check-main-actor-work.py in the checks
