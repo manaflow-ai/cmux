@@ -1324,6 +1324,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_format_post_edit.py
 
+      - name: Validate the agent hook refuses a whole checkout written into a temp folder
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_tree_copy_hook.py
+
       - name: Validate bead auto-close on merged pull requests
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_bead_autoclose.py
