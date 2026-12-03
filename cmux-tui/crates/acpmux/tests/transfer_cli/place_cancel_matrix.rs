@@ -762,10 +762,11 @@ folder_test!(a_worktree_chat_cancels_the_copy_and_resumes, Folder::Worktree, 13)
 folder_test!(a_submodule_chat_cancels_the_copy_and_resumes, Folder::Submodule, 14);
 folder_test!(a_plain_folder_chat_cancels_the_copy_and_resumes, Folder::Plain, 15);
 
-/// The same matrix with the move's driver cut instead of cancelled (one matrix, not two: this
-/// was `move_interrupt_matrix.rs`): the real `session move` CLI between two daemons, its
-/// process, its network or either daemon killed at each point, then the move asked again.
 mod driver_cut {
+    //! The same matrix with the move's driver cut instead of cancelled (one matrix, not two: this
+    //! was `move_interrupt_matrix.rs`): the real `session move` CLI between two daemons, its
+    //! process, its network or either daemon killed at each point, then the move asked again.
+    //!
     //! Move to a machine and back, interrupted every way a person or a network can interrupt it
     //! (Leo, 2026-12-03: "Make sure move to cloud and back is good and test it as thoroughly as you
     //! can cancelling it resuming it in between every which way"). Two real daemons, each the other's
@@ -1078,15 +1079,21 @@ mod driver_cut {
             _ => {}
         }
         // The CLI ends (cut, or on its own when its daemon went): bounded.
-        let ended = tokio::time::timeout(Duration::from_secs(60), child.wait()).await;
-        if ended.is_err() {
+        // Its output names the path it ended by (an abort, an unresolved finish), for a failure.
+        let Ok(ended) =
+            tokio::time::timeout(Duration::from_secs(60), child.wait_with_output()).await
+        else {
             return Err("the move CLI still runs 60 s after the cut".into());
-        }
-        drop(child);
+        };
+        let said = ended.map_or_else(
+            |e| format!("cut CLI: {e}"),
+            |out| format!("cut CLI {}: {}", out.status, String::from_utf8_lossy(&out.stderr)),
+        );
+        let said = |why: String| format!("{why}; {said}");
 
-        let (live, settled) = settle(sides, &id).await?;
+        let (live, settled) = settle(sides, &id).await.map_err(said)?;
         let outcome = if live == a { "stayed" } else { "landed" };
-        healthy(sides, live, &id, &mut want, "cut").await?;
+        healthy(sides, live, &id, &mut want, "cut").await.map_err(said)?;
 
         // Resume: the move again, from where the chat is, to the other side.
         let (from, to) = (live, 1 - live);
@@ -1196,10 +1203,10 @@ mod driver_cut {
         let said = |r: &Result<Value, String>| if r.is_ok() { "moved" } else { "refused" };
         let (said_one, said_two) = (said(&one), said(&two));
         for r in [&one, &two] {
-            if let Err(why) = r {
-                if why.contains("ran past") {
-                    return Err(why.clone());
-                }
+            if let Err(why) = r
+                && why.contains("ran past")
+            {
+                return Err(why.clone());
             }
         }
         let (live, settled) = settle(&sides, &id).await?;

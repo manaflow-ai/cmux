@@ -6,8 +6,10 @@ public import Foundation
 /// keeps the machine projection, and reaches the cmux-next API Worker
 /// through the host credential relay (install token, `CloudCredentialProvider`).
 /// Never `/api/vm`.
-/// A `LocalizedError`: a create's failure (the environment ensure) reads as this sentence, not "Something went wrong."
-public nonisolated struct CloudAppOpFailure: LocalizedError, Equatable, Sendable, CustomStringConvertible {
+/// A `LocalizedError` in CmuxNextCloudUI (`CloudMoveStrings`), where a refusal a person can act on has its localized
+/// sentence and any other reads as ``description``: a create's failure (the environment ensure) reads as this
+/// sentence, not "Something went wrong." One conformance: a second `errorDescription` here would shadow that one.
+public nonisolated struct CloudAppOpFailure: Error, Equatable, Sendable, CustomStringConvertible {
     /// The server's code (`cmux.cloud.<reason>`).
     public var code: String
     public var message: String
@@ -39,7 +41,6 @@ public nonisolated struct CloudAppOpFailure: LocalizedError, Equatable, Sendable
     }
 
     public var description: String { message.isEmpty ? code : message }
-    public var errorDescription: String? { description }
 
     /// The failure for the log: its code, its message and its details, so a daemon refusal such as
     /// `apps.unknown` names itself and what the daemon's catalog held (``description`` is the person's text).
