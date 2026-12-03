@@ -106,11 +106,15 @@ fn corrupt_seal_and_drop_roster_snapshot(
     }
 }
 
-/// Waits, one owner pass at a time, until the start's roster replay is done. A start replays
-/// for at most `STARTUP_BUDGET` and leaves the rest to the owner, one `BACKGROUND_SLICE` per
-/// pass; on a loaded machine one settle (one pass) left records of the journal unread.
+/// Waits, one owner pass at a time, until the start's roster replay and rebuild are done. A start
+/// replays for at most `STARTUP_BUDGET` and leaves the rest to the owner, one `BACKGROUND_SLICE`
+/// per pass; on a loaded machine one settle (one pass) left records of the journal unread. The
+/// dropped snapshot is saved at reducer version 0, so the start serves an empty roster and
+/// rebuilds it in the background (`agent_roster_rebuilding`), not as a replay: waiting for the
+/// replay alone read the roster before the rebuild's last pass (2 of 5 agent-set runs at
+/// 176f82221a15 on rbx: step 0 `None`).
 fn replay_done(mux: &Mux) {
-    while mux.agent_roster_replaying() {
+    while mux.agent_roster_replaying() || mux.agent_roster_rebuilding() {
         assert!(mux.settle_agent_roster_for_test(), "the agent roster's owner settles");
     }
 }

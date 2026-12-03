@@ -151,6 +151,29 @@ fn settle(viewers: &Viewers, phones: &mut Phones) {
     }
 }
 
+/// Settles, then keeps pumping until the frames phone draws what the bytes phone and the shell
+/// lines phone draw, at most 10 s. Under the whole agent set (32 test threads, 2026-12-03, 1 of 5
+/// runs) the frames viewer's exit frame came more than one `QUIET` after the bytes: the check read
+/// the screen before its last frame (2 wide cells of a restored row). A frame that never comes
+/// still fails: the check reads what the phones hold at the deadline.
+fn settle_until_drawn(viewers: &Viewers, phones: &mut Phones) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        settle(viewers, phones);
+        let got = &phones.frames.phone.as_ref().expect("the frames phone drew").term;
+        let (mut score, mut control) = (Score::default(), Score::default());
+        score.compare("settle", phones.bytes.term.as_ref().expect("the bytes phone drew"), got);
+        let lines = &phones.control.phone.as_ref().expect("the shell lines phone drew").term;
+        control.compare("settle", lines, got);
+        if score.mismatched + control.mismatched + control.one_sided == 0
+            || Instant::now() >= deadline
+        {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Key {
     text: String,
@@ -349,7 +372,7 @@ fn full_screen_frames_end_on_the_raw_bytes_screen_cell_by_cell() {
     let mut checkpoints = 0;
     let mut depths = String::new();
     let mut check = |at: &str, phones: &mut Phones, score: &mut Score, control: &mut Score| {
-        settle(&viewers, phones);
+        settle_until_drawn(&viewers, phones);
         let want = phones.bytes.term.as_ref().expect("the bytes phone drew");
         let got = &phones.frames.phone.as_ref().expect("the frames phone drew").term;
         let lines = &phones.control.phone.as_ref().expect("the shell lines phone drew").term;
