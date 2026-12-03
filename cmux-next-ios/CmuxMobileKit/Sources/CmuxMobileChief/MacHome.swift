@@ -153,6 +153,14 @@ public struct MacHomeList: Equatable, Sendable {
 
     public var isEmpty: Bool { pinned.isEmpty && rows.isEmpty }
 
+    /// Pins past the first `cap` list as rows, first among them: the pinned grid holds at most `cap`
+    /// tiles (Home's MEM-CAP), and the rest page with the rows.
+    public mutating func overflowPins(beyond cap: Int) {
+        guard pinned.count > cap else { return }
+        rows = Array(pinned[cap...]) + rows
+        pinned = Array(pinned.prefix(cap))
+    }
+
     /// Puts `all[i]` in place for each of `indices`, in a list built from `all` with no
     /// search or Unread filter (the pins first, as the owner orders them). False when a row
     /// is not where it would go (it changed pin, or the list is filtered): then build it again.
@@ -451,6 +459,48 @@ public final class MacHomeFeed {
         }, complete: true)
         self.macID = macID
     }
+
+    #if DEBUG
+    /// The list rig's live Mac (`CMUX_MOBILE_LIST_LIVE_HZ` on `home`, verify/listperf/ `home-25-live`):
+    /// `changes` rows of the first `live` Chiefs (25, a busy Mac) change per tick through what the
+    /// main actor runs for each event: the event line is parsed (as ``note(_:)`` does), and the `ids`
+    /// read's rows go through ``applyRows(_:asked:)``. Most changes start or stop a Chief typing (a row
+    /// changed in place); the first change of every other tick is a new message (a new preview, the
+    /// activity now, and an unpinned row moves to the top of the unpinned rows, as the owner orders them).
+    public func stressLiveTick(_ tick: Int, changes: Int, chiefs live: Int = 25) {
+        guard let rows, !rows.isEmpty else { return }
+        let chiefs = Array(rows.indices.lazy.filter { rows[$0].chief != nil }.prefix(max(1, live)))
+        guard !chiefs.isEmpty else { return }
+        let pinnedCount = rows.prefix { $0.isPinned }.count
+        var found: [MacHomeRows.Found] = []
+        var asked: Set<String> = []
+        for change in 0..<max(1, changes) {
+            let serial = tick &* max(1, changes) &+ change
+            let index = chiefs[(serial &* 7) % chiefs.count]
+            let row = rows[index]
+            guard asked.insert(row.id).inserted else { continue }
+            let message = change == 0 && tick % 2 == 0
+            let line = Data(#"{"event":"\#(message ? "conversation-changed" : "conversation-typing")","conversation":"\#(row.id)"}"#.utf8)
+            guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  let event = object["event"] as? String, Self.rowEvents.contains(event),
+                  object["conversation"] as? String == row.id else { continue }
+            var wire: [String: Any] = [
+                "id": row.id, "kind": row.kind.rawValue, "name": row.name, "unread": row.unread,
+                "activity_at": Self.stressStamp.string(from: message ? Date() : row.activityAt),
+                "preview": message ? "**Update \(tick).** \(row.title) pushed the retry fix; CI is green on the branch." : row.preview,
+                "pinned": row.isPinned, "marked_unread": row.markedUnread, "muted": row.isMuted,
+            ]
+            wire["chief"] = row.chief
+            wire["pin_position"] = row.pinPosition.map { NSNumber(value: $0) }
+            wire["chief_state"] = message ? (row.chiefState ?? .idle).rawValue : (row.isWorking ? "idle" : "working")
+            guard let next = MacHomeRow.pooled(wire: wire) else { continue }
+            found.append(MacHomeRows.Found(index: message && !row.isPinned ? pinnedCount : index, row: next))
+        }
+        applyRows(.named(found, total: rows.count, order: nil), asked: asked)
+    }
+
+    private static let stressStamp = ISO8601DateFormatter()
+    #endif
 
     /// The `retry-home-failed` demo: the last read failed on a live link.
     public func setProblemForDemo(_ text: String) { problem = text }

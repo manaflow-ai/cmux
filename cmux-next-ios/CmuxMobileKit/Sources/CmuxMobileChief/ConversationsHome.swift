@@ -39,7 +39,14 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     @State private var macText = MacFilterMemo()
     /// The filtered list, built once per change of the rows or the search.
     @State private var listMemo = MacHomeList.Memo()
+    /// The rows' values, built once per change (only the rows that changed are built again).
+    @State private var rowItems = HomeListItems()
+    /// The rows on the shared ``PagedList``: a windowed model (MEM-CAP) over a source of the rows.
+    @State private var rowsList = HomeRowsList()
     @State private var query = ""
+    /// The connection toast's height: the rows reach under the bars, so the header leaves this room
+    /// at the top for it, as the old List's inset did.
+    @State private var bannerHeight: CGFloat = 0
     @State private var homeRetries = 0
     /// The New Chief name prompt is up.
     @State private var namingChief = false
@@ -226,28 +233,6 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         return chiefs.tag(for: row.id, macName: macTag)
     }
 
-    private func chiefTag(main: Bool, place: String?) -> String? {
-        let parts = [main ? String(localized: "Main") : nil, place].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
-    }
-
-    /// One row of Home: a row of the Mac's list, the open Cloud Chief, another Cloud Chief, or the
-    /// Mac Chief before the list arrives.
-    enum Entry: Identifiable {
-        case row(MacHomeRow)
-        case cloud
-        case otherCloud(CloudChief)
-        case macChief
-        var id: String {
-            switch self {
-            case let .row(row): row.id
-            case .cloud: "cloud-chief"
-            case let .otherCloud(chief): "cloud-chief.\(chief.id)"
-            case .macChief: "mac-chief"
-            }
-        }
-    }
-
     /// The account's other Cloud Chiefs, each a row as the Mac lists every cloud Chief (before, the
     /// phone listed only the open one): those with a conversation that match the search.
     private var otherCloudChiefs: [CloudChief] {
@@ -260,209 +245,69 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         }
     }
 
-    /// The rows in the Mac's order, with the Cloud Chief (and, before the list arrives, the Mac
+    /// The pinned grid holds at most this many tiles (MEM-CAP: the grid is not paged); pins past it
+    /// list as rows at the top of the paged rows.
+    static var pinnedTileCap: Int { 60 }
+
+    /// Home's rows in the Mac's order, with the Cloud Chief (and, before the list arrives, the Mac
     /// Chief) placed among the unpinned rows by its newest message, as the Mac merges its owners.
-    private func entries(_ list: MacHomeList) -> [Entry] {
-        var entries = list.rows.map(Entry.row)
-        func place(_ entry: Entry, at date: Date) {
-            let index = entries.firstIndex { if case let .row(row) = $0 { return !row.isPinned && row.activityAt < date }; return false }
-            entries.insert(entry, at: index ?? entries.endIndex)
+    private func items(_ list: MacHomeList, chiefs: HomeChiefs, stamp: MessagesStamp) -> [HomeListItem] {
+        let context = HomeListItems.RowContext(chiefs: chiefs, macTag: macTag, macChiefConversation: sources.mac.conversationID,
+                                               macChiefListID: feed.macChiefID, macAvatar: sources.mac.avatar,
+                                               day: Calendar.current.startOfDay(for: MinuteClock.shared.now))
+        var extras = HomeListItems.Extras()
+        if let mac = fallbackMacChief {
+            extras.macChief = sessionItem(mac, kind: .macChief, name: String(localized: "Chief"),
+                                          tag: chiefs.tag(for: mac.conversationID ?? feed.macChiefID, macName: macTag) ?? macTag,
+                                          stamp: stamp)
+            extras.macChiefAt = mac.lastMessage?.sentAt ?? .distantPast
         }
-        if let mac = fallbackMacChief { place(.macChief, at: mac.lastMessage?.sentAt ?? .distantPast) }
-        if showsCloudChief { place(.cloud, at: sources.cloud.lastMessage?.sentAt ?? .distantPast) }
-        // The other Cloud Chiefs right after the open one: the phone reads no message time for them.
-        let others = otherCloudChiefs.map(Entry.otherCloud)
-        if !others.isEmpty {
-            let after = entries.firstIndex { if case .cloud = $0 { return true }; return false }.map { $0 + 1 }
-            entries.insert(contentsOf: others, at: after ?? entries.endIndex)
+        if showsCloudChief {
+            extras.cloud = sessionItem(sources.cloud, kind: .cloud, name: primaryName,
+                                       tag: chiefs.tag(for: sources.cloudChief?.mainConversation, macName: macTag) ?? String(localized: "Cloud"),
+                                       stamp: stamp)
+            extras.cloudAt = sources.cloud.lastMessage?.sentAt ?? .distantPast
         }
-        return entries
+        extras.otherClouds = otherCloudChiefs.map { chief in
+            let name = ChiefPickerItems.name(chief)
+            return HomeListItem(id: "cloud-chief.\(chief.id)", kind: .otherCloud, title: name,
+                                subtitle: chiefs.tag(for: chief.mainConversation, macName: macTag),
+                                avatar: homeInitials(name), chief: chief.id, conversation: chief.mainConversation)
+        }
+        return rowItems.items(rowsBelowGrid(list), listRevision: listMemo.revision, context: context, extras: extras)
     }
 
+    /// The rows under the grid: pins past the grid's cap first, then the rest.
+    private func rowsBelowGrid(_ list: MacHomeList) -> MacHomeList {
+        guard list.pinned.count > Self.pinnedTileCap else { return list }
+        var rows = list
+        rows.overflowPins(beyond: Self.pinnedTileCap)
+        return rows
+    }
+
+    /// A Chief the phone holds itself (the Cloud Chief, or the Mac Chief before the list arrives) as a row.
+    private func sessionItem(_ chief: ChiefSession, kind: HomeListItem.Kind, name: String, tag: String?,
+                             stamp: MessagesStamp) -> HomeListItem {
+        HomeListItem(id: kind == .cloud ? "cloud-chief" : "mac-chief", kind: kind, title: name, subtitle: tag,
+                     preview: plainPreview(chief.preview), stamp: chief.lastMessage.map { stamp.string(for: $0.sentAt) } ?? "",
+                     isUnread: chief.unreadCount > 0, isMuted: chief.isMuted, needsYou: chief.needsYou,
+                     isTyping: chief.isWorking, avatar: chief.avatar, hasConversation: chief.conversationID != nil)
+    }
 
     public var body: some View {
         let stamp = MessagesStamp()
         let list = list
         let chiefs = chiefs
-        let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        List {
-            let tiles = pinnedTiles(list, chiefs: chiefs)
-            if !tiles.isEmpty {
-                // Messages' three across every phone (359 pt on a 375 pt iPhone to 424 pt on a 440 pt
-                // one: a 112 pt minimum fits three, never four); a wider screen (an unfolded
-                // foldable) adds columns instead of stretching three tiles.
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 112, maximum: 160), spacing: 0, alignment: .bottom)], spacing: 4) {
-                    ForEach(tiles) { $0 }
-                }
-                .padding(.horizontal, 8)
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(theme.colors.bg.color)
-            }
-            // New Chief's Create was tapped: the new Chief shows at once, as a row with a spinner,
-            // until the read after its create and turn-on lands (``ChiefSources/creatingChief``).
-            if !searching, let creating = sources.creatingChief {
-                HStack(spacing: 0) {
-                    MessagesRow(title: creating, subtitle: chiefTag(main: false, place: String(localized: "Cloud")),
-                                preview: String(localized: "Creating…"), stamp: "", isUnread: false, isMuted: false,
-                                needsYou: false, isTyping: false) { size in
-                        ChiefAvatar(text: homeInitials(creating), size: size)
-                    }
-                    CmuxSpinner().controlSize(.small)
-                }
-                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 16))
-                .listRowBackground(theme.colors.bg.color)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("home.chief.creating")
-                .transition(.opacity)
-            } else if !searching, let card = sources.offCard {
-                // The Cloud Chief's brain is off: say so and offer Turn On (a Chief that
-                // never answers would otherwise sit silent on a phone with no Mac).
-                VStack(spacing: 8) {
-                    ChiefOffCardView(card, name: primaryName) {
-                        guard case let .turnOn(chief)? = sources.cloudAction else { return }
-                        Task { await sources.turnOn(chief) }
-                    }
-                    if sources.cloudChiefs.count > 1 {
-                        ChiefPickerMenu(sources: sources, newChief: newChiefAction) {
-                            Text("Other Chiefs")
-                        }
-                        .font(.footnote.weight(.semibold))
-                        .buttonStyle(.cmuxPressFillTinted)
-                        .disabled(sources.isChanging)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(theme.colors.bg.color)
-                .animation(theme.motion.smooth.animation.unlessReduceMotion, value: card)
-            } else if !searching, let status = sources.cloudStatus {
-                // The Cloud Chief could not take the pin: say why.
-                VStack(spacing: 6) {
-                    Text(status)
-                        .font(.footnote)
-                        .foregroundStyle(theme.colors.label2.color)
-                        .multilineTextAlignment(.center)
-                        .accessibilityIdentifier("home.chief.cloudStatus")
-                    cloudActions
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.bottom, 8)
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(theme.colors.bg.color)
-            } else if !searching, let error = sources.changeError {
-                // A refused switch or create while the Cloud Chief is open.
-                Text(error)
-                    .font(.footnote)
-                    .foregroundStyle(Color(uiColor: .systemRed))
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
-                    .padding(.bottom, 8)
-                    .listRowInsets(EdgeInsets())
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(theme.colors.bg.color)
-                    .accessibilityIdentifier("home.chief.changeError")
-            }
-            let entries = entries(list)
-            ForEach(entries) { entry in
-                switch entry {
-                case let .row(row):
-                    // Plain values: SwiftUI skips the rows that did not change.
-                    // The list-row traits outside the Equatable view, where List sees them.
-                    let model = rowModel(row, stamp: stamp, chiefs: chiefs)
-                    HomeListRow(model: model, open: open, feed: feed, delete: askToDelete)
-                        .equatable()
-                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 16))
-                        .listRowBackground(theme.colors.bg.color)
-                        // Trailing only, as Workspaces' rows: a rightward swipe belongs to the
-                        // team drawer, and while these are open it closes them instead
-                        // (SidebarContainer finds the slid List row, RowSwipeActions).
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            HomeRowSwipeButtons(swipe: HomeRowSwipe(isPinned: model.isPinned, isUnread: model.isUnread),
-                                                id: model.id, feed: feed)
-                        }
-                case .cloud:
-                    sessionRow(sources.cloud, name: primaryName,
-                               tag: chiefs.tag(for: sources.cloudChief?.mainConversation, macName: macTag) ?? String(localized: "Cloud"),
-                               stamp: stamp, identifier: "home.chief", place: .cloud) { cloudTileMenu }
-                case let .otherCloud(chief):
-                    otherCloudRow(chief, tag: chiefs.tag(for: chief.mainConversation, macName: macTag))
-                case .macChief:
-                    sessionRow(sources.mac, name: String(localized: "Chief"),
-                               tag: chiefs.tag(for: sources.mac.conversationID ?? feed.macChiefID, macName: macTag) ?? macTag,
-                               stamp: stamp, identifier: "home.chief.mac", place: .mac) { CallChiefItem(chief: sources.mac) }
-                }
-            }
-            if let status = connectionStatus, showsProblemEmptyState(searching: searching) {
-                // Nothing kept: Workspaces' empty state for the same Mac.
-                if let empty = status.empty {
-                    // Interpolated, so a Mac's name is shown as written (never read as Markdown).
-                    EmptyState(symbol: empty.symbol, title: "\(empty.title)", message: "\(empty.message)",
-                               primaryTitle: empty.canRetry ? "Retry" : nil,
-                               isPrimaryLoading: status.isRetrying,
-                               primary: empty.canRetry ? { Task { await retryHome() } } : nil)
-                        .padding(.top, 80)
-                        .listRowInsets(EdgeInsets())
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(theme.colors.bg.color)
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("home.note.problem")
-                } else {
-                    loadingNote(HomeConnectionStatus.connectingTitle(macName: macTag), identifier: "home.note.connecting")
-                }
-            } else if !showsHomeProblem {
-                // Rows that exist but are still loading never show as an empty list.
-                switch listNote(searching: searching) {
-                case .connecting:
-                    loadingNote(String(localized: "Connecting to \(macTag ?? String(localized: "your Mac"))…"),
-                                identifier: "home.note.connecting")
-                case .loading:
-                    loadingNote(String(localized: "Loading conversations…"), identifier: "home.note.loading")
-                case .updating, .none:
-                    EmptyView()
-                }
-            }
-            if !searching, hiddenCount > 0 {
-                // The Mac's Show Hidden Conversations: what Delete Conversation from List hid lists again.
-                Button {
-                    theme.haptics.selection()
-                    withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { hiddenRows.showAll() }
-                } label: {
-                    Text(hiddenCount == 1 ? String(localized: "Show 1 Hidden Conversation")
-                        : String(localized: "Show \(hiddenCount) Hidden Conversations"))
-                        .font(.footnote.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.cmuxPressFillTinted)
-                .padding(.vertical, 8)
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(theme.colors.bg.color)
-                .accessibilityIdentifier("home.showHidden")
-            }
-            // A search over the top of the list waits for the rest before it says "none".
-            if tiles.isEmpty, entries.isEmpty, !showsProblemEmptyState(searching: searching), feed.rows != nil || searching,
-               feed.isComplete || feed.rows == nil || !searching {
-                Text(searching ? "No Results" : "No Conversations")
-                    .font(.callout)
-                    .foregroundStyle(theme.colors.label2.color)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 120)
-                    .listRowInsets(EdgeInsets())
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(theme.colors.bg.color)
-                    .accessibilityIdentifier("home.empty")
-            }
-        }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let searching = !trimmedQuery.isEmpty
+        let tiles = pinnedTiles(list, chiefs: chiefs)
+        let rows = items(list, chiefs: chiefs, stamp: stamp)
+        let model = rowsList.model(for: HomeRowsList.Key(macID: homeMacID, query: searching ? trimmedQuery : "", macListIn: feed.rows != nil), items: rows)
+        let footer = footerContent(searching: searching, hasTiles: !tiles.isEmpty, hasRows: !rows.isEmpty)
+        homeList(model, tiles: tiles, searching: searching, footer: footer)
+        // Each change of the rows is told to the list (in place, a slide in at the top, or the pill).
+        .onChange(of: rowItems.revision) { rowsList.publish(rows) }
         .background(theme.colors.bg.color.ignoresSafeArea())
-        // Swipe down to refresh, as the Workspaces list (the user, 2026-11-23).
-        .cmuxMobileListPullToRefresh { await pullToRefresh() }
         // Kept rows show while the Mac's list loads: say they are being updated, over the
         // list (no row moves when it goes).
         .overlay(alignment: .bottom) {
@@ -498,7 +343,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         // Kept rows while the Mac is not live: Workspaces' connection toast over them (the user,
         // 2026-11-13: "reuse the toast strategy"). It takes its own room and covers no row; a
         // swipe hides it. With nothing kept, the empty state says it instead.
-        .cmuxMobileBanner(homeBanner, retry: { Task { await retryHome() } })
+        .cmuxMobileBanner(homeBanner, retry: { Task { await retryHome() } }, height: $bannerHeight)
         .onChange(of: connectionStatus?.kind, initial: true) { old, kind in
             // VoiceOver hears that Home is not live when it stops being live (also on arriving
             // with the Mac already away), not on each retry.
@@ -589,24 +434,294 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                 }
                 .tint(nil)
         }
-        // The memo's revision moves only when the shown list does (no comparison of every row per pass).
-        .animation(theme.motion.smooth.animation.unlessReduceMotion, value: listMemo.revision)
         // A retry's outcome (the rows in, or the note back) settles in place instead of jumping.
         .animation(theme.motion.smooth.animation.unlessReduceMotion, value: showsHomeProblem)
     }
 
-    private func rowModel(_ row: MacHomeRow, stamp: MessagesStamp, chiefs: HomeChiefs) -> HomeListRow.Model {
-        HomeListRow.Model(id: row.id, title: row.title, subtitle: tag(row, chiefs: chiefs), preview: row.preview,
-                          stamp: row.activityAt > .distantPast ? stamp.string(for: row.activityAt) : "",
-                          isUnread: row.unreadCount > 0, isMuted: row.isMuted, isTyping: row.isWorking,
-                          isPinned: row.isPinned, avatar: avatarText(row), isMacChief: isMacChief(row), route: route(row))
+    /// Home's list on the shared ``PagedList`` (verify/paged-list.md): the pinned grid and the Cloud
+    /// Chief's status above the rows (the list's header, so a Chief that posts slides in under them),
+    /// the rows a page at a time with at most ``HomeRowsList/window`` in memory, and the notes, Show
+    /// Hidden and the empty state below them (the list's footer). A row whose value changed is redrawn
+    /// in place; nothing animates the whole list (HOME-8, HOME-10).
+    private func homeList(_ model: PagedListModel<HomeListItem>, tiles: [HomeTile], searching: Bool,
+                          footer: [HomeFooterPart]) -> some View {
+        var list = PagedList(model) { item in
+            homeRow(item)
+        } empty: {
+            EmptyView()
+        }
+        // Trailing only, as Workspaces' rows: a rightward swipe belongs to the team drawer, and
+        // while these are open it closes them instead; a full swipe runs none, as on base.
+        .pagedSwipeActions(allowsFullSwipe: false) { item in swipeActions(item) }
+        // Swipe down to refresh, as the Workspaces list (the user, 2026-11-23).
+        .pagedRefresh { await pullToRefresh() }
+        .pagedIdentifier("home.list")
+        .pagedProbe(listProbe)
+        if hasHeader(tiles: tiles, searching: searching) {
+            list = list.pagedHeader { header(tiles: tiles, searching: searching) }
+        }
+        if !footer.isEmpty {
+            list = list.pagedFooter { footerView(footer) }
+        }
+        // A Chief that posts while the reader is away from the top is counted here, never moved
+        // into view (SH-11); at the top it slides in under the grid. Always set, also with no rows
+        // (the pill shows only while the reader is away and something arrived): with an indicator
+        // the list is the host's one collection view, so rows coming or going never swap it for
+        // another, which lost the search drawer's content scroll view and the scroll position.
+        list = list.pagedNewestIndicator { newest in
+            NewRowsPill(newest, identifier: "home.newPill") {
+                $0 == 1 ? String(localized: "1 new conversation") : String(localized: "\($0) new conversations")
+            }
+        }
+        return list
+            // Under the navigation bar, as the SwiftUI List was: the search drawer then collapses
+            // over the rows by the list's top inset. Below the bar, the drawer's collapse moved the
+            // whole list up as well as the scroll did, so the first 60 pt from the top moved the
+            // rows twice as far as the finger (HomeStress: 120 pt for a 60 pt step).
+            .ignoresSafeArea(.container, edges: .top)
     }
 
-    /// The grid's tiles: the Mac's pinned conversations in the owner's order.
-    /// Each tile is its own button, so a tap opens that tile only.
+    /// The list rig's measurement probe (DEBUG, `CMUX_MOBILE_LIST_HUD=1`: ``HomeListProbeHook``).
+    private var listProbe: PagedListProbe? {
+        #if DEBUG
+        HomeListProbeHook.shared.probe
+        #else
+        nil
+        #endif
+    }
+
+    /// One row: a conversation of the Mac's list, the open Cloud Chief, another Cloud Chief, or the
+    /// Mac Chief before the list arrives. Its menu is built when it opens.
+    @ViewBuilder private func homeRow(_ item: HomeListItem) -> some View {
+        Button {
+            if let route = item.route { open(route) }
+        } label: {
+            MessagesRow(title: item.title, subtitle: item.subtitle, preview: item.preview, stamp: item.stamp,
+                        isUnread: item.isUnread, isMuted: item.isMuted, needsYou: item.needsYou, isTyping: item.isTyping,
+                        separator: true) { size in
+                ChiefAvatar(text: item.avatar, size: size)
+            }
+            .padding(.trailing, 16)
+        }
+        .buttonStyle(.cmuxPressFill)
+        .modifier(HomeRowContextMenu(enabled: item.kind != .otherCloud) {
+            switch item.kind {
+            case .row:
+                HomeRowMenu(id: item.id, isMacChief: item.isMacChief, macChief: sources.mac, isPinned: item.isPinned,
+                            isUnread: item.isUnread, feed: feed, delete: askToDelete)
+            case .cloud: cloudTileMenu
+            case .macChief: CallChiefItem(chief: sources.mac)
+            case .otherCloud: EmptyView()
+            }
+        })
+        .accessibilityIdentifier(item.identifier)
+    }
+
+    /// A row's trailing swipe actions (``HomeListItem/swipes``), outermost first.
+    private func swipeActions(_ item: HomeListItem) -> [PagedListAction] {
+        item.swipes.map { swipe in
+            switch swipe {
+            case .markRead:
+                PagedListAction(String(localized: "Read"), systemImage: "message", tint: .blue) { feed.markRead(item.id) }
+            case .markUnread:
+                PagedListAction(String(localized: "Unread"), systemImage: "message.badge", tint: .blue) { feed.setMarkedUnread(true, item.id) }
+            case .pin, .unpin:
+                PagedListAction(swipe == .pin ? String(localized: "Pin") : String(localized: "Unpin"), systemImage: swipe == .pin ? "pin" : "pin.slash", tint: .orange) {
+                    theme.haptics.selection()
+                    feed.setPinned(swipe == .pin, item.id)
+                }
+            case let .alerts(hidden):
+                PagedListAction(hidden ? String(localized: "Show Alerts") : String(localized: "Hide Alerts"), systemImage: hidden ? "bell" : "bell.slash", tint: .indigo) {
+                    theme.haptics.selection()
+                    let chief = item.kind == .cloud ? sources.cloud : sources.mac
+                    chief.setMuted(!chief.isMuted)
+                }
+            }
+        }
+    }
+
+    /// The header shows: the pinned grid, or the Cloud Chief's status card.
+    private func hasHeader(tiles: [HomeTile], searching: Bool) -> Bool {
+        bannerHeight > 0.5 || !tiles.isEmpty || (!searching && (sources.creatingChief != nil || sources.offCard != nil
+            || sources.cloudStatus != nil || sources.changeError != nil))
+    }
+
+    /// The pinned grid, then the one status card under it (creating, off, the Cloud status or a
+    /// refused change).
+    @ViewBuilder private func header(tiles: [HomeTile], searching: Bool) -> some View {
+        VStack(spacing: 0) {
+            // The connection toast's room: it floats under the bar, over a list that reaches under
+            // the bars, so at rest it covers no tile or row.
+            if bannerHeight > 0.5 { Color.clear.frame(height: bannerHeight) }
+            if !tiles.isEmpty {
+                // Messages' three across every phone (359 pt on a 375 pt iPhone to 424 pt on a 440 pt
+                // one: a 112 pt minimum fits three, never four); a wider screen (an unfolded
+                // foldable) adds columns instead of stretching three tiles. At most
+                // ``pinnedTileCap`` tiles (MEM-CAP); the rest list as rows.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 112, maximum: 160), spacing: 0, alignment: .bottom)], spacing: 4) {
+                    ForEach(tiles) { $0 }
+                }
+                .padding(.horizontal, 8)
+            }
+            if !searching { statusCard }
+        }
+        .frame(maxWidth: .infinity)
+        .background(theme.colors.bg.color)
+    }
+
+    /// The Cloud Chief's one status card under the grid.
+    @ViewBuilder private var statusCard: some View {
+        if let creating = sources.creatingChief {
+            // New Chief's Create was tapped: the new Chief shows at once, as a row with a spinner,
+            // until the read after its create and turn-on lands (``ChiefSources/creatingChief``).
+            HStack(spacing: 0) {
+                MessagesRow(title: creating, subtitle: HomeListItems.chiefTag(main: false, place: String(localized: "Cloud")),
+                            preview: String(localized: "Creating…"), stamp: "", isUnread: false, isMuted: false,
+                            needsYou: false, isTyping: false, separator: true) { size in
+                    ChiefAvatar(text: homeInitials(creating), size: size)
+                }
+                CmuxSpinner().controlSize(.small)
+            }
+            .padding(.trailing, 16)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("home.chief.creating")
+            .transition(.opacity)
+        } else if let card = sources.offCard {
+            // The Cloud Chief's brain is off: say so and offer Turn On (a Chief that
+            // never answers would otherwise sit silent on a phone with no Mac).
+            VStack(spacing: 8) {
+                ChiefOffCardView(card, name: primaryName) {
+                    guard case let .turnOn(chief)? = sources.cloudAction else { return }
+                    Task { await sources.turnOn(chief) }
+                }
+                if sources.cloudChiefs.count > 1 {
+                    ChiefPickerMenu(sources: sources, newChief: newChiefAction) {
+                        Text("Other Chiefs")
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .buttonStyle(.cmuxPressFillTinted)
+                    .disabled(sources.isChanging)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+            .animation(theme.motion.smooth.animation.unlessReduceMotion, value: card)
+        } else if let status = sources.cloudStatus {
+            // The Cloud Chief could not take the pin: say why.
+            VStack(spacing: 6) {
+                Text(status)
+                    .font(.footnote)
+                    .foregroundStyle(theme.colors.label2.color)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("home.chief.cloudStatus")
+                cloudActions
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, 8)
+        } else if let error = sources.changeError {
+            // A refused switch or create while the Cloud Chief is open.
+            Text(error)
+                .font(.footnote)
+                .foregroundStyle(Color(uiColor: .systemRed))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 8)
+                .accessibilityIdentifier("home.chief.changeError")
+        }
+    }
+
+    /// What the footer shows under the rows, in order.
+    enum HomeFooterPart: Equatable {
+        /// Nothing kept while the list is not live: Workspaces' empty state for the same Mac.
+        case problem(HomeConnectionStatus.Empty, isRetrying: Bool)
+        /// The list is on its way: a spinner and a line.
+        case note(text: String, identifier: String)
+        /// Show Hidden Conversations, with the hidden count.
+        case showHidden(Int)
+        /// No Conversations, or No Results for a search.
+        case empty(searching: Bool)
+    }
+
+    private func footerContent(searching: Bool, hasTiles: Bool, hasRows: Bool) -> [HomeFooterPart] {
+        var parts: [HomeFooterPart] = []
+        if let status = connectionStatus, showsProblemEmptyState(searching: searching) {
+            // Nothing kept: Workspaces' empty state for the same Mac.
+            if let empty = status.empty {
+                parts.append(.problem(empty, isRetrying: status.isRetrying))
+            } else {
+                parts.append(.note(text: HomeConnectionStatus.connectingTitle(macName: macTag), identifier: "home.note.connecting"))
+            }
+        } else if !showsHomeProblem {
+            // Rows that exist but are still loading never show as an empty list.
+            switch listNote(searching: searching) {
+            case .connecting:
+                parts.append(.note(text: String(localized: "Connecting to \(macTag ?? String(localized: "your Mac"))…"),
+                                   identifier: "home.note.connecting"))
+            case .loading:
+                // placeholder-ok: this account has no cached Home rows yet.
+                parts.append(.note(text: String(localized: "Loading conversations…"), identifier: "home.note.loading"))
+            case .updating, .none:
+                break
+            }
+        }
+        if !searching, hiddenCount > 0 { parts.append(.showHidden(hiddenCount)) }
+        // A search over the top of the list waits for the rest before it says "none".
+        if !hasTiles, !hasRows, !showsProblemEmptyState(searching: searching), feed.rows != nil || searching,
+           feed.isComplete || feed.rows == nil || !searching {
+            parts.append(.empty(searching: searching))
+        }
+        return parts
+    }
+
+    @ViewBuilder private func footerView(_ parts: [HomeFooterPart]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                switch part {
+                case let .problem(empty, isRetrying):
+                    // Interpolated, so a Mac's name is shown as written (never read as Markdown).
+                    EmptyState(symbol: empty.symbol, title: "\(empty.title)", message: "\(empty.message)",
+                               primaryTitle: empty.canRetry ? "Retry" : nil,
+                               isPrimaryLoading: isRetrying,
+                               primary: empty.canRetry ? { Task { await retryHome() } } : nil)
+                        .padding(.top, 80)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("home.note.problem")
+                case let .note(text, identifier):
+                    loadingNote(text, identifier: identifier)
+                case let .showHidden(count):
+                    // The Mac's Show Hidden Conversations: what Delete Conversation from List hid lists again.
+                    Button {
+                        theme.haptics.selection()
+                        hiddenRows.showAll()
+                    } label: {
+                        Text(count == 1 ? String(localized: "Show 1 Hidden Conversation")
+                            : String(localized: "Show \(count) Hidden Conversations"))
+                            .font(.footnote.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.cmuxPressFillTinted)
+                    .padding(.vertical, 8)
+                    .accessibilityIdentifier("home.showHidden")
+                case let .empty(searching):
+                    Text(searching ? "No Results" : "No Conversations")
+                        .font(.callout)
+                        .foregroundStyle(theme.colors.label2.color)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 120)
+                        .accessibilityIdentifier("home.empty")
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .background(theme.colors.bg.color)
+    }
+
+    /// The grid's tiles: the Mac's pinned conversations in the owner's order, at most
+    /// ``pinnedTileCap`` (MEM-CAP). Each tile is its own button, so a tap opens that tile only.
     private func pinnedTiles(_ list: MacHomeList, chiefs: HomeChiefs) -> [HomeTile] {
         var tiles: [HomeTile] = []
-        for row in list.pinned {
+        for row in list.pinned.prefix(Self.pinnedTileCap) {
             let macChief = isMacChief(row)
             tiles.append(HomeTile(id: row.id, avatar: avatarText(row), name: row.title, detail: tag(row, chiefs: chiefs),
                                   unread: row.unreadCount > 0, working: row.isWorking,
@@ -615,54 +730,6 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
                                   open: { open(route(row)) }, menu: AnyView(rowMenu(row))))
         }
         return tiles
-    }
-
-    /// A Chief the phone holds itself (the Cloud Chief, or the Mac Chief before the list arrives) as a row.
-    private func sessionRow<Menu: View>(_ chief: ChiefSession, name: String, tag: String?, stamp: MessagesStamp, identifier: String,
-                                        place: ChiefRoute.Place, @ViewBuilder menu: () -> Menu) -> some View {
-        Button { open(.chief(place)) } label: {
-            MessagesRow(title: name, subtitle: tag, preview: plainPreview(chief.preview),
-                        stamp: chief.lastMessage.map { stamp.string(for: $0.sentAt) } ?? "",
-                        isUnread: chief.unreadCount > 0, isMuted: chief.isMuted, needsYou: chief.needsYou,
-                        isTyping: chief.isWorking) { size in
-                ChiefAvatar(text: chief.avatar, size: size)
-            }
-        }
-        .buttonStyle(.cmuxPressFill)
-        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 16))
-        .listRowBackground(theme.colors.bg.color)
-        // Trailing only, as every Home row (the drawer keeps the rightward swipe).
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if chief.conversationID != nil {
-                Button(chief.isMuted ? "Show Alerts" : "Hide Alerts", systemImage: chief.isMuted ? "bell" : "bell.slash") {
-                    theme.haptics.selection()
-                    chief.setMuted(!chief.isMuted)
-                }
-                .tint(.indigo)
-                .accessibilityIdentifier("\(identifier).swipe.alerts")
-            }
-        }
-        .contextMenu { menu() }
-        .accessibilityIdentifier(identifier)
-    }
-
-    /// Another of the account's Cloud Chiefs: a tap opens that Chief's own conversation (New Message's
-    /// route to it), as the Mac's list opens any Chief row; the Chief this phone has open stays the same.
-    private func otherCloudRow(_ chief: CloudChief, tag: String?) -> some View {
-        let name = ChiefPickerItems.name(chief)
-        return Button {
-            guard let conversation = chief.mainConversation else { return }
-            open(.cloud(CloudConversationRoute(conversationID: conversation, title: name, chief: chief.id)))
-        } label: {
-            MessagesRow(title: name, subtitle: tag, preview: "", stamp: "", isUnread: false, isMuted: false,
-                        needsYou: false, isTyping: false) { size in
-                ChiefAvatar(text: homeInitials(name), size: size)
-            }
-        }
-        .buttonStyle(.cmuxPressFill)
-        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 16))
-        .listRowBackground(theme.colors.bg.color)
-        .accessibilityIdentifier("home.chief.cloud.\(chief.id)")
     }
 
     /// The Mac's row menu, the actions that are the person's list state:
@@ -708,9 +775,6 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
-        .listRowInsets(EdgeInsets())
-        .listRowSeparator(.hidden)
-        .listRowBackground(theme.colors.bg.color)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(identifier)
     }
@@ -883,50 +947,23 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     }
 }
 
-/// One conversation row of Home from plain values: SwiftUI compares the
-/// model and skips the row (its body and menu) when it did not change, so a
-/// new list costs O(changed rows). `open` and `feed` only run actions.
-struct HomeListRow: View, Equatable {
-    struct Model: Equatable {
-        var id: String
-        var title: String
-        var subtitle: String?
-        var preview: String
-        var stamp: String
-        var isUnread: Bool
-        var isMuted: Bool
-        var isTyping: Bool
-        var isPinned: Bool
-        var avatar: String
-        var isMacChief: Bool
-        /// Where a tap goes.
-        var route: HomeConversationRoute
-    }
+#if DEBUG
+/// The list rig's probe on Home's list (`HomeStressUITests`, HOME-9): the rig sets it before Home
+/// shows, and Home's ``PagedList`` reports to it.
+@MainActor
+public final class HomeListProbeHook {
+    public static let shared = HomeListProbeHook()
+    public var probe: PagedListProbe?
+    /// Home's model's row values in memory and rows known (the HUD's MEM-CAP readout).
+    public var memory: (@MainActor () -> (inMemory: Int, total: Int))?
+    /// Home's model has rows past the list's older or newer end it has not drawn yet (a page to
+    /// read, or a windowed model's rows on disk): the list rig's pass carries on to the real end,
+    /// as base's whole list was scrolled end to end.
+    public var hasMore: (@MainActor (_ older: Bool) -> Bool)?
 
-    let model: Model
-    let open: (HomeConversationRoute) -> Void
-    let feed: MacHomeFeed
-    /// Delete Conversation from List (asks first).
-    var delete: ((String) -> Void)?
-
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.model == b.model }
-
-    var body: some View {
-        let model = model
-        Button { open(model.route) } label: {
-            MessagesRow(title: model.title, subtitle: model.subtitle, preview: model.preview, stamp: model.stamp,
-                        isUnread: model.isUnread, isMuted: model.isMuted, needsYou: false, isTyping: model.isTyping) { size in
-                ChiefAvatar(text: model.avatar, size: size)
-            }
-        }
-        .buttonStyle(.cmuxPressFill)
-        .contextMenu {
-            HomeRowMenu(id: model.id, isMacChief: model.isMacChief, isPinned: model.isPinned, isUnread: model.isUnread, feed: feed,
-                        delete: delete)
-        }
-        .accessibilityIdentifier(model.isMacChief ? "home.chief.mac" : "home.row.\(model.id)")
-    }
+    public init() {}
 }
+#endif
 
 /// A Home row's trailing swipe actions, the Mac's list-state actions of its
 /// row menu (``HomeRowMenu``): Read or Unread outermost, then Pin or Unpin.
@@ -943,36 +980,6 @@ struct HomeRowSwipe: Equatable {
 
     init(isPinned: Bool, isUnread: Bool) {
         actions = [isUnread ? .markRead : .markUnread, isPinned ? .unpin : .pin]
-    }
-}
-
-/// The buttons of ``HomeRowSwipe`` for one row.
-struct HomeRowSwipeButtons: View {
-    let swipe: HomeRowSwipe
-    let id: String
-    let feed: MacHomeFeed
-
-    var body: some View {
-        ForEach(swipe.actions, id: \.self) { action in
-            switch action {
-            case .markRead:
-                Button("Read", systemImage: "message") { feed.markRead(id) }
-                    .tint(.blue)
-                    .accessibilityIdentifier("home.row.swipe.read")
-            case .markUnread:
-                Button("Unread", systemImage: "message.badge") { feed.setMarkedUnread(true, id) }
-                    .tint(.blue)
-                    .accessibilityIdentifier("home.row.swipe.unread")
-            case .pin, .unpin:
-                let pin = action == .pin
-                Button(pin ? "Pin" : "Unpin", systemImage: pin ? "pin" : "pin.slash") {
-                    theme.haptics.selection()
-                    feed.setPinned(pin, id)
-                }
-                .tint(.orange)
-                .accessibilityIdentifier(pin ? "home.row.swipe.pin" : "home.row.swipe.unpin")
-            }
-        }
     }
 }
 
@@ -1021,6 +1028,16 @@ struct CallChiefItem: View {
     var body: some View {
         Button("Call Chief", systemImage: "phone") { ChiefCallLauncher.shared.call(chief) }
             .accessibilityIdentifier("home.chief.call")
+    }
+}
+
+/// A row's context menu, or none: an empty `.contextMenu` still lifts the row on a long press.
+struct HomeRowContextMenu<Menu: View>: ViewModifier {
+    let enabled: Bool
+    @ViewBuilder let menu: () -> Menu
+
+    func body(content: Content) -> some View {
+        if enabled { content.contextMenu { menu() } } else { content }
     }
 }
 
@@ -1193,6 +1210,9 @@ struct MessagesRow<Avatar: View>: View {
     let needsYou: Bool
     /// The Chief types or runs: the typing bubble stands in for the preview, as on the Mac.
     var isTyping = false
+    /// Draws the row's separator under the text, as Messages (and `List`) does: a row outside
+    /// `List` (Home's ``PagedList``) draws its own.
+    var separator = false
     @ViewBuilder let avatar: (CGFloat) -> Avatar
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var scaledAvatar: CGFloat = 45
@@ -1213,6 +1233,16 @@ struct MessagesRow<Avatar: View>: View {
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
         .padding(.vertical, 12)
+        .overlay(alignment: .bottom) {
+            if separator {
+                Rectangle()
+                    .fill(Color(uiColor: .separator))
+                    .frame(height: 1 / 3)
+                    // The gutter, the avatar and its gap: the line starts under the text.
+                    .padding(.leading, 26 + avatarSize + 12)
+                    .accessibilityHidden(true)
+            }
+        }
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)

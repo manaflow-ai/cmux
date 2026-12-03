@@ -40,6 +40,10 @@ final class ListStressRig: NSObject {
     /// `CMUX_MOBILE_LIST_PAN=1`: the passes pan sideways (the diff's unwrapped code).
     private var horizontal: Bool { settings.pans }
     private var live: Task<Void, Never>?
+    /// Rows Home's live Mac changed (`home` with `LIST_LIVE_HZ`).
+    private(set) var liveChanges = 0
+    /// Home's measurement line for its stress suite (`CMUX_MOBILE_LIST_HUD=1`, HOME-9).
+    private var homeHUD: HomeStressHUD?
     /// The live rig's last tick and the row it changed (a slow apply names them).
     private var liveTick: (tick: Int, row: String) = (0, "")
     /// `CMUX_MOBILE_LIST_FLOOD=N`: the fake busy Mac on the real live path.
@@ -73,6 +77,8 @@ final class ListStressRig: NSObject {
         await rig.open(screen)
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_LIST_SIGNALS"] == "1" { rig.listenForSignals(screen) }
         try? await Task.sleep(for: .seconds(settings.settle))
+        // Home's live Mac also runs while the screen is held (a UI test scrolls it by hand).
+        if screen == "home", settings.passes == 0 { rig.startLive() }
         guard settings.passes > 0 else {
             // A still: hold the screen (optionally panned) for a screenshot.
             if let x = settings.holdX, let scroll = rig.findScrollView(horizontal: true) {
@@ -196,6 +202,9 @@ final class ListStressRig: NSObject {
             shell.tab = .feed
         case "home":
             MacHomeFeed.shared.seedStressRows(count: settings.count, macID: "mac-studio")
+            if ProcessInfo.processInfo.environment["CMUX_MOBILE_LIST_HUD"] == "1" {
+                homeHUD = HomeStressHUD(changes: { [weak self] in self?.liveChanges ?? 0 })
+            }
             shell.tab = .home
         case "subagent", "subagents", "inspector":
             // A subagent's transcript, the Subagents list or the Event Inspector (ListStressChatScreens),
@@ -370,6 +379,21 @@ final class ListStressRig: NSObject {
     /// and the whole list is replaced (as `AppStore.replaceWorkspaces` does), `liveHz` times a second.
     private func startLive() {
         guard let hz = settings.liveHz, hz > 0 else { return }
+        if settings.screen == "home" {
+            // A busy Mac's Home (about 25 Chiefs typing and posting): `LIST_LIVE_ROWS` Chief rows
+            // (default 3) change per tick, through the Mac Home feed's own event and apply path.
+            let rows = max(1, Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_LIST_LIVE_ROWS"] ?? "") ?? 3)
+            live = Task { @MainActor [weak self] in
+                var tick = 0
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1 / hz))
+                    tick += 1
+                    MacHomeFeed.shared.stressLiveTick(tick, changes: rows)
+                    self?.liveChanges += rows
+                }
+            }
+            return
+        }
         let store = shell.store
         // What each tick costs, by name, once a second; and any slow list apply with its tick.
         // Opt-in (`CMUX_MOBILE_LIST_PROBE=1`): the counts force each apply's layout inside its
@@ -583,6 +607,10 @@ final class ListStressRig: NSObject {
         if horizontal { scrollView.contentOffset.x = y } else { scrollView.contentOffset.y = y }
         placed = y
         let timedOut = link.timestamp - (passStart ?? link.timestamp) > 90
+        // Home on PagedList reads its rows a page at a time (and a windowed model reads its rows on
+        // disk back): the end of what is drawn is not the list's end while more is coming, so the
+        // pass waits there for it, as base's pass scrolled every row of its whole list.
+        if reachedEnd, !timedOut, settings.screen == "home", HomeListProbeHook.shared.hasMore?(direction > 0) == true { return }
         guard reachedEnd || timedOut else { return }
         link.invalidate()
         self.link = nil
@@ -653,6 +681,54 @@ enum RigSignals {
                 Task { @MainActor in RigSignals.handlers[key]?() }
             },
             full as CFString, nil, .deliverImmediately)
+    }
+}
+/// Home's measurement line for its stress suite (`HomeStressUITests`, HOME-9): ``PagedLabHUD`` fed
+/// by a probe on Home's list (``HomeListProbeHook``), shown as a one-point label whose accessibility
+/// value is the HUD's JSON (`lab.hud`, as the lab's), refreshed four times a second.
+@MainActor
+final class HomeStressHUD {
+    private let hud = PagedLabHUD()
+    private let probe = PagedListProbe()
+    private let label = UILabel()
+    // task-owner: the HUD's refresh loop, for the rig's life
+    private var refresh: Task<Void, Never>?
+
+    init(changes: @escaping @MainActor () -> Int) {
+        probe.pageLanded = { [hud] shift, rows in hud.landed(shift: shift, rows: rows) }
+        probe.landingDetail = { [hud] shift, detail in hud.landedDetail(shift, detail) }
+        probe.scrolling = { [hud] moving in hud.scrolling(moving) }
+        probe.frameShift = { [hud] shift in hud.sampled(shift) }
+        probe.shiftDetail = { [hud] shift, detail in hud.shifted(shift, detail) }
+        probe.slid = { [hud] frames in hud.slid(frames) }
+        probe.held = { [hud] rows in hud.hold(rows) }
+        HomeListProbeHook.shared.probe = probe
+        label.isAccessibilityElement = true
+        label.accessibilityIdentifier = "lab.hud"
+        label.accessibilityTraits = .staticText
+        label.text = "hud"
+        label.alpha = 0.02
+        label.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+        label.isUserInteractionEnabled = false
+        refresh = Task { @MainActor [hud, label, probe] in
+            while !Task.isCancelled {
+                if label.window == nil,
+                   let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first {
+                    window.addSubview(label)
+                }
+                if let memory = HomeListProbeHook.shared.memory?() {
+                    hud.inMemory = memory.inMemory
+                    hud.total = memory.total
+                }
+                label.accessibilityValue = hud.json(edge: "end", changes: changes())
+                _ = probe
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
+    }
+
+    isolated deinit {
+        refresh?.cancel()
     }
 }
 #endif
