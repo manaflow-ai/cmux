@@ -28,6 +28,13 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import ios_fast_verdict as fv  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
 import test_ci_edit_events_start_no_runner as gh_expr  # noqa: E402  (its GitHub expression evaluator)
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 KIT = "cmux-next-ios/CmuxMobileKit/"
 
@@ -849,8 +856,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(post["env"]["PIPELINE"], "${{ needs.pipeline.result }}")
         out = subprocess.run(["bash", "-c", post["run"].replace("python3 -I scripts/ci/ios_fast_verdict.py status",
                                                                 "echo")],
-                             env={"PATH": os.environ["PATH"], "PIPELINE": "skipped", "RUN": "", "VERDICT": "",
-                                  "NEED_PROOF": "true"}, capture_output=True, text=True, check=True).stdout
+                             env=git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "PIPELINE": "skipped",
+                                                              "RUN": "", "VERDICT": "", "NEED_PROOF": "true"}),
+                             capture_output=True, text=True, check=True).stdout
         self.assertTrue(out.startswith("error No verdict: the pr pipeline did not start"), out)
         self.assertLessEqual(len(out.split(" ", 1)[1].strip()), 140)
 
@@ -979,7 +987,7 @@ class LinuxAppBuildTest(unittest.TestCase):
             "set -uo pipefail", f"tmp={d}", "app=1", 'phase() { echo "phase $1"; }', 'mac_app=""',
             f'app_build() {{ echo MAC_APP_BUILD; mac_app={mac_exit}; return {mac_exit}; }}',
             f"summary={summary}", leg, verdict, "status=0", "app_verdict || status=1", shadow, 'exit "$status"'])
-        env = {"PATH": os.environ["PATH"], "CMUX_CI_CLIENT": str(client), "HOME": str(d)}
+        env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "CMUX_CI_CLIENT": str(client), "HOME": str(d)})
         if oidc_exit is not None:
             public = d / "fleet_ios_build.py"
             public.write_text(f"import sys\nprint('PUBLIC_ROUTE_CALLED', *sys.argv[1:])\nsys.exit({oidc_exit})\n")
