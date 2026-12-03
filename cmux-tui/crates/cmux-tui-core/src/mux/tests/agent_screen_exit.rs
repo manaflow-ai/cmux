@@ -842,3 +842,12 @@ fn a_plugin_fold_before_a_direct_reports_echo_keeps_the_reports_row() {
     );
     assert_eq!(public_row(&mux, &terminal_id), row("working", "hook"), "the report's row stays");
 }
+
+/// A roster fault set on the session every `test_mux()` shares would reach every concurrent
+/// test's daemon (it is keyed by session name); setting one there is refused.
+#[test]
+#[should_panic(expected = "shared test session")]
+fn a_roster_fault_on_the_shared_test_session_is_refused() {
+    use crate::mux::agent_roster_fold::rebuild_faults;
+    rebuild_faults::fail_report_echoes(&test_mux().session, 1);
+}
