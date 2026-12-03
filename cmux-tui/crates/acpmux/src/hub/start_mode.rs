@@ -1083,12 +1083,18 @@ impl Hub {
             .collect();
         let reported = newest_first(of_agent).iter().find_map(|s| {
             let meta = s.meta.lock().unwrap_or_else(|e| e.into_inner());
-            let rows = super::permission_modes::offered_from(&super::permission_modes::of_session(&meta)?);
+            let rows =
+                super::permission_modes::offered_from(&super::permission_modes::of_session(&meta)?);
             (!rows.is_empty()).then_some(rows)
         });
         reported
             .or_else(|| {
-                let p = self.probed_choices.lock().unwrap_or_else(|e| e.into_inner()).get(agent).cloned()?;
+                let p = self
+                    .probed_choices
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(agent)
+                    .cloned()?;
                 let fam = crate::config::derive_family(agent, profile);
                 let rows = super::permission_modes::offered_from(
                     &super::permission_modes::of_probed(&fam, p.0.as_ref(), p.1.as_ref())?,
@@ -1097,7 +1103,10 @@ impl Hub {
             })
             .unwrap_or_else(|| {
                 if profile.kind == crate::config::HarnessKind::ClaudeStdio {
-                    crate::claude_stdio::MODES.iter().map(|(id, n, _)| ((*id).to_owned(), Some((*n).to_owned()))).collect()
+                    crate::claude_stdio::MODES
+                        .iter()
+                        .map(|(id, n, _)| ((*id).to_owned(), Some((*n).to_owned())))
+                        .collect()
                 } else {
                     Vec::new()
                 }
