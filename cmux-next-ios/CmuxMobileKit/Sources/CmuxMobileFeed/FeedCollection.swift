@@ -425,7 +425,16 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         }
         #if DEBUG
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_SHOWN_FRAMES"] == "1" { recordShownFrames() }
-        FeedShiftProbe.shared.attach(view)
+        FeedShiftProbe.shared.attach(view, rowCount: { [weak view] in
+            guard let view, view.numberOfSections > 1 else { return 0 }
+            return view.numberOfRows(inSection: 1)
+        }, rowTops: { [weak view] in
+            guard let view, let source = view.dataSource as? FeedTableDataSource else { return [] }
+            return (view.indexPathsForVisibleRows ?? []).compactMap { path in
+                guard path.section == 1, let id = source.itemIdentifier(for: path), !FeedStacks.isFold(id) else { return nil }
+                return (id, view.rectForRow(at: path).minY)
+            }
+        })
         #endif
         scale = view.traitCollection.displayScale > 0 ? view.traitCollection.displayScale : 3
         view.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { [weak self] (view: FeedCollectionView, _: UITraitCollection) in

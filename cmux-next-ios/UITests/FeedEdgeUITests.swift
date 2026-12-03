@@ -42,7 +42,7 @@ final class FeedEdgeUITests: XCTestCase {
         app.launch()
         let choose = app.scrollViews["setup.teams.choose"]
         if choose.waitForExistence(timeout: 5) { app.buttons["Manaflow"].tap() }
-        let list = app.tables["feed.list"]
+        let list = app.collectionViews["feed.list"]
         XCTAssertTrue(list.waitForExistence(timeout: 40), "the Feed's table\n\(app.debugDescription)")
         XCTAssertTrue(list.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'feed.row.stress-'")).firstMatch.waitForExistence(timeout: 20),
                       "the stress events\n\(app.debugDescription)")

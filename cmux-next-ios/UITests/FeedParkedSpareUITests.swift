@@ -36,7 +36,7 @@ final class FeedParkedSpareUITests: XCTestCase {
         // The host clock (the simulator's apps read the same one): the list's trace times are on it.
         let shotAt = CACurrentMediaTime()
         let shotParked = XCUIScreen.main.screenshot()
-        let list = app.tables["feed.list"]
+        let list = app.collectionViews["feed.list"]
         XCTAssertTrue(list.waitForExistence(timeout: 40), "the Feed's table\n\(app.debugDescription)")
         let rows = list.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'feed.row.'"))
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 20), "the events\n\(app.debugDescription)")

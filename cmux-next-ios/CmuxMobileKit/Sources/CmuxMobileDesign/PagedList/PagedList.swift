@@ -59,6 +59,8 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     var animatesNewest = true
     var prefetch: (([Item]) -> Void)?
     var cancelPrefetch: (([Item]) -> Void)?
+    var uikitContent: ((Item) -> any UIContentConfiguration)?
+    var uikitHeight: ((Item, CGFloat) -> CGFloat?)?
     /// Reads a first page that failed again on its own (``AutoRetry``): a list never asks Try Again
     /// for a read whose only answer is yes.
     @State private var autoRetry = AutoRetry()
@@ -185,7 +187,8 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
                         animatesNewest: animatesNewest, prefetch: prefetch, cancelPrefetch: cancelPrefetch,
                         allowsFullSwipe: allowsFullSwipe, appearance: appearance, minRowHeight: minRowHeight,
                         sectionSpacing: sectionSpacing, sectionHeader: sectionHeader, sectionFooter: sectionFooter,
-                        listHeader: listHeader, listFooter: listFooter, onSelect: onSelect, selectable: selectable, onAway: onAway)
+                        listHeader: listHeader, listFooter: listFooter, onSelect: onSelect, selectable: selectable, onAway: onAway,
+                        uikitContent: uikitContent, uikitHeight: uikitHeight)
     }
 
     @ViewBuilder private var plain: some View {
@@ -393,6 +396,18 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
         return copy
     }
 
+    /// Rows drawn in UIKit by the screen (a plain list only): `content` is each row's content configuration
+    /// (its content view is reused in place as rows scroll), `height` its height at a width (nil: measured
+    /// by Auto Layout). No hosting view and no SwiftUI sizing pass per row: for rows the screen lays out
+    /// itself, off the main thread (the Feed). `row` is not used for them.
+    public func pagedUIKitRows(_ content: @escaping (Item) -> any UIContentConfiguration,
+                               height: @escaping (Item, CGFloat) -> CGFloat?) -> Self {
+        var copy = self
+        copy.uikitContent = content
+        copy.uikitHeight = height
+        return copy
+    }
+
     /// New rows at the newest end slide in while the reader is there (on by default; Reduce Motion
     /// always puts them in place at once).
     public func pagedAnimatesNewest(_ animates: Bool) -> Self {
@@ -580,6 +595,8 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
     var onSelect: (@MainActor (Item) -> Void)?
     var selectable: ((Item) -> Bool)?
     var onAway: (@MainActor (Bool) -> Void)?
+    var uikitContent: ((Item) -> any UIContentConfiguration)?
+    var uikitHeight: ((Item, CGFloat) -> CGFloat?)?
 
     @MainActor
     func makeController() -> PagedListController<Item, Row> {
@@ -617,6 +634,8 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         controller.showNewest = showNewest
         controller.probe = probe
         controller.cachesHeights = cachesHeights
+        controller.uikitContent = uikitContent
+        controller.uikitHeight = uikitHeight
         controller.pinning = pinning ?? (direction == .up ? .ridesBottomEdge : .keepsRows)
         controller.animatesNewest = animatesNewest
         controller.prefetch = prefetch

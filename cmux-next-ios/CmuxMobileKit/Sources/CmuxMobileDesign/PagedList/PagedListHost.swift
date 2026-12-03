@@ -29,6 +29,8 @@ final class PagedListHostController: UIViewController {
     private let overlayHost = UIHostingController(rootView: AnyView(EmptyView()))
     private var keyboardPin: NSLayoutConstraint?
     private var hasAccessory = false
+    /// The list's bottom inset is the accessory's (the host set it).
+    private var ownsBottomInset = false
     private var followsKeyboard = true
     private(set) var accessoryHeight: CGFloat = 0
     /// The accessory's host is tall and transparent: the accessory grows inside it on its own
@@ -186,12 +188,17 @@ final class PagedListHostController: UIViewController {
         }
         // The list's bottom edge is the accessory's top: the keyboard (or the resting place) sets
         // the accessory's bottom, the accessory its height.
-        let inset: CGFloat = hasAccessory
-            ? max(0, view.bounds.maxY - (dock.frame.maxY - accessoryHeight) - list.safeAreaInsets.bottom)
-            : 0
-        if abs(list.contentInset.bottom - inset) > 0.25 {
-            list.contentInset.bottom = inset
-            list.verticalScrollIndicatorInsets.bottom = inset
+        // The inset is the host's only while it has an accessory: a host with only an indicator leaves the
+        // screen's own bottom inset (the Feed's keyboard inset) alone, and gives back the one it set.
+        if hasAccessory || ownsBottomInset {
+            let inset: CGFloat = hasAccessory
+                ? max(0, view.bounds.maxY - (dock.frame.maxY - accessoryHeight) - list.safeAreaInsets.bottom)
+                : 0
+            ownsBottomInset = hasAccessory
+            if abs(list.contentInset.bottom - inset) > 0.25 {
+                list.contentInset.bottom = inset
+                list.verticalScrollIndicatorInsets.bottom = inset
+            }
         }
         // As in Messages, a drag of the rows takes the keyboard once the finger reaches the accessory.
         if hasAccessory, abs(view.keyboardLayoutGuide.keyboardDismissPadding - accessoryHeight) > 0.5 {
