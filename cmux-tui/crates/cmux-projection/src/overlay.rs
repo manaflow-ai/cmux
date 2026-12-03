@@ -2577,8 +2577,7 @@ impl Overlay {
         let replaced_now = match self.upper.stat(&to) {
             Ok(stat) => {
                 let key = (stat.dev, stat.ino);
-                let ino =
-                    inner.by_upper.get(&key).copied().or_else(|| inner.inos.get(&to).copied());
+                let ino = Self::number_now(&inner, &to, key);
                 ino.map(|ino| (ino, Some(key), stat.is_dir() || stat.nlink <= 1))
             }
             Err(_) => replaced.as_ref().map(|(ino, _)| (*ino, None, true)),
@@ -2628,17 +2627,27 @@ impl Overlay {
         if Self::kind(&target, &self.manifest) == Type::Dir && self.lower_folder(to) {
             return Err(EXDEV);
         }
-        let a = self.ino_of(from, &node);
-        let b = self.ino_of(to, &target);
+        let (a, b) = (self.ino_of(from, &node), self.ino_of(to, &target));
         self.ensure_upper(from)?;
         self.ensure_upper(to)?;
         self.upper_folder(to_parent)?;
+        // The numbers lock spans the exchange and the swapping of the names, and what is
+        // exchanged is read again under it: another thread may have moved either name since.
+        let mut inner = self.lock();
+        let now = |name: &str, was: u64| {
+            self.upper
+                .stat(name)
+                .ok()
+                .and_then(|stat| Self::number_now(&inner, name, (stat.dev, stat.ino)))
+                .unwrap_or(was)
+        };
+        let (a, b) = (now(from, a), now(to, b));
         self.upper.rename(from, to, RENAME_EXCHANGE)?;
         // Swap the two names' numbers (and everything below each).
         let temp = format!("\0exchange\0{a}");
-        self.move_names(from, &temp, a);
-        self.move_names(to, from, b);
-        self.move_names(&temp, to, a);
+        self.move_names_in(&mut inner, from, &temp, a);
+        self.move_names_in(&mut inner, to, from, b);
+        self.move_names_in(&mut inner, &temp, to, a);
         Ok(())
     }
 
