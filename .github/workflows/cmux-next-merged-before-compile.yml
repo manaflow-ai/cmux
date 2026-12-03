@@ -50,6 +50,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/merged_before_compile.py
+            .gitmodules
             scripts/ci/gh_pages.py
           sparse-checkout-cone-mode: false
       - name: Ask whether any compile gate was late at the merge

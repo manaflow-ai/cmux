@@ -62,21 +62,32 @@ extension PaneCommitMotion {
     ///   has its final size from the first frame, and the clip at its final frame is larger than the pane's moving rect,
     ///   so only the pane's square edge cut the content, a padding past the outline that the ring draws there (the
     ///   outline and the dim's hole go with the clip's rect). The content's edge and the outline now go together. Content
-    ///   that rounds itself (`PaneContentChrome`) keeps its corners at its final rect; a split's new pane, whose clip
-    ///   can lose no more than its own width, reaches the inset only halfway through its opening.
+    ///   that rounds itself (`PaneContentChrome`) keeps its corners at its final rect.
     /// - A pane that gets smaller has content at its new size already inside the clip: no move, but for a clip that
     ///   still moves from an act before (a second key in a zoom's move), which goes on with the pane's edge.
     ///
-    /// A pane that comes starts with no room: its clip starts with none, never with less than none.
-    func moveClip(of change: Change, _ token: MotionSpring) {
+    /// The clip gets the pane's whole change of size, as each layer of the outline does, so it is the pane's rect less
+    /// the padding in every frame. A split's new pane starts with no room, narrower than its padding on both sides: its
+    /// clip and its outline show nothing until the pane has that room (``hideUntilItHasRoom(_:_:size:)``). The clip lost
+    /// no more than its own width while the outline lost the pane's, so for the first half of the opening the content
+    /// showed to the pane's square edge, a padding past the outline (Aziz, 2026-12-02: "we need to make it lines up
+    /// the whole time").
+    ///
+    /// An unzoom's pane that shows its last frame (`showsOldPicture`) has that picture at its old size inside the clip:
+    /// the clip cuts it as it cuts held content, with the pane's edge, its padding and its corners, not the host's square
+    /// edge (issue 72952, item 3). Content that rounds itself has the clip's moving corners rounded too
+    /// (``roundMovingClip(of:_:)``): its own rounded corners are at its rest rect, past the moving edge, so the square
+    /// clip cut it with wedges past the outline's rounded corners (issue 72952, item 1).
+    func moveClip(of change: Change, _ token: MotionSpring, showsOldPicture: Bool = false) {
         let host = change.host
         guard change.size != .zero, let clip = host.clipView.layer else { return }
-        let held = holds[ObjectIdentifier(host)] != nil
+        let held = holds[ObjectIdentifier(host)] != nil || showsOldPicture
         let grows = change.size.width <= 0 && change.size.height <= 0
         let moving = moved.contains { $0.layer === clip }
-        guard held || moving || (grows && (host.clipView.frame != host.bounds || clip.cornerRadius > 0)) else { return }
-        let size = CGSize(width: max(change.size.width, -clip.bounds.width), height: max(change.size.height, -clip.bounds.height))
-        move(clip, token, origin: .zero, size: size)
+        let rounds = clip.cornerRadius > 0 || host.contentRoundsItselfWith > 0
+        guard held || moving || (grows && (host.clipView.frame != host.bounds || rounds)) else { return }
+        move(clip, token, origin: .zero, size: change.size)
+        roundMovingClip(of: change, token)
     }
 
     /// The end of one hold. The holder hears it, and a page's view passes it to the host that it is in. That view

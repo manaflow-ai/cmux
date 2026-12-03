@@ -154,18 +154,18 @@ final class CEFPaneHost {
         lifecycleTrace.record(tab.id, "host-present hidden=\(hostView.isHidden) created=\(tab.browserID != nil)")
         // The fork orders the page window of a hidden host, or of one in no window, out by the end of that turn.
         let windowOut = hostView.isHidden || hostView.window == nil || hostView.window !== container.window
+        hostView.inTree.willPresent(browser: tab.browserID) // Before the move: another tab's page never shows here.
         if hostView.superview !== container {
-            // A direct addSubview moves the view without taking it out of
-            // the window: the page's child window is not re-added (about
-            // 3 ms of window ordering on each tab switch).
+            // A direct addSubview moves the view without taking it out of the window: the page's child window is not
+            // re-added (about 3 ms of window ordering on each tab switch).
             hostView.frame = container.bounds
-            // The tab's content view lays it out (page frame beside a docked DevTools).
-            hostView.autoresizingMask = []
+            hostView.autoresizingMask = [] // The tab's content view lays it out (page frame beside a docked DevTools).
             container.addSubview(hostView, positioned: .below, relativeTo: nil)
         }
-        // The content lifecycle decides visibility; entering a window does
-        // not override a hide it applied (a pane parked off screen).
+        // The content lifecycle decides visibility; entering a window does not override a hide it applied (a pane
+        // parked off screen). Only then may the in-tree container show this tab's own page again.
         hostView.isHidden = Self.hidesHost(tab)
+        hostView.inTree.didPresent(browser: tab.browserID)
         visibleTab = tab
         // A page given its address before any pane showed it loads from this frame; its browser comes after it.
         tab.startLoadAwaitingBrowser()
