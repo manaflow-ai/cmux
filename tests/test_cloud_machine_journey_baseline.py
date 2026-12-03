@@ -39,7 +39,8 @@ class BaselineTest(unittest.TestCase):
 
     def test_only_a_green_baseline_is_saved(self) -> None:
         save = next(s for s in self.job["steps"] if str(s.get("uses", "")).startswith("actions/cache/save@"))
-        self.assertEqual(save["if"], "steps.green.outputs.keep == 'true'")
+        # Only a feat-cmux-next push's baseline is read again by that hour's later pushes, so only it is saved.
+        self.assertEqual(save["if"], "steps.green.outputs.keep == 'true' && github.ref == 'refs/heads/feat-cmux-next'")
         self.assertIn('!= "fail"', self.steps["green"]["run"])
         self.assertEqual(save["with"]["path"], self.steps["reuse"]["with"]["path"])
 

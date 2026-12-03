@@ -31,15 +31,12 @@ mod composer_outbox;
 mod feed_list_edit;
 mod follow_camera;
 mod lan;
-mod last_place;
 mod link_progress;
 mod link_side;
 pub mod local_link;
 mod mac_reachability;
 mod mac_screen;
 mod mailbox_client;
-mod pair_requests;
-mod pane_filter;
 mod read_store;
 mod relay_cold_open;
 mod relay_hold;
@@ -48,7 +45,6 @@ mod row_spill;
 mod screen;
 mod share_approval;
 mod simulation;
-mod tabs;
 mod task_composer;
 mod terminal_chat;
 mod terminal_fit;
@@ -56,7 +52,6 @@ mod terminal_prediction;
 mod terminal_projection;
 mod terminal_sizing_view;
 mod terminal_stream;
-mod vault;
 mod vnc;
 mod window_layout;
 mod workspace_arrangement;
@@ -92,24 +87,18 @@ pub use composer_outbox::{
     ComposerOutbox, ComposerSendAnswer, ComposerSendDone, ComposerSendOutcome, ComposerSendRequest,
 };
 pub use follow_camera::{FollowCamera, FollowCameraMode, FollowRect};
-pub use last_place::{LastPlaceAnchor, LastPlaceRecord, LastPlaceScreen, LastPlaceStore};
 pub use link_progress::{HeldKeysExpiryReason, LinkProgressClock, held_keys_expiry};
 pub use link_side::{LinkOpenSide, link_open_side};
 pub use mac_reachability::{
     MacLinkFailureKind, MacLinkState, MacReachabilityInput, MacReachabilityKind, MacRecoveryActionKind,
     MacRecoveryAttemptState, MacRecoveryObservation, MacRecoveryResult, MacRecoveryStep,
     mac_reachability_action, mac_reachability_late_quiet, mac_reachability_resolve, mac_reachability_span,
-    mac_recovery_advanced, mac_recovery_combined, mac_recovery_timed_out,
+    mac_recovery_advanced, mac_recovery_timed_out,
 };
 pub use mac_screen::{MacScreenAnswer, MacScreenDisplay, MacScreenIceServer, MacScreenObserver, MacScreenRd};
-pub use pane_filter::{
-    PaneFilter, PaneFilterResult, PaneKind, PaneScope, pane_filter_apply, pane_filter_decode,
-    pane_filter_default, pane_filter_encode, pane_filter_shows,
-};
 pub use read_store::{PhoneReadKey, PhoneReadStore, PhoneReadStoreError};
 pub use row_spill::{RowSpillPages, row_spill_folder_name, row_spill_purge_runs};
 pub use share_approval::{ShareApprovalDraft, ShareAsk, share_approval_draft, share_approval_signed};
-pub use tabs::{TabsEvent, TabsMirror, TabsRow, TabsViewport};
 pub use task_composer::{
     TaskPickChange, TaskPickToggle, TaskTerminalLaunch, task_image_mime_type, task_pick_toggle,
     task_terminal_line,
@@ -192,6 +181,9 @@ where
 pub enum Transport {
     WebRtc,
     WireGuard,
+    /// Tailscale only: plain TCP over the person's tailnet, through the
+    /// Tailscale app's VPN; the built-in WireGuard never runs.
+    Tailnet,
 }
 
 impl From<Transport> for cmux_mobile_link::TransportKind {
@@ -199,6 +191,7 @@ impl From<Transport> for cmux_mobile_link::TransportKind {
         match value {
             Transport::WebRtc => Self::WebRtc,
             Transport::WireGuard => Self::WireGuard,
+            Transport::Tailnet => Self::Tailnet,
         }
     }
 }
@@ -1280,6 +1273,43 @@ pub async fn connect_with_options(
     on_runtime(connect_inner(request, observer)).await
 }
 
+/// Whether this device has a tailnet address now (the Tailscale app's VPN is
+/// connected): Settings > Connection shows it, and a Tailscale-only dial
+/// fails at once without it.
+#[uniffi::export]
+pub fn tailscale_connected() -> bool {
+    cmux_mobile_link::dial::tailnet::tailscale_up()
+}
+
+/// Why a Tailscale-only dial failed, from its error text (the app's message
+/// and its fallback to the built-in transport).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TailnetFailure {
+    /// Tailscale is off or not connected on this iPhone.
+    PhoneOff,
+    /// Tailscale is off on the Mac.
+    MacOff,
+    /// The Mac's tailnet address did not answer.
+    Unreachable,
+    /// The Mac never answered (its cmux predates Tailscale-only links, or it slept).
+    NoAnswer,
+    /// The cmux service does not relay Tailscale-only dials yet.
+    ServiceTooOld,
+}
+
+/// The Tailscale-only failure `message` (a dial error's text) names, if any.
+#[uniffi::export]
+pub fn tailnet_failure(message: String) -> Option<TailnetFailure> {
+    use cmux_mobile_link::dial::tailnet::TailnetFailure as Link;
+    Link::classify(&message).map(|failure| match failure {
+        Link::PhoneOff => TailnetFailure::PhoneOff,
+        Link::MacOff => TailnetFailure::MacOff,
+        Link::Unreachable => TailnetFailure::Unreachable,
+        Link::NoAnswer => TailnetFailure::NoAnswer,
+        Link::ServiceTooOld => TailnetFailure::ServiceTooOld,
+    })
+}
+
 /// The library version.
 #[uniffi::export]
 pub fn cmux_mobile_version() -> String {
@@ -1446,11 +1476,14 @@ async fn finish_link(
             lease.release_after(HOLD_GRACE);
         }
     });
-    // Measure once right away so the app shows an RTT immediately.
+    // Measure once right away so the app shows an RTT immediately. Not if
+    // the app parked the link first: this task can run late (a loaded
+    // runtime), and its ping, sent after the park's open, ended the Mac's
+    // park while the phone was silent (park_resume false red, 2026-11-30).
     let first_ping = connected.link.clone();
     let ping_timeline = timeline.clone();
     tokio::spawn(async move {
-        if first_ping.ping().await.is_ok() {
+        if matches!(first_ping.ping_unless_parked().await, Ok(Some(_))) {
             ping_timeline.mark("first_pong");
         }
     });
@@ -2113,6 +2146,16 @@ pub async fn prewarm(base_url: String, token: String, team_id: String, device_id
 #[uniffi::export]
 pub fn set_cellular_path(cellular: bool) {
     cmux_mobile_link::dial::wireguard::set_cellular_path(cellular);
+}
+
+/// The phone app went to (`true`) or came back from (`false`) the
+/// background (`LinkMachine.isBackgrounded`). While it is there no
+/// WireGuard session re-probes a dead direct path every 750 ms while
+/// relayed; the path keeps its 30 s turn, so a backgrounded phone does not
+/// wake its radio for it. False until the app says.
+#[uniffi::export]
+pub fn set_app_backgrounded(backgrounded: bool) {
+    cmux_mobile_link::dial::wireguard::set_app_backgrounded(backgrounded);
 }
 
 /// Keep the IP literals every dialed host (TURN, STUN, signaling, API) last resolved to in the

@@ -35,7 +35,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::Arc;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "watch_seed_tests.rs"]
 mod seed_tests;
 
@@ -43,7 +43,7 @@ mod seed_tests;
 mod tick;
 pub(crate) use tick::WatchTicker;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "watch_idle_tests.rs"]
 mod idle_tests;
 
@@ -791,7 +791,8 @@ impl Hub {
         let end = json!({"stopReason": stop_reason, "turnId": turn_id, "turnSeq": turn_seq});
         self.append_at(session, "mux", "turn_end", end, None, at);
         let status = if stop_reason == "cancelled" { "cancelled" } else { "completed" };
-        let result = json!({"status": status, "stopReason": stop_reason, "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id});
+        let mut result = json!({"status": status, "stopReason": stop_reason, "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id});
+        Self::stamp_turn_harness(session, &mut result);
         self.append_at(session, "mux", "turn_result", result, None, at);
         super::bridge::answered(&session.id, prompt_id, turn_id);
         // A turn that completed ends a rate-limit hold's doubling (`bridge_hold.rs`).
@@ -809,7 +810,8 @@ impl Hub {
         let WatchedTurn { turn_id, prompt_id, turn_seq, .. } = turn;
         let end = json!({"stopReason": "end_turn", "turnId": turn_id, "turnSeq": turn_seq});
         self.append_at(session, "mux", "turn_end", end, None, at);
-        let result = json!({"status": "failed", "error": error, "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id});
+        let mut result = json!({"status": "failed", "error": error, "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id});
+        Self::stamp_turn_harness(session, &mut result);
         self.append_at(session, "mux", "turn_result", result, None, at);
         // Delivered all the same: the app has the message, so it is never sent again.
         super::bridge::answered(&session.id, prompt_id, turn_id);
@@ -898,6 +900,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "watch_tests.rs"]
 mod tests;

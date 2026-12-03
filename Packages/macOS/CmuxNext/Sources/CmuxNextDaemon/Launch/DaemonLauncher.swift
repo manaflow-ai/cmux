@@ -431,8 +431,8 @@ public struct DaemonLauncher: Sendable {
                 stdin: configuration.installKey?.payload,
                 timeout: progress ? nil : max(ensureTimeout, Self.ensureRestoreCap),
                 progressIdle: progress ? ensureTimeout : nil,
-                progressed: note.map { note in { @Sendable in note.progressed() } },
-                stdoutLine: reports?.line,
+                // App health counts stdout restore lines, not stderr: a refused replace's JSON error is no start.
+                stdoutLine: reports.map { r in { @Sendable line in r.line(line); note?.progressed() } },
                 clock: clock
             )
             let ensured = try Self.parseEnsure(result)

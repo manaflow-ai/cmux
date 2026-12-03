@@ -306,6 +306,22 @@ jobs:
             export CARGO_PROFILE_RELEASE_INCREMENTAL=true
           fi
           acpmux_started=$SECONDS
+          acpmux_bin="$RUNNER_TEMP/cmux-next-acpmux/acpmux"
+          # A release-profile acpmux is the binary cmux-tui-artifacts.yml already publishes, attested, for this
+          # commit's cmux-tui tree (the one the nightly bundles: app-fetch-tree-companions.sh). Take it when it is
+          # published and build only on a miss. A frame-pacing build runs on a fresh-cloned VM, where the warm
+          # target dir above is always empty, and compiled about 613 crates for 54.8 min until the 60-minute limit
+          # cut it (job 141712616271, 2026-11-30; 8 of 23 runs). Only HEAD's own tree counts (CMUX_TUI_TREE_KEY
+          # unset): build-acpmux.sh refuses another commit's tree. Look once, never wait for a tree to publish.
+          if [[ "$ACPMUX_PROFILE" == release && -x scripts/cmux-next/pin-cmux-tui.sh ]]; then
+            if env -u CMUX_TUI_TREE_KEY CMUX_TUI_TREE_WAIT_SECONDS=0 timeout 300 scripts/cmux-next/pin-cmux-tui.sh fetch-acpmux \
+                && env -u CMUX_TUI_TREE_KEY scripts/cmux-next/build-acpmux.sh --cached-only --output "$acpmux_bin"; then
+              echo "::notice::acpmux: this tree's published release acpmux, no Cargo build; step $((SECONDS - acpmux_started)) s"
+              echo "CMUX_NEXT_ACPMUX_BIN=$acpmux_bin" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            echo "::notice::acpmux: this tree's release acpmux is not published yet; building it"
+          fi
           ./scripts/install-rust-ci.sh
           # ghostty-vt-sys runs `zig build` in ghostty-next with ghostty-next's
           # own Zig (as cloud-chat-proof.yml does); without it the build stops at
@@ -316,7 +332,6 @@ jobs:
             [[ -x "$vt_zig" ]] || { echo "::error::ghostty-next Zig not installed" >&2; exit 1; }
             export ZIG="$vt_zig"
           fi
-          acpmux_bin="$RUNNER_TEMP/cmux-next-acpmux/acpmux"
           build_started=$SECONDS
           scripts/cmux-next/build-acpmux.sh --output "$acpmux_bin"
           echo "::notice::acpmux ($ACPMUX_PROFILE profile) built in $((SECONDS - build_started)) s; step $((SECONDS - acpmux_started)) s"

@@ -3,6 +3,7 @@ import { type ComposerAttachment } from "../attachments";
 import { callNative } from "../callNative";
 import { type CloudComposeReservation } from "../cloudComposeReservation";
 import { type useChatCloudEnvironment } from "../chatCloudEnvironment";
+import { type useChatCloudOptions } from "../cloudOptions/chatCloudOptions";
 import { currentCloudPlan, readCloudPlanFresh } from "../cloudMachines";
 import { cloudPlanHoldsSend } from "../cloudPlans";
 import {
@@ -113,6 +114,8 @@ export interface CloudSendDeps {
   setCloudStartsEnded: Dispatch<SetStateAction<number>>;
   cloudAfterCheck: ReturnType<typeof cloudSendAfterCheck>;
   cloudEnvironment: ReturnType<typeof useChatCloudEnvironment>;
+  /// The Cloud options chip's picks (team, size, snapshot, variables, MCP servers); the plan card's team wins.
+  cloudOptions: ReturnType<typeof useChatCloudOptions>;
   cloudDraftMachineID: RefObject<string | null | undefined>;
   cloudSwitchTeam: ReturnType<typeof cloudStartTeam>;
   cloudReservation: CloudComposeReservation;
@@ -166,6 +169,7 @@ export function sendToCloudWith(
     setCloudStart,
     sendHeldForPlan,
     cloudEnvironment,
+    cloudOptions,
     cloudDraftMachineID,
     cloudSwitchTeam,
     emptyLocalChat,
@@ -235,12 +239,15 @@ export function sendToCloudWith(
   // send, so a same-prompt Retry uses the card's target instead of silently provisioning another.
   const retryEnvironment =
     cloudStart?.state === "failed" && cloudStart.task === text ? cloudStart.environment : undefined;
-  const environment = cloudEnvironment.forSend(start.environment, retryEnvironment);
+  // The Cloud options' environment section, when it picked one, names the start's environment over the chip.
+  const { team: optionsTeam, environment: optionsEnvironment, ...options } = cloudOptions.forSend();
+  const environment = cloudEnvironment.forSend(start.environment ?? optionsEnvironment, retryEnvironment);
   const machine = cloudDraftMachineID.current;
-  const team = cloudSwitchTeam.forSend();
+  const team = cloudSwitchTeam.forSend() ?? optionsTeam;
   const unreserved: CloudStart = {
     task: text,
     attachments,
+    ...options,
     ...start,
     ...(environment ? { environment } : {}),
     ...(machine ? { machine } : {}),
@@ -251,8 +258,12 @@ export function sendToCloudWith(
   // The compose's warm machine goes only with the Send it first went with (or that Send's retry,
   // the same start key): after a refused start, another prompt from this page would be refused
   // by the platform as `409 reservation.bound` (cloudComposeReservation.ts `handoff`).
-  if (machine) cloudReservation.abandon();
-  const reservationKey = machine ? undefined : cloudReservation.handoff(environment, cloudStartKeys.keyFor(unreserved));
+  // A picked size or snapshot needs its own machine: the compose's warm one is the default size, fresh.
+  const ownMachine = Boolean(machine || options.size || options.snapshot);
+  if (ownMachine) cloudReservation.abandon();
+  const reservationKey = ownMachine
+    ? undefined
+    : cloudReservation.handoff(environment, cloudStartKeys.keyFor(unreserved));
   const request: CloudStart = { ...unreserved, ...(reservationKey ? { reservationKey } : {}) };
   // A page's send leaves the page: its draft comes back in the chat composer, compared there.
   const preserved = fromPage || heldStillShown === false ? undefined : composerHandle.current?.draft();

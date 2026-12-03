@@ -40,6 +40,9 @@ final class CEFRuntime {
 
     // Routing tables (main thread).
     var tabsByBrowser: [Int32: CEFTab] = [:]
+    /// The focus asks pages kept while their cmux window was not on screen or another window had the keys, by page
+    /// (``windowOcclusionChanged(_:)``, ``windowBecameKey(_:)``).
+    var asksAwaitingWindow: [ObjectIdentifier: CEFAskAwaitingWindow] = [:]
     var hosts: [CEFPaneKey: CEFPaneHost] = [:]
     let extensionActionReads = CEFExtensionActionReads()
     /// Profiles Chromium opened in this process (their files stay open until shutdown, so a deleted one's directory waits for the next launch).
@@ -122,6 +125,8 @@ final class CEFRuntime {
     /// Asks the person for files when a chooser reaches the app with no offer for its tab (the App's
     /// made-ahead panel, as WebKit tabs use); nil cancels such a chooser.
     var fileInput: (any WebFileInputAnswering)?
+    /// What happened to page file choosers that reached the app, for `debug.cef` `file_dialogs` (diagnostics only).
+    var fileDialogTrace = CEFFileDialogTrace()
     /// The pane host that last showed a tab: where tabs from windows cmux
     /// does not host go.
     weak var lastShownHost: CEFPaneHost?
@@ -193,8 +198,14 @@ final class CEFRuntime {
     /// `ChromiumWindowGuard`).
     private(set) lazy var windowGuard: ChromiumWindowGuard = {
         let guard_ = ChromiumWindowGuard(logger: logger) { [weak self] window in self?.isPlacedDevToolsWindow(window) ?? false }
-        guard_.onBecameKey = { [weak self] window in self?.keyReturn.windowBecameKey(window) }
-        guard_.onOcclusionChanged = { window in ChromiumPageWindowVisibility.parentOcclusionChanged(window) }
+        guard_.onBecameKey = { [weak self] window in
+            self?.keyReturn.windowBecameKey(window)
+            self?.windowBecameKey(window)
+        }
+        guard_.onOcclusionChanged = { [weak self] window in
+            ChromiumPageWindowVisibility.parentOcclusionChanged(window)
+            self?.windowOcclusionChanged(window)
+        }
         return guard_
     }()
     /// The one display-change observer (`CEFLayerHosting.displaysChanged` caps each resize wait). Made when CEF is ready.
@@ -281,7 +292,7 @@ final class CEFRuntime {
         let gate = initializeAfter
         let resources = Bundle.main.resourceURL
         let task = Task.detached(priority: .userInitiated) { () -> CEFLaunchPrep in
-            _ = await CEFRuntime.waitForInitializeGate(gate)
+            _ = await CEFRuntime.waitOffMain(for: gate)
             return CEFLaunchPrep(preparing: storage, resources: resources)
         }
         launchPrepTask = task
@@ -324,7 +335,8 @@ final class CEFRuntime {
         let gate = initializeAfter
         return Task.detached(priority: priority) { [libraryLoader] in
             if let candidate { CEFFrameworkPrefetch.readBinary(candidate) }
-            if await CEFRuntime.waitForInitializeGate(gate) { await CEFStartSteps.shared.point("map_waited_first_frame") }
+            // Posted, not awaited: a main-thread turn here held the map behind the first frame's open (CEFRuntime+OffMainGate).
+            if let waited = await CEFRuntime.waitOffMain(for: gate) { CEFRuntime.markOffMain("map_waited_first_frame", at: waited) }
             return libraryLoader(candidate)
         }
     }
@@ -442,13 +454,6 @@ final class CEFRuntime {
         try finishStart(loaded, prep: read, environment: environment, trigger: trigger)
     }
 
-    /// Returns once `gate` is open (at once when it is nil or already open); true when it waited.
-    static func waitForInitializeGate(_ gate: FirstFrameGate?) async -> Bool {
-        guard let gate, !gate.isOpen else { return false }
-        await gate.opened()
-        return true
-    }
-
     /// Starts mapping the shim and the framework in the background without
     /// initializing CEF, so a later first tab skips the load. For a moment
     /// that predicts a Chromium tab (the "+" menu or palette entry opening).
@@ -508,6 +513,13 @@ final class CEFRuntime {
             let started = clock.now
             try CEFStartSteps.shared.initialize { () throws(BootError) in try initialize(library, prep: prep, environment: environment) }
             state = .ready
+            // In-tree pages need fork API 39; an older engine keeps child-window pages, and says so in debug.cef.
+            InTreePages.shared.engineResolved(CEFInTreeCalls.support(shim: library.shim, apiVersion: library.shim.forkAPIVersion()))
+            // The fork cancels an in-tree page's alert, confirm or prompt that no handler takes: cmux asks them
+            // (`CEFTab+JSDialogs`). Child-window pages keep Chromium's own dialog.
+            library.shim.setJSDialogs(InTreePages.shared.isActive ? 1 : 0)
+            // In tree every chooser goes to the app from the start (`choosersGoToApp`); with the mode off nothing changes here.
+            if InTreePages.shared.isActive { library.shim.setFileDialogs(1); fileDialogTrace.routedToApp = true }
             CEFStartSteps.shared.timed("ready_hooks") {
                 startChildMonitor(); windowGuard.start(); ChromiumPageWindowMain.install()
                 observeDisplays()

@@ -6,6 +6,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -100,7 +101,8 @@ class BaseRedSkip(unittest.TestCase):
             self.assertEqual(text.count(
                 "GH_TOKEN_FALLBACK: ${{ secrets.BASE_RED_READ_TOKEN && github.token || " + fallback + "'' }}"),
                 count, name)
-            self.assertEqual(text.count("id: base-red-token"), mints, name)
+            # the routing token step itself; its pool and mint inputs (base-red-token-pool, -mint) are not it
+            self.assertEqual(len(re.findall(r"^\s*id: base-red-token$", text, re.M)), mints, name)
 
     def test_reusable_pipeline_declares_and_receives_the_read_token(self):
         """A reusable workflow reads only the secrets it declares and its caller passes (actionlint refuses the rest)."""

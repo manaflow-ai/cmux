@@ -18,6 +18,7 @@
 
 import { type FrameOwners, startFrameOwners } from "./frameOwners";
 import { acpmuxPerf, type AcpmuxPerf, percentile, round2, summary, typingSummary } from "./perf";
+import { browserShiftEnv, type RenderReport, type ShiftReport, ShiftSampler, startRenderCounts } from "./renderCounts";
 
 /** The record kinds the capture reports apart; any other kind is `other`. */
 export const CAPTURE_KINDS = ["tool_call", "tool_call_update", "agent_message_chunk", "other"] as const;
@@ -372,6 +373,10 @@ export type CaptureEnv = {
   watchDraws?(onDraw: () => void): { disconnect(): void } | undefined;
   /** The composer's key-to-paint recorder (perf.ts): on for the window, off again after unless it was on. */
   perf?: AcpmuxPerf;
+  /** Counts React's commits and rerenders by component for the window (renderCounts.ts). */
+  startRenders?(): { stop(): RenderReport };
+  /** Samples layout shifts per frame where the page has no `layout-shift` entries (WebKit; renderCounts.ts). */
+  startShifts?(): { frame(): void; stop(): ShiftReport };
 };
 
 /** The page's own environment. Its frame and timer functions are the page's as they were before
@@ -416,6 +421,8 @@ export function browserEnv(): CaptureEnv {
       typeof PerformanceObserver === "undefined" ? [] : (PerformanceObserver.supportedEntryTypes ?? []),
     startOwners: () => startFrameOwners(),
     perf: acpmuxPerf,
+    startRenders: () => startRenderCounts(),
+    startShifts: () => new ShiftSampler(browserShiftEnv()),
     watchDraws(onDraw) {
       if (typeof MutationObserver === "undefined") return undefined;
       const root = document.querySelector(".acpmux-scroll") ?? document.body;
@@ -503,10 +510,20 @@ export class ChatPerfCapture {
       let firstFrameAt: number | undefined;
       const owners = env.startOwners?.();
       if (owners) cleanups.push(() => owners.restore());
+      const renders = env.startRenders?.();
+      let renderReport: RenderReport | null = null;
+      const takeRenders = () => (renderReport ??= renders ? renders.stop() : null);
+      cleanups.push(takeRenders);
+      // Chromium reports layout shifts itself; elsewhere (WebKit) the sampler reads them per frame.
+      const sampler = env.supportedEntryTypes().includes("layout-shift") ? undefined : env.startShifts?.();
+      let shiftReport: ShiftReport | null = null;
+      const takeShifts = () => (shiftReport ??= sampler ? sampler.stop() : null);
+      cleanups.push(takeShifts);
       const onFrame = (time: number) => {
         frames.push(time);
         firstFrameAt ??= env.now();
         owners?.frame();
+        sampler?.frame();
         if (!draws) {
           drawn = this.pending;
           this.pending = [];
@@ -567,7 +584,13 @@ export class ChatPerfCapture {
         // `first_ms`: from the window's start to its first frame, null when it drew none.
         frames: { ...frameReport, first_ms: firstFrameAt === undefined ? null : round2(firstFrameAt - start) },
         long_tasks: longTaskSummary(longEntries, longType as "long-animation-frame" | "longtask" | null),
-        layout_shift: layoutShiftSummary(shifts),
+        // `source`: `observer` (Chromium's layout-shift entries, `sum` their score) or `sampled` (renderCounts.ts:
+        // rows and still surfaces that moved, no score); null where the page has neither.
+        layout_shift: shiftObserver
+          ? { source: "observer", ...layoutShiftSummary(shifts) }
+          : (takeShifts() ?? { source: null, count: null, sum: null }),
+        // Commits and component renders in the window, the most re-rendered components first (renderCounts.ts).
+        renders: takeRenders(),
         // Script time inside long animation frames, per second of the window; null without that entry type.
         script_ms_per_s: longType === "long-animation-frame" ? round2(scriptTotal(longEntries) / seconds) : null,
         keydown: eventObserver ? keydownSummary(keys) : null,

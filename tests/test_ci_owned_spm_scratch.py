@@ -927,6 +927,31 @@ class SeedRoot(unittest.TestCase):
         scratch.release_holders()
         self.assertEqual(self.seed_lease(), self.seed)
 
+    def test_the_seed_job_builds_in_a_provisioned_root_not_beside_its_checkout(self):
+        # 2026-11-30: the seed jobs moved to owned Macs, whose checkout is under the runner's own _work, and the
+        # seed job's mirror refused every pool ("not beside"). seed-build holds the root as the fast tier does.
+        env = {"CMUX_FAST_TIER_SEED_WORKSPACE": str(self.seed), "RUNNER_NAME": RUNNER}
+        self.assertEqual(scratch.seed_build(self.workspace, self.seed, env, store=self.store), self.seed)
+        self.assertEqual((self.seed / "Packages/macOS/B/Sources/b.swift").read_text(), "let b = 1\n")
+        # Held: a fast-tier job (or a second seed job) on this mini takes no root, and the seed job seeds nothing.
+        self.assertIsNone(scratch.seed_build(self.workspace, self.seed, env, store=self.store))
+
+    def test_the_seed_job_seeds_nothing_in_an_unknown_or_unprovisioned_root(self):
+        env = {"CMUX_FAST_TIER_SEED_WORKSPACE": str(self.seed), "RUNNER_NAME": RUNNER}
+        other = Path(self.tmp.name) / "runner/_work/elsewhere/cmux"
+        self.assertIsNone(scratch.seed_build(self.workspace, other, env, store=self.store))
+        (self.seed.parent / SEED_MARKER).unlink()
+        self.assertIsNone(scratch.seed_build(self.workspace, self.seed, env, store=self.store))
+
+    def test_the_seed_workflow_takes_the_root_and_gates_its_build_on_it(self):
+        text = (ROOT / ".github/workflows/cmux-next-fast-tier-seed.yml").read_text()
+        self.assertIn('owned_spm_scratch.py seed-build "$POOL_WORKSPACE"', text)
+        self.assertNotIn("exit 1\n          fi\n          rm -rf \"$POOL_WORKSPACE\"", text)
+        for step in ("Compute fast-tier cache keys", "Record the build's input times", "Run the fast tier",
+                     "Check that every build passed"):
+            block = text.split(f"- name: {step}\n", 1)[1].split("- name:", 1)[0]
+            self.assertIn("steps.root.outputs.root != ''", block, step)
+
     PREFIX = "cmux-next-fast-v3-swift-macOS-ARM64-aaaa-bbbb-cccc-"
 
     def build_seed_root(self):
@@ -1245,6 +1270,36 @@ class SeedRoot(unittest.TestCase):
                      "Check the settings exports", "Pack the exports for the base autofix",
                      "Pack the exports for the PR autofix", "Regenerate stale files"):
             self.assertIn("steps.spm-root.outputs.root || github.workspace", block(name).split("working-directory:", 1)[-1].split("\n", 1)[0], name)
+
+    def test_pr_autofix_mac_exports_build_in_a_shared_root(self):
+        """note-412: the PR autofix's Mac exports job takes a shared root (no seed) after Select Xcode, and
+        bun, the web bundles and both regenerators run there, building plain only when a root was taken.
+        The workspace's .git is still discarded at the end."""
+        text = (ROOT / ".github/workflows/cmux-next-pr-autofix.yml").read_text()
+        start = text.index("\n  action-exports:\n")
+        job = text[start:text.index("\n  repair:\n", start)]
+
+        def block(name):
+            found = job[job.index(f"- name: {name}\n"):]
+            end = found.find("\n      - ", 10)
+            return found if end < 0 else found[:end]
+
+        lease = block("Keep Swift package builds on this owned Mac")
+        self.assertIn("id: spm-root", lease)
+        self.assertIn("contains(runner.name, '-glaeda')", lease)
+        self.assertIn("continue-on-error: true", lease)
+        self.assertIn('owned_spm_scratch.py lease "$GITHUB_WORKSPACE"', lease)
+        self.assertNotIn("CMUX_FAST_TIER_OWNED_SEED", lease)
+        self.assertLess(job.index("- name: Select Xcode\n"), job.index("- name: Keep Swift package builds"))
+        for name in ("Give this job its own bun", "Install the restored web bundles", "Build the web bundles",
+                     "Regenerate the action exports", "Regenerate the settings exports"):
+            self.assertIn("${{ steps.spm-root.outputs.root || github.workspace }}",
+                          block(name).split("working-directory:", 1)[-1].split("\n", 1)[0], name)
+        self.assertIn('--from "$GITHUB_WORKSPACE/web-bundles-out"', block("Install the restored web bundles"))
+        for name in ("Regenerate the action exports", "Regenerate the settings exports"):
+            self.assertIn("CMUX_NEXT_JOB_BUILT: ${{ steps.spm-root.outputs.root && 'plain' || '' }}", block(name), name)
+        self.assertIn('rm -rf "$GITHUB_WORKSPACE/.git"',
+                      block("Discard the workspace repository (self-hosted reused workspace)"))
 
 if __name__ == "__main__":
     unittest.main()

@@ -172,6 +172,9 @@ pub struct PeerNotices {
     pub snapshot_reads: AtomicU64,
     /// Loaded copies unloaded to keep the store's memory bound (`Store::trim_memory`).
     pub snapshot_unloads: AtomicU64,
+    /// Copies a bound took before they were written (`Store::trim_kept`, `Store::trim_memory`):
+    /// each one is counted here, and the log tells them once a minute.
+    pub snapshot_bound_evictions: AtomicU64,
     /// Where a run of changed rows (`hub/peers/changes.rs`) spends its time, by stage: each
     /// notice's wait in its shard's queue, then per run the rows built before the writer lock,
     /// the wait for that lock, its hold, and the announcements after it. A fan-out round whose
@@ -264,6 +267,7 @@ impl PeerNotices {
             "kindsMs": kinds.iter().map(|(k, (_, us))| (k.clone(), us / 1000)).collect::<std::collections::BTreeMap<_, _>>(),
             "snapshotReads": self.snapshot_reads.load(Ordering::Relaxed),
             "snapshotUnloads": self.snapshot_unloads.load(Ordering::Relaxed),
+            "snapshotBoundEvictions": self.snapshot_bound_evictions.load(Ordering::Relaxed),
             "stages": self.stages.status(),
         })
     }
@@ -723,7 +727,7 @@ pub fn overloaded(load: Option<f64>, cores: usize) -> bool {
 
 /// This host now: its 1-minute load average against its cores (`getloadavg`, one sysctl).
 #[cfg(not(unix))]
-fn host_overloaded() -> bool {
+pub(crate) fn host_overloaded() -> bool {
     false
 }
 
@@ -738,7 +742,7 @@ fn host_cores() -> usize {
 
 /// This host now: its 1-minute load average against its cores (`getloadavg`, one sysctl).
 #[cfg(unix)]
-fn host_overloaded() -> bool {
+pub(crate) fn host_overloaded() -> bool {
     let mut load = [0f64; 1];
     // SAFETY: `load` holds the one sample asked for.
     let got = unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1;
@@ -1027,6 +1031,7 @@ pub fn daemon_status() -> Value {
     let mut status = global().status();
     if let Some(fields) = status.as_object_mut() {
         fields.insert("queues".into(), crate::server::queue_gauge::status());
+        fields.insert("log".into(), crate::log_repeats::status());
     }
     status
 }
@@ -1169,6 +1174,6 @@ fn peak_rss_bytes() -> Option<u64> {
     None
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "gauges_tests.rs"]
 mod tests;

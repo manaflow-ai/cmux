@@ -408,3 +408,50 @@ test("the long plan runs held shards without and with the pausing gate, and the 
   const journey = readFileSync(new URL("./cloud-journey.ts", import.meta.url), "utf8");
   expect(journey).toContain('process.env.CMUX_RESUME_MATRIX_PARK === "0" ? undefined');
 });
+
+describe("createWithProviderRetry", () => {
+  const lost = new Error('machine failed: {"error":{"code":"cloud.provider.unavailable","message":"VM API: HTTP 503: ServiceUnavailable (vm-provider.createPastDeadline)"}}');
+  const overdue = new Error('machine failed: {"error":{"code":"cloud.machine.create_overdue","message":"the machine\'s create did not settle within 300 s"}}');
+  test("asks again after a provider 503 and a create_overdue, waiting the backoff, and records each lost ask", async () => {
+    const waits: number[] = [];
+    let n = 0;
+    const r = await matrix.createWithProviderRetry(async () => { n++; if (n === 1) throw lost; if (n === 2) throw overdue; return "vm_ok"; }, { sleep: async (ms) => { waits.push(ms); } });
+    expect(r.value).toBe("vm_ok");
+    expect(waits).toEqual([30_000, 60_000]);
+    expect(r.retries.map((x) => x.attempt)).toEqual([1, 2]);
+    expect(r.retries[1]!.error).toContain("create_overdue");
+  });
+  test("a product error is thrown at once, never retried", async () => {
+    let n = 0;
+    await expect(matrix.createWithProviderRetry(async () => { n++; throw new Error("machine failed: guest daemon crashed"); }, { sleep: async () => undefined })).rejects.toThrow("guest daemon crashed");
+    expect(n).toBe(1);
+  });
+  test("gives up as CreateLost when the backoff runs out", async () => {
+    const e = await matrix.createWithProviderRetry(async () => { throw lost; }, { sleep: async () => undefined, backoffMs: [1, 2] }).catch((x) => x);
+    expect(e).toBeInstanceOf(matrix.CreateLost);
+    expect((e as matrix.CreateLost).retries).toHaveLength(3);
+  });
+  test("never starts a wait that ends past the latest start", async () => {
+    let t = 0;
+    const waits: number[] = [];
+    const e = await matrix.createWithProviderRetry(async () => { throw lost; }, { now: () => t, sleep: async (ms) => { waits.push(ms); t += ms; }, latestStartAt: 100_000 }).catch((x) => x);
+    expect(e).toBeInstanceOf(matrix.CreateLost);
+    expect(waits).toEqual([30_000, 60_000]);
+    expect((e as matrix.CreateLost).retries.at(-1)!.waited_ms).toBe(0);
+  });
+});
+
+describe("creates lost to the provider in the table", () => {
+  test("createLosses counts machines that never ran and the lost asks", () => {
+    const retry = { attempt: 1, machine: null, error: "cloud.provider.unavailable", waited_ms: 30_000 };
+    expect(matrix.createLosses([{ create_retries: [retry, retry], create_lost: true }, { create_retries: [retry] }, {}])).toEqual({ machines: 3, lost: 1, retried: 3 });
+  });
+  test("the table says so, so an empty row reads as the provider's, not the product's", () => {
+    const md = resumeMarkdown([], [{ pause_s: 3600, arm: "platform", after: 0, reason: "held: create lost to the provider after 5 ask(s): cloud.provider.unavailable" }], [], { machines: 5, lost: 5, retried: 25 });
+    expect(md).toContain("Creates lost to the provider: 5 of 5 machines never ran (25 lost ask(s) in all");
+    expect(md).toContain("held: create lost to the provider");
+  });
+  test("no line when nothing was lost", () => {
+    expect(resumeMarkdown([], [], [], { machines: 4, lost: 0, retried: 0 })).not.toContain("Creates lost");
+  });
+});

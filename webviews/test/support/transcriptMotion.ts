@@ -269,8 +269,28 @@ export function defineTranscriptMotion(options: TranscriptMotionOptions) {
   }
 
   const round = (value: number) => Math.round(value * 10) / 10;
+  /**
+   * Starts seen this frame, judged at the next sample: a gate in the page (offscreenMotion.ts) may end a
+   * motion in this same frame's animation callbacks, after this loop's callback ran and before the frame
+   * is drawn, so the reader never sees it start (cmux#65331 moved that gate's judgment into the frame,
+   * and this recorder began counting what it ends: 2 -> 73 `offscreen-start` over seeds 2,7,8,10,14).
+   * A start that has finished or been cancelled well before its own end time by then was never drawn
+   * mid-motion and is no start; every other one counts, as before. `stop` keeps the ones left.
+   */
+  let pendingStarts: { animation: Animation; at: number; end: number; start: AnimationStart }[] = [];
+  const settleStarts = (keepAll: boolean) => {
+    if (pendingStarts.length === 0) return;
+    const now = performance.now();
+    for (const { animation, at, end, start } of pendingStarts) {
+      const ended = animation.playState === "finished" || animation.playState === "idle";
+      if (!keepAll && ended && Number.isFinite(end) && now - at < end - 1) continue;
+      starts.push(start);
+    }
+    pendingStarts = [];
+  };
   /** Every animation started since the last frame inside the scroller (any property, any kind). */
   const sampleStarts = (scroller: HTMLElement | null, view: DOMRect | undefined) => {
+    settleStarts(false);
     if (!scroller || !view) return;
     for (const animation of document.getAnimations()) {
       if (startSeen.has(animation)) continue;
@@ -316,19 +336,24 @@ export function defineTranscriptMotion(options: TranscriptMotionOptions) {
                 ),
               ].join("+");
       const stack = stacks.get(animation);
-      starts.push({
-        target: key,
-        type,
-        what,
-        top: round(span.top - view.top),
-        bottom: round(span.bottom - view.top),
-        view: round(view.height),
-        frame: frames.length,
-        t: round(performance.now() - origin),
-        ...(owner && drawnEver.has(key) && !drawnLast.has(key) && { remount: true }),
-        ...(owner &&
-          owner !== target && { part: [...target.classList].slice(0, 2).join(".") || target.tagName.toLowerCase() }),
-        ...(stack && { stack }),
+      pendingStarts.push({
+        animation,
+        at: performance.now(),
+        end: Number(timing.endTime),
+        start: {
+          target: key,
+          type,
+          what,
+          top: round(span.top - view.top),
+          bottom: round(span.bottom - view.top),
+          view: round(view.height),
+          frame: frames.length,
+          t: round(performance.now() - origin),
+          ...(owner && drawnEver.has(key) && !drawnLast.has(key) && { remount: true }),
+          ...(owner &&
+            owner !== target && { part: [...target.classList].slice(0, 2).join(".") || target.tagName.toLowerCase() }),
+          ...(stack && { stack }),
+        },
       });
     }
   };
@@ -430,6 +455,7 @@ export function defineTranscriptMotion(options: TranscriptMotionOptions) {
       animations = [];
       inputs = [];
       starts = [];
+      pendingStarts = [];
       aimed = [];
       arrived = {};
       signatures.clear();
@@ -454,6 +480,7 @@ export function defineTranscriptMotion(options: TranscriptMotionOptions) {
     },
     stop() {
       recording = false;
+      settleStarts(true);
       observer.disconnect();
       return { frames, animations, inputs, starts, aimed, arrived };
     },

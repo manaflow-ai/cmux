@@ -56,7 +56,7 @@ fn auto_is_off(to: MoveTo) -> RpcError {
 pub(super) const SIGNED_OUT: &str = "auto.signed_out";
 
 /// Why the store did not take a move `to`, for the person.
-fn move_error(error: &AutoCloudError, to: MoveTo) -> RpcError {
+pub(super) fn move_error(error: &AutoCloudError, to: MoveTo) -> RpcError {
     let stays = "It stays where it is.";
     let (reason, why) = match (error.move_refusal(), error.code()) {
         (Some(MoveRefusal::Off), _) => return auto_is_off(to),
@@ -84,7 +84,16 @@ fn move_error(error: &AutoCloudError, to: MoveTo) -> RpcError {
             SIGNED_OUT,
             "cmux is not signed in on this computer yet; sign in, then try again".to_owned(),
         ),
-        (None, None) => ("auto.unreachable", "the Cloud did not answer; try again".to_owned()),
+        (None, None) => {
+            // Why no answer came (no network, a timeout), when it is known.
+            let detail = match error {
+                AutoCloudError::Transport { message, .. } if !message.trim().is_empty() => {
+                    format!(" ({})", message.trim())
+                }
+                _ => String::new(),
+            };
+            ("auto.unreachable", format!("the Cloud did not answer{detail}; try again"))
+        }
     };
     let text = format!("This chat was not moved to {}: {why}. {stays}", place(to));
     refused(reason, error.retryable(), text)
@@ -260,7 +269,7 @@ impl HolderHandle {
     /// the chat is an Auto chat (its registration got no answer): the words of a move the
     /// Cloud did not answer, which can be asked again.
     pub(crate) fn cloud_did_not_answer() -> RpcError {
-        let silent = AutoCloudError::transport("the Cloud did not answer in time");
+        let silent = AutoCloudError::transport("");
         move_error(&silent, MoveTo::Cloud)
     }
 }
@@ -280,6 +289,6 @@ impl<C: AutoCloud + 'static> Ctx<C> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "moves_tests.rs"]
 mod tests;

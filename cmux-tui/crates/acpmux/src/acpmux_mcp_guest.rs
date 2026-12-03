@@ -438,7 +438,7 @@ pub(super) async fn run_bounded(
 /// once and the command's end ([`late_outcome`]) once it exits, so the result of a command the
 /// caller stopped waiting on is kept, not dropped.
 pub(super) async fn run_bounded_noting(
-    mut command: cmux_process::Command,
+    command: cmux_process::Command,
     program: &str,
     argv: &[String],
     stdin: Option<&str>,
@@ -619,6 +619,6 @@ fn tools_list() -> Value {
     tools(&tools_with_artifacts(false))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_guest_tests.rs"]
 mod tests;

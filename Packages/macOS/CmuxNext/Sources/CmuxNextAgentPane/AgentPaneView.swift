@@ -158,6 +158,10 @@ public final class AgentPaneView: NSView {
         let contexts: [String: AcpmuxDecisionContexts.Context]
     }
     var questionKeyBinding: QuestionKeyBinding?
+    /// Transparent pass-through anchor positioned over a clicked New Tab omnibar button for native menus.
+    var toolbarMenuAnchor: NSView?
+    /// Presents and toggles native menus for the New Tab omnibar's trailing buttons.
+    let toolbarMenuPresenter = AgentPaneNewTabToolbarPresenter()
     /// The page's menu shown past the window's edge (AgentPaneView+Popup).
     var popupHostStorage: WebPopupHost?
     var projectPaletteID: String?
@@ -264,7 +268,11 @@ public final class AgentPaneView: NSView {
             // A chat's drawn copy is kept only outside incognito (``AgentPaneChatSnapshots``).
             let keepsSnapshots = { @MainActor [weak model] in model?.sendIsIncognito.map { !$0() } ?? false }
             provider.keepsChatSnapshots = keepsSnapshots
-            let resources = AgentPageResources(session: { [weak model] in model?.sessionId }, allowed: keepsSnapshots)
+            // A page that opens on a subagent draws none of its chat's copy or kept tail: those are the
+            // chat's view (its hat, its rail, its rows at another width). The loading state covers the
+            // pane until the page draws the subagent.
+            let servesChatCopy = { @MainActor [weak model] in model.map { !$0.opensOnSubagent } == true && keepsSnapshots() }
+            let resources = AgentPageResources(session: { [weak model] in model?.sessionId }, allowed: servesChatCopy)
             pageResources = resources
             guard let page = AgentPanePageHost.makePage(root: index.deletingLastPathComponent(), testRoot: testRoot, provider: provider, renderRate: renderRate,
                                                                  chromium: chromium, panelProvider: panelProvider, resources: resources, chatModel: model)
@@ -296,7 +304,7 @@ public final class AgentPaneView: NSView {
             // background is the one surface token, or clear over a see-through
             // window (plans/cmux-next/windows.md).
             WebTheme.installUserScripts(on: configuration.userContentController)
-            if let script = AgentPaneTunables.documentScript {
+            if let script = AgentPaneTunables.pageDocument.script {
                 configuration.userContentController.addUserScript(
                     WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             }
@@ -339,6 +347,7 @@ public final class AgentPaneView: NSView {
             self?.invokeTabRowTool(id, menuItemID: menuItemID)
         }
         model.onCustomizationsMenuRequested = { [weak self] point in self?.popCustomizationsMenu(at: point) ?? false }
+        model.onNewTabToolbarMenuRect = { [weak self] button, rect in self?.presentNewTabToolbarMenu(button, rect: rect) ?? false }
         model.onTabRowToolMenuRequested = { [weak self] id, menuItemID in
             self?.onNativeToolMenuRequested?(id, menuItemID)
         }
@@ -365,7 +374,7 @@ public final class AgentPaneView: NSView {
         // macOS has no public switch, so this uses WebKit's
         // `_setDrawsBackground:` SPI through checked KVC (as `WebKitTab`
         // does); without it the pane keeps WebKit's backing.
-        CheckedKVC.set("drawsBackground", to: false, on: webView)
+        CheckedKVC.set("drawsBackground", to: false, on: webView); webView.underPageBackgroundColor = .clear
         // Web Inspector and profiling for the pane in every build (Inspect Element, Cmd-Opt-I).
         webView.isInspectable = true
         model.onSaveFile = { [weak self] save in try await self?.savePanel.save(save, window: self?.window) ?? false }
@@ -405,7 +414,7 @@ public final class AgentPaneView: NSView {
         }
         installTransport()
         installContextMenu()
-        ground.install(in: self)
+        ground.install(in: self); performWithTheme { ground.paint(AgentPaneTheme.pageBackground(themeTokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds)) }
         if page == nil {
             navigation.view = self
             webView.navigationDelegate = navigation
@@ -432,7 +441,7 @@ public final class AgentPaneView: NSView {
     }
 
     private func applyIconFamily() {
-        let family = AgentPaneTunables.documentAttributes["icon-family"] ?? ""
+        let family = AgentPaneTunables.pageDocument.attributes["icon-family"] ?? ""
         if let page {
             page.setDocumentAttribute("icon-family", family)
         } else {
@@ -635,6 +644,10 @@ public final class AgentPaneView: NSView {
         model.transport.onPeerApprovalsOff = nil
         model.onTabRowToolMenuRequested = nil
         model.onCustomizationsMenuRequested = nil
+        model.onNewTabToolbarMenuRect = nil
+        toolbarMenuPresenter.dismiss()
+        toolbarMenuAnchor?.removeFromSuperview()
+        toolbarMenuAnchor = nil
         onNativeToolMenuRequested = nil
         model.transport.onQuestionStateChanged = nil
         model.onQuestionKeySessionChange = nil
@@ -664,6 +677,7 @@ public final class AgentPaneView: NSView {
         super.viewDidHide()
         dictation.handle(.stop)
         dismissProjectPalette()
+        toolbarMenuPresenter.dismiss()
         popupHostStorage?.dismiss()
         // Hidden, itself or an ancestor (a workspace switch): toasts stop avoiding its composer.
         toastAvoidanceMoved()
@@ -681,7 +695,7 @@ public final class AgentPaneView: NSView {
 
     public override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        themeFollower.rebind(); redraw.paneWired(self)
+        themeFollower.rebind(); if superview != nil { applyTheme() }; redraw.paneWired(self); loadingView.sightMayHaveChanged() // parked or back in a pane
         // Left the drawn keep by any path (a pane took it back, the closed-tab retirer moved it): no longer away.
         if page?.isDrawnAway == true, AgentPageDrawnParking.holding(self) == nil { cameBackDrawn() }
         // Parked off screen or back in a pane, in the same window (no window move tells the probe): the socket

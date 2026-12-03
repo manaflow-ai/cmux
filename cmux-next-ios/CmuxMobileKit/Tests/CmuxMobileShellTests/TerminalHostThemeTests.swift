@@ -63,4 +63,26 @@ import Testing
         let older = frame.replacingOccurrences(of: ##","terminal":["background = #2b0b3f","foreground = #f9e79f"]"##, with: "")
         #expect(try #require(CmuxMobileMacAppearance.decode(Data(older.utf8))).terminal == nil)
     }
+
+    /// The Mac's terminal font (`look.terminal_font`) rides on the theme: its size replaces the
+    /// phone's Settings size, its family is set after a reset; a bad `look` drops alone.
+    @Test func theMacsTerminalFontComesWithItsTheme() throws {
+        let palette = (0..<8).map { "\"#0\($0)0000\"" }.joined(separator: ",")
+        let frame = ##"{"theme":{"background":"#000000","foreground":"#ffffff","palette":[\##(palette)],"accent":"neutral","background_opacity":1},"terminal":["background = #2b0b3f","foreground = #f9e79f"],"look":{"chrome_style":"card","terminal_font":{"family":"JetBrains Mono","size":15}}}"##
+        let appearance = try #require(CmuxMobileMacAppearance.decode(Data(frame.utf8)))
+        #expect(appearance.look?.terminalFont == .init(family: "JetBrains Mono", size: 15))
+        let theme = try #require(CmuxMobileTerminalTheme(appearance: appearance))
+        #expect(theme.fontFamily == "JetBrains Mono")
+        #expect(theme.fontSize == 15)
+        let text = theme.configText(seeThrough: false, fontFamily: theme.fontFamily)
+        #expect(text.hasPrefix(theme.configText))
+        #expect(text.hasSuffix("font-family =\nfont-family = \"JetBrains Mono\"\n"))
+        #expect(theme.configText(seeThrough: false, fontFamily: nil).hasSuffix("\nfont-family =\n"))
+
+        let bad = frame.replacingOccurrences(of: ##""size":15"##, with: ##""size":"big""##)
+        let kept = try #require(CmuxMobileMacAppearance.decode(Data(bad.utf8)))
+        #expect(kept.look == nil)
+        #expect(kept.terminal == ["background = #2b0b3f", "foreground = #f9e79f"])
+        #expect(CmuxMobileTerminalTheme(appearance: kept)?.fontSize == nil)
+    }
 }

@@ -1,11 +1,9 @@
 name: cmux Dev try build (ahead)
 
-# iPhone DEV, built ahead (cmuxterm-hq docs/design/ios-dev-channels.md, "Built ahead"): every head of a
-# same-repository pull request into feat-cmux-next that touches the iPhone app asks the build fleet for its cmux Dev
-# device app, the same step `cmux-next-ios/scripts/try.sh` asks for (scripts/ci/cmux-next-ios-sim.sh try, sent as
-# `shots try=dev`, artifact artifacts/ios-sim/evidence.zip, step key cnx-ios-try-try-<sha12>). The controller
-# answers a later submit under that key with this step (ci_step.go existingStep), so `try.sh N`, or the Try a pull
-# request picker in cmux Dev (Settings > Developer), only downloads, signs and installs it.
+# A pull request does not build the cmux Dev device app. try.sh asks the fleet for that commit when someone
+# runs it (scripts/ci/cmux-next-ios-sim.sh try, sent as `shots try=dev`, artifact artifacts/ios-sim/evidence.zip,
+# step key cnx-ios-try-try-<sha12>). The controller answers a later submit under that key with the existing step
+# (ci_step.go existingStep). This file keeps that same submit; it does not start on pull_request.
 #
 # Lowest priority (--background): it queues after every foreground step and a foreground step may take its host,
 # never ahead of a nightly. Advisory: never a required check.
@@ -23,19 +21,7 @@ name: cmux Dev try build (ahead)
 # a0a4b2d1 a refused submit, client exit 1, was read as a device app that did not build.)
 
 on:
-  pull_request:
-    branches: [feat-cmux-next]
-    # Only events that bring a new head. A second run at the same head (ready_for_review, reopened) cancelled the
-    # first one's fleet step through the concurrency group, and the controller then refuses the key, which names the
-    # cancelled step ("409: step_key already names a different step"; a0a4b2d1, 2026-11-26).
-    types: [opened, synchronize]
-    paths:
-      - "cmux-next-ios/**"
-      - "Packages/iOS/**"
-      - "Packages/Shared/**"
-      - "scripts/ci/cmux-next-ios-sim.sh"
-      - ".github/workflows/cmux-next-ios-try-ahead.yml"
-      - "!**/*.md"
+  workflow_dispatch:
 
 permissions: {}
 
@@ -50,8 +36,9 @@ env:
 jobs:
   build-ahead:
     name: cmux Dev try build (fleet)
-    # The fleet takes same-repository pull requests only; with the gateway unset nothing runs.
-    if: ${{ github.repository_owner == 'manaflow-ai' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_EVAL_STEP_GATEWAY != '' }}
+    # A pull request does not reach this job: the workflow has no pull_request trigger, and a manual dispatch
+    # does not submit a fleet build either.
+    if: ${{ github.event_name == 'pull_request' && github.repository_owner == 'manaflow-ai' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_EVAL_STEP_GATEWAY != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone host pins)
     # The step's run is about 3.3 min (cached FFI) or 6.7 min (cold); its wait at the lowest class can pass this bound
     # (2026-11-23: over 5 h behind 116 simulator jobs). A job that times out leaves the step queued under its key, so

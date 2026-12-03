@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 use super::*;
 use crate::peer::{Peer, PeerNotice};
 use std::time::Duration;

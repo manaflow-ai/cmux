@@ -1,6 +1,6 @@
 {
   "rust_src": "cmux-tui/crates/cmux-window-rules/src",
-  "ffi_src": ["cmux-tui/crates/cmux-layout-reducer-ffi/src/window_rules*.rs"],
+  "ffi_src": ["cmux-tui/crates/cmux-layout-reducer-ffi/src/window_rules*.rs", "cmux-tui/crates/cmux-layout-reducer-ffi/src/window_rules*/*.rs"],
   "sources_root": "Packages/macOS/CmuxNext/Sources/CmuxNextWindowRules",
   "output": "WindowRulesWire.generated.swift",
   "imports": [],

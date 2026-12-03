@@ -168,6 +168,6 @@ fn attribute<'a>(tag: &'a str, tag_lower: &str, name: &str) -> Option<&'a str> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "icon_fit_tests.rs"]
 mod tests;

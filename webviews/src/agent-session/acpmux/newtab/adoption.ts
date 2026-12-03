@@ -203,11 +203,9 @@ export function useLostSharedPart(
 /// spare prepared with the tab's context (NewTabSparePool) gets such an adopt.
 export function sameNewTabScreen(a: NewTabHost | undefined, b: NewTabHost): boolean {
   if (!a) return false;
-  // Start folder is the chat's: an adopt applies it in place (App adoptNewTab). A split's Open Tabs list
-  // (NewTabPage.split) is a prop of the mounted screen (PaneBody `openTabs`), so a spare adopted by a split
-  // keeps its screen and draws the list in the adopt's render. A remount showed the old screen for frames.
-  const { inputToken: _a1, omnibar: _a2, start: _a3, openTabs: _a4, ...left } = a;
-  const { inputToken: _b1, omnibar: _b2, start: _b3, openTabs: _b4, ...right } = b;
+  // Start folder is the chat's: an adopt applies it in place (App adoptNewTab).
+  const { inputToken: _a1, omnibar: _a2, start: _a3, ...left } = a;
+  const { inputToken: _b1, omnibar: _b2, start: _b3, ...right } = b;
   return sameValue(left, right);
 }
 

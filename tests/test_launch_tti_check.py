@@ -340,10 +340,33 @@ class KeptMarksTests(unittest.TestCase):
         dropped = [v for k, v in marks.items() if k.startswith("cef.step.") and k not in kept]
         self.assertTrue(all(v >= latest_kept for v in dropped))
 
+    def test_the_chat_path_marks_survive_a_full_line(self):
+        marks = {f"cef.step.s{i:03d}": float(i) for i in range(tti.KEPT_MARKS_MAX + 30)}
+        late = {name: 1600.0 + i for i, name in enumerate(tti.CHAT_PATH_MARKS)}
+        marks.update(late)
+        marks.update({"main_start": 50.0, "agent_pane.painted": 1550.0})
+        kept = tti.kept_marks(marks)
+        self.assertEqual(tti.KEPT_MARKS_MAX, len(kept))
+        for name, value in late.items():
+            self.assertEqual(value, kept[name])
+
     def test_load_reads_a_number_or_nothing(self):
         value = tti.load_1m()
         self.assertTrue(value is None or value >= 0)
 
+
+
+class KeepHelpersTests(unittest.TestCase):
+    def test_every_measured_launch_keeps_the_dev_builds_helpers(self):
+        env = tti.keep_helpers({"HOME": "/h"})
+        self.assertEqual("1", env["CMUX_DEV_KEEP_HELPERS"])
+        launched = tti.launch_env(env, Path("/h/probe.csv"), "in_app")
+        self.assertEqual("1", launched["CMUX_DEV_KEEP_HELPERS"])
+
+    def test_the_variable_is_the_one_the_app_reads(self):
+        swift = (Path(__file__).resolve().parents[1] / "Packages" / "macOS" / "CmuxNext" / "Sources" / "CmuxNextDaemon"
+                 / "Launch" / "DevBuildReaper.swift").read_text()
+        self.assertIn(f'keepHelpersKey = "{tti.KEEP_HELPERS_VARIABLE}"', swift)
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,9 +9,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-python3 - "$ROOT/.github/workflows/nightly.yml" "$TMP/step.sh" <<'PY'
+python3 - "$ROOT/.github/workflows/nightly.yml" "$TMP/step.sh" "$ROOT/tests" <<'PY'
 import sys, yaml
-wf = yaml.safe_load(open(sys.argv[1]))
+sys.path.insert(0, sys.argv[3])
+from nightly_workflow_text import nightly_text
+wf = yaml.safe_load(nightly_text())
 for job in wf["jobs"].values():
     for step in job.get("steps", []):
         if step.get("name") == "Checkout build ref (warm nightly-next builder)":

@@ -150,18 +150,41 @@ class Jobs(unittest.TestCase):
         # A bench that outgrows the headroom must lose the hog, not the CI runner (webview-x0.1-mem ended as
         # "the runner has received a shutdown signal", run 46338597157).
         held = lab.Load("mem", 1, 0)
-        real = lab.meminfo
+        real, real_scope = lab.meminfo, lab.hog_scope
         lab.meminfo = lambda field: (64 << 20) if field == "MemAvailable" else 0
+        lab.hog_scope = lambda: []
         try:
             held.start()
         finally:
-            lab.meminfo = real
+            lab.meminfo, lab.hog_scope = real, real_scope
         hog = held.procs[0]
         self.assertEqual(open(f"/proc/{hog.pid}/oom_score_adj").read().strip(), "1000")
         os.kill(hog.pid, signal.SIGKILL)
         hog.wait()
         held.stop()
         self.assertTrue(held.detail.get("hogOomKilled"))
+
+    def test_the_mem_hog_runs_in_its_own_scope_where_systemd_and_sudo_allow(self):
+        # Its OOM kill counts against the cgroup it sits in: in the runner's unit (OOMPolicy=stop) it stopped the
+        # runner (daemon-x1-mem, run 46536891430). Its own scope, at OOMPolicy=continue, loses only the hog.
+        scope = lab.hog_scope()
+        if scope:
+            self.assertEqual(scope[:4], ["sudo", "-n", "systemd-run", "--scope"])
+            self.assertIn("OOMPolicy=continue", scope)
+            self.assertIn(f"--uid={os.getuid()}", scope)
+            self.assertEqual(scope[-1], "--")
+            held = lab.Load("mem", 1, 0)
+            real = lab.meminfo
+            lab.meminfo = lambda field: (64 << 20) if field == "MemAvailable" else 0
+            try:
+                held.start()
+            finally:
+                lab.meminfo = real
+            self.assertTrue(held.detail["ownScope"])
+            held.stop()
+            self.assertFalse(held.detail.get("hogOomKilled"))
+        else:
+            self.assertEqual(scope, [])
 
     def test_the_cpu_load_yields_to_the_daemon(self):
         # At nice 0 the 100 workers took 11/12 of every CPU and the restart a person waits on took 6.2 s

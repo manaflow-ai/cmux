@@ -10,12 +10,12 @@ import React, {
   useCallback,
   useEffect,
   useEffectEvent,
-  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
+  useInsertionEffect,
 } from "react";
 import { useScrollEdges } from "../../../ui/scrollEdges";
 import { MODIFIER_KEYS, useKeyStyleSettings, useListKeys } from "../../../ui/useListKeys";
@@ -84,7 +84,6 @@ import { AllChatsList } from "./AllChatsList";
 import { type LoadChatsPage } from "./allChatsListModel";
 import { ChatCards } from "./ChatCards";
 import { ClosedList } from "./ClosedList";
-import { OpenTabsList } from "./OpenTabsList";
 import { NowPlayingPlayer } from "./NowPlayingPlayer";
 import { NewTabWidgets } from "./NewTabWidgets";
 import { type NowPlayingCommand } from "./nowPlayingPlayerModel";
@@ -100,7 +99,6 @@ import { initialRecentProject } from "./recentProject";
 import { startedProjectChoices, cloudPickChoices, rememberCloudPick, rememberStartedProject } from "./startedProject";
 import { callNative } from "../callNative";
 import {
-  exactMatch,
   canonicalAddress,
   defaultSelection,
   isAddress,
@@ -114,6 +112,7 @@ import {
   shortHost,
   type ScreenRow,
   pageChatCards,
+  exactMatch,
   returnRow,
   attachedRows,
   commandRows,
@@ -183,6 +182,9 @@ import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { KeyHint } from "../../../ui/KeyHint";
 import type { EvacuateState } from "../place/placeModel";
 import type { ComputerUsePlace } from "../computerUse/computerUseState";
+import { useTabRow } from "../header/tabRow";
+import { NewTabOmnibar } from "./NewTabOmnibar";
+import type { NewTabToolbarMenuButton, NewTabToolbarMenuRect } from "./newTabOmnibarModel";
 
 /// A prompt stays in the page (the tab becomes the chat).
 /// Browser picks navigate the page's own tab by default; `beside` opens a new tab where links go
@@ -228,8 +230,7 @@ export type NewTabScreenActions = NewTabCommandActions & {
   /// A chat's last command list from acpmux (direct.ts `sessionCommands`): the `/` menu lists the
   /// newest chat's in its folder until its own deferred chat answers.
   readChatCommands?(sessionId: string): Promise<SlashCommand[]>;
-  /// `here`: an Open Tabs pick, moved into this pane (cx-jfo7).
-  onJump(target: "tab" | "workspace" | "here" | "closed", id: string): void;
+  onJump(target: "tab" | "workspace" | "closed", id: string): void;
   /// A Commands palette action row (`omnibar.actions`): the host runs it as the palette would (`app.action`).
   onAction?(id: string): void;
   onOpenSession(sessionId: string): void;
@@ -309,6 +310,8 @@ export type NewTabScreenActions = NewTabCommandActions & {
   /// The one-time Cloud hint (cloudChatHintModel.ts) is due: shown over the strip while Cloud isn't
   /// the mode; its Use Cloud is this page's Cloud pick.
   cloudHint?: { onClose(): void };
+  /// Opens a native omnibar toolbar menu (Extensions, Browser Profile, More) anchored to the button rect.
+  onToolbarMenu?(button: NewTabToolbarMenuButton, rect: NewTabToolbarMenuRect): void;
 };
 
 /// The agent's model, effort and speed chip (App's composer chips) for the prompt's agent and project.
@@ -328,8 +331,6 @@ type Props = NewTabScreenActions & {
   /// The host's project folders (`project.list` and the page's list), so a removed folder never becomes
   /// the start project. Absent or empty (not loaded): every local chat folder counts; `null`: none does.
   knownProjects?: readonly string[] | null;
-  /// Workspace tabs to move here (a split's page, cx-jfo7).
-  openTabs?: NewTabHost["openTabs"];
   inputToken?: string;
   now?: number;
   /// The tab's inherited folder: where the project picker starts.
@@ -456,6 +457,7 @@ const NO_PROJECTS: Project[] = [];
 /// and open-tab rows show only when relevant (cx-e2aa); recent chats are cards. Keys typed anywhere go to the field.
 export function NewTabScreen(props: Props) {
   const nt = useNt();
+  const tabRowHeight = useTabRow().height;
   // Shown or opened content appears at once; exits keep their fades (noEntryMotion.ts).
   useNoEntryMotion();
   const { snapshot, omnibar = EMPTY_OMNIBAR, location, lastAgent, home, now, inputToken } = props;
@@ -1232,7 +1234,11 @@ export function NewTabScreen(props: Props) {
           },
         }
       : undefined;
-  const { auth: targetAuth, recheck: recheckTarget } = useSessionAuth(
+  const {
+    auth: targetAuth,
+    drawn: drawnAuth,
+    recheck: recheckTarget,
+  } = useSessionAuth(
     authQuery,
     parentSignIn?.readSessionAuth,
     parentSignIn?.authEpoch,
@@ -1511,31 +1517,33 @@ export function NewTabScreen(props: Props) {
   const t = useT();
   // A send held while acpmux starts or reconnects stays in the prompt (sendWhenReady.ts).
   const heldForHost = useSyncExternalStore(sendsHeldForHost.subscribe, sendsHeldForHost.get);
-  const targetAuthText = authText(targetAuth, t);
-  const signedOut = authBlocksSend(targetAuth);
+  // What the page draws: while the start folder's check runs, the last verdict for this harness (sessionAuth.ts
+  // `drawn`), so an adopted spare's first frame has its sign-in line. Only `targetAuth` holds a send.
+  const targetAuthText = authText(drawnAuth, t);
+  const signedOut = authBlocksSend(drawnAuth);
   /// Signed-out fix: the agent's own login in a terminal tab on this Mac (same as the model chip's Sign In),
   /// else the host's account sign-in; none for a chat elsewhere.
-  const signedOutAgent = targetAuth?.harness ?? localHarness;
+  const signedOutAgent = drawnAuth?.harness ?? localHarness;
   const signedOutLogin =
-    targetAuth?.login?.kind === "terminal" && !targetAuth.login.host && !targetAuth.host
-      ? targetAuth.login.command
+    drawnAuth?.login?.kind === "terminal" && !drawnAuth.login.host && !drawnAuth.host
+      ? drawnAuth.login.command
       : signedOutAgent
         ? parentSignIn?.signedOut[signedOutAgent] || undefined
         : undefined;
   const signInNow =
     signedOutLogin && signedOutAgent
       ? () => parentSignIn?.logIn(signedOutAgent, signedOutLogin)
-      : targetAuth?.credential === "cmux" && parentSignIn?.loginSession
-        ? () => parentSignIn.loginSession?.(targetAuth)
+      : drawnAuth?.credential === "cmux" && parentSignIn?.loginSession
+        ? () => parentSignIn.loginSession?.(drawnAuth)
         : undefined;
   const signInFirst = (() => {
-    if (!targetAuth) return undefined;
-    const party = authParty(targetAuth, t);
+    if (!drawnAuth) return undefined;
+    const party = authParty(drawnAuth, t);
     return party.kind === "cmux"
       ? t("auth.signInFirst", { name: "cmux" })
       : party.kind === "login" && party.agent
         ? t("auth.signInFirst", { name: party.agent })
-        : authLoginText(targetAuth, t);
+        : authLoginText(drawnAuth, t);
   })();
   const chrome = useComposerChrome();
   // Chat composer's footer look (composerSettings.ts plainFooter); the New Tab row draws the same chips (composerLocation.css).
@@ -2750,11 +2758,10 @@ export function NewTabScreen(props: Props) {
       </div>
     </ChromeArea>
   );
-  // The page's lists: open tabs to move here, Recently Closed, recent chats. In the stage layout
+  // The page's lists: Recently Closed, recent chats. In the stage layout
   // they sit under the cards, over the composer.
   const lists = (
     <>
-      {props.openTabs && <OpenTabsList tabs={props.openTabs} onMoveHere={(id) => props.onJump("here", id)} />}
       {sections.closed && !minimal && <ClosedList items={closed} onReopen={(id) => props.onJump("closed", id)} />}
       {sections.chats !== "none" && !allChats && !minimal && (
         <ChatCards
@@ -2828,7 +2835,7 @@ export function NewTabScreen(props: Props) {
             <span className="nt-signed-out-actions">
               {signInNow && (
                 <button type="button" className="acpmux-trust-ask-action" onClick={signInNow}>
-                  {authLoginText(targetAuth, t)}
+                  {authLoginText(drawnAuth, t)}
                 </button>
               )}
               <button type="button" className="acpmux-trust-ask-action" onClick={() => openSetup()}>
@@ -3315,13 +3322,28 @@ export function NewTabScreen(props: Props) {
         parentSignIn && {
           ...parentSignIn,
           signedOut: offMachine || remoteTarget ? {} : parentSignIn.signedOut,
-          sessionAuth: targetAuth,
+          sessionAuth: drawnAuth,
           recheckSession: recheckTarget,
-          loginSession: () => parentSignIn.loginSession?.(targetAuth),
+          loginSession: () => parentSignIn.loginSession?.(drawnAuth),
         }
       }
     >
-      <OnNewTab.Provider value={true}>{page}</OnNewTab.Provider>
+      <OnNewTab.Provider value={true}>
+        <div
+          className="nt-omnibar-shell"
+          data-under-tabs={tabRowHeight > 0 ? "true" : undefined}
+          style={tabRowHeight > 0 ? ({ "--nt-omni-tab-row-h": `${tabRowHeight}px` } as React.CSSProperties) : undefined}
+        >
+          <NewTabOmnibar
+            omnibar={omnibar}
+            onOpen={props.onOpen}
+            onSearch={props.onSearch}
+            onJump={props.onJump}
+            onToolbarMenu={props.onToolbarMenu}
+          />
+          {page}
+        </div>
+      </OnNewTab.Provider>
     </SignInContext.Provider>
   );
 }

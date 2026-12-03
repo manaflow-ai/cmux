@@ -30,6 +30,7 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from codegen.swift_ffi.codable import CodableEmitter  # noqa: E402
 from codegen.swift_ffi.emit import HEADER_MARK, BindingError, Emitter, MethodEmitter, MethodSource  # noqa: E402
 from codegen.swift_ffi.rust_types import (  # noqa: E402
     RustReadError, read_crate, read_file, read_function, read_ops,
@@ -75,7 +76,23 @@ def render(bindings: dict[str, Any], repo_root: Path) -> str:
     items = read_crate(src)
     emitter = Emitter(items, bindings)
     methods = MethodEmitter(emitter, bindings.get("methods", {}), method_sources(bindings, repo_root, src, items))
-    return emitter.render(list(bindings["types"]), methods.render())
+    rendered = emitter.render(list(bindings["types"]), methods.render())
+    codable = CodableEmitter(items, bindings, emitter.swift_type).render()
+    return rendered + "".join(f"\n{body}\n" for body in codable)
+
+
+def _module_items(path: Path) -> dict:
+    """The structs and enums a dispatch file's arms can read: its own, its `#[path]` submodules' (`<stem>/*.rs`)
+    and, for a submodule, its parent's and siblings' (a request struct split out of a long dispatch file)."""
+    parent = path.parent.with_suffix(".rs")
+    root = parent if parent.is_file() else path
+    files = [root, *sorted((root.parent / root.stem).glob("*.rs"))]
+    items: dict = {}
+    for file in files:
+        if file.is_file():
+            for item in read_file(file, file.parent):
+                items.setdefault(item.name, item)
+    return items
 
 
 def method_sources(bindings: dict[str, Any], repo_root: Path, src: Path, items: dict) -> dict[str, MethodSource]:
@@ -85,7 +102,7 @@ def method_sources(bindings: dict[str, Any], repo_root: Path, src: Path, items: 
         return {}
     paths = sorted({path for pattern in bindings.get("ffi_src", []) for path in repo_root.glob(pattern)})
     ops = read_ops(paths)
-    local = {path: {item.name: item for item in read_file(path, path.parent)} for path in paths}
+    local = {path: _module_items(path) for path in paths}
     by_name: dict[str, list] = {}
     for item in items.values():
         by_name.setdefault(item.name, []).append(item)

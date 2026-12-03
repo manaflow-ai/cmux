@@ -1,3 +1,4 @@
+import CmuxNextWakeups
 import Foundation
 
 /// How a tab joins this host's live Chromium window (`addToWindow`): it takes the spare page made
@@ -34,8 +35,20 @@ extension CEFPaneHost {
               let shim = runtime.shim, shim.tabWindowID(browser) != 0 else { return nil }
         adoptablePlaceholder = false
         placeholder = nil
-        // An agent-driven tab's address loads in `attach`, after its guard is set (`takeInitialURLString`).
-        let url = tab.takeInitialURLString()
+        // An agent-driven tab defers its creation URL to `loadAfterAttach` so the shim guard is set before it loads
+        // (`takeInitialURLString`). Here the placeholder is frozen until `thaw()` answers, so move `loadAfterAttach`
+        // into the post-thaw load: `attach` still applies the shim guard first, and the URL loads only after thaw
+        // (with the `adoptedCommitCheck` safety net).
+        let creationURL = tab.takeInitialURLString()
+        let url: String
+        if !creationURL.isEmpty {
+            url = creationURL
+        } else if let deferred = tab.loadAfterAttach {
+            tab.loadAfterAttach = nil
+            url = deferred.absoluteString
+        } else {
+            url = ""
+        }
         blank.handBrowserOver()
         // Activated as `joinSparePage` does: a never-shown placeholder may still count hidden in Chromium.
         _ = shim.tabActivate(browser)
@@ -62,12 +75,18 @@ extension CEFPaneHost {
             self.runtime.shim?.loadURL(browser, url)
             // The safety net: a first navigation that never committed loads once more, so the worst case is a slow
             // open, never an empty tab. Once only, never after a commit, never over another address the tab was
-            // sent to meanwhile: no second load of a page that opened.
-            try? await Task.sleep(for: budget)
-            guard self.runtime.tabsByBrowser[browser] === tab, tab.browserID == browser, !tab.isClosed, tab.committedURL == nil,
-                  Self.isSameAddress(tab.state.url, url) else { return }
-            CEFPageFreeze.devTools.thaw(browser, runtime: self.runtime)
-            self.runtime.shim?.loadURL(browser, url)
+            // sent to meanwhile: no second load of a page that opened. A one-shot deadline the tab holds, which its
+            // commit cancels (`CEFTab.adoptedCommitCheck`), so a page that opened wakes nothing.
+            let check = DemandTimer(owner: "CEFPaneHost.adoptedCommit")
+            tab.adoptedCommitCheck = check
+            check.schedule(after: budget, reason: "adopted page commit check") { @MainActor [weak self, weak tab] in
+                guard let self, let tab, tab.adoptedCommitCheck === check else { return }
+                tab.adoptedCommitCheck = nil
+                guard self.runtime.tabsByBrowser[browser] === tab, tab.browserID == browser, !tab.isClosed, tab.committedURL == nil,
+                      Self.isSameAddress(tab.state.url, url) else { return }
+                CEFPageFreeze.devTools.thaw(browser, runtime: self.runtime)
+                self.runtime.shim?.loadURL(browser, url)
+            }
         }
         // Never inside Chromium's creation stack (this may run inside OnAfterCreated, `windowCreated`).
         endOfTurn { [weak self] in self?.adoptParkedTabs() }
