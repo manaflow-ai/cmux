@@ -660,8 +660,7 @@ supervise_one() {
 # runs (tests/ID with an rc file) beyond the newest IOS_LIVE_RECLAIM_KEEP (default 3) go. A tree is renamed aside
 # under the lock and deleted after, so a driver waits for a rename, never for an rmtree. Checkouts, sims, live/, dd/,
 # state, leases, people/ and pairs/ are never touched. supervise_all runs it at most every 30 min on every host
-# (leo-workspace tools/ios_live_reclaim.py is the fleet-side twin of this rule). Leo 2026-12-03: "i hope we can have
-# them be more aggressive/have it more automated for disk stuff".
+# (the fleet-side reclaim pass applies the same rule).
 reclaim_all() {
   python3 -I -c '
 import errno, fcntl, json, os, shutil, sys, time
