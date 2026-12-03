@@ -82,4 +82,35 @@ import Testing
         #expect(backend.canListAgentChats(on: "m"))
         #expect(!backend.searchesAgentChats(on: "m"))
     }
+
+    /// A chat sits in the same scope in the list as in the Mac's search: the phone reads an
+    /// `archived` tag as acpmux's `summary_archived` does (an expired, empty or "false" tag is not
+    /// archived), so a chat the Mac's Chats search returns is not dropped as archived here.
+    @Test func archivedReadsAsTheMacsSearchReadsIt() throws {
+        func summary(_ tags: String, flag: String = "") throws -> JSONValue {
+            let text = #"{"sessionId":"s","harness":"claude""# + flag + #","tags":"# + tags + "}"
+            return try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+        }
+        let now = Date(timeIntervalSince1970: 2_000)
+        let archived: [(String, Bool)] = [
+            (#"{}"#, false),
+            (#"{"archived":"1699"}"#, true),
+            (#"{"archived":{"value":"1699"}}"#, true),
+            (#"{"archived":{"value":"1699","expires_at":3000000}}"#, true),
+            (#"{"archived":{"value":"1699","expires_at":1000000}}"#, false),
+            (#"{"archived":{"value":"1699","expires_at":2000000}}"#, false),
+            (#"{"archived":""}"#, false),
+            (#"{"archived":"false"}"#, false),
+            (#"{"archived":{"value":"false"}}"#, false),
+            (#"{"archived":null}"#, false),
+            (#"{"archived":true}"#, true),
+            (#"{"archived":false}"#, false),
+            (#"{"archived":{}}"#, true),
+        ]
+        for (tags, expected) in archived {
+            #expect(LiveWorkspaceCreationBackend.isArchived(try summary(tags), now: now) == expected, "\(tags)")
+        }
+        #expect(LiveWorkspaceCreationBackend.isArchived(try summary("{}", flag: #","archived":true"#), now: now))
+        #expect(LiveWorkspaceCreationBackend.listing(try summary(#"{"archived":"false"}"#))?.archived == false)
+    }
 }
