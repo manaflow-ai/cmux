@@ -37,6 +37,9 @@ mod env_ask;
 #[cfg(test)]
 #[path = "transfer_harness_family_tests.rs"]
 mod harness_family_tests;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_move_in_tests.rs"]
+mod move_in_tests;
 /// Putting back what a daemon that died midway through a receive staged.
 #[path = "transfer_in_recover.rs"]
 mod recover;
@@ -796,6 +799,11 @@ impl Hub {
         } else {
             None
         };
+        // A chat new here is not one until its `transferred_in` is durable: a stop before that
+        // leaves the marker, and the next start removes the copy (`recover_unreceipted_moves`).
+        let _move_in = (source_store_backup.is_none() && self.session_get(id).is_none())
+            .then(|| self.mark_move_in(id, &manifest["transferId"]))
+            .flatten();
         steps.step("backup");
         let transfer_id = manifest["transferId"].clone();
         let name = text("name").map(str::to_owned);
