@@ -16,7 +16,6 @@ import { useSettingsState, useStore } from "../context";
 import { revealRow } from "../keyboard";
 import { joinConsentKey } from "../search";
 import { t } from "../strings";
-import { Highlight } from "./Highlight";
 import { Select } from "../editors/Select";
 import { Switch } from "../editors/ToggleEditor";
 import type {
@@ -31,6 +30,7 @@ import type {
   DevicesState,
   DevicesTone,
 } from "../ops";
+import { Highlight } from "./Highlight";
 import { WithFacts } from "../../../agent-session/acpmux/chips/FactsHoverCard";
 
 function statusToneOf(tone: DevicesTone): string {
@@ -115,18 +115,16 @@ export function DevicesCard({ focus = null }: { focus?: string | null }) {
  * person's own click, then over a line acpmux proves as the person; off always works). Each switch's row
  * is the place a deep link or Settings search opens (`devices.join.<surface>`, Swift `SettingsPageAnchor`):
  * the focused one is revealed. In search results only the matching switches show (`only`), with the
- * query marked, and neither the joined line nor Turn All Off.
+ * query marked (Highlight), and neither the joined line nor Turn All Off.
  */
 export function JoinGroup({
   join,
   focus = null,
   only = null,
-  query = "",
 }: {
   join: DevicesJoinState;
   focus?: string | null;
   only?: ReadonlySet<string> | null;
-  query?: string;
 }) {
   const store = useStore();
   const [setting, setSetting] = useState<string | null>(null);
@@ -167,10 +165,10 @@ export function JoinGroup({
               <div className="row-main">
                 <div className="row-label">
                   <div className="row-title" id={`${titleId}-${item.surface}`}>
-                    <Highlight text={item.title} query={query} />
+                    <Highlight text={item.title} />
                   </div>
                   <div className="row-help">
-                    <Highlight text={item.help} query={query} />
+                    <Highlight text={item.help} />
                   </div>
                 </div>
                 <div className="row-control">

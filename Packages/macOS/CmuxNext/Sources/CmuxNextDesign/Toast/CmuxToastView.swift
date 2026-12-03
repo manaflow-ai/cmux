@@ -143,7 +143,7 @@ public final class CmuxToastView: NSView {
     /// The glass a toast in `look` draws on with `tuning`: the toast role's tone and the toasts' glass
     /// (the look's, else Debug Settings > Toasts), opaque under Reduce Transparency. Every toast draws on it,
     /// and so does a toast-shaped card the center does not draw (the Import from Chrome card,
-    /// ``Glass/makeSurface(toastOf:cornerRadius:reduceTransparency:)``), so the two never show two kinds of glass (Leo
+    /// ``Glass/makeSurface(toastOf:cornerRadius:reduceTransparency:)``, with the same hover surface), so the two never show two kinds of glass (Leo
     /// 2026-11-24: "oh yeah the import from chrome popup/toast is there too...with yet another kind of
     /// \"glass\"").
     public static func makeSurface(look: CmuxToastLook, tuning: CmuxToastTuning, cornerRadius: CGFloat,

@@ -1122,9 +1122,14 @@ async fn connect_acpmux_as(target: &AcpmuxTarget, credential: Option<&str>) -> R
     let limits = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(ACPMUX_MAX_MESSAGE_BYTES))
         .max_frame_size(Some(ACPMUX_MAX_MESSAGE_BYTES));
-    let (socket, _) = tokio_tungstenite::connect_async_with_config(request, Some(limits), false)
-        .await
-        .map_err(|e| Refusal::new("unavailable", format!("acpmux: {e}")))?;
+    let (socket, _) = cmux_egress::ws::connect_async_with_config(
+        request,
+        Some(limits),
+        false,
+        "cmux_mobile_host::services::acpmux",
+    )
+    .await
+    .map_err(|e| Refusal::new("unavailable", format!("acpmux: {e}")))?;
     Ok(socket)
 }
 
@@ -1185,7 +1190,8 @@ async fn acpmux(
                 Some(ChannelEvent::Data(bytes)) => {
                     let Some(text) = message.push(&bytes)? else { continue };
                     let Some((text, dependencies)) = canonicalize_requests(&config.acpmux, &text).await else {
-                        let answer = serde_json::json!({"jsonrpc":"2.0","id":null,"error":{"code":-32602,"message":"Session exposure could not be resolved"}}).to_string();
+                        tracing::warn!("acpmux request refused: its session could not be resolved");
+                        let answer = unresolved_reply(&text);
                         let _ = sender.send(Bytes::from(answer)).await;
                         continue;
                     };
@@ -1343,6 +1349,26 @@ async fn current_mode(
         *side = None;
     }
     mode
+}
+
+/// The error a phone gets for a message whose session could not be resolved (a slow or
+/// failed `_acpmux/info`, a mismatched name): one error per request in it, each carrying that
+/// request's own id, so the phone's waiter for it ends at once. An `id: null` error matched no
+/// waiter: a photo's `_acpmux/file_put_begin` sat at "Uploading 0%" and a chat's history load
+/// spun until the phone's own 30 s timeout, then again on every retry.
+fn unresolved_reply(text: &str) -> String {
+    fn error(id: Value) -> Value {
+        serde_json::json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"Session exposure could not be resolved"}})
+    }
+    let ids = |value: &Value| value.get("method").is_some().then(|| value.get("id").cloned()).flatten();
+    match serde_json::from_str::<Value>(text) {
+        Ok(Value::Array(items)) => {
+            let errors = items.iter().filter_map(ids).map(error).collect::<Vec<_>>();
+            if errors.is_empty() { error(Value::Null).to_string() } else { Value::Array(errors).to_string() }
+        }
+        Ok(request) => error(ids(&request).unwrap_or(Value::Null)).to_string(),
+        Err(_) => error(Value::Null).to_string(),
+    }
 }
 
 /// Resolve aliases over a fresh trusted side socket. A fresh request id and
@@ -1774,6 +1800,7 @@ fn side_requirements(line: &[u8]) -> Option<(bool, bool, bool)> {
         Some(Ownership::PinnedWorkspaceTile { .. }) => Some((false, false, true)),
         Some(Ownership::OwnGroup { .. }) => Some((true, true, false)),
         Some(Ownership::PlaceWorkspace { group, .. }) => Some((true, group.is_some(), false)),
+        Some(Ownership::DocumentWorkspaceItem { .. }) => Some((true, false, false)),
         None => serde_json::from_slice::<Value>(line)
             .ok()
             .filter(|v| {
@@ -1804,6 +1831,9 @@ fn owned_check(cache: &crate::workspace_cache::WorkspaceCache, line: &[u8], verd
             registry_id(tree).is_some_and(|registry| {
                 cache.personal().as_ref().is_some_and(|personal| owns_group(personal, registry, group))
             })
+        }),
+        Ownership::DocumentWorkspaceItem { session, workspace } => tree.as_ref().is_some_and(|tree| {
+            registry_id(tree) == Some(session.as_str()) && lists_workspace(tree, workspace)
         }),
         Ownership::PlaceWorkspace { workspace, group } => tree.as_ref().is_some_and(|tree| {
             lists_workspace(tree, workspace)
@@ -2481,6 +2511,35 @@ mod tests {
 #[cfg(test)]
 mod session_exposure_queue_tests {
     use super::*;
+
+    #[test]
+    fn an_unresolved_request_gets_its_own_id_back() {
+        let reply: Value = serde_json::from_str(&unresolved_reply(
+            r#"{"jsonrpc":"2.0","id":"put-1","method":"_acpmux/file_put_begin","params":{"sessionId":"s"}}"#,
+        ))
+        .unwrap();
+        assert_eq!(reply["id"], "put-1");
+        assert_eq!(reply["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn an_unresolved_batch_gets_one_error_per_request() {
+        let reply: Value = serde_json::from_str(&unresolved_reply(
+            r#"[{"jsonrpc":"2.0","id":7,"method":"session/load","params":{"sessionId":"s"}},
+               {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s"}},
+               {"jsonrpc":"2.0","id":"r","result":{}}]"#,
+        ))
+        .unwrap();
+        let ids: Vec<Value> = reply.as_array().unwrap().iter().map(|e| e["id"].clone()).collect();
+        assert_eq!(ids, vec![serde_json::json!(7)]);
+    }
+
+    #[test]
+    fn an_unreadable_message_still_gets_an_error() {
+        let reply: Value = serde_json::from_str(&unresolved_reply("not json")).unwrap();
+        assert!(reply["id"].is_null());
+        assert_eq!(reply["error"]["code"], -32602);
+    }
 
     const CHAT: &str = "00000000-0000-7000-8000-000000000001";
 

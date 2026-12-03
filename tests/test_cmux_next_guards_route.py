@@ -18,6 +18,14 @@ import unittest
 
 import yaml
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -259,7 +267,8 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
                 subprocess.run(git + ["add", "-A"], check=True)
                 subprocess.run(git + ["commit", "-qm", "change"], check=True)
                 out = Path(tmp, "github_output")
-                env = {"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out), "EVENT_NAME": event}
+                env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out),
+                                                   "EVENT_NAME": event})
                 subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=tmp, env=env, check=True,
                                capture_output=True)
                 lines = out.read_text().splitlines()
@@ -319,7 +328,8 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
                 subprocess.run(git + ["add", "-A"], check=True)
                 subprocess.run(git + ["commit", "-qm", "change"], check=True)
                 out = Path(tmp, "github_output")
-                env = {"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out), "EVENT_NAME": event}
+                env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out),
+                                                   "EVENT_NAME": event})
                 subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=tmp, env=env, check=True,
                                capture_output=True)
                 self.assertIn(f"egress_sites={want}", out.read_text().splitlines())
@@ -372,7 +382,8 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
                 subprocess.run(git + ["add", "-A"], check=True)
                 subprocess.run(git + ["commit", "-qm", "change"], check=True)
                 out = Path(tmp, "github_output")
-                env = {"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out), "EVENT_NAME": event}
+                env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out),
+                                                   "EVENT_NAME": event})
                 subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=tmp, env=env, check=True,
                                capture_output=True)
                 self.assertIn(f"app_store_shelf={want}", out.read_text().splitlines())
@@ -456,7 +467,8 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
                 subprocess.run(git + ["add", "-A"], check=True)
                 subprocess.run(git + ["commit", "-qm", "change"], check=True)
                 out = Path(tmp, "github_output")
-                env = {"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out), "EVENT_NAME": event}
+                env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out),
+                                                   "EVENT_NAME": event})
                 subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=tmp, env=env, check=True,
                                capture_output=True)
                 self.assertIn(f"spec_checks={want}", out.read_text().splitlines())
@@ -504,7 +516,8 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
                 subprocess.run(git + ["add", "-A"], check=True)
                 subprocess.run(git + ["commit", "-qm", "change"], check=True)
                 out = Path(tmp, "github_output")
-                env = {"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out), "EVENT_NAME": event}
+                env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": str(out),
+                                                   "EVENT_NAME": event})
                 subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=tmp, env=env, check=True,
                                capture_output=True)
                 self.assertIn(f"vt_link_graph={want}", out.read_text().splitlines())

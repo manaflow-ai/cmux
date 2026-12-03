@@ -17,6 +17,20 @@ public enum DeveloperOptions {
     /// TCP: WireGuard sends no plain UDP and rides TURN over TLS on 443.
     /// Applies live: changing it redials.
     public static let blockUDPKey = "cmuxMobile.dev.blockUDP"
+    /// `UserDefaults` key: proxy only, to simulate a company network whose only
+    /// way out is its HTTP proxy: no UDP, and TURN over TLS leaves only through
+    /// the system's proxy (Settings → Wi-Fi → Configure Proxy, or an MDM
+    /// profile). Applies at the next dial (PROTOCOL.md "Corporate networks").
+    public static let proxyOnlyKey = "cmuxMobile.dev.proxyOnly"
+    /// `UserDefaults` key: drop WireGuard, to simulate a firewall whose packet
+    /// inspection blocks WireGuard: STUN and TURN answer, every WireGuard
+    /// datagram over UDP is dropped, so the link falls through to TURN over
+    /// TLS. Applies at the next dial (PROTOCOL.md "Corporate networks").
+    public static let dropWireGuardKey = "cmuxMobile.dev.dropWireGuard"
+    /// `UserDefaults` key: ride cmux's WebSocket relay only (PROTOCOL.md
+    /// "WebSocket relay"): WireGuard sends no plain UDP, takes no TURN
+    /// allocation and joins the relay at once. Applies at the next dial.
+    public static let forceRelayKey = "cmuxMobile.dev.forceRelay"
     /// `UserDefaults` key: streamed browser tabs keep their video on the
     /// reliable `browser` channel even over WebRTC (no media lane), the
     /// baseline of verify/browser-video-track.md. Applies at the next dial.
@@ -33,7 +47,8 @@ public enum DeveloperOptions {
     /// removes them so a value set by an earlier Debug or Demo install in the
     /// same container can never apply.
     public static let storedKeys = [
-        mockDataKey, launchDemoKey, relayOnlyKey, blockUDPKey, browserVideoOnChannelKey, terminalDemoPhasesKey,
+        mockDataKey, launchDemoKey, relayOnlyKey, blockUDPKey, forceRelayKey, proxyOnlyKey, dropWireGuardKey,
+        browserVideoOnChannelKey, terminalDemoPhasesKey,
         slowApprovalKey, retiredSlowFaceIDKey, CloudBackendOverride.storedKey,
     ]
 
@@ -81,6 +96,36 @@ public enum DeveloperOptions {
         #endif
     }
 
+    /// Whether WireGuard acts as on a network whose only way out is its
+    /// proxy. Always off in Release builds.
+    public static var proxyOnly: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: proxyOnlyKey)
+        #else
+        false
+        #endif
+    }
+
+    /// Whether WireGuard acts as behind a firewall that drops WireGuard over
+    /// UDP. Always off in Release builds.
+    public static var dropWireGuard: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: dropWireGuardKey)
+        #else
+        false
+        #endif
+    }
+
+    /// Whether WireGuard rides cmux's WebSocket relay only. Always off in
+    /// Release builds.
+    public static var forceRelay: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: forceRelayKey)
+        #else
+        false
+        #endif
+    }
+
     /// Whether browser video stays on its channel (no WebRTC video track).
     /// Always off in Release builds.
     public static var browserVideoOnChannel: Bool {
@@ -112,6 +157,17 @@ public enum DeveloperOptions {
         let forced = environment["CMUX_MOBILE_MOCK_AUTH"] == "1"
         return (stored || forced, forced)
     }
+
+    /// The web tab's page-history style (CmuxTabsKit's `TabsKitHistoryStyle`, same key and
+    /// names; Thumb Dock ships), live: the toolbar redraws when it changes.
+    public static let tabHistoryStyleKey = "tabs-history-style"
+    public static let tabHistoryStyles: [(id: String, title: String, detail: String)] = [
+        ("dock", "Thumb Dock", "Floating ‹ › at the bottom left"),
+        ("today", "Today", "Back walks the page, then leaves"),
+        ("split", "Split Back", "Exit circle, ← → capsule beside it"),
+        ("address", "Address Pill", "‹ › inside the address field"),
+        ("hold", "Hold Back", "Hold Back for the page's history"),
+    ]
 
     /// Scripted demos a developer can pick for the next launch.
     public static let demos: [(id: String, title: String)] = [

@@ -80,7 +80,7 @@ areas_script="${CMUX_BASE_AUTOFIX_AREAS:-$(dirname "${BASH_SOURCE[0]}")/autofix-
 input_areas() {
   local lines
   lines="$("$areas_script")" || return 1
-  sed -n 's/=true$//p' <<<"$lines" | sort -u
+  sed -n 's/=true$//p' < <(printf '%s\n' "$lines") | sort -u
 }
 # The areas that build each output (stdin; base-autofix.sh's outputs). A file built from several
 # areas names them all; one this list doesn't know is "unknown", which never lands on a moved tip.
@@ -124,6 +124,9 @@ output_areas() {
       # Undeclared jobs recorded as runs-always (base-autofix.sh 6, job_inputs.py fix).
       scripts/ci/job-inputs-always.json) echo jobinputs ;;
       cmux-tui/* | Native/OptChat/*) echo fmt ;;
+      # The probe's answers are per key (base-autofix-repair.sh OBJC_PROBE_ANSWERS): only a tip that wrote the table
+      # itself holds it, and the round on that tip records the answers again.
+      scripts/cmux-next/objc-selector-table.json) echo objcprobe ;;
       *) echo unknown ;;
     esac
   done | sort -u
@@ -176,7 +179,7 @@ newer_writes() { # <from> <tip>
     elif [[ -n "$line" ]] && ((include)); then
       printf '%s\n' "$line"
     fi
-  done <<<"$log"
+  done < <(printf '%s\n' "$log")
 }
 is_settings_export() { [[ "$(export_of "$1")" == settings ]]; }
 is_action_export() { [[ "$(export_of "$1")" == actions ]]; }
@@ -264,13 +267,13 @@ remake_locks() {
   changed="$(git -C "$top" diff --name-only)"
   created="$(LC_ALL=C comm -13 <(printf '%s\n' "$untracked") \
     <(git -C "$top" -c core.quotePath=false ls-files --others --exclude-standard | LC_ALL=C sort) | sed '/^$/d')"
-  if grep -q '^left:' <<<"$out" || [[ -n "$created" ]] || grep -vqE '(^|/)Cargo\.lock$' <<<"${changed:-Cargo.lock}"; then
+  if grep -q '^left:' < <(printf '%s\n' "$out") || [[ -n "$created" ]] || grep -vqE '(^|/)Cargo\.lock$' < <(printf '%s\n' "${changed:-Cargo.lock}"); then
     echo "::warning::the Cargo locks could not be made again on ${tip:0:12}; they wait for the next run" >&2
     git -C "$top" checkout --quiet -- . 2>/dev/null || true
-    [[ -z "$created" ]] || (cd "$top" && mapfile -t strays <<<"$created" && git clean --quiet -f -- "${strays[@]}") || true
+    [[ -z "$created" ]] || (cd "$top" && mapfile -t strays < <(printf '%s\n' "$created") && git clean --quiet -f -- "${strays[@]}") || true
     return 1
   fi
-  [[ -z "$changed" ]] || (cd "$top" && mapfile -t locks <<<"$changed" && git add -- "${locks[@]}")
+  [[ -z "$changed" ]] || (cd "$top" && mapfile -t locks < <(printf '%s\n' "$changed") && git add -- "${locks[@]}")
   echo "Made the Cargo locks again on ${tip:0:12}: ${changed:-none was stale there}"
 }
 # Ends the run on a hold when every file this repair writes waits for the newer run.
@@ -360,7 +363,7 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
       echo "::error::cannot read the commits ${base:0:12}..${tip:0:12} wrote, so nothing lands over them" >&2
       exit 1
     }
-    newer="$(grep . <<<"$newer" | sort -u || true)"
+    newer="$(grep . < <(printf '%s\n' "$newer") | sort -u || true)"
     newer_settings="$newer"
     moved_areas="$(git diff --name-only --no-renames "$base" "$tip" | input_areas)" || {
       echo "::error::cannot read what ${base:0:12}..${tip:0:12} changed, so nothing lands over it" >&2
@@ -373,19 +376,19 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
         echo "::error::cannot read the commits ${settings_from:0:12}..${tip:0:12} wrote, so nothing lands over them" >&2
         exit 1
       }
-      newer_settings="$(grep . <<<"$newer_settings" | sort -u || true)"
+      newer_settings="$(grep . < <(printf '%s\n' "$newer_settings") | sort -u || true)"
       # Each step fails closed on its own: a failed diff or area read never reads as "nothing moved".
       settings_changed="$(git diff --name-only --no-renames "$settings_from" "$tip")" || {
         echo "::error::cannot read what ${settings_from:0:12}..${tip:0:12} changed, so the settings exports made at ${settings_from:0:12} do not land" >&2
         exit 1
       }
-      settings_areas="$(input_areas <<<"$settings_changed")" || {
+      settings_areas="$(input_areas < <(printf '%s\n' "$settings_changed"))" || {
         echo "::error::cannot read the input areas ${settings_from:0:12}..${tip:0:12} changed, so the settings exports made at ${settings_from:0:12} do not land" >&2
         exit 1
       }
-      moved_areas="$(grep -vx settings <<<"$moved_areas" || true)"
-      if grep -qx settings <<<"$settings_areas"; then moved_areas+=$'\n'settings; fi
-      moved_areas="$(grep . <<<"$moved_areas" | sort -u || true)"
+      moved_areas="$(grep -vx settings < <(printf '%s\n' "$moved_areas") || true)"
+      if grep -qx settings < <(printf '%s\n' "$settings_areas"); then moved_areas+=$'\n'settings; fi
+      moved_areas="$(grep . < <(printf '%s\n' "$moved_areas") | sort -u || true)"
       todo="$( { printf '%s\n' "$repaired"; git diff --name-only --no-renames "$settings_from" "$repair" -- "${settings_exports[@]}"; } | grep . | sort -u)"
     fi
     newer_actions="$newer"
@@ -395,18 +398,18 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
         echo "::error::cannot read the commits ${actions_from:0:12}..${tip:0:12} wrote, so nothing lands over them" >&2
         exit 1
       }
-      newer_actions="$(grep . <<<"$newer_actions" | sort -u || true)"
+      newer_actions="$(grep . < <(printf '%s\n' "$newer_actions") | sort -u || true)"
       actions_changed="$(git diff --name-only --no-renames "$actions_from" "$tip")" || {
         echo "::error::cannot read what ${actions_from:0:12}..${tip:0:12} changed, so the action exports made at ${actions_from:0:12} do not land" >&2
         exit 1
       }
-      actions_areas="$(input_areas <<<"$actions_changed")" || {
+      actions_areas="$(input_areas < <(printf '%s\n' "$actions_changed"))" || {
         echo "::error::cannot read the input areas ${actions_from:0:12}..${tip:0:12} changed, so the action exports made at ${actions_from:0:12} do not land" >&2
         exit 1
       }
-      moved_areas="$(grep -vx actions <<<"$moved_areas" || true)"
-      if grep -qx actions <<<"$actions_areas"; then moved_areas+=$'\n'actions; fi
-      moved_areas="$(grep . <<<"$moved_areas" | sort -u || true)"
+      moved_areas="$(grep -vx actions < <(printf '%s\n' "$moved_areas") || true)"
+      if grep -qx actions < <(printf '%s\n' "$actions_areas"); then moved_areas+=$'\n'actions; fi
+      moved_areas="$(grep . < <(printf '%s\n' "$moved_areas") | sort -u || true)"
       todo="$( { printf '%s\n' "$todo"; git diff --name-only --no-renames "$actions_from" "$repair" -- "${action_exports[@]}"; } | grep . | sort -u)"
     fi
     if [[ -n "$actions_unproven" ]]; then
@@ -414,17 +417,17 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
       moved_areas="$(printf '%s\nactions\n' "$moved_areas" | grep . | sort -u)"
     fi
     [[ -z "$settings_unproven" ]] || moved_areas="$(printf '%s\nsettings\n' "$moved_areas" | grep . | sort -u)"
-    if [[ -z "$settings_unproven" ]] && grep -qx settings <<<"$moved_areas" \
-      && grep -q . <(while IFS= read -r path; do is_settings_export "$path" && echo "$path"; done <<<"$todo") \
+    if [[ -z "$settings_unproven" ]] && grep -qx settings < <(printf '%s\n' "$moved_areas") \
+      && grep -q . <(while IFS= read -r path; do is_settings_export "$path" && echo "$path"; done < <(printf '%s\n' "$todo")) \
       && settings_inputs_same "$settings_from" "$tip"; then
       echo "The settings exports' inputs are unchanged on ${tip:0:12} (its sources give the source stamp of ${settings_from:0:12}); they are not held for the settings area's move."
-      moved_areas="$(grep -vx settings <<<"$moved_areas" || true)"
+      moved_areas="$(grep -vx settings < <(printf '%s\n' "$moved_areas") || true)"
     fi
-    if grep -qx phoneapi <<<"$moved_areas" \
-      && grep -qE '^cmux-next-ios/rust/crates/cmux-mobile-api/phone-api(\.surface)?\.json$' <<<"$todo" \
+    if grep -qx phoneapi < <(printf '%s\n' "$moved_areas") \
+      && grep -qE '^cmux-next-ios/rust/crates/cmux-mobile-api/phone-api(\.surface)?\.json$' < <(printf '%s\n' "$todo") \
       && phoneapi_inputs_same "$repair" "$tip"; then
       echo "The phone API contract's inputs are the same on ${tip:0:12} as in this repair; it is not held for the phoneapi area's move."
-      moved_areas="$(grep -vx phoneapi <<<"$moved_areas" || true)"
+      moved_areas="$(grep -vx phoneapi < <(printf '%s\n' "$moved_areas") || true)"
     fi
     # A bad SETTINGS_MADE_AT is a workflow defect: the exports wait and the run fails with an error.
     if [[ -n "$settings_unproven" ]]; then
@@ -436,20 +439,20 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
     # holds them; one whose change carried none left the tip's copy as stale as this one. Without
     # SETTINGS_MADE_AT (no Mac export named where it was made) a move still holds them (#22474).
     partial_settings=0
-    todo_settings="$(while IFS= read -r path; do [[ -z "$path" ]] || ! is_settings_export "$path" || echo "$path"; done <<<"$todo" | sort -u)"
-    if [[ -n "$settings_made_at" && -z "$settings_unproven" && -n "$todo_settings" ]] && grep -qx settings <<<"$moved_areas" \
+    todo_settings="$(while IFS= read -r path; do [[ -z "$path" ]] || ! is_settings_export "$path" || echo "$path"; done < <(printf '%s\n' "$todo") | sort -u)"
+    if [[ -n "$settings_made_at" && -z "$settings_unproven" && -n "$todo_settings" ]] && grep -qx settings < <(printf '%s\n' "$moved_areas") \
       && [[ -z "$(comm -12 <(printf '%s\n' "$todo_settings") <(printf '%s\n' "$newer_settings"))" ]]; then
       partial_settings=1
       echo "::warning::$branch moved the settings exports' inputs after ${settings_from:0:12}; the exports made there land as progress, and the next run makes them on the newer tip."
     fi
     # The action exports this repair holds: a newer commit's own copy stays, else they land as progress.
     partial_actions=0
-    todo_actions="$(while IFS= read -r path; do [[ -z "$path" ]] || ! is_action_export "$path" || echo "$path"; done <<<"$todo" | sort -u)"
+    todo_actions="$(while IFS= read -r path; do [[ -z "$path" ]] || ! is_action_export "$path" || echo "$path"; done < <(printf '%s\n' "$todo") | sort -u)"
     if [[ -z "$actions_unproven" && -n "$todo_actions" ]]; then
       if [[ -n "$(comm -12 <(printf '%s\n' "$todo_actions") <(printf '%s\n' "$newer_actions"))" ]]; then
         echo "A commit after ${actions_from:0:12} wrote the action exports itself; its copy stays, and this repair's is dropped."
-        todo="$(while IFS= read -r path; do [[ -z "$path" ]] || is_action_export "$path" || echo "$path"; done <<<"$todo")"
-      elif grep -qx actions <<<"$moved_areas"; then
+        todo="$(while IFS= read -r path; do [[ -z "$path" ]] || is_action_export "$path" || echo "$path"; done < <(printf '%s\n' "$todo"))"
+      elif grep -qx actions < <(printf '%s\n' "$moved_areas"); then
         partial_actions=1
         echo "::warning::$branch moved the action exports' inputs after ${actions_from:0:12}; the exports made there land as progress, and the next run makes them on the newer tip."
       fi
@@ -460,8 +463,8 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
       # The snapshot is derived again on the tip (below); only moved inputs and other waits hold it.
       if ! { ((partial_actions)) && is_action_export "$path"; } \
         && ! { ((partial_settings)) && is_settings_export "$path"; } \
-        && { grep -qxF unknown <<<"$(output_areas <<<"$path")" \
-          || [[ -n "$(comm -12 <(output_areas <<<"$path") <(printf '%s\n' "$moved_areas"))" ]]; }; then
+        && { grep -qxF unknown < <(printf '%s\n' "$(output_areas < <(printf '%s\n' "$path"))") \
+          || [[ -n "$(comm -12 <(output_areas < <(printf '%s\n' "$path")) <(printf '%s\n' "$moved_areas"))" ]]; }; then
         held_set+="$path"$'\n'
         continue
       fi
@@ -473,7 +476,7 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
       else
         writes="$newer"
       fi
-      if grep -qxF -- "$path" <<<"$writes"; then
+      if grep -qxF -- "$path" < <(printf '%s\n' "$writes"); then
         held_set+="$path"$'\n'
         continue
       fi
@@ -484,25 +487,25 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
       if git cat-file -e "$base:$dir" 2>/dev/null && ! git cat-file -e "$tip:$dir" 2>/dev/null; then
         held_set+="$path"$'\n'
       fi
-    done <<<"$todo"
+    done < <(printf '%s\n' "$todo")
     # An export lands whole, and what is built from a held export waits with it.
     waiting="$(while IFS= read -r path; do
       if [[ -n "$path" ]]; then export_of "$path"; fi
-    done <<<"$held_set" | sort -u)"
+    done < <(printf '%s\n' "$held_set") | sort -u)"
     kept=()
     while IFS= read -r path; do
       [[ -n "$path" ]] || continue
       group="$(export_of "$path")"
-      if grep -qxF -- "$path" <<<"$held_set" \
-        || { [[ -n "$group" ]] && grep -qxF -- "$group" <<<"$waiting"; } \
+      if grep -qxF -- "$path" < <(printf '%s\n' "$held_set") \
+        || { [[ -n "$group" ]] && grep -qxF -- "$group" < <(printf '%s\n' "$waiting"); } \
         || [[ -n "$(comm -12 <(built_from "$path" | sort -u) <(printf '%s\n' "$waiting"))" ]]; then
         held+="$path"$'\n'
       else
         kept+=("$path")
       fi
-    done <<<"$todo"
+    done < <(printf '%s\n' "$todo")
     # The snapshot never lands beside a file that waits: it reads them all.
-    if [[ -n "$held" ]] && grep -qxF -- "$snapshot" <<<"$todo" && ! grep -qxF -- "$snapshot" <<<"$held"; then
+    if [[ -n "$held" ]] && grep -qxF -- "$snapshot" < <(printf '%s\n' "$todo") && ! grep -qxF -- "$snapshot" < <(printf '%s\n' "$held"); then
       held+="$snapshot"$'\n'
       still=()
       for path in "${kept[@]}"; do
@@ -519,7 +522,7 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
     # the remake. #68106 put the remake after this exit, so a repair that wrote only cmux-tui/Cargo.lock,
     # held by a moved manifest, still ended here and left the tip's lock stale; its own test was red the
     # first time the checks job ran it (d81b2bd0, 2026-12-02).
-    if ((${#kept[@]} == 0)) && ! grep -qE '(^|/)Cargo\.lock$' <<<"$held"; then
+    if ((${#kept[@]} == 0)) && ! grep -qE '(^|/)Cargo\.lock$' < <(printf '%s\n' "$held"); then
       held_everything
     fi
     if ((${#kept[@]})); then
@@ -554,9 +557,9 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
     # the lock. The candidate then built swift_parity --locked against the tip's stale lock, which failed
     # before naming a test, so the whole repair was refused. The base stayed red on every --locked
     # cargo step, and the merge train's tips with it.
-    if grep -qE '(^|/)Cargo\.lock$' <<<"$held"; then
+    if grep -qE '(^|/)Cargo\.lock$' < <(printf '%s\n' "$held"); then
       if remake_locks; then
-        held="$(grep -vE '(^|/)Cargo\.lock$' <<<"$held" | sed '/^$/d' || true)"
+        held="$(grep -vE '(^|/)Cargo\.lock$' < <(printf '%s\n' "$held") | sed '/^$/d' || true)"
         [[ -z "$held" ]] || held+=$'\n'
       fi
     fi
@@ -608,7 +611,7 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
             git rm --quiet --cached --ignore-unmatch -- "$path"
             rm -f -- "$path"
           fi
-        done <<<"$swift_changed"
+        done < <(printf '%s\n' "$swift_changed")
         compile_held="$swift_changed"
         if git diff --quiet "$tip" -- && git diff --cached --quiet "$tip" --; then
           echo "::error::the build fleet did not pass this repair's Swift changes at ${tip:0:12}, and nothing else is left to push; not pushed:" >&2

@@ -1,3 +1,4 @@
+import CmuxConversationUI
 import CmuxMobileAuth
 import CmuxMobileDesign
 import CmuxMobileLive
@@ -26,6 +27,16 @@ struct CmuxMobileApp: App {
         ClassicLeftovers.cleanUpIfDue()
         // Settings and account saved under the pre-rename (cnx) names move first.
         LegacyStorage.migrate()
+        #if !CMUX_MOBILE_PRODUCTION
+        // Messages' own + menu and tapback art (ConversationSystemArt). Every shipping
+        // build (Production, TestFlight/cmux INTERNAL, AppStore) carries no
+        // PrivateFrameworks path (App Review 2.5.1) and draws them.
+        var chatKitPath = "/System/Library/PrivateFrameworks/ChatKit.framework"
+        #if targetEnvironment(simulator)
+        if let root = ProcessInfo.processInfo.environment["IPHONE_SIMULATOR_ROOT"] { chatKitPath = root + chatKitPath }
+        #endif
+        ConversationSystemArt.bundle = Bundle(path: chatKitPath)
+        #endif
         #if !DEBUG
         // Release and Production have no Developer page: remove any developer
         // setting (mock data, a scripted demo, relay only) an earlier Debug
@@ -51,6 +62,8 @@ struct CmuxMobileApp: App {
         // A notification reply on a cold background launch signs in with it (no scene runs then).
         PushReplies.shared.auth = auth
         #if DEBUG
+        // `-cmux-mobile-no-restore` (UI tests, rigs): open the lists on All Macs, no grouping.
+        ShellLaunchOptions.clearListViewStateIfNotRestoring()
         // The fleet simulator step's reducemotion=1 proof (scripts/ci/cmux-next-ios-sim.sh reads
         // this line back from the simulator's log): what UIKit tells this process at launch.
         Logger(subsystem: "dev.cmux.mobile", category: "accessibility")
@@ -68,8 +81,16 @@ struct CmuxMobileApp: App {
             #if DEBUG
             if BrowserEventsDemoRoot.isRequested {
                 BrowserEventsDemoRoot()
+            } else if TabHistoryDemoRoot.isRequested {
+                TabHistoryDemoRoot()
+            } else if BrowserPlacementDemoRoot.isRequested {
+                BrowserPlacementDemoRoot()
             } else if RecoveryGalleryRoot.isRequested {
                 RecoveryGalleryRoot()
+            } else if PagedScreensGalleryRoot.isRequested {
+                PagedScreensGalleryRoot()
+            } else if PagedListLabRoot.isRequested {
+                PagedListLabRoot()
             } else if ShellScreenSharingDemo.isRequested {
                 ShellScreenSharingDemo()
             } else if ShellScreenSharingLink.isRequested {
