@@ -289,7 +289,7 @@ fn borrowable_refuses_what_a_seed_would_refuse() {
     let world = World::new("borrowable-refused");
     let service = world.service();
     let folder = world.home.join("project");
-    let base = world.base.clone();
+    let base = &world.base;
     for params in [
         json!({ "folder": folder, "url": "https://example.com/o/n.git", "repo": "o/n", "base": base }),
         json!({ "folder": folder, "url": URL, "repo": "o/n", "base": "nope" }),

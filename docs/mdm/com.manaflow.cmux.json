@@ -1130,6 +1130,12 @@
       "title" : "Codex Model for New Chats",
       "type" : "string"
     },
+    "agents.desktopSessions.enabled" : {
+      "default" : true,
+      "description" : "Lists the chats open in the Claude and Codex desktop apps on this Mac beside your own. Each one takes messages by its own name.",
+      "title" : "Show Desktop App Chats",
+      "type" : "boolean"
+    },
     "agents.env" : {
       "default" : {
 
@@ -3695,6 +3701,17 @@
       "minimum" : 0,
       "title" : "Keep Neighbor Tabs Awake",
       "type" : "number"
+    },
+    "browser.learnedWebKitSites" : {
+      "default" : [
+
+      ],
+      "description" : "Sites whose protected audio or video did not play in Chromium. They open in WebKit. Remove one to try Chromium again.",
+      "items" : {
+        "type" : "string"
+      },
+      "title" : "Sites Moved to WebKit",
+      "type" : "array"
     },
     "browser.links.cmdClick" : {
       "default" : "backgroundTab",
