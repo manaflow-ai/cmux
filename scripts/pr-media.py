@@ -723,6 +723,29 @@ class MediaBranch:
             return None
         return fields[2].decode("ascii")
 
+    def fetch_replaced(self, tip: str, paths: list[str], objects: dict[str, str]) -> None:
+        """The blobs PATHS hold at TIP, fetched into the upload's scratch dir (OBJECTS) when this blob-less clone
+        lacks them. A push over https always sends a thin pack, which deltas each replaced file against its old
+        blob: git's remote helper drops --no-thin (transport-helper lists the thin option as unsupported), so
+        pack-objects asked for the old blob and GIT_NO_LAZY_FETCH failed the push. 2026-12-02, cmux#72362's
+        --force upload of 8 files: "could not fetch 60776025... from promisor remote", the after-dark.png it
+        replaced. A new path has no old blob and fetches nothing; the scratch dir goes when the upload returns."""
+        old: list[str] = []
+        for line in self.git_bytes("ls-tree", "-z", tip, "--", *paths, objects=objects).split(b"\0"):
+            fields = line.partition(b"\t")[0].split()
+            if len(fields) == 3 and fields[1] == b"blob":
+                old.append(fields[2].decode("ascii"))
+        missing = [sha for sha in dict.fromkeys(old)
+                   if self.git("cat-file", "-e", sha, check=False, objects=objects).returncode != 0]
+        if not missing:
+            return
+        done = self.git("-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags", "--no-write-fetch-head",
+                        "--recurse-submodules=no", "--filter=blob:none", "origin", *missing, check=False,
+                        objects=objects)
+        if done.returncode != 0:
+            raise GitTransportError(f"git fetch of the {len(missing)} blob(s) this upload replaces failed: "
+                                    f"{redact((done.stderr or done.stdout).strip())}")
+
     def tree_with(self, base: str | None, changes: dict[str, str], objects: dict[str, str] | None = None) -> str:
         """The tree BASE with CHANGES (relative path -> blob) written in, built with `mktree --missing` so
         nothing it leaves alone is read. Names stay bytes end to end, exactly as the branch has them.
@@ -804,8 +827,7 @@ class MediaBranch:
                                     capture_output=True, text=True, env=env, timeout=60)
             if commit.returncode != 0:
                 raise MediaError(f"git commit-tree failed: {(commit.stderr or commit.stdout).strip()}")
-            # --no-thin: a thin pack deltas against what the remote has, which means reading the blob a
-            # replaced file had, and this clone has none (and must not fetch one).
+            self.fetch_replaced(tip, list(files), objects)
             done = self.git("push", "-q", "--no-thin", "origin",
                             f"{commit.stdout.strip()}:refs/heads/{self.branch}", check=False, objects=objects)
             if done.returncode == 0:

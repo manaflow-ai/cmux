@@ -105,6 +105,25 @@ class Workflow(unittest.TestCase):
                 f"{item} is an input of the published library but not in cmux-mobile-ffi.yml's push paths",
             )
 
+    def test_no_gh_pr_edit_in_ci(self):
+        # `gh pr edit` reads repository.pullRequest.projectCards, which GitHub refuses ("Projects (classic) is
+        # being deprecated"): the mobile FFI repin went red on it after the app FFI repin had already moved to
+        # REST (run 46992028951). Every script and workflow edits pull requests through `gh api` instead.
+        offenders = []
+        for top in ("scripts", ".github"):
+            for path in sorted((ROOT / top).rglob("*")):
+                if not path.is_file() or path.suffix not in {".sh", ".py", ".yml", ".yaml", ".bash", ""}:
+                    continue
+                try:
+                    text = path.read_text(encoding="utf-8")
+                except (UnicodeDecodeError, OSError):
+                    continue
+                for number, line in enumerate(text.splitlines(), 1):
+                    code = line.split("#", 1)[0]
+                    if "gh pr edit" in code:
+                        offenders.append(f"{path.relative_to(ROOT)}:{number}")
+        self.assertEqual(offenders, [], "edit pull requests with `gh api -X PATCH repos/$R/pulls/N`, not `gh pr edit`")
+
     def test_publish_and_repin_jobs(self):
         build = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         self.assertIn("check-mobile-ffi-pin.sh", json.dumps(build["rust"]["steps"]))

@@ -4386,6 +4386,7 @@ inputs = [
   "tests/test_check_concurrency_generic_deinit.py",
   "tests/test_check_concurrency_pipe_reads.py",
   "tests/test_check_concurrency_caller_isolated.py",
+  "tests/test_check_concurrency_app_opens.py",
   "scripts/cmux-next/caller_isolation.py",
   "scripts/cmux-next/caller-isolated-blocking-pending.json",
   "scripts/ci/crash-class-gate.sh",
@@ -4408,6 +4409,7 @@ scripts/ci/crash-class-gate.sh "${scope[@]}" || status=1
 python3 -I tests/test_check_concurrency_generic_deinit.py || status=1
 python3 -I tests/test_check_concurrency_pipe_reads.py || status=1
 python3 -I tests/test_check_concurrency_caller_isolated.py || status=1
+python3 -I tests/test_check_concurrency_app_opens.py || status=1
 python3 -I tests/test_check_bridge_on_main.py || status=1
 python3 -I scripts/cmux-next/check-objc-selectors.py || status=1
 python3 -I scripts/cmux-next/check-cef-objc-contract.py || status=1

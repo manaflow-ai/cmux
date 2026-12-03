@@ -476,7 +476,6 @@ backend/catalog/cloud-operations.json
 backend/catalog/cloud-relay-operations.json
 backend/chief-opencode/image/Dockerfile
 backend/db/migrations/0001_init.sql
-backend/packages/**
 ci/proof-record/schema.json
 ci/run
 ci/steps.d/**
@@ -576,6 +575,7 @@ cmux-tui/Cargo.toml
 cmux-tui/README.md
 cmux-tui/bindings/RELEASING.md
 cmux-tui/bindings/cpp/CMakeLists.txt
+cmux-tui/bindings/examples/rust-agent-screen-detection/Cargo.lock
 cmux-tui/bindings/go/raw/client.go
 cmux-tui/bindings/go/raw/generated_types.go
 cmux-tui/bindings/java/src/com/cmux/raw/AckTabNotificationsRequest.java
@@ -628,6 +628,7 @@ cmux-tui/crates/acpmux/src/hub/remote_table_bench.rs
 cmux-tui/crates/acpmux/src/hub/transfer_out.rs
 cmux-tui/crates/acpmux/src/lib.rs
 cmux-tui/crates/acpmux/src/peer.rs
+cmux-tui/crates/acpmux/src/qos.rs
 cmux-tui/crates/acpmux/src/rpc.rs
 cmux-tui/crates/acpmux/src/server/outbound_queue_tests/flood_bulk.rs
 cmux-tui/crates/acpmux/src/server/remote_guard.rs
@@ -724,6 +725,7 @@ cmux-tui/crates/cmux-terminal-projection/src/lib.rs
 cmux-tui/crates/cmux-transport/**
 cmux-tui/crates/cmux-transport/Cargo.toml
 cmux-tui/crates/cmux-tui-core/Cargo.toml
+cmux-tui/crates/cmux-tui-core/src/apps/supervisor.rs
 cmux-tui/crates/cmux-tui-core/src/browser.rs
 cmux-tui/crates/cmux-tui-core/src/journal_ingress.rs
 cmux-tui/crates/cmux-tui-core/src/lib.rs
