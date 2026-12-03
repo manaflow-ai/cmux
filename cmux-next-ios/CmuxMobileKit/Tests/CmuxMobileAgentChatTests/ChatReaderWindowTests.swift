@@ -89,7 +89,7 @@ import UIKit
         #expect(store.turnsOnDiskNewer == 0)
         Self.expectInOrder(store, "back at the newest turn")
         // The numbers for the evidence report (one line, read from the fleet log).
-        Attachment.record("MEMCAP chat turns=10000 pages=\(pages) heldUp=\(upHeld) heldDown=\(held) cap=\(AgentChatStore.turnsCap) startBytes=\(startBytes) bytes=\(bytes.map(String.init).joined(separator: ","))"", named: "memcap-chat.txt")
+        Attachment.record("MEMCAP chat turns=10000 pages=\(pages) heldUp=\(upHeld) heldDown=\(held) cap=\(AgentChatStore.turnsCap) startBytes=\(startBytes) bytes=\(bytes.map(String.init).joined(separator: ","))", named: "memcap-chat.txt")
     }
 
     @Test func jumpToLatestShowsTheNewestTurnsAndScrollingUpReadsEveryTurnInOrder() async {
