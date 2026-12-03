@@ -630,8 +630,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var sizingWidth: CGFloat = 0
     private var sizingLink: CADisplayLink?
     private lazy var sizingCell = PagedListCell(frame: .zero)
+    /// The windowed model this list sizes rows ahead for (``PagedListModel/prepare``).
+    var preparesFor: ObjectIdentifier?
     /// The main-thread time ``premeasure(_:done:)`` takes per frame (s).
     static var sizingSlice: CFTimeInterval { 0.004 }
+    /// The list layout's estimate for a row it hasn't sized (`UICollectionLayoutListConfiguration`'s).
+    static var estimatedRowHeight: CGFloat { 44 }
     /// What the list holds back: the latest update while it is off screen, applied as it comes back
     /// (a hidden list is never diffed or laid out), and the latest reorder while the person scrolls,
     /// applied when it rests (``holdsReorders``).
@@ -941,8 +945,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         sizing.sized = { [weak self] attributes, height in self?.rowSized(attributes, height) }
         if probe?.cost != nil { sizing.timed = { [weak self] ms in self?.cost("chrome.measure", ms) } }
         if let input {
+            // Only the first fit after it is drawn: a later one is the view resizing itself (an
+            // image that loaded, state of its own), which is measured, as before.
+            var drawn = true
             sizing.knownHeight = { [weak self] width, size in
-                self?.chromeHeights[ChromeKey(id: id, input: input, width: width, textSize: size)]
+                guard drawn else { return nil }
+                drawn = false
+                return self?.chromeHeights[ChromeKey(id: id, input: input, width: width, textSize: size)]
             }
         }
         sizing.measured = { [weak self] width, height, size in
@@ -1051,11 +1060,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         cell.traitOverrides.verticalSizeClass = traits.verticalSizeClass
         cell.traitOverrides.legibilityWeight = traits.legibilityWeight
         cell.traitOverrides.layoutDirection = traits.layoutDirection
+        cell.traitOverrides.userInterfaceIdiom = traits.userInterfaceIdiom
         let row = row
         cell.contentConfiguration = UIHostingConfiguration { row(item) }.margins(.all, 0)
-        cell.frame = CGRect(x: 0, y: 0, width: width, height: 44)
-        let fitted = cell.systemLayoutSizeFitting(CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
-                                                  withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+        // As the layout fits a row it hasn't sized: its estimate as the target, the width required.
+        let target = CGSize(width: width, height: Self.estimatedRowHeight)
+        cell.frame = CGRect(origin: .zero, size: target)
+        let fitted = cell.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
         premeasures += 1
         keep(textSize: textSize)
         heightClock += 1

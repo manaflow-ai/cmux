@@ -520,7 +520,7 @@ extension PagedList where Item: Sendable {
         onReading = { model.reading($0) }
         showNewest = { model.showNewest() }
         beyondWindow = model.unseenNewest
-        windowPrepare = PagedListWindowPrepare { model.prepare = $0 }
+        windowPrepare = PagedListWindowPrepare(model: ObjectIdentifier(model)) { model.prepare = $0 }
     }
 
     /// A list over a ``PagedListModel`` whose rows show in sections: `sections` groups the rows the
@@ -540,7 +540,7 @@ extension PagedList where Item: Sendable {
         onReading = { model.reading($0) }
         showNewest = { model.showNewest() }
         beyondWindow = model.unseenNewest
-        windowPrepare = PagedListWindowPrepare { model.prepare = $0 }
+        windowPrepare = PagedListWindowPrepare(model: ObjectIdentifier(model)) { model.prepare = $0 }
     }
 }
 
@@ -624,6 +624,8 @@ struct PagedListEdgeView: View {
 /// Gives a windowed ``PagedListModel`` the list's sizing of the rows it reads ahead
 /// (``PagedListModel/prepare``).
 struct PagedListWindowPrepare<Item> {
+    /// The model it attaches to: attached once per list and model, not on every update.
+    let model: ObjectIdentifier
     let attach: @MainActor (@escaping @MainActor ([Item], @escaping @MainActor () -> Void) -> Void) -> Void
 }
 
@@ -700,9 +702,12 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         controller.listHeaderID = listHeaderID
         controller.listFooterID = listFooterID
         // A windowed model's moves wait for the list to size the rows they bring (I9-4).
-        windowPrepare?.attach { [weak controller] rows, done in
-            guard let controller else { return done() }
-            controller.premeasure(rows, done: done)
+        if let windowPrepare, controller.preparesFor != windowPrepare.model {
+            controller.preparesFor = windowPrepare.model
+            windowPrepare.attach { [weak controller] rows, done in
+                guard let controller else { return done() }
+                controller.premeasure(rows, done: done)
+            }
         }
         controller.onSelect = onSelect
         controller.selectable = selectable

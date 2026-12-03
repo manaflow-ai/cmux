@@ -13,6 +13,8 @@ import UIKit
 @Suite(.serialized) struct PagedListWindowSizingTests {
     struct Row: Identifiable, Equatable {
         let id: Int
+        /// Text that wraps to a height of its own (one to several lines) instead of a fixed height.
+        var long = false
         /// 60, 80 or 100 pt: far from the layout's estimate, so a row it lays out unmeasured would move.
         var height: CGFloat { 60 + CGFloat(id % 3) * 20 }
     }
@@ -20,7 +22,13 @@ import UIKit
     struct RowView: View {
         let row: Row
         var body: some View {
-            Text("Row \(row.id)").frame(maxWidth: .infinity, minHeight: row.height, maxHeight: row.height, alignment: .leading)
+            if row.long {
+                Text("Row \(row.id) " + String(repeating: "wraps onto more lines ", count: row.id % 5))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 8)
+            } else {
+                Text("Row \(row.id)").frame(maxWidth: .infinity, minHeight: row.height, maxHeight: row.height, alignment: .leading)
+            }
         }
     }
 
@@ -29,8 +37,13 @@ import UIKit
         let controller: PagedListController<Row, RowView>
         var list: UICollectionView { controller.collectionView }
 
-        init(rows: Range<Int>, header: Bool = false, headerID: AnyHashable? = nil) {
+        let long: Bool
+
+        init(rows: Range<Int>, header: Bool = false, headerID: AnyHashable? = nil, long: Bool = false,
+             textSize: UIContentSizeCategory? = nil) {
+            self.long = long
             window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+            if let textSize { window.traitOverrides.preferredContentSizeCategory = textSize }
             let root = UIViewController()
             window.rootViewController = root
             let holder = UIView(frame: CGRect(x: 0, y: 200, width: 402, height: 420))
@@ -50,7 +63,7 @@ import UIKit
         /// The list's update for the rows `rows`, as ``PagedListConfig/apply(to:)`` makes it.
         func show(_ rows: Range<Int>) {
             controller.redrawChrome()
-            controller.update(items: rows.map { Row(id: $0) }, edge: .end)
+            controller.update(items: rows.map { Row(id: $0, long: long) }, edge: .end)
             settle()
         }
 
@@ -78,7 +91,7 @@ import UIKit
         /// Sizes `rows` ahead, as a windowed model asks before a move, and waits for it to finish.
         func premeasure(_ rows: Range<Int>) -> Bool {
             var finished = false
-            controller.premeasure(rows.map { Row(id: $0) }) { finished = true }
+            controller.premeasure(rows.map { Row(id: $0, long: long) }) { finished = true }
             let deadline = Date().addingTimeInterval(5)
             while !finished, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
             return finished
@@ -97,10 +110,22 @@ import UIKit
             host.show(move * 5 ..< 150 + move * 5)
         }
         #expect(host.controller.chromeMeasures == first, "the header measured \(host.controller.chromeMeasures - first) times more over 10 window moves")
+        // Scrolled away (its cell reused) and back: drawn again from its kept height, not measured.
+        host.scroll(toTopOf: 120)
+        host.scroll(toTopOf: 60)
+        host.list.setContentOffset(CGPoint(x: 0, y: -host.list.adjustedContentInset.top), animated: false)
+        host.settle()
+        #expect(host.controller.chromeMeasures == first, "the header measured again on its way back into view")
         // What it draws changed: drawn and measured again.
         host.controller.listHeaderID = "tiles-2"
         host.show(50 ..< 200)
-        #expect(host.controller.chromeMeasures > first, "a header whose input changed was not measured again")
+        let redrawn = host.controller.chromeMeasures
+        #expect(redrawn > first, "a header whose input changed was not measured again")
+        // Another width: its kept height is for the old one, so it is measured again.
+        host.list.frame.size.width = 360
+        host.settle()
+        host.show(55 ..< 205)
+        #expect(host.controller.chromeMeasures > redrawn, "a header at a new width was not measured again")
     }
 
     /// The same moves under a header that doesn't say what it draws: drawn again on each update,
@@ -119,9 +144,13 @@ import UIKit
     /// The reader near the window's older end; the move drops 50 rows above and brings 50 below,
     /// the first of them onto the screen. Unsized, the update measures them inside its layout pass;
     /// sized ahead, it measures none, and they lay out at the heights their own measure gives.
-    @Test func aWindowMoveWhoseRowsWereSizedAheadMeasuresNoneInsideItsUpdate() throws {
+    /// The same with rows whose text wraps, at an accessibility text size: the size ahead is the
+    /// cell's own measure, as a wrong one would be kept for the row for good.
+    @Test(arguments: [false, true])
+    func aWindowMoveWhoseRowsWereSizedAheadMeasuresNoneInsideItsUpdate(long: Bool) throws {
+        let textSize: UIContentSizeCategory? = long ? .accessibilityExtraLarge : nil
         // Unsized: the control, so the sized case below can't pass for want of a measure to skip.
-        let unsized = Host(rows: 0 ..< 150)
+        let unsized = Host(rows: 0 ..< 150, long: long, textSize: textSize)
         unsized.scroll(toTopOf: 145)
         let before = unsized.controller.updateRowMeasures
         unsized.controller.measuredIDs = []
@@ -132,7 +161,7 @@ import UIKit
         unsized.close()
         try #require(measuredInside > 0 && !broughtMeasured.isEmpty, "the move's update measured none of the rows it brought: nothing to size ahead")
 
-        let host = Host(rows: 0 ..< 150)
+        let host = Host(rows: 0 ..< 150, long: long, textSize: textSize)
         defer { host.close() }
         host.scroll(toTopOf: 145)
         let sizedBefore = host.controller.premeasures
@@ -144,9 +173,11 @@ import UIKit
         let brought = (host.controller.measuredIDs ?? []).filter { $0 >= 150 }
         #expect(brought.isEmpty, "rows sized ahead were measured again: \(brought)")
         let heights = (150 ..< 160).map { host.height(of: $0) }
-        #expect(heights == expected, "rows sized ahead lay out at \(heights), measured \(expected)")
-        #expect(zip(heights, (150 ..< 160).map { Row(id: $0).height }).allSatisfy { abs($0 - $1) < 0.5 },
-                "rows sized ahead lay out at \(heights)")
+        #expect(zip(heights, expected).allSatisfy { abs($0 - $1) < 0.5 }, "rows sized ahead lay out at \(heights), measured \(expected)")
+        if !long {
+            #expect(zip(heights, (150 ..< 160).map { Row(id: $0).height }).allSatisfy { abs($0 - $1) < 0.5 },
+                    "rows sized ahead lay out at \(heights)")
+        }
     }
 
     /// A list that can't size rows ahead (no height cache) answers at once, sizing nothing: the

@@ -130,7 +130,16 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     @ObservationIgnored private var headingOlder = true
     /// Sizes rows before a move shows them (the list sets it, ``PagedList``): the rows read ahead,
     /// all landed, then a call back once their heights are known. Nil: moves never wait.
-    @ObservationIgnored var prepare: (@MainActor ([Item], @escaping @MainActor () -> Void) -> Void)?
+    @ObservationIgnored var prepare: (@MainActor ([Item], @escaping @MainActor () -> Void) -> Void)? {
+        didSet {
+            // A new list (or none): what the old one was sizing is asked of this one.
+            preparing = []
+            prepareRun &+= 1
+            prepareAhead()
+        }
+    }
+    /// Rows the reader has gone back against ``headingOlder`` since it last went that way.
+    @ObservationIgnored private var backtrack = 0
     /// The rows read ahead the list has sized (``prepare``), and the ones it is sizing.
     @ObservationIgnored private var prepared: Set<Item.ID> = []
     @ObservationIgnored private var preparing: Set<Item.ID> = []
@@ -360,8 +369,13 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     /// waits on a disk read.
     private func moveWindow(older: Bool, end: Item.ID) {
         guard windowSize != nil, reads.isEmpty else { return }
+        // A reader in the window moves it itself (``reading(_:)``), and its direction is its own: the
+        // list asks for both ends on every scroll step while both are near (a short window, short
+        // rows), which must not swap the rows read ahead back and forth.
+        if let reader, windowIDs.contains(reader) { return }
         headingOlder = older
-        if reader.map({ !windowIDs.contains($0) }) ?? true { reader = end }
+        backtrack = 0
+        reader = end
         rebuild()
     }
 
@@ -378,13 +392,27 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         let was = reader.flatMap { windowIDs.firstIndex(of: $0) }
         reader = id
         guard let id, let size = windowSize, let at = windowIDs.firstIndex(of: id) else { return }
-        if let was, at != was, (at > was) != headingOlder {
-            // The reader turned: the rows ahead are on the other side now.
-            headingOlder = at > was
-            restage()
+        if let was, at != was {
+            if (at > was) == headingOlder {
+                backtrack = 0
+            } else {
+                // Back against the way it was heading: a turn once it has gone back a few rows (a
+                // fling's last row or a finger easing back is not one, and keeps the rows read ahead).
+                backtrack += abs(at - was)
+                if backtrack >= Self.edgeMargin(size) {
+                    headingOlder = at > was
+                    backtrack = 0
+                    restage()
+                }
+            }
         }
         if strays(at, in: windowIDs, size: Self.shown(size)) {
-            if moveWaits(at, in: windowIDs) { moveWaiting = true } else { rebuild() }
+            if moveWaits(at, in: windowIDs) {
+                moveWaiting = true
+                prepareAhead()
+            } else {
+                rebuild()
+            }
         }
     }
 
@@ -395,6 +423,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         reader = nil
         windowStart = nil
         headingOlder = true
+        backtrack = 0
         rebuild()
     }
 
@@ -474,6 +503,8 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         values[item.id] = item
         if spill != nil { dirty.insert(item.id) }
         if inFlight.contains(item.id) { staleReads.insert(item.id) }
+        // A row read ahead with a new value: sized again before a move waits on it.
+        prepared.remove(item.id)
     }
 
     private func replaceAll(_ fresh: [Item]) {
@@ -486,6 +517,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         stageIDs.removeAll()
         aheadIDs.removeAll()
         headingOlder = true
+        backtrack = 0
         prepared.removeAll()
         preparing.removeAll()
         prepareRun &+= 1
