@@ -131,11 +131,21 @@ import UIKit
             let now = try #require(host.top(40))
             #expect(abs(now - before) <= 0.5, "tick \(tick): the row being read moved \(now - before) pt")
         }
+        let tall = try #require(host.height(43))
+        // What the cell draws and would size to, for a failure's message.
+        let cell = host.indexPath(of: 43).flatMap { host.list.cellForItem(at: $0) as? UICollectionViewCell & PagedListSizingView }
+        let fits = cell.map { $0.contentView.systemLayoutSizeFitting(CGSize(width: $0.bounds.width, height: 0),
+                                                                     withHorizontalFittingPriority: .required,
+                                                                     verticalFittingPriority: .fittingSizeLevel).height }
+        let current = cell?.sizing.isCurrent?()
         host.list.tracksInTests = false
+        host.settle()
+        let lifted = host.height(43)
         #expect(host.controller.applies == applies + 24)
         #expect(host.controller.inPlaceApplies == inPlace + 24, "every value-only update drew in place")
-        let tall = try #require(host.height(43))
-        #expect(tall > short + 8, "row 43's new value showed in place (\(tall) pt, \(short) pt before)")
+        #expect(tall > short + 8, "row 43's new value showed in place (\(tall) pt, \(short) pt before; "
+            + "cell fits \(String(describing: fits)), current \(String(describing: current)), "
+            + "after the finger lifts \(String(describing: lifted)), measures \(host.controller.rowMeasures))")
     }
 
     /// The row the top edge cuts grows and shrinks at rest: the rows below it, the ones read, stay put.
@@ -257,13 +267,18 @@ import UIKit
         #expect(host.rows(inSection: "a").contains(5))
         host.list.layoutIfNeeded()
         let atRest = try #require(host.top(40))
+        // Where row 40 and the offset are at each step, for a failure's message.
+        var steps = ["held: top \(atRest) offset \(host.list.contentOffset.y) applies \(host.controller.applies)"]
         // The rig stops: the rest check lands the reorder within its 0.1 s window.
         RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+        steps.append("rested: top \(host.top(40) ?? -1) offset \(host.list.contentOffset.y) applies \(host.controller.applies) restores \(host.controller.restores)")
         host.settle()
+        steps.append("settled: top \(host.top(40) ?? -1) offset \(host.list.contentOffset.y) row 5 \(host.top(5) ?? -1) row 41 \(host.top(41) ?? -1) reading \(String(describing: host.controller.readingID))")
         #expect(host.controller.restedReorders == 1)
         #expect(host.rows(inSection: "b").first == 5, "the reorder landed at rest")
         let after = try #require(host.top(40))
-        #expect(abs(after - atRest) <= 0.5, "the row being read moved \(after - atRest) pt as the held reorder landed")
+        #expect(abs(after - atRest) <= 0.5, "the row being read moved \(after - atRest) pt as the held reorder landed "
+            + "(\(steps.joined(separator: "; ")))")
     }
 }
 #endif

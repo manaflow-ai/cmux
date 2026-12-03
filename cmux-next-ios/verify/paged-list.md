@@ -293,6 +293,15 @@ work as for SwiftUI rows.
   its slide takes the snapshot path instead, which keeps its newest row's bottom.
   A `reconfigureItems` snapshot per value made a busy Mac's Workspaces list re-solve its layout and put
   the reader back on every tick (`PagedListLiveValuesTests`).
+- **Rows that come or go out of view.** An update where up to 8 rows arrive or leave, every one above
+  the reader's top edge or below the viewport, and no other row moves or changes section (a busy Mac's
+  row from a page not read yet moving to the top, a window dropping its far row), edits the shown
+  snapshot: those rows inserted or deleted, nothing rebuilt or diffed. The update's own pass keeps the
+  row being read (the layout's target offset for the update), so no restore pass follows it; one that
+  misses puts the row back and counts as a restore. More rows, a row in view, a new section, an edge or
+  rows arriving at a followed newest end take the full path: the whole snapshot and the reader's anchor.
+  The full path cost 11.6 ms an update under the Workspaces rig's scroll (ws-500-live8, 113 of them in
+  22 s) (`PagedListMembershipTests`; tests count `fullApplies`, `membershipApplies`, `restores`).
 - **A scroll from code** (a screen's, VoiceOver's, an auto-scroller's, the list rig's): an offset move no one
   in the list made (no finger, fling, correction, slide or layout of its own) counts as the reader scrolling
   for 0.1 s, so reorders wait as under a finger and the rest check lands them (the list it replaced did the
