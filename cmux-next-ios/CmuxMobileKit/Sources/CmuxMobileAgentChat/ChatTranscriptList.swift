@@ -1322,8 +1322,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // while PagedList, already showing rows, still holds the update.)
         var heldOffScreen = pagedApplied && collectionView.window == nil
         // Nothing PagedList would see changed (the same rows, no row redrawn: a native layout
-        // landed with a row's real height) and no update held before: PagedList holds nothing and
-        // calls no `willApply` on return, so the layout takes the items now (no row comes or goes).
+        // landed with a row's real height) and no update held before: PagedList keeps this update
+        // too, but it equals what it applied, so on return it applies nothing and calls no
+        // `willApply`. The layout takes the items now (no row comes or goes). (A held update that
+        // ends up equal to what PagedList applied keeps `redrawHeld` until the next reload, which
+        // carries its redraws: rare, and drawn then.)
         if heldOffScreen, !redrawHeld, ids == shownIDs, changed.isEmpty { heldOffScreen = false }
         if heldOffScreen || redrawHeld {
             // Every reload's redraws meanwhile are kept: the update that applies carries all of their
@@ -1471,11 +1474,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     func redraw(_ changed: [String]) -> PagedListRedraw<String> {
         // A row PagedList held that came back with a fresh stamp gets a new cell (its old one shows
         // what it was before it left).
-        let back = changed.filter(restamped.contains)
+        // Always a reload, even one an earlier held reload listed to reconfigure: its pool may have
+        // changed while it was gone, and a reconfigure into another pool throws.
+        let back = Set(changed.filter(restamped.contains))
         guard !back.isEmpty else { return pendingRedraw }
-        let listed = Set(pendingRedraw.reconfigure).union(pendingRedraw.reload)
         var redraw = pendingRedraw
-        redraw.reload += back.filter { !listed.contains($0) }
+        redraw.reconfigure.removeAll(where: back.contains)
+        let reloaded = Set(redraw.reload)
+        redraw.reload += back.filter { !reloaded.contains($0) }
         return redraw
     }
 
