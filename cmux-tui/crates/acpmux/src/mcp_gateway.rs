@@ -1271,11 +1271,7 @@ impl Chat {
 /// A daemon restarted from a Chief turn's shell carried that turn's `CMUX_MCP_TOOLS`, and every
 /// chat of the machine (the person's own, and the Chief's subagents) then listed only the
 /// Chief's 39 tools: no `cmux_exec`, so no `bg_stop` for the tasks they started (2026-12-03).
-pub(crate) const DAEMON_ONLY_SERVER_ENV: [&str; 3] = [
-    crate::agent_tools::MCP_TOOLS_ENV,
-    crate::agent_tools::CHIEF_ENGINE_ENV,
-    crate::agent_tools::UPSTREAMS_ENV,
-];
+pub(crate) const DAEMON_ONLY_SERVER_ENV: [&str; 4] = crate::config::CHIEF_TOOL_SCOPE_ENV;
 
 /// A chat's server's environment: the daemon's (`inherited`) without
 /// [`DAEMON_ONLY_SERVER_ENV`], then the launch's own (`own`) over it.
