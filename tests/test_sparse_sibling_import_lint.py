@@ -77,6 +77,18 @@ class LintTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("lists scripts/ci/tick.py, which imports github_refusal", out)
 
+    def test_a_root_anchored_glob_covers_only_the_root(self):
+        # Git reads `/*.py` as root-level files only, not scripts/ci's.
+        code, out = self.check("/scripts/ci/tick.py\n/*.py", self.SCRIPTS)
+        self.assertEqual(code, 1)
+        self.assertIn("which imports github_refusal", out)
+
+    def test_a_double_star_matches_zero_directories(self):
+        # `/scripts/**/ci/tick.py` checks out scripts/ci/tick.py, so its imports are followed.
+        code, out = self.check("/scripts/**/ci/tick.py", self.SCRIPTS)
+        self.assertEqual(code, 1)
+        self.assertIn("lists scripts/ci/tick.py, which imports github_refusal", out)
+
     def test_a_sibling_of_a_sibling_counts(self):
         scripts = {"tick.py": "import a\n", "a.py": "import b\n", "b.py": ""}
         code, out = self.check("scripts/ci/tick.py\nscripts/ci/a.py", scripts)

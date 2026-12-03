@@ -23,6 +23,7 @@ import ast
 import fnmatch
 import re
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -43,15 +44,47 @@ def sparse_lists(text: str) -> list[tuple[int, list[str]]]:
     return found
 
 
+@lru_cache(maxsize=None)
+def _regex(pattern: str) -> re.Pattern[str]:
+    """A gitignore pattern (as non-cone sparse checkout reads it) as a regex over one repo path."""
+    anchored = "/" in pattern.rstrip("/")  # a slash at the start or in the middle anchors it to the root
+    body = pattern.strip("/") if anchored else pattern.rstrip("/")
+    out, i = [], 0
+    while i < len(body):
+        if body.startswith("**/", i):
+            out.append("(?:[^/]*/)*")  # zero or more directories
+            i += 3
+        elif body.startswith("/**", i) and i + 3 == len(body):
+            out.append("/.*")
+            i += 3
+        elif body[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif body[i] == "?":
+            out.append("[^/]")
+            i += 1
+        elif body[i] == "[" and "]" in body[i + 2:]:
+            close = body.index("]", i + 2)
+            inner = body[i + 1:close]
+            out.append("[" + ("^" + inner[1:] if inner[:1] == "!" else inner).replace("\\", "\\\\") + "]")
+            i = close + 1
+        else:
+            out.append(re.escape(body[i]))
+            i += 1
+    return re.compile(("" if anchored else "(?:.*/)?") + "".join(out) + r"\Z")
+
+
 def _matches(path: str, raw: str) -> bool:
-    pattern = raw.lstrip("/")
-    if pattern.endswith("/"):
-        return path.startswith(pattern)
-    if "/" in pattern:
-        # Anchored: `*` does not cross a slash; a directory named without its slash covers what is under it.
-        return (fnmatch.fnmatchcase(path, pattern) and path.count("/") == pattern.count("/")) \
-            or path.startswith(pattern + "/")
-    return fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], pattern)
+    """Whether the pattern matches the path or a directory above it (a matched directory brings its contents)."""
+    dir_only = raw.endswith("/")
+    regex = _regex(raw)
+    parts = path.split("/")
+    for depth in range(1, len(parts) + 1):
+        if depth == len(parts) and dir_only:
+            break
+        if regex.match("/".join(parts[:depth])):
+            return True
+    return False
 
 
 def covered(path: str, patterns: list[str]) -> bool:
