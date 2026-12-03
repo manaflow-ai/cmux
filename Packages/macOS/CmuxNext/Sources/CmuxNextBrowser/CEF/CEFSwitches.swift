@@ -97,6 +97,15 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// The file only feeds UMA uploads and crash-time metrics, which cmux does not send; with the
     /// feature off, histograms count in the process's own heap and Chromium deletes the old files.
     static let persistentHistogramsOff = "disable-features=PersistentHistograms"
+    /// Chromium's freezing policy discards a frozen page whose memory grew since it froze
+    /// (DiscardFrozenBrowsingInstancesWithGrowingPMF, on by default, checked with the policy's periodic memory
+    /// measurement). cmux freezes hidden chat pages itself (`CEFPageFreeze`) and still pushes their chat into them,
+    /// so a hidden chat's memory grows and Chromium discarded its browser on a whole minute after the engine started
+    /// (Nightly 2026-12-02: `tab_stats.discards_frozen` 12; chat pages "web content ended reason=unknown pid=0" at
+    /// 5, 10 and 26 min after CEF ready, then 12 and 16 min after the next start). A discarded page counted as
+    /// "the Chromium browser ended": it reopened in WebKit for good and showed nothing until it was shown again
+    /// (one drew 762 s later). Releasing hidden chats is cmux's own hibernation's job (`AgentPageHibernation`).
+    static let frozenGrowthDiscardOff = "disable-features=DiscardFrozenBrowsingInstancesWithGrowingPMF"
     /// The PartitionAlloc memory reclaimer's period (Chromium's default is 4 s).
     static let memoryReclaimerInterval = "enable-features=PartitionAllocMemoryReclaimer:interval/30s"
     /// The fork's switch that runs no CPU health tracker and no page resource monitor (cef#80).
@@ -148,6 +157,7 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         // app's energy with 20 hidden tabs from about 0.24 to 4 mW (msg 2654).
         result.append("disable-stack-profiler")
         result.append(Self.persistentHistogramsOff)
+        result.append(Self.frozenGrowthDiscardOff)
         // The PartitionAlloc memory reclaimer woke the app's main thread every 4 s at idle (its UI
         // thread; each delayed task there is a pump wake), here and in each renderer; an idle app
         // frees almost nothing for it to return between passes. (Chromium 154's disk-space poll,
