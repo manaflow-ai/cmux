@@ -1000,13 +1000,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         return flat(indexPath, sectionStarts())
     }
 
-    /// A row's cell gave the layout its size: one that differs from what the layout had, for a row
-    /// starting above the reader's top edge, is corrected by the offset (by UIKit, or by
-    /// ``PagedListLayout``) to keep what the reader sees in place.
     /// Rows above the reader that sized outside a layout pass (tests: whether a case reached UIKit's
     /// cells prepared ahead of the scroll, or only the pass's own sizing).
     private(set) var sizedAboveOutsidePass = 0
 
+    /// A row's cell gave the layout its size: one that differs from what the layout had, for a row
+    /// starting above the reader's top edge, is corrected by the offset (by UIKit, or by
+    /// ``PagedListLayout``) to keep what the reader sees in place.
     private func rowSized(_ attributes: UICollectionViewLayoutAttributes, _ height: CGFloat) {
         let delta = height - attributes.size.height
         guard abs(delta) > 0.25 else { return }
