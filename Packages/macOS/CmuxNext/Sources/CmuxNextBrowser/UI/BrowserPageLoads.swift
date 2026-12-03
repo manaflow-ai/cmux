@@ -1,7 +1,3 @@
-        if let onPageCommitted, state.phase == .committed || state.phase == .finished, let url = state.url, url != committedURL {
-            committedURL = url
-            onPageCommitted(url)
-        }
 import CmuxNextWakeups
 import Foundation
 
