@@ -51,7 +51,9 @@ use windows_sys::Win32::System::Threading::{
 mod claude_worktree_tests;
 mod codex_trust;
 mod message_hooks;
+mod resume_offer;
 mod status_conflict;
+pub use resume_offer::{ResumeOfferAgent, resume_offer_agent, resume_offer_needed};
 #[cfg(unix)]
 use codex_trust::{
     CODEX_CONFIG_FILE, codex_owned_entry_keys, codex_present_expected_trust_entries,

@@ -247,7 +247,10 @@ mod workspace_name;
 use kitty_reservation::kitty_image_limits_exceed;
 mod agent_presence;
 mod agent_prompts;
+mod agent_resume_offer;
 pub use agent_presence::{AgentActivity, AgentPresence};
+pub use agent_resume_offer::AgentResumeMatcher;
+pub(crate) use agent_resume_offer::{offers_enabled as agent_resume_offers_enabled, program_word};
 pub(crate) use agent_prompts::{
     with_agent_list_replies, with_agent_session, with_kept_session, with_last_reply,
 };

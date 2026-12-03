@@ -242,6 +242,7 @@ pub use model::{
 pub(crate) use mux::BatchCloseTarget;
 #[cfg(any(unix, windows))]
 pub use mux::process_census;
+pub use mux::AgentResumeMatcher;
 pub use mux::{
     AgentActivity, AgentPresence, AgentRecord, AgentSource, AgentState, AppliedLayout, AppliedPane,
     CellPixelUpdate, CellPixelUpdateFailure, ColumnDockError, ColumnDockOutcome, ConfigReloadError,

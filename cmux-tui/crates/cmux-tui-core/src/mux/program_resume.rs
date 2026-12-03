@@ -165,6 +165,9 @@ impl Mux {
         let Some(identity) = surface.terminal_host_identity() else { return };
         let terminal_id = identity.terminal_id;
         self.step_resume_watch(&terminal_id, &pending);
+        if let Some(program) = pending.started_program.as_deref() {
+            self.offer_agent_resume(surface, program);
+        }
         if pending.bodies.is_empty() && !pending.prompt_started {
             return;
         }
