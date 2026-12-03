@@ -87,6 +87,7 @@ GUARDS: list[tuple[str, list[str], tuple[str, ...]]] = [
 
 TIMEOUT_S = 600
 SPECULATION_INTERVAL_S = 0.25
+PIPE_DRAIN_TIMEOUT_S = 1
 
 
 def git(repo: Path, *args: str) -> str:
@@ -134,11 +135,16 @@ def run(argv: list[str], root: Path, *,
                     continue
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
+                except ProcessLookupError:
                     pass
-                out, err = process.communicate()
                 if discard:
                     return 125, "base guard stopped after merge passed", time.monotonic() - start
+                try:
+                    out, err = process.communicate(timeout=PIPE_DRAIN_TIMEOUT_S)
+                except subprocess.TimeoutExpired as error:
+                    # A descendant in a separate process group can keep either pipe open.
+                    out = (error.stdout or b"").decode(process.stdout.encoding, errors="replace")
+                    err = (error.stderr or b"").decode(process.stderr.encoding, errors="replace")
                 return 124, f"timed out after {TIMEOUT_S} s\n{out}{err}", time.monotonic() - start
             return process.returncode, out + err, time.monotonic() - start
 
