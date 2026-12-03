@@ -276,6 +276,8 @@ import UIKit
             MainActor.assumeIsolated { watcher.notified(view.contentOffset.y) }
         }
         defer { plain.invalidate() }
+        // Moves no notification can show (a bounds-only move UIKit makes) are added to what it saw.
+        let unnotifiedStart = list.unnotifiedMoves
         let start = list.contentOffset.y
         list.deceleratesInTests = true
         defer { list.deceleratesInTests = false }
@@ -296,7 +298,8 @@ import UIKit
         #expect(net > 100, "the offset moved \(net) pt for four rows above")
         #expect(abs(rig.port.scroll) < 0.01, "the notifications read \(rig.port.scroll) pt of scroll in the arrivals")
         #expect(abs((rig.port.scroll + rig.port.corrected) - net) < 0.01, "scroll \(rig.port.scroll) + corrected \(rig.port.corrected) is not the net move \(net)")
-        #expect(abs(watcher.scroll - net) < 0.01, "a plain observer saw \(watcher.scroll) pt of the arrivals' net \(net) pt")
+        #expect(abs((watcher.scroll + list.unnotifiedMoves - unnotifiedStart) - net) < 0.01, "a plain observer saw \(watcher.scroll) pt (and \(list.unnotifiedMoves - unnotifiedStart) pt unnotified) of the arrivals' net \(net) pt")
+        #expect(watcher.notifications >= 4, "the four put-backs notified \(watcher.notifications) times")
         _ = rig.watch
     }
 
@@ -316,6 +319,8 @@ import UIKit
             MainActor.assumeIsolated { watcher.notified(view.contentOffset.y) }
         }
         defer { plain.invalidate() }
+        // Moves no notification can show (a bounds-only move UIKit makes) are added to what it saw.
+        let unnotifiedStart = list.unnotifiedMoves
         let start = list.contentOffset.y
 
         // Swift writes through the list's own type: one notification and one setter run each.
@@ -335,25 +340,27 @@ import UIKit
         list.contentOffset.y = row30.frame.minY + 50 - list.adjustedContentInset.top
         settle(list)
         let beforeUpdate = list.contentOffset.y
-        let observedBeforeUpdate = watcher.scroll
+        let observedBeforeUpdate = watcher.scroll + list.unnotifiedMoves
+        let notifiedBeforeUpdate = watcher.notifications
         rows[30].height = 160
         rig.controller.update(items: rows, edge: .end)
         settle(list)
         let updateMove = list.contentOffset.y - beforeUpdate
         #expect(abs(updateMove) > 1, "the update moved the offset \(updateMove) pt for a row above that grew")
-        #expect(abs((watcher.scroll - observedBeforeUpdate) - updateMove) < 0.01, "the observer saw \(watcher.scroll - observedBeforeUpdate) pt of the update's \(updateMove) pt")
+        #expect(abs((watcher.scroll + list.unnotifiedMoves - observedBeforeUpdate) - updateMove) < 0.01, "the observer saw \(watcher.scroll + list.unnotifiedMoves - observedBeforeUpdate) pt of the update's \(updateMove) pt")
+        #expect(watcher.notifications > notifiedBeforeUpdate, "the update's put-back notified no observer")
 
         // The jump to the newest row: the list's deliberate move.
         let beforeJump = list.contentOffset.y
-        let observedBeforeJump = watcher.scroll
+        let observedBeforeJump = watcher.scroll + list.unnotifiedMoves
         rig.controller.newest.jump()
         settle(list)
         let jumpMove = list.contentOffset.y - beforeJump
         #expect(jumpMove < -100, "the jump moved the offset \(jumpMove) pt")
-        #expect(abs((watcher.scroll - observedBeforeJump) - jumpMove) < 0.01, "the observer saw \(watcher.scroll - observedBeforeJump) pt of the jump's \(jumpMove) pt")
+        #expect(abs((watcher.scroll + list.unnotifiedMoves - observedBeforeJump) - jumpMove) < 0.01, "the observer saw \(watcher.scroll + list.unnotifiedMoves - observedBeforeJump) pt of the jump's \(jumpMove) pt")
 
         let net = list.contentOffset.y - start
-        #expect(abs(watcher.scroll - net) < 0.01, "the observer saw \(watcher.scroll) pt of the net \(net) pt")
+        #expect(abs((watcher.scroll + list.unnotifiedMoves - unnotifiedStart) - net) < 0.01, "the observer saw \(watcher.scroll) pt (and \(list.unnotifiedMoves - unnotifiedStart) pt unnotified) of the net \(net) pt")
         _ = rig.watch
     }
 }
