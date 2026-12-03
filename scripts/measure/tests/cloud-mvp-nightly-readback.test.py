@@ -259,6 +259,11 @@ class CmdNWindow(unittest.TestCase):
         listed = [self.window(1, "cmux — a", 800, 600), self.window(2, "cmux — b", 1100, 720)]
         self.assertEqual(2, rb.lkr.pick_window(listed)["window_id"])
 
+    def test_the_step_goes_only_to_a_mac_whose_cua_driver_is_granted(self):
+        # Run 47037395066 stopped at "cua-driver check_permissions: permissions_pending" on a Mac with no reading.
+        workflow = (ROOT / ".github/workflows/cloud-mvp-nightly-readback.yml").read_text()
+        self.assertIn("args+=(--label cua-driver-granted)", workflow)
+
 
 class KeychainLocked(unittest.TestCase):
     """Run 46226940184 (cmux11s): the install token mint answered keychain(-25308) and the missing Runs On control was

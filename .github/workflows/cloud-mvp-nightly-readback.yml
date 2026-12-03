@@ -130,6 +130,10 @@ jobs:
           # 46208592783, whose red stood on base. A push runs only when this file changes.
           # --urgent takes the urgent display hold after 5 min (hq docs/handbook/urgent-step-waits-behind-a-hold.md).
           args+=(--urgent --reason "Cloud MVP NIGHTLY readback ($PROOF): a Leo ask receipt (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)")
+          # Every proof drives the copy through CuaDriver, so only a Mac whose CuaDriver holds its grants and capture
+          # consent takes it (the controller sets the label from each heartbeat). Run 47037395066 landed on a worker
+          # that sends no such reading and stopped at "cua-driver check_permissions: permissions_pending" (exit 3).
+          args+=(--label cua-driver-granted)
           step_timeout=2400
           if [ "$PROOF" = cloud-chat-switch-proof ]; then step_timeout=3600; fi
           # Two passes (fresh and existing profile), each up to 10 min for a cold create plus pause/resume/delete.
