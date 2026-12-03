@@ -26,13 +26,24 @@ fn offer_harness(name: &str, settings: &str) -> (RecoveryHarness, PathBuf, PathB
     (harness, home, config)
 }
 
+/// A step that rings the bell instead of running a command: the daemon's
+/// terminal publisher handles a terminal's command starts and bells in output
+/// order, so once the bell's notification is listed, every command before it
+/// was weighed for an offer.
+const BELL: &str = "\u{7}";
+
 /// The script of a shell that runs each of `commands` in turn: command `i`
 /// prints `ran-i` and ends, and the next one starts after a line is sent.
+/// A [`BELL`] step prints `ran-i` with the bell and no shell marks.
 fn shell_script(commands: &[&str]) -> String {
     let mut script = String::new();
     for (index, command) in commands.iter().enumerate() {
         if index > 0 {
             script.push_str("read step; ");
+        }
+        if *command == BELL {
+            script.push_str(&format!("printf '\\aran-{index}\\r\\n'; "));
+            continue;
         }
         script.push_str(&format!(
             "printf '\\033]133;A\\007$ \\033]133;B\\007{command}\\r\\n\\033]133;C\\007ran-{index}\\r\\n\\033]133;D;0\\007'; "
@@ -91,6 +102,27 @@ impl<'h> OfferShell<'h> {
         );
         let marker = format!("ran-{}", self.ran);
         assert!(wait_for_screen(&self.harness.socket, self.surface, &marker).contains(&marker));
+    }
+
+    /// Runs the next step, a [`BELL`], and waits until the daemon listed its
+    /// notification: every command before it was weighed for an offer.
+    fn ring(&mut self) {
+        self.run_next();
+        let deadline = Instant::now() + test_timeout(Duration::from_secs(10));
+        for round in 0.. {
+            let listed = resource_request(
+                &self.harness.socket,
+                &format!("offer-bell-{round}"),
+                "notification.list",
+                serde_json::json!({"machine": "current", "session": "current"}),
+                None,
+            );
+            if listed.as_array().is_some_and(|all| all.iter().any(|n| n["title"] == "Bell")) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the bell posted no notification");
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     /// Runs every command left, then returns the first offer the app heard.
@@ -156,10 +188,12 @@ fn dont_ask_for_any_agent_offers_nothing_until_turned_back_on() {
     let _exclusive = exclusive_process_test();
     let (harness, _, config) =
         offer_harness("agent-resume-off", r#"{"sessions": {"askAgentResume": false}}"#);
-    let commands = ["agy", "opencode"];
+    let commands = ["agy", BELL, "opencode"];
     let mut shell = OfferShell::start(&harness, "agent-resume-off", &commands);
-    // The daemon reads the choice at each command start: Antigravity started
-    // while every offer was off, OpenCode after the person turned it back on.
+    // The daemon reads the choice when it weighs a command start: Antigravity
+    // was weighed while every offer was off (the bell after it was listed),
+    // OpenCode after the person turned it back on.
+    shell.ring();
     fs::write(&config, r#"{"sessions": {"askAgentResume": true}}"#).unwrap();
     let offer = shell.first_offer(commands.len());
     assert_eq!(offer["agent"], "opencode", "Don't ask for any agent held for agy: {offer}");
