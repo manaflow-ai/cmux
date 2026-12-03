@@ -1229,6 +1229,9 @@ fn agent_session_presence(capability: &str) -> bool {
     {
         capability == agent_session_attach::AGENT_SESSION_PRESENCE_CAPABILITY
             || capability == agent_session_attach::AGENT_SESSION_SHARE_EVENTS_CAPABILITY
+            // The app that shows a Cloud chat hears its agent's own-place calls (cmux#66086).
+            // Unlisted, the app's echo was dropped here and every call answered `no_app`.
+            || capability == agent_session_attach::AGENT_SESSION_HOST_CALL_CAPABILITY
     }
     #[cfg(not(unix))]
     {
