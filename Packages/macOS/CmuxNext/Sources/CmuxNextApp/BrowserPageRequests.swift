@@ -499,7 +499,6 @@ final class BrowserPageRequests: BrowserTabDelegate {
             pageMountDeadlines[surface] = nil
         }
     }
-    }
 
     private func mount(_ tab: TabModel) {
         guard let services, tab.kind == .browser else { return }
