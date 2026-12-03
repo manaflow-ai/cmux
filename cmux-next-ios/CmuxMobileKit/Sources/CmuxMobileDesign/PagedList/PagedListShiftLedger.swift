@@ -22,6 +22,10 @@ struct PagedListShiftLedger {
     /// drops the row from `owed`.
     private var wholes: [Int: CGFloat] = [:]
 
+    /// Whether row `item` sized as a row above the reader this interval (or the layout corrected for
+    /// it): the rows below it stay put, so a hold must not keep its own top.
+    func sizedAbove(_ item: Int) -> Bool { wholes[item] != nil }
+
     /// An offset move the scroll explains: the finger, a fling, the list's own deliberate move.
     mutating func explain(_ delta: CGFloat) {
         explained += delta

@@ -107,6 +107,20 @@ struct PagedListShiftLedgerTests {
         #expect(!again)
     }
 
+    /// A row sized above the reader this interval, or one the layout corrected for, is one whose
+    /// own top a hold must not keep (review r7); a row below the reader is not, and a sample forgets both.
+    @Test func rowsSizedAboveAreKnownUntilTheIntervalEnds() {
+        var ledger = PagedListShiftLedger()
+        ledger.sized(item: 3, by: 40, aboveReader: true)
+        ledger.corrected(22, item: 9)
+        ledger.sized(item: 12, by: 40, aboveReader: false)
+        #expect(ledger.sizedAbove(3))
+        #expect(ledger.sizedAbove(9))
+        #expect(!ledger.sizedAbove(12))
+        ledger.reset()
+        #expect(!ledger.sizedAbove(3))
+    }
+
     @Test func aSampleStartsTheNextIntervalEmpty() {
         var ledger = PagedListShiftLedger()
         ledger.sized(item: 3, by: 20, aboveReader: true)

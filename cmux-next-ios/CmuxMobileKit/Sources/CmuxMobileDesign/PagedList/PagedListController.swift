@@ -1620,6 +1620,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             guard let indexPath = dataSource.indexPath(for: row.id),
                   let attributes = collectionView.layoutAttributesForItem(at: indexPath) else { continue }
             let index = flat(indexPath, starts)
+            // A row that sized as one above the reader since the frame (after its sample, before this
+            // step, as UIKit sizes a cut row in its own work after a pass): the layout kept the rows
+            // below it still, and holding its top undid that. The next row is held.
+            if ledger.sizedAbove(index) { continue }
             let neighbour: PlaceRow? = at + 1 < place.count ? place[at + 1] : at > 0 ? place[at - 1] : nil
             if let neighbour, let path = dataSource.indexPath(for: neighbour.id),
                !PagedListAnchorPick.keptItsPlace(oldGap: neighbour.index - row.index, newGap: flat(path, starts) - index) {
