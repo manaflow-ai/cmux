@@ -263,7 +263,8 @@ import UIKit
         host.list.contentOffset.y += 12
         let scrolled = try #require(host.top(10))
         host.measure()
-        host.rows[150].height = 90
+        // Far away: a row leaves (a value change there draws in place, with no update pass to judge).
+        host.rows.remove(at: 150)
         host.update()
         host.rows.insert(Row(id: 1000), at: 11)
         host.update()
