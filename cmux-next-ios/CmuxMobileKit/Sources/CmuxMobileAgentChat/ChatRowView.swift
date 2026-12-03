@@ -18,7 +18,24 @@ final class ChatRowContext {
     var openDiff = OpenDiffAction { _, _ in }
     var openFile = OpenFileAction { _, _ in }
     var attachmentLoader = AttachmentLoader { _ in nil }
-    var openURL = OpenURLAction { _ in .systemAction }
+    /// Override for opening a link in a transcript row (used by tests); nil routes via `ChatLinkRouter`
+    /// (`cmux://` in-app, `FileLink` in preview, `http(s)` / system schemes via `UIApplication.shared.open`).
+    var openLink: ((URL) -> ChatLinkRouter.Outcome)?
+
+    @discardableResult
+    func open(_ url: URL) -> ChatLinkRouter.Outcome {
+        if let openLink { return openLink(url) }
+        return ChatLinkRouter.open(url, openFile: { [openFile] path, line in
+            openFile(path, line: line)
+        })
+    }
+
+    var openURL: OpenURLAction {
+        OpenURLAction { [weak self] url in
+            guard let self else { return .discarded }
+            return self.open(url) == .ignored ? .discarded : .handled
+        }
+    }
     /// A tapped disclosure holds its line while it opens or closes (the dock sets it).
     var foldHold = TranscriptFoldHold(begin: {}, end: {})
     /// A subagent row tapped in a nested-subagent card: the chat pushes its transcript (the
@@ -134,8 +151,6 @@ struct ChatRowView: View {
                 let turnID = row.turnID
                 DiffSnippet(call: call, previews: files) { await context.changeSet(turnID: turnID, fallbackID: call.id) }
             }
-        case .plan(let entries):
-            PlanCard(entries: entries)
         case .permission(let record, let offersChoices):
             let surface = context.surface
             PermissionCard(record: record, agentName: store.summary.agentName,

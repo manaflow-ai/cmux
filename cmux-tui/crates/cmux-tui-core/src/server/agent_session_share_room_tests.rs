@@ -1981,6 +1981,40 @@ fn a_burst_of_prompts_stops_at_the_held_cap() {
     );
 }
 
+/// A burst while acpmux is slow to accept: the daemon listens for at most 8 calls of one
+/// attachment at once (`MAX_CALLS`), and refused the 9th prompt as `agent_session.limit`
+/// though the guest was under its 16-held cap. The relay keeps the rest in the guest's ledger
+/// and sends each as a call's answer frees a slot, so every one is accepted.
+#[test]
+fn a_burst_while_acpmux_is_slow_waits_for_a_call_slot_instead_of_being_refused() {
+    let room = FakeRoom::start(&[]);
+    let (gate, gate_rx) = channel::<()>();
+    let fixture =
+        Fixture { prompt_gate: Some(Arc::new(Mutex::new(gate_rx))), ..Fixture::default() };
+    let (fake, _mux, surface, mut owner) = bridged_with("relay-slow-burst", &room, fixture);
+    let (_share, [ann, _bob], conn) = two_guests(&room, &mut owner, surface);
+    room.send(json!({"v": 1, "t": "guest_joined", "guest_id": ann}));
+    assert_eq!(room.next(conn, "snapshot")["to"], json!(ann));
+    while fake.next_frame(Duration::from_millis(300)).is_some() {}
+    for n in 0..12 {
+        room.send(json!({"v": 1, "t": "guest_prompt", "guest_id": ann,
+            "client_id": format!("c{n}"), "text": "hello"}));
+    }
+    room.none("a prompt refused while acpmux has not accepted the first ones", |s| {
+        matches!(s, Seen::Frame { frame, .. }
+            if frame["t"] == "prompt_state" && frame["state"] == "refused")
+    });
+    for _ in 0..12 {
+        gate.send(()).unwrap();
+    }
+    let mut answered = std::collections::BTreeMap::new();
+    while answered.len() < 12 {
+        let state = room.next(conn, "prompt_state");
+        assert_ne!(state["state"], "refused", "{state}");
+        answered.insert(state["client_id"].as_str().unwrap().to_owned(), state["state"].clone());
+    }
+}
+
 /// A room whose `hello` gives no socket count: the guest's first `guest_left` ends its relay, so
 /// no relay holds a daemon connection past its guest's sockets.
 #[test]
