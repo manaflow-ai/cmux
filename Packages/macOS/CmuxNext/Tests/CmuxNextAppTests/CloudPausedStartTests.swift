@@ -115,6 +115,26 @@ struct CloudPausedStartTests {
         #expect(session.machine.status == .paused)
     }
 
+    @Test func attachPreflightReadsOnlyTheDestination() async throws {
+        let services = MachineIconTests.services()
+        let machine = CloudMachine(id: "vm-preflight", status: .running, displayName: "Destination")
+        let session = try #require(services.cloud.addSession(machine))
+        defer { session.disconnect() }
+        var records: [String] = []
+        services.cloud.confirm.recordReader = { id in
+            records.append(id)
+            var paused = machine
+            paused.status = .paused
+            paused.pauseReason = .idle
+            return paused
+        }
+
+        await session.refreshIfMaybePaused()
+
+        #expect(records == [machine.id])
+        #expect(session.machine.status == .paused)
+    }
+
     /// A claimed spare: the claim's answer gave its record as running just now, so the start does not read the list
     /// again first (a claimed spare's whole `connect.resume`); an answer past Rust's window, or a list's record, is read.
     @Test func aStartTakesARecordTheClaimJustAnsweredRunning() async {

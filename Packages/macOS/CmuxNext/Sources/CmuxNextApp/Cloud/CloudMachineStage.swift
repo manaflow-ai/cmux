@@ -155,6 +155,7 @@ extension CloudMachineSession: CloudMachineHolder {}
     func record(_ machineID: String) async -> RecordCheck {
         guard let cloud, !cloud.policyDisabled else { return .unread(self.cloud?.unavailableReason ?? CloudStrings.noMachine) }
         let account = cloud.account
+        let connectsAtRead = cloud.machines.session(machineID)?.connects ?? 0
         let read = cloud.beginRecordRead(machineID: machineID)
         defer { cloud.finishRecordRead(read) }
         var record: CloudMachine?
@@ -179,7 +180,7 @@ extension CloudMachineSession: CloudMachineHolder {}
             return cloud.machines.session(machineID) == nil ? .gone(status: record == nil ? "not_found" : "destroyed") : .live
         }
         if let session = cloud.machines.session(machineID) {
-            cloud.apply(record, to: session, read: read)
+            cloud.apply(record, to: session, read: read, connectsAtRead: connectsAtRead)
             cloud.listedMachineIDs.insert(machineID)
         } else if read > cloud.recordReadApplied[machineID, default: 0] {
             cloud.listedMachineIDs.insert(machineID)

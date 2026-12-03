@@ -92,7 +92,7 @@ final class CloudService {
     @ObservationIgnored private(set) var lastListFailure: CloudAppOpFailure? // the last list's refusal as the daemon answered it: a start reads a down link from it (CloudMoveFailure.linkDown)
     private(set) var planReadError: String? // the last failed plan read's reason, nil once one answers: the Chief's Computer tab shows it, not an upsell (#59902)
     private(set) var hasLoadedMachines = false
-    /// Whom the loaded list is for (``listAccount`` when it landed).
+    /// Whom the loaded list is for (``account`` when it landed).
     @ObservationIgnored private var loadedAccount: [String?]?
     /// The machines the loaded list named (and machines made since for that account): a session the
     /// store keeps while an omission waits on a newer read (``reconcile(_:read:connectsAtRead:)``)
@@ -104,7 +104,7 @@ final class CloudService {
     /// The sign-in and list state that decides whether a saved Cloud workspace is gone (`WindowManager.isDead`).
     var listFacts: CloudMachineListFacts {
         CloudMachineListFacts(isSignedIn: isSignedIn, isRestoring: auth.isRestoring, hasLoadedMachines: hasLoadedMachines,
-                              loadedFor: loadedAccount, account: listAccount)
+                              loadedFor: loadedAccount, account: account)
     }
     /// The Cloud app server's ops on the local daemon (contract 2.1).
     var appOps: CloudAppOp { CloudAppLinks.ops(local: machines.local) }
@@ -486,12 +486,11 @@ final class CloudService {
     @discardableResult
     func refresh() async -> Bool {
         guard auth.isSignedIn, unavailableReason == nil else { return false }
-        let account = listAccount
+        let accountAtRead = account
         let refreshed = await refreshGate.run { [weak self] in
-            guard let self else { return false }
-            return await self.performRefresh()
+            await self?.performRefresh() ?? false
         }
-        return refreshed && auth.isSignedIn && unavailableReason == nil && account == listAccount && hasLoadedCurrentMachines
+        return refreshed && auth.isSignedIn && unavailableReason == nil && accountAtRead == account && hasLoadedCurrentMachines
     }
 
     /// The gate starts each batch in current auth/policy state, including follow-ups.
@@ -503,27 +502,27 @@ final class CloudService {
         let generation = listGeneration
         let read = beginRecordRead()
         defer { finishRecordRead(read) }
-        let account = listAccount
+        let accountAtRead = account
         let connectsAtRead = Dictionary(machines.cloud.map { ($0.machineID, $0.connects) }, uniquingKeysWith: { first, _ in first })
         do {
             let list = try await appServerMachines()
-            guard listGeneration == generation, auth.isSignedIn, listAccount == account, unavailableReason == nil, !Task.isCancelled else { return false }
+            guard listGeneration == generation, auth.isSignedIn, account == accountAtRead, unavailableReason == nil, !Task.isCancelled else { return false }
             (lastError, lastListFailure) = (nil, nil)
             reconcile(list, read: read, connectsAtRead: connectsAtRead)
-            readPlan(account: account)
+            readPlan(account: accountAtRead)
             changes.listed(machines.cloud.map(\.machine)) { [weak self] in _ = await self?.refresh() }
             hasLoadedMachines = true
-            loadedAccount = account
+            loadedAccount = accountAtRead
             listedMachineIDs = CloudMachineConfirm.listed(list, previous: listedMachineIDs) { machines.session($0) != nil }
             listLoadedAt = .now
             return true
         } catch {
-            guard listGeneration == generation, auth.isSignedIn, listAccount == account, unavailableReason == nil, !Task.isCancelled else { return false }
+            guard listGeneration == generation, auth.isSignedIn, account == accountAtRead, unavailableReason == nil, !Task.isCancelled else { return false }
             (lastError, lastListFailure) = (CloudStrings.errorText(error), error as? CloudAppOpFailure)
             logger.error("machine list failed: \(CloudAppOpFailure.logText(error), privacy: .public)")
             // The plan is its own read: a list that fails (the API not answering at launch) must not
             // leave a paying account behind a paywall until the next list.
-            readPlan(account: account)
+            readPlan(account: accountAtRead)
             return false
         }
     }
@@ -541,10 +540,10 @@ final class CloudService {
             let answer: JSONValue
             do { answer = try await appOps("cloud.plan.get", .object([:]), nil, .script) } catch {
                 logger.error("plan read failed: \(String(describing: error), privacy: .public)")
-                if planGeneration == generation, listAccount == account, auth.isSignedIn { planReadError = CloudStrings.errorText(error) }
+                if planGeneration == generation, self.account == account, auth.isSignedIn { planReadError = CloudStrings.errorText(error) }
                 return
             }
-            guard planGeneration == generation, listAccount == account, auth.isSignedIn else { return }
+            guard planGeneration == generation, self.account == account, auth.isSignedIn else { return }
             planReadError = nil; planRead(answer)
         }
     }
@@ -566,18 +565,13 @@ final class CloudService {
         return await refresh()
     }
 
-    /// Whom a machine list is for: the signed-in user and the team the API
-    /// client sends (``CloudAuth/teamID``).
-    private var listAccount: [String?] { [auth.user?.id, auth.teamID] }
-
-    /// The user and team signed in now (observable: ``CloudAuth``). Start-session asks and runs
-    /// belong to the one they were asked in.
-    var account: [String?] { listAccount }
+    /// The signed-in user and team (``CloudAuth/teamID``), which own the current list and start-session requests.
+    var account: [String?] { [auth.user?.id, auth.teamID] }
 
     /// Whether the store holds a list the server answered, within `age`, for the user and team
     /// signed in now: a failed or superseded refresh, or another team's list, is not one.
     func hasCurrentList(within age: Duration) -> Bool {
-        CloudListFreshness.isCurrent(loadedAt: hasLoadedMachines ? listLoadedAt : nil, loadedFor: loadedAccount, account: listAccount, now: .now, within: age)
+        CloudListFreshness.isCurrent(loadedAt: hasLoadedMachines ? listLoadedAt : nil, loadedFor: loadedAccount, account: account, now: .now, within: age)
     }
 
     /// Takes a read ticket before sending. A one-record request names its machine; a list does not.
@@ -680,9 +674,9 @@ final class CloudService {
         session.daemon.paneNotReadyText = machines.local.paneNotReadyText; agentCredentials.watchLink(session.daemon.store, machine: machine.id) // its chats' credentials again on each reconnect
         // An attach to a paused machine resumes it through Resume Machine's own path.
         session.resumer = { [weak self] id, origin in try await self?.resumeMachine(id, origin: origin == .user ? .user : .script) }
-        // An attach reads a record that may be stale (paused behind the app) again first.
-        session.refresher = { [weak self] force in
-            if force { _ = await self?.refresh() } else { _ = await self?.refresh(ifOlderThan: .seconds(30)) }
+        // An attach confirms this machine before connecting. Background list reads are throttled.
+        session.refresher = { [weak self, id = machine.id] force in
+            if force { _ = await self?.confirm.record(id) } else { _ = await self?.refresh(ifOlderThan: .seconds(30)) }
         }
         machines.add(session)
         session.connect()
