@@ -3,7 +3,8 @@
   "sources_root": "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine",
   "output": "HomeRulesWire.generated.swift",
   "imports": [
-    "import CmuxNextHomeModel"
+    "import CmuxNextHomeModel",
+    "import CmuxNextDaemon"
   ],
   "types": {
     "chief_brain::heal::HandoffAction": {
@@ -152,7 +153,264 @@
     "chief_brain::notices::WatchdogReply": {
       "swift": "HomeRules.WatchdogReply",
       "access": "internal"
+    },
+    "cloud::edit_echo::Hold": {
+      "swift": "HomeRules.EchoHold",
+      "access": "internal"
+    },
+    "cloud::edit_echo::Holds": {
+      "swift": "HomeRules.EchoHolds",
+      "access": "internal"
+    },
+    "cloud::edit_echo::Event": {
+      "swift": "HomeRules.EchoEvent",
+      "access": "internal"
+    },
+    "cloud::edit_echo::Effect": {
+      "swift": "HomeRules.EchoEffect",
+      "access": "internal"
+    },
+    "cloud::edit_echo::StepRequest": {
+      "swift": "HomeRules.EchoStepRequest",
+      "access": "internal"
+    },
+    "cloud::edit_echo::StepReply": {
+      "swift": "HomeRules.EchoStepReply",
+      "access": "internal"
+    },
+    "cloud::subscriptions::Target": {
+      "swift": "HomeRules.SubsTarget",
+      "access": "internal"
+    },
+    "cloud::subscriptions::Subs": {
+      "swift": "HomeRules.SubsState",
+      "access": "internal"
+    },
+    "cloud::subscriptions::Subscribe": {
+      "swift": "HomeRules.SubsSubscribeReply",
+      "access": "internal"
+    },
+    "cloud::subscriptions::Replied": {
+      "swift": "HomeRules.SubsRepliedReply",
+      "access": "internal"
+    },
+    "cloud::subscriptions::Editable": {
+      "swift": "HomeRules.SubsEditable",
+      "access": "internal"
+    },
+    "cloud::home_ops::SubscribeRequest": {
+      "swift": "HomeRules.SubsSubscribeRequest",
+      "access": "internal",
+      "fields": {
+        "state": {
+          "type": "HomeRules.SubsState"
+        }
+      }
+    },
+    "cloud::home_ops::RepliedRequest": {
+      "swift": "HomeRules.SubsRepliedRequest",
+      "access": "internal",
+      "fields": {
+        "state": {
+          "type": "HomeRules.SubsState"
+        }
+      }
+    },
+    "cloud::home_ops::FailedRequest": {
+      "swift": "HomeRules.SubsFailedRequest",
+      "access": "internal",
+      "fields": {
+        "state": {
+          "type": "HomeRules.SubsState"
+        }
+      }
+    },
+    "cloud::home_ops::EditableRequest": {
+      "swift": "HomeRules.SubsEditableRequest",
+      "access": "internal"
+    },
+    "cloud::source::EventAccount": {
+      "swift": "HomeRules.SourceEventAccount",
+      "access": "internal"
+    },
+    "cloud::ForAccountRequest": {
+      "swift": "HomeRules.SourceForAccountRequest",
+      "access": "internal",
+      "fields": {
+        "event": {
+          "type": "HomeRules.SourceEventAccount"
+        }
+      }
+    },
+    "dock::chief_tab_key::KeyState": {
+      "swift": "HomeRules.ChiefTabKeyState",
+      "access": "internal"
+    },
+    "dock::chief_tab_key::KeyEvent": {
+      "swift": "HomeRules.ChiefTabKeyEvent",
+      "access": "internal"
+    },
+    "dock::chief_tab_key::StepRequest": {
+      "swift": "HomeRules.ChiefTabKeyStepRequest",
+      "access": "internal"
+    },
+    "dock::chief_tab_key::KeyStep": {
+      "swift": "HomeRules.ChiefTabKeyStep",
+      "access": "internal"
+    },
+    "dock::chief_tab_key::OpenRequest": {
+      "swift": "HomeRules.ChiefTabKeyOpenRequest",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::Pending": {
+      "swift": "HomeRules.ChiefNamesPending",
+      "access": "internal",
+      "fields": {
+        "replaces": {
+          "type": "Set<String>"
+        }
+      }
+    },
+    "chief_settings::chief_names::Names": {
+      "swift": "HomeRules.ChiefNamesState",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::NamesEvent": {
+      "swift": "HomeRules.ChiefNamesEvent",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::StepRequest": {
+      "swift": "HomeRules.ChiefNamesStepRequest",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::OfRequest": {
+      "swift": "HomeRules.ChiefNamesOfRequest",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::AllRequest": {
+      "swift": "HomeRules.ChiefNamesAllRequest",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::Row": {
+      "swift": "HomeRules.ChiefNamesRow",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::RowsRequest": {
+      "swift": "HomeRules.ChiefNamesRowsRequest",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::CommandError": {
+      "swift": "HomeRules.ChiefRenameCommandError",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::FailureRequest": {
+      "swift": "HomeRules.ChiefRenameFailureRequest",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::RenameFailure": {
+      "swift": "HomeRules.ChiefRenameFailure",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::Summary": {
+      "swift": "HomeRules.ChiefSummary",
+      "access": "internal",
+      "fields": {
+        "participants": {
+          "type": "[String]"
+        },
+        "created_at": {
+          "type": "String?"
+        }
+      }
+    },
+    "chief_settings::chief_names::TakenRequest": {
+      "swift": "HomeRules.ChiefNameTakenRequest",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::SummaryRequest": {
+      "swift": "HomeRules.ChiefNameSummaryRequest",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::ConversationsRequest": {
+      "swift": "HomeRules.ChiefNameConversationsRequest",
+      "access": "internal"
+    },
+    "chief_settings::files::ReadRequest": {
+      "swift": "HomeRules.ChiefFilesReadRequest",
+      "access": "internal"
+    },
+    "chief_settings::files::Read": {
+      "swift": "HomeRules.ChiefFilesRead",
+      "access": "internal",
+      "fields": {
+        "snapshot": {
+          "type": "HomeChiefSnapshotWire"
+        }
+      }
+    },
+    "chief_settings::picture::AvatarShown": {
+      "swift": "HomeRules.ChiefAvatarShown",
+      "access": "internal"
+    },
+    "chief_settings::picture::BytesRequest": {
+      "swift": "HomeRules.ChiefPictureBytesRequest",
+      "access": "internal"
+    },
+    "chief_settings::picture::MediaRequest": {
+      "swift": "HomeRules.ChiefPictureMediaRequest",
+      "access": "internal"
+    },
+    "chief_settings::picture::AvatarRequest": {
+      "swift": "HomeRules.ChiefPictureAvatarRequest",
+      "access": "internal"
+    },
+    "chief_settings::picture::PathRequest": {
+      "swift": "HomeRules.ChiefPicturePathRequest",
+      "access": "internal"
+    },
+    "chief_settings::picture::SizeRequest": {
+      "swift": "HomeRules.ChiefPictureSizeRequest",
+      "access": "internal"
+    },
+    "chief_settings::picture::Rect": {
+      "swift": "HomeRules.ChiefPictureRect",
+      "access": "internal"
+    },
+    "chief_settings::engine::OfferingRequest": {
+      "swift": "HomeRules.ChiefSnapshotOfferingRequest",
+      "access": "internal",
+      "fields": {
+        "snapshot": {
+          "type": "HomeChiefSnapshotWire"
+        }
+      }
+    },
+    "chief_settings::engine::Report": {
+      "swift": "HomeRules.ChiefEngineOfferingReport",
+      "access": "internal",
+      "fields": {
+        "engine": {
+          "type": "ChiefEngineReport.Engine"
+        },
+        "choice": {
+          "type": "ChiefEngineReport.Engine"
+        }
+      }
+    },
+    "chief_settings::engine::Offered": {
+      "swift": "HomeRules.ChiefEngineOffered",
+      "access": "internal",
+      "fields": {
+        "models": {
+          "type": "[ChiefEngineReport.Model]"
+        }
+      }
     }
+  },
+  "names": {
+    "Workspace": "DockWorkspace",
+    "Strings": "HomeChiefRuleStrings",
+    "Value": "JSONValue"
   },
   "codable": {
     "chief_home::records::Record": {

@@ -2,6 +2,7 @@
 tests/test_web_lint_holder_reap.py)."""
 import importlib.util
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,13 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 SOURCE = Path(__file__).resolve().parents[1]
 
@@ -129,6 +137,13 @@ class CiScratch(unittest.TestCase):
                 self.assertTrue(live.exists())
 
     def test_sigterm_runs_the_finally_blocks(self):
+        self.assert_signal_runs_finally(signal.SIGTERM)
+
+    def test_sighup_runs_the_finally_blocks(self):
+        # A closed session sends SIGHUP; Python's default died with the holder left behind.
+        self.assert_signal_runs_finally(signal.SIGHUP)
+
+    def assert_signal_runs_finally(self, number):
         code = (
             "import sys, os, time, signal\n"
             "sys.path.insert(0, sys.argv[1])\n"
@@ -143,10 +158,10 @@ class CiScratch(unittest.TestCase):
             child = subprocess.Popen([sys.executable, "-c", code, str(SOURCE / "scripts" / "ci"), str(mark)],
                                      stdout=subprocess.PIPE, text=True)
             child.stdout.readline()
-            child.terminate()
+            child.send_signal(number)
             child.wait(timeout=20)
             self.assertEqual(mark.read_text(), "cleaned")
-            self.assertEqual(child.returncode, 143)
+            self.assertEqual(child.returncode, 128 + number)
 
 
 if __name__ == "__main__":

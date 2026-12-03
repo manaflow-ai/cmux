@@ -232,6 +232,13 @@ function drawPinRows(thread: HTMLElement, rows: Pinned, x: number): void {
 
 /// The live line `thread` holds pinned now, if any: its translate is the pin's while it is held, so
 /// a motion's settle (VirtualTranscript.tsx `settleMotion`) leaves it on. O(1).
+/// Whether drawing the pin can move `row` on its own (its inline translate): the live row and the rows
+/// read over it. Any other row moves only with the thread. O(1).
+export function pinMovesRow(thread: HTMLElement | null, row: Element): boolean {
+  const rows = thread ? pinned.get(thread) : undefined;
+  return rows !== undefined && (rows.live === row || rows.listed.has(row));
+}
+
 export function pinnedLiveRow(thread: HTMLElement | null): HTMLElement | undefined {
   return thread ? pinned.get(thread)?.live : undefined;
 }
@@ -320,7 +327,6 @@ export function pinLiveLine(thread: HTMLElement | null, pin: boolean, hold = fal
       was.held = undefined;
       return undefined;
     }
-    if (was) clear(was);
     // A row over the line lies under its held place by at most the most the chase holds back.
     const reach = Math.max(Math.abs(x), thread.ownerDocument.defaultView?.innerHeight ?? 0);
     // Taken fresh, the line is drawn where the thread draws it (`cap` the thread's offset): the pin
@@ -345,6 +351,11 @@ export function pinLiveLine(thread: HTMLElement | null, pin: boolean, hold = fal
     stepUp(rows, live.previousElementSibling);
     rows.first = rows.next;
     rows.firstBottom = rows.nextBottom;
+    // The old pin's translate and clips are cleared only after the row over the line is read: neither
+    // moves a row's layout box, but cleared first they dirtied style and `stepUp` forced a style and
+    // layout pass of its own, the fourth or fifth in a streamed frame of 16 orchestrator children
+    // (bench/orchestrator-16.bench.ts ORCH_LAYOUT=1, 101 forced, 9.6 ms/s).
+    if (was) clear(was);
     pinned.set(thread, rows);
     thread.setAttribute(PIN_LIVE_ATTR, "");
     // Not drawn here: the placement pass draws it once, after its tail glides start (`refreshPinned`),

@@ -48,7 +48,7 @@ fi
 if ! grep -q 'EVAL_PRESENTED_OBSERVER_BIN' "$apple" ||
    ! grep -q 'cmux.presented-marker/1' "$apple" ||
    ! grep -q 'no supported glass-to-glass timestamp API' "$apple" ||
-   ! grep -q 'AXMenuItemMarkChar' "$apple"; then
+   ! grep -q 'AXMenuItemMarkChar' "$(dirname "$apple")/apple-quality.applescript"; then
   echo "FAIL: Apple latency path does not require a complete presented-marker observer"
   fail=1
 fi
@@ -136,7 +136,7 @@ connect || exit 1
     result = run(connection, "host-stop", PROFILE_STATUS="0")
     assert result.returncode == 0 and receipt.is_file(), result.stderr
     assert all(line == "Screen Sharing|7|42" for line in (root / "helper-calls").read_text().splitlines())
-    assert all(line == "-|Full Quality|7" for line in (root / "menu-calls").read_text().splitlines())
+    assert all(line.endswith("/apple-quality.applescript|Full Quality|7") for line in (root / "menu-calls").read_text().splitlines())
     receipt.unlink()
     (root / "menu-selected").unlink()
     result = run(connection, "host-stop", PROFILE_STATUS="0", WINDOW_CHANGED="1")

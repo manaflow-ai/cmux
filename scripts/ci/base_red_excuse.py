@@ -2009,8 +2009,14 @@ def normalise_error(text: str) -> str:
     said = FILE_NAME.sub(keep_path, said)
     said = re.sub(r"\d+", "#", said)
     # Each marker back to its id in one pass (a replace per id read the whole line once per path on it: a PR's line
-    # of N paths took N^2, PrLogReadersScale).
+    # of N paths took N^2, PrLogReadersScale). A marker longer than the largest one written here is the log's own
+    # text, left as it is and never decoded: decoding a forged one (a NUL, many letters, a NUL) built an integer as
+    # long as it, N^2 in its letters (160,000 took 5 CPU s; #41220's follow-up, AdversarialInputsScale).
+    longest = len(_marker(len(kept) - 1)) - 2 if kept else 0
+
     def restore(match: re.Match[str]) -> str:
+        if len(match[1]) > longest:
+            return match[0]
         index = _marker_index(match[1])
         return kept[index] if index < len(kept) else match[0]
     return MARKER.sub(restore, said) if kept else said
@@ -5070,7 +5076,8 @@ def ffi_input(path: str) -> bool:
 # changing one could make the pin error print for any change, so neither rule below excuses it (review of cmux#39194,
 # the main copy of the step-A rule). Only these: a new FFI crate also changes app-ffi-release.yml, the router and the
 # licence list (cmux#37869), which do not decide the verdict (review of cmux#39471).
-FFI_PIN_CHECK_CODE = ("scripts/cmux-next/check-app-ffi-pin.sh", "scripts/ci/app_ffi_pin.py", "scripts/ci/api_call_log/",
+FFI_PIN_CHECK_CODE = ("scripts/cmux-next/check-app-ffi-pin.sh", "scripts/cmux-next/check_app_ffi_ops.py",
+                      "scripts/ci/app_ffi_pin.py", "scripts/ci/api_call_log/",
                       "scripts/ci/base_red_excuse.py", ".github/workflows/cmux-next.yml")
 # Generated Swift that is data only, never a call into the app FFI: step A's "changes Swift" rule ignores it. A step-A
 # Rust PR that changes the daemon's request schema regenerates it in the same PR (generated-files.json keeps it fresh),

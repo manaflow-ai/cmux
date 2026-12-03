@@ -5,6 +5,9 @@ use super::*;
 #[path = "meta_cell.rs"]
 mod meta_cell;
 pub(super) use meta_cell::MetaCell;
+#[path = "short_text.rs"]
+mod short_text;
+pub(crate) use short_text::short_text;
 
 /// The steers of a session's running turn that Send now can hurry (`Session::steer_now`).
 #[derive(Default)]
@@ -81,6 +84,8 @@ pub struct Session {
     pub(super) append_lock: crate::worker_lock::Mutex<()>,
     /// Incremental per-chat wall-time and token attribution, seeded lazily from the journal.
     pub(super) time_breakdown: StdMutex<super::time_breakdown::State>,
+    /// The running turn's timing, for its `turn_result`'s receipt (`history_timing.rs`).
+    pub(super) turn_clock: StdMutex<super::history_timing::TurnClock>,
     /// The one writer of its metadata (`meta_save.rs`): versioned changes, committed to
     /// `session.json` in version order (fuzz row g finding g2).
     pub(super) meta_writer: super::meta_save::MetaWriter,
@@ -95,6 +100,7 @@ pub struct Session {
     pub(super) reply_slot: StdMutex<super::reply_slot::ReplySlot>,
     /// Its `_acpmux/history` fold through the last record a read folded (`history_fold.rs`).
     pub(super) history_fold: StdMutex<Option<super::history_fold::HistoryFold>>,
+    pub(super) pending_synthetic_full_access: AtomicU64,
     pub(super) loading: AtomicBool,
     /// The generations of the agents whose `session/load` (or Claude fork prime) replays
     /// history: from the load's start until the inbound loop reaches that agent's
@@ -522,6 +528,9 @@ pub struct Session {
     /// the first run's end: every redelivery of an inbox message timed out, forever (2026-11-25).
     pub(super) accepted_prompts:
         StdMutex<std::collections::VecDeque<(String, usize, serde_json::Value)>>,
+    /// The turn the chat's log has open, as records are stored (`turn_terminal.rs`): a record
+    /// that opens another ends this one first.
+    pub(super) open_turns: StdMutex<super::turn_terminal::OpenTurns>,
     /// Pending first-run acceptances that fell out of the bounded receipt ring. They live only
     /// while the matching prompt outcome is pending, so a burst cannot evict a live inbox receipt
     /// and cannot grow this map after the prompt settles (`turns.rs`).
@@ -1251,32 +1260,6 @@ fn preview_head(s: &str, max: usize) -> &str {
         return s;
     }
     head
-}
-
-/// `s` with its whitespace runs folded to one space, cut to `max` characters (and "…"). It reads
-/// only as far as it keeps, so a long text costs no more than a short one.
-pub(crate) fn short_text(s: &str, max: usize) -> String {
-    let mut out = String::new();
-    let mut count = 0usize;
-    for (i, word) in s.split_whitespace().enumerate() {
-        if i > 0 {
-            if count == max {
-                out.push('…');
-                return out;
-            }
-            out.push(' ');
-            count += 1;
-        }
-        for c in word.chars() {
-            if count == max {
-                out.push('…');
-                return out;
-            }
-            out.push(c);
-            count += 1;
-        }
-    }
-    out
 }
 
 /// The person's text of a prompt: its text blocks, without the hidden context acpmux added

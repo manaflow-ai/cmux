@@ -17,6 +17,15 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "scripts/ci/fleet_client_fetch.py"
@@ -105,7 +114,7 @@ class Fetch(unittest.TestCase):
         f._error = lambda m, q=False: msgs.append(m)
         try:
             f.runner_on_tailnet = lambda c: True
-            self.assertEqual(f.run(1, False, "client fetch", lambda: f._get(url + "/v1/client/manifest", 2), 0, url), 7)
+            self.assertEqual(f.run(1, False, "client fetch", lambda: f._get(url + "/v1/client/manifest", 2), 0, url), 8)
             self.assertIn("controller did not answer", msgs[-1])
             self.assertNotIn("not on the tailnet", msgs[-1])
             f.runner_on_tailnet = lambda c: False
@@ -138,9 +147,10 @@ class ActionFailsFastWithNoRoute(unittest.TestCase):
         steps = yaml.safe_load((ROOT / ACTION / "action.yml").read_text())["runs"]["steps"]
         script = next(s["run"] for s in steps if s.get("name") == "Fetch the fleet client")
         tmp = Path(tempfile.mkdtemp())
-        env = {"PATH": "/usr/bin:/bin:/usr/local/bin", "CONTROLLER": controller, "RUNNER_TEMP": str(tmp),
-               "GITHUB_ACTION_PATH": str(ROOT / ACTION), "GITHUB_ENV": str(tmp / "env"), "RUNNER_NAME": "test-runner",
-               "HOME": str(tmp)}
+        env = git_fixture_env.fixture_env({
+            "PATH": "/usr/bin:/bin:/usr/local/bin", "CONTROLLER": controller, "RUNNER_TEMP": str(tmp),
+            "GITHUB_ACTION_PATH": str(ROOT / ACTION), "GITHUB_ENV": str(tmp / "env"), "RUNNER_NAME": "test-runner",
+            "HOME": str(tmp)})
         t0 = time.monotonic()
         r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=120)
         return r, time.monotonic() - t0

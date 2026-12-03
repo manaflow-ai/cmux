@@ -375,7 +375,7 @@ go_caches
 ensure_go() {
   export GOTOOLCHAIN=auto GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
   go_caches
-  local version platform sum dir tmp have
+  local version platform sum dir tmp
   version="$(tr -d '[:space:]' <"$root/cmux-tui/crates/cmux-tailnet/go-version")" || return 3
   dir="$root/.build/go-$version"
   if ! command -v go >/dev/null 2>&1; then
@@ -390,14 +390,9 @@ ensure_go() {
       # Extract beside the target and rename, so a cut-off extract never looks complete.
       tmp="$dir.partial"
       rm -rf "$dir" "$tmp" && mkdir -p "$tmp" || return 3
-      curl --fail --silent --show-error --location --retry 3 --connect-timeout 10 --max-time 300 \
-        --output "$tmp/go.tgz" "https://go.dev/dl/go$version.$platform.tar.gz" || return 3
-      if command -v sha256sum >/dev/null; then have="$(sha256sum "$tmp/go.tgz")"; else have="$(shasum -a 256 "$tmp/go.tgz")"; fi
-      if [[ "${have%% *}" != "$sum" ]]; then
-        rm -rf "$tmp"
-        echo "error: go$version.$platform.tar.gz sha256 ${have%% *} is not the pinned $sum" >&2
-        return 3
-      fi
+      # shellcheck source=scripts/ci/tailnet-go.sh
+      source "$root/scripts/ci/tailnet-go.sh"
+      tailnet_go_fetch "https://go.dev/dl/go$version.$platform.tar.gz" "$sum" "$tmp/go.tgz" || { rm -rf "$tmp"; return 3; }
       tar -xzf "$tmp/go.tgz" -C "$tmp" && rm -f "$tmp/go.tgz" && mv "$tmp" "$dir" || return 3
     fi
     export PATH="$dir/go/bin:$PATH"
@@ -966,9 +961,12 @@ if [[ "$mode" == rd-host ]]; then
   # Clippy as the Screen Sharing helper builds the crate (link, computer-use: `cmux rd serve` and
   # the Computer Use worker) plus the bench client, then the library as cmux-tui links it for
   # `cmux rd` (link only), so code that only one of them reaches is still compiled and linted.
-  step "rd-host clippy" cargo clippy --locked --all-targets --no-default-features --features bench,link,computer-use -- -D warnings
+  # browser-capture (web pages' screen capture in the helper) is checked ahead of the helper's
+  # builds turning it on: it is empty until the worker lands, and the change that fills it in also
+  # adds it to build-screen-sharing-helper.sh and nightly_pr_build.py.
+  step "rd-host clippy" cargo clippy --locked --all-targets --no-default-features --features bench,link,computer-use,browser-capture -- -D warnings
   step "rd-host clippy (as cmux-tui links it)" cargo clippy --locked --lib --no-default-features --features link -- -D warnings
-  step "rd-host test" cargo test --locked ${no_fail_fast[@]+"${no_fail_fast[@]}"} --no-default-features --features bench,computer-use ${filter:+"$filter"}
+  step "rd-host test" cargo test --locked ${no_fail_fast[@]+"${no_fail_fast[@]}"} --no-default-features --features bench,computer-use,browser-capture ${filter:+"$filter"}
   finish
 fi
 copy_rd_bench() {

@@ -163,7 +163,7 @@ import Testing
 
         let paint = try #require(painted)
         paint()
-        try await rig.advance(by: AgentPaneSpareRefiller.settle - .milliseconds(1))
+        try await rig.advance(by: AgentPaneSpareRefiller.chatSettle - .milliseconds(1))
         await rig.frames(20)
         #expect(rig.seen.made == 0, "a page was made before the settle ended")
 
@@ -184,7 +184,7 @@ import Testing
         rig.seen.dispatching = false
         await rig.frames(20)
         #expect(rig.seen.made == 0, "a page was made before the settle ended")
-        try await rig.advance(by: AgentPaneSpareRefiller.settle)
+        try await rig.advance(by: AgentPaneSpareRefiller.chatSettle)
         try await rig.runQueued()
         #expect(rig.seen.made == 1)
         #expect(rig.seen.madeInInput == 0)
@@ -197,7 +197,7 @@ import Testing
         rig.refills.afterPaint { $0() }
         // The event is in dispatch before the settle ends, so no frame can run the make first.
         rig.seen.dispatching = true
-        try await rig.advance(by: AgentPaneSpareRefiller.settle)
+        try await rig.advance(by: AgentPaneSpareRefiller.chatSettle)
         try await rig.runQueued()
         #expect(rig.refills.counts.heldForInput == 1, "the make that was due did not find the event in dispatch")
         #expect(rig.seen.made == 0, "a page was made while an input event was in dispatch")
@@ -229,7 +229,7 @@ import Testing
         rig.refills.afterPaint { $0() }
         // The second chat's page loads before the first chat's settle ends.
         rig.seen.loading = [{ [seen = rig.seen] in seen.drew = $0 }]
-        try await rig.advance(by: AgentPaneSpareRefiller.settle)
+        try await rig.advance(by: AgentPaneSpareRefiller.chatSettle)
         try await rig.runQueued()
         #expect(rig.seen.made == 0, "a page was made while a chat on screen had not drawn")
         #expect(rig.refills.counts.heldForOpen == 1, "the make that was due did not find the chat that loads")
@@ -264,7 +264,7 @@ import Testing
         let rig = Rig()
         rig.refills.afterPaint { $0() }
         rig.seen.loading = [{ _ in }]
-        try await rig.advance(by: AgentPaneSpareRefiller.settle)
+        try await rig.advance(by: AgentPaneSpareRefiller.chatSettle)
         try await rig.runQueued()
         #expect(rig.seen.made == 0 && rig.refills.counts.heldForOpen == 1, "\(rig.refills.counts), made \(rig.seen.made)")
 
@@ -290,13 +290,13 @@ import Testing
         var painted: (@MainActor () -> Void)?
         rig.refills.afterPaint { painted = $0 }
         #expect(rig.clock.sleeperCount == 0, "the first chat's settle went on after the second handout")
-        rig.clock.advance(by: AgentPaneSpareRefiller.settle)
+        rig.clock.advance(by: AgentPaneSpareRefiller.chatSettle)
         await rig.frames(20)
         #expect(rig.seen.made == 0, "the first chat's refill made a page before the second chat's page drew")
 
         let paint = try #require(painted)
         paint()
-        try await rig.advance(by: AgentPaneSpareRefiller.settle)
+        try await rig.advance(by: AgentPaneSpareRefiller.chatSettle)
         try await rig.runQueued()
         #expect(rig.seen.made == 1)
         #expect(rig.refills.counts.makes == 1)

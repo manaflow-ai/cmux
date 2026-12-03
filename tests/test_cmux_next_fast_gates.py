@@ -256,7 +256,7 @@ class WorkflowShape(unittest.TestCase):
             git(seed, "add", "-A")
             git(seed, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "two")
             sha = git(seed, "rev-parse", "HEAD").strip()
-            git(tmp, "clone", "-q", "--bare", str(seed), str(tmp / "mirror.git"))
+            git_fixture_env.clone_repo(seed, tmp / "mirror.git", "--bare")
             run = step["run"].replace("/var/lib/cmux-git/cmux.git/objects", str(tmp / "mirror.git/objects")).replace(
                 "https://github.com/$GITHUB_REPOSITORY", "file://" + str(seed))
             ws = tmp / "ws"
@@ -1703,7 +1703,7 @@ class ScriptBehavior(unittest.TestCase):
     def test_pull_request_on_a_pool_mirror_unshallows_locally_without_a_deepen_fetch(self):
         base, head, own = self.pool_merge("11")
         mirror = self.tmp / "mirror.git"
-        subprocess.run(["git", "clone", "-q", "--mirror", str(self.remote), str(mirror)], check=True)
+        git_fixture_env.clone_repo(self.remote, mirror, "--mirror")
         work = self.pool_checkout("11", mirror)
 
         result = self.script(work, "prepare", "--event", "pull_request", "--head", head, "--base", base,
@@ -1718,7 +1718,7 @@ class ScriptBehavior(unittest.TestCase):
 
     def test_pull_request_on_a_stale_pool_mirror_deepens_from_the_remote(self):
         mirror = self.tmp / "mirror.git"
-        subprocess.run(["git", "clone", "-q", "--mirror", str(self.remote), str(mirror)], check=True)
+        git_fixture_env.clone_repo(self.remote, mirror, "--mirror")
         base, head, own = self.pool_merge("12")  # all of it newer than the mirror's sync
         work = self.pool_checkout("12", mirror)
 
@@ -2117,7 +2117,17 @@ class PrTier(unittest.TestCase):
         self.assertIn("CI_FAST_GATES_PR_TIER", text)
         self.assertIn("full-ci", text)
         self.assertIn('--tier "$TIER"', text)
-        self.assertEqual(text.count("--tier"), 3)
+        self.assertEqual(text.count('--tier "$TIER"'), 3)
+
+    def test_the_swift_compiles_read_the_land_tier_and_hand_off_on_a_push(self):
+        # #60244 / #66740 words: an unlabeled push defers the app compile to the landing dispatch and hands the
+        # test-target compile's status to the controller, instead of holding a runner up to 21-25 min per head
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertGreaterEqual(text.count("vars.CI_FAST_SWIFT_LAND_TIER"), 2)
+        self.assertIn('then tier=--tier; fi', text)
+        self.assertIn('then handoff=--handoff; fi', text)
+        self.assertIn("awaiting_land)", text)
+        self.assertIn("handed_off)", text)
 
 
 class GateBudget(unittest.TestCase):
@@ -3017,6 +3027,11 @@ class MergedTreeCompile(unittest.TestCase):
                          {"swift": "false", "rust": "false", "locks": "true", "ts_workspaces": ""})
         self.assertEqual(route(["Packages/macOS/CmuxNext/Sources/A.swift"]),
                          {"swift": "true", "rust": "false", "locks": "false", "ts_workspaces": ""})
+        # The packages' ObjC/C/C++ targets compile in the same app build (cmux#68565: a CEFShim .mm break).
+        for path in ("Packages/macOS/CmuxNext/CEFShim/src/shim_history_actor.mm", "Packages/macOS/X/Sources/C/a.c",
+                     "Packages/macOS/X/Sources/C/include/a.h", "Packages/macOS/X/Sources/C/module.modulemap"):
+            self.assertEqual(route([path])["swift"], "true", path)
+        self.assertEqual(route(["Packages/macOS/CmuxNext/README.md"])["swift"], "false")
         # webviews/ has its own typecheck (the fast-gates job's webviews checks): no TypeScript route.
         self.assertEqual(route(["webviews/src/a.ts", "docs/x.md"]),
                          {"swift": "false", "rust": "false", "locks": "false", "ts_workspaces": ""})

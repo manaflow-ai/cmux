@@ -6,7 +6,7 @@ import { AddAccountDialog } from "./AddAccountDialog";
 import { ClaudeConnectRow } from "./ClaudeConnectRow";
 import { isModelRouterKind } from "./routerKinds";
 import { SearchIcon } from "./ComposerPickers";
-import { reasoningChoices } from "./composerPickerModel";
+import { carriedEffortForModel, reasoningChoices } from "./composerPickerModel";
 import { isDefaultChoice } from "./defaultChoice";
 import { EffortTrack } from "./EffortTrack";
 import { useComposerSettings } from "./composerSettings";
@@ -337,7 +337,7 @@ export function QuickModelMenu({
     if (picked.disabled) return;
     onOpenChange(false);
     // Another tab's model lands with the Fast mode its tab's row holds.
-    const row =
+    const withFast =
       heldFast !== undefined &&
       !query &&
       families &&
@@ -349,7 +349,11 @@ export function QuickModelMenu({
       !picked.fast
         ? { ...picked, fast: true }
         : picked;
-    const running = (!families || row.family === families.current) && row.id === current;
+    const running = (!families || withFast.family === families.current) && withFast.id === current;
+    // Switching to another model carries the chat's thinking level (clamped to the nearest level
+    // the new model offers, or its default), matching the columns and list pickers.
+    const carried = !running && !withFast.effort ? carriedEffortForModel(effort?.current, withFast) : undefined;
+    const row = carried ? { ...withFast, effort: carried } : withFast;
     // With another harness's model held, the running row is a pick again: it drops the hold.
     if (running && !row.effort && !row.fast && !families?.held) return;
     if (query && search) search.pick(row);
@@ -1185,7 +1189,7 @@ export function QuickModelMenu({
                       {family.starred ? (
                         <StarIcon />
                       ) : symbolOf({ mark: entry.mark ?? family.mark }) ? (
-                        <AgentMark agent={entry.mark ?? family.mark} size={16} tint={placement === "symbols"} />
+                        <AgentMark agent={entry.mark ?? family.mark} size={16} />
                       ) : placement === "symbols" ? (
                         <span className="acpmux-quick-rail-initial" aria-hidden="true">
                           {initialOf(name)}

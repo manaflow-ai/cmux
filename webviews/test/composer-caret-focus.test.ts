@@ -111,7 +111,7 @@ await requireBrowserLane("composer-caret-focus.test.ts", async () => {
       row: ":is(.nt-pickers, .acpmux-composer-foot)",
       foot: ".nt-composer .acpmux-composer-foot",
       washes: [
-        { button: ".acpmux-model .acpmux-picker-button", tone: "var(--uc-hover-strong)" },
+        { button: MODEL_PICKER, tone: "var(--uc-hover-strong)" },
         { button: ".acpmux-access .acpmux-access-trigger", tone: "var(--uc-hover)" },
       ],
       modelInks: { name: "var(--uc-soft)", effort: "var(--uc-muted)" },

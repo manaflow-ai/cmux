@@ -31,6 +31,10 @@ pub enum ErrorCode {
     /// The host stopped the call (a fetch whose cell timed out, or whose
     /// session ended): classic main's `cancelled`.
     Cancelled,
+    /// The peer's protocol range does not overlap this build's (hq RFD 0246 rule 7); `data` says
+    /// which side to update. Older readers decode it as `Unknown`.
+    #[serde(rename = "version.incompatible")]
+    VersionIncompatible,
     /// A code this build does not know (a newer peer's): decoding never
     /// fails on one, so adding a code breaks no older reader of this enum.
     #[serde(other)]
@@ -50,6 +54,7 @@ impl ErrorCode {
             ErrorCode::Forbidden => "forbidden",
             ErrorCode::Ambiguous => "ambiguous",
             ErrorCode::Cancelled => "cancelled",
+            ErrorCode::VersionIncompatible => "version.incompatible",
             ErrorCode::Unknown => "unknown",
         }
     }

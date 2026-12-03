@@ -151,6 +151,50 @@ fn workspace_selection_menu_keeps_its_rows() {
     assert_eq!(selection.last(), Some(&Entry::Action("reopenClosedWorkspace")));
 }
 
+/// #66977 ("too much stuff here"): both workspace menus open at most one submenu level, and their
+/// More is one flat list of the rows `WORKSPACE_MORE` names.
+#[test]
+fn workspace_menus_are_one_level_deep_with_a_flat_more() {
+    fn depth(entries: &[Entry]) -> usize {
+        entries
+            .iter()
+            .map(|e| match e {
+                Entry::Folder(_, children) | Entry::Submenu(_, children) => 1 + depth(children),
+                Entry::Choices(_) => 1,
+                _ => 0,
+            })
+            .max()
+            .unwrap_or(0)
+    }
+    let menu = context_menus::menus()
+        .into_iter()
+        .find(|m| m.context == "workspaceRow")
+        .expect("workspaceRow");
+    let listed = context_menus::referenced_ids(context_menus::WORKSPACE_MORE);
+    for entries in [&menu.entries, menu.selection.as_ref().expect("selection menu")] {
+        assert!(depth(entries) <= 1, "a submenu opens another submenu: {entries:?}");
+        let more = entries
+            .iter()
+            .find_map(|e| match e {
+                Entry::Folder("more", children) => Some(children),
+                _ => None,
+            })
+            .expect("More");
+        for id in context_menus::referenced_ids(more) {
+            assert!(listed.contains(&id), "{id} is in More but not in WORKSPACE_MORE");
+        }
+    }
+    let shown = context_menus::referenced_ids(&menu.entries);
+    // #67066 cut More to a fixed list and Dismiss Highlight fell out of the menu, though the
+    // sidebar keeps it while a row rings: it is in More again, before Mute/Unmute Notifications.
+    let at = listed.iter().position(|id| *id == "notifications.dismissHighlight");
+    assert!(at.is_some(), "Dismiss Highlight is not in WORKSPACE_MORE: {listed:?}");
+    assert_eq!(at.map(|i| listed.get(i + 1)), Some(Some(&"notifications.toggleWorkspaceMute")));
+    assert!(!menu.entries.contains(&Entry::Action("notifications.dismissHighlight")), "the top level grew");
+    assert!(!shown.contains(&"notifications.setWorkspaceSound"), "Notification Sound is back");
+    assert!(!shown.iter().any(|id| *id == "workspace.closeAll"), "Close All is back");
+}
+
 /// A debug-build-only action places itself in no menu, so Release and Debug builds share one tree.
 #[test]
 fn debug_only_actions_have_no_placement() {

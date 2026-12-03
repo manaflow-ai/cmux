@@ -12,6 +12,7 @@
     {"id": "browserProfiles"},
     {"id": "machines"},
     {"id": "accounts"},
+    {"id": "accountDelete", "note": "Settings > Accounts > Delete Account, last on the page: deletes the signed-in cmux account through cmux.com's existing DELETE /api/account (`cmux.settings.account.delete`, CmuxNextApp SettingsAccountDelete.swift), then signs this Mac out. Never one click: Delete Account… opens a panel naming what goes, Delete My Account stays disabled until the person types DELETE, and this Mac's own destructive dialog names the account and asks again; the app refuses a call without the typed word or the dialog's approval (webviews AccountDeleteCard)."},
     {"id": "agentHarnesses"},
     {"id": "agentIntegrations"},
     {"id": "agentTools", "note": "Settings > Agents > Agents on This Mac: each coding agent and whether it gets cmux's MCP server when cmux starts it (`cmux setup mcp`, which writes nothing), with Turn On (once turned off), an old cmux entry in its own config with Remove (the person's click only), and the manual lines for agents started elsewhere, right under the agents.cmuxMcp choice row (on by default); `cmux.settings.agentTools.*`."},
@@ -47,6 +48,7 @@
     {"id": "worktreeSetup", "note": "Settings > Agents > Worktree Setup: a project's worktree recipe (setup, run and teardown scripts, files to copy) over the repository's .worktreeinclude and .cmux/worktree.toml (design/worktree-setup.md); `cmux.project.list`, `cmux.project.update` and `cmux.git.worktree.setup` through the page relay."},
     {"id": "cloudModels", "note": "Settings > Cloud > Cloud models manages subscriptions, API keys and custom endpoints that can serve Cloud chats."},
     {"id": "cloudCompute", "note": "Settings > Cloud > Compute (Labs labs.teamCompute, off by default: the card draws nothing and reads nothing): the team's monthly Cloud allotment and each member's use, the Ledger layout of ComputeCard, read-only while the app serves only `cmux.settings.cloud.allotment.get` (the Cloud app server's cloud.allotment.get)."},
+    {"id": "billing", "note": "Settings > Accounts > Billing (on for everyone; a failed read says so with Retry): the Cloud plan, when this period ends, this period's usage as meters (machine hours, machines running, memory in use, saved machines, spend past the plan) and the card on file, from `cmux billing usage --json` through `cmux.settings.billing.summary` (webviews BillingCard). Read-only: plans, checkout and the billing portal are Austin's billing work."},
     {"id": "customizeChecklist", "note": "Settings > Customize: every customization one click away (Leo 2026-11-22: \"it should just be as easy as a click toggle\"): the experiments.* and labs.* switches, the Customization Library's entries (`cmux customize library`), the verified looks (examples/looks, `cmux setup install`), then every other switch the page shows, collapsed; one search over all of them. Rows come from the schema export, so a new toggle row shows with no edit. Deep link: #/settings/customize."},
     {"id": "developerTokens", "note": "Settings > Developer: cmux API tokens (cmux platform /v1/tokens): personal tokens with New Token and Revoke, and for a person who manages the team, Team Tokens (CI, not tied to a person) and GitHub Actions (allowed repositories sign in with GitHub's identity token, no stored secret) with a copyable workflow. A new token is shown once with Copy and the lines to paste; `cmux.settings.tokens.*`, from the bundled `cmux token ... --json`. Deep link: #/settings/developer."},
     {"id": "integrationsHub", "note": "Settings > Integrations: the integrations hub (cmux platform /v1/hub): linked Stripe and GitHub accounts with Remove, Link Stripe (a pasted restricted key) and Link GitHub, the approvals waiting for the person with Allow, Deny and Don't ask again, the rules with Add and Remove, the pause switch and recent audit rows; `cmux.settings.hub.*`, from the bundled `cmux hub overview --json` (cmux-tui cli/hub.rs shapes every string). An approval is answered only here, never by the CLI. Deep link: #/settings/integrations."},
@@ -67,7 +69,7 @@
     "rooms": ["space.new", "space.switch", "space.rename", "space.setTheme", "space.clearTheme", "palette.openCmuxSettingsFile"],
     "machines": ["device.add", "remote.connect", "newCloudMachine", "palette.auth.signIn"],
     "advanced": ["reloadConfiguration", "liveSwift.start", "liveSwift.stop"],
-    "development": []
+    "development": ["openDebugSettings"]
   },
   "sidebar_sections": [
     {
@@ -502,7 +504,8 @@
             {"group": "settings.group.messagesServer"},
             {"group": "settings.group.machineColors"}
           ],
-          "lead": ["accounts", "machines"],
+          "lead": ["accounts", "billing", "machines"],
+          "trail": ["accountDelete"],
           "actions": ["accounts", "machines"],
           "aliases": ["accounts", "machines"]
         },

@@ -254,6 +254,13 @@ else
   echo "app FFI pin: sources match $sha"
 fi
 
+# Even when --base treats base FFI drift as a note (own_change=0), fail if any non-test Swift file
+# calls a string-dispatched FFI op missing from the pinned CCmuxAppFFI commit.
+op_checker="$code/scripts/cmux-next/check_app_ffi_ops.py"
+if [[ -f "$op_checker" ]]; then
+  python3 -I "$op_checker" --repo "$root"
+fi
+
 if [[ "$verify" -eq 1 ]]; then
   # With a pin that is behind, this still proves the pinned release is the one its tag names.
   base="${url%/"$asset"}"

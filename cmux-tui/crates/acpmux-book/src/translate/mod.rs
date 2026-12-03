@@ -6,6 +6,7 @@ mod asks_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod bench;
 mod blocks;
+mod calls;
 mod cards;
 #[cfg(test)]
 mod cards_tests;
@@ -1976,8 +1977,7 @@ impl State {
         let mut row = if let Some(row) = self.tools.remove(key) {
             row
         } else {
-            let mut row = self.row(RowKind::Tool, out)?;
-            row.group = self.group.as_ref().map(|g| g.id);
+            let mut row = calls::born(self.row(RowKind::Tool, out)?, &self.group, self.at_ms);
             if row.field("callId", key) {
                 self.cut_fields = self.cut_fields.saturating_add(1);
             }
@@ -1998,7 +1998,7 @@ impl State {
             out.body(row.id, *field, *append, raw);
         }
         if ended {
-            row.open = false;
+            calls::end(&mut row, self.at_ms);
             out.row(&row);
         } else {
             row.fields.clear();

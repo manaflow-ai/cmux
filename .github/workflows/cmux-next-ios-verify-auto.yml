@@ -604,6 +604,8 @@ jobs:
           CATCH_UP_MAX: '20'
           # The reruns' requests dispatch on the job token: rerun only while its pool has this much room.
           CATCH_UP_POOL_FLOOR: '100'
+          # A red verify is rerun only once its last attempt has been over this long times its attempt number.
+          CATCH_UP_VERIFY_BACKOFF_S: '600'
         run: |
           set -uo pipefail
           # The rate_limit endpoint costs no request against the limit it reports.
@@ -655,11 +657,25 @@ jobs:
             # `job="$(gh api ... 2>/dev/null | head -n 1)"` ended the step with exit 1 and no output (run 46298059257,
             # job 141456450312), turning the base red. One unreadable run is skipped, not fatal.
             if ! job="$(gh api "repos/$REPO/actions/runs/$id/jobs" \
-                 --jq 'first(.jobs[] | select(.name == "cmux ios verify" and .conclusion == "failure") | .id) // empty' 2>/dev/null)"; then
+                 --jq 'first(.jobs[] | select(.name == "cmux ios verify" and .conclusion == "failure") | [.id, (.completed_at // "")] | @tsv) // empty' 2>/dev/null)"; then
               echo "::warning title=cmux ios verify (auto)::could not read the jobs of run $id; skipped it"
               continue
             fi
+            IFS=$'\t' read -r job done_at <<< "$job"
             [[ "$job" =~ ^[0-9]+$ ]] || continue
+            # Back off: catch-up runs on every dispatch, minutes apart, so one controller outage spent all three
+            # attempts of run 46587900962 (#71160 at 449ba1c9, 12-01 06:06-06:18Z, each "controller probe: runner
+            # ... is on the tailnet but the controller did not answer"), and the run stayed red on feat-cmux-next
+            # after the controller came back. A failed attempt waits BACKOFF x its attempt number (10, then 20 min),
+            # so three attempts span a half-hour outage. A later dispatch's catch-up picks up a run skipped here;
+            # an unreadable completion time reruns as before.
+            if done_s="$(date -u -d "$done_at" +%s 2>/dev/null)" && [[ -n "$done_at" ]]; then
+              wait_s=$(( CATCH_UP_VERIFY_BACKOFF_S * attempt - ($(date -u +%s) - done_s) ))
+              if (( wait_s > 0 )); then
+                echo "- verify job $job of $id ($title, attempt $attempt) waits ${wait_s}s more before its rerun" >> "$GITHUB_STEP_SUMMARY"
+                continue
+              fi
+            fi
             if gh run rerun "$id" --job "$job" --repo "$REPO"; then
               v=$((v + 1))
               echo "- reran verify job $job of $id ($title, attempt $attempt)" >> "$GITHUB_STEP_SUMMARY"

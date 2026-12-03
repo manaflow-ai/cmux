@@ -34,7 +34,7 @@ pub(super) use run::{
 
 mod agent_open;
 mod batch;
-mod call;
+pub(super) mod call;
 mod chat_memory;
 mod chat_perf;
 mod classic;
@@ -48,6 +48,7 @@ mod launch_times;
 mod live;
 mod mac_screen_replay;
 mod machine_ports;
+mod move_wait;
 mod nightly;
 mod open;
 mod open_link;
@@ -1215,6 +1216,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         .map(|state| super::mac_screen_view::keys(&state));
     let response = match wait::request(global, stream, method, &params, timeout)
         .and_then(|response| join_change(global, stream, method, &params, timeout, response))
+        .and_then(|response| settle_move(global, stream, method, &params, timeout, response))
     {
         Ok(response) => response,
         Err(error) => {
@@ -1312,6 +1314,32 @@ fn join_change(
             insert_run_key(&mut again, None).map_err(|error| json!({ "message": error }))?;
             wait::request(global, stream, method, &again, timeout)
         },
+    )
+}
+
+/// A Move to Cloud or Bring Back Local still going when the app's 40 s wait ended: joined under
+/// its own key until it ends (app/move_wait.rs), never run again.
+fn settle_move(
+    global: &GlobalArgs,
+    stream: &mut UnixStream,
+    method: &str,
+    params: &Value,
+    timeout: Option<Duration>,
+    response: Result<Value, Value>,
+) -> Result<Result<Value, Value>, Value> {
+    if !move_wait::waits(method, params) {
+        return Ok(response);
+    }
+    let again = move_wait::join_params(params);
+    move_wait::settle(
+        response,
+        move_wait::MOVE_LIMIT,
+        Instant::now,
+        || match global.output {
+            OutputMode::Human => eprintln!("{}", move_wait::note(params)),
+            OutputMode::Json | OutputMode::JsonLines | OutputMode::Quiet => {}
+        },
+        || wait::request(global, stream, method, &again, timeout),
     )
 }
 

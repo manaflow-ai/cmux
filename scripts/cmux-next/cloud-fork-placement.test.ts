@@ -16,6 +16,10 @@ import {
   divergenceWriteCommand,
   deadDrill,
   DEAD_DRILL_RUNS,
+  mergeApplyCommand,
+  mergeBaseCommand,
+  mergePackCommand,
+  mergeVerdict,
 } from "./cloud-fork-placement.ts";
 
 const row = (over: Partial<RunRow>): RunRow => ({
@@ -112,5 +116,33 @@ describe("cloud fork placement", () => {
     expect(deadDrill([row({}), dead(404), dead(404)], 10)).toBeNull();
     expect(deadDrill([dead(404), dead(404)], 2)).toBeNull(); // every asked run ran: nothing left to stop
     expect(verdict([dead(404), dead(401)], { runs_asked: 10, stopped: "x" }).pass).toBe(false);
+  });
+});
+
+describe("--merge (RFD 0168 row 7)", () => {
+  const good = { merged: JSON.stringify({ branch: "fork/p/c", files: 2, conflicts: ["shared.txt"] }), from_fork: "fork-n1", markers: "2", parent_line: "1", fork_line: "1", branch_kept: "1" };
+
+  test("the fork's commit applied and the shared line a merge pass", () => {
+    const v = mergeVerdict("n1", good);
+    expect(v).toEqual({ applied: true, conflict_shown: true, parent_edit_kept: true, branch_kept: true, files: 2, conflicts: ["shared.txt"] });
+    const row = { run: 1, parent: "a", child: "b", parent_ready_ms: 1, fork_call_ms: 1, fork_status: 200, fork_to_first_exec_ms: 1, parity: { marker: true, head: true, process_alive: true, process_counting: true }, child_cost: null, agent: "", error: null, cleanup: [], merge: v } as RunRow;
+    expect(verdict([row], {}).pass).toBe(true);
+    expect(verdict([{ ...row, merge: { error: "no fork-merge" } }], {}).pass).toBe(false);
+  });
+
+  test("an overwrite of the parent's line, or no conflict named, fails", () => {
+    expect(mergeVerdict("n1", { ...good, parent_line: "0" }).parent_edit_kept).toBe(false);
+    expect(mergeVerdict("n1", { ...good, merged: JSON.stringify({ files: 2, conflicts: [] }) }).conflict_shown).toBe(false);
+    expect(mergeVerdict("n1", { ...good, markers: "0" }).conflict_shown).toBe(false);
+    expect(mergeVerdict("n2", good).applied).toBe(false);
+    expect(mergeVerdict("n1", { ...good, merged: "not json" }).conflicts).toEqual([]);
+  });
+
+  test("the commands run the guest's acp fork-merge and refuse odd input", () => {
+    expect(mergeBaseCommand("c1")).toContain("acp fork-merge base --checkout /tmp/cmux-fork-repo --child c1");
+    expect(mergePackCommand("n", "abc", "p", "c")).toContain("acp fork-merge pack");
+    expect(mergeApplyCommand("fork/p/c", "QUJD")).toContain("acp fork-merge apply");
+    expect(() => mergeApplyCommand("fork/p/c", "x'; rm -rf /")).toThrow();
+    expect(() => mergeApplyCommand("fork/p c;x", "QUJD")).toThrow();
   });
 });

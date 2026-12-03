@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { memoryLedgerStorage, TenantLedger } from "../../src/limits/ledger.ts";
 import { TenantId } from "../../src/lib/ids.ts";
-import { DEFAULT_DEV_TEST_MAX_VMS, DEFAULT_RATE_PER_MINUTE, DEV_TEST_RATE_PER_MINUTE, makeTenantPolicy, NO_VM_COUNT_CAP, PRODUCTION_DEV_TEST_MAX_VMS } from "../../src/policy.ts";
+import { DEFAULT_DEV_TEST_MAX_SNAPSHOTS, DEFAULT_DEV_TEST_MAX_VMS, DEFAULT_MAX_SNAPSHOTS, DEFAULT_RATE_PER_MINUTE, DEV_TEST_RATE_PER_MINUTE, makeTenantPolicy, NO_VM_COUNT_CAP, PRODUCTION_DEV_TEST_MAX_VMS } from "../../src/policy.ts";
 
 const tenant = (id: string) => TenantId.make(id);
 
@@ -65,4 +65,16 @@ it("lets a staging team spend past 60 writes in a minute", async () => {
   let prodOk = 0;
   for (let i = 0; i < 200; i += 1) if ((await prodLedger.rate("write", prod, 0)).ok) prodOk += 1;
   expect(prodOk).toBe(60);
+});
+
+it("gives off-production tenants no snapshot-count cap (staging's test team held 100 of 100), and keeps production at 100", async () => {
+  expect(makeTenantPolicy({ environment: "production" }).maxSnapshots(tenant("team_paying"))).toBe(DEFAULT_MAX_SNAPSHOTS);
+  expect(DEFAULT_MAX_SNAPSHOTS).toBe(100);
+  expect(DEFAULT_DEV_TEST_MAX_SNAPSHOTS).toBe(NO_VM_COUNT_CAP);
+  const limit = makeTenantPolicy({ environment: "staging" }).maxSnapshots(tenant("team_staging_tests"));
+  expect(limit).toBe(NO_VM_COUNT_CAP);
+  const ledger = new TenantLedger(memoryLedgerStorage());
+  expect(await ledger.reserve("snapshot", limit, 100, 0, "hundred-first")).toEqual({ ok: true, reservationId: "hundred-first" });
+  // An explicit maxSnapshots still wins everywhere (tests and overrides).
+  expect(makeTenantPolicy({ environment: "staging", maxSnapshots: 1 }).maxSnapshots(tenant("team_staging_tests"))).toBe(1);
 });

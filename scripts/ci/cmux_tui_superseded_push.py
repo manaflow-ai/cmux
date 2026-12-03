@@ -48,7 +48,13 @@ is the one push of a coalescing window that builds (--coalesce-base, from
 base-coalesce.yml): every later push of its window is coalesced and builds
 nothing, so no newer run builds the tip. On 2026-11-23 05:48-07:50Z windows
 whose first push was superseded within minutes built no tree, and the nightly
-cut commits 40-87 minutes old.
+cut commits 40-87 minutes old. That window build is superseded only when a
+dispatch run on feat-cmux-next (request-nightly-next.sh's backfill, every 25+
+minutes) started within CMUX_TUI_WINDOW_DISPATCH_GAP_MIN minutes (unset or 0:
+off) and has not failed: that run builds the tip, the next tick dispatches the
+newer one, and cmux-tui-channel-heal.yml backstops a lagging channel. On
+2026-11-30 15:10-21:10Z 3 of 7 window builds started 3-27 minutes after such a
+dispatch and rebuilt the same hour's tree (about 135 runner-min each).
 nightly-next and release-next pushes keep their own rule below.
 Otherwise main, feat-cmux-next and next-batch/* runs gate latest/ and nightly-next
 promotion and are never superseded here, nor is a dispatch, a pull request run,
@@ -78,6 +84,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import datetime
 import json
 import os
 import re
@@ -335,6 +342,42 @@ def deferred_to(key: str, run_id: str) -> str:
 
 
 TRUNK_TIP_REF = "refs/heads/feat-cmux-next"
+WORKFLOW_FILE = "cmux-tui-artifacts.yml"
+
+
+def recent_trunk_dispatch(now: datetime.datetime | None = None) -> str:
+    """A workflow_dispatch run of this workflow on feat-cmux-next created within
+    CMUX_TUI_WINDOW_DISPATCH_GAP_MIN minutes that has not failed or been cancelled, described; else "".
+
+    request-nightly-next.sh's backfill dispatches the tip at most every 25 minutes, and a coalesce
+    window's push built the tip again 3-27 minutes after it (2026-11-30 15:10-21:10Z: 3 of 7 window
+    builds, about 135 runner-min each). One read; any API failure raises ApiError, which keeps the run."""
+    try:
+        gap = float(os.environ.get("CMUX_TUI_WINDOW_DISPATCH_GAP_MIN", "0") or "0")
+    except ValueError:
+        return ""
+    if gap <= 0:
+        return ""
+    branch = TRUNK_TIP_REF.removeprefix("refs/heads/")
+    status, data = api(f"actions/workflows/{WORKFLOW_FILE}/runs?branch={branch}&event=workflow_dispatch&per_page=1")
+    if status != 200 or not isinstance(data, dict):
+        raise ApiError(f"dispatch lookup answered {status}")
+    runs = data.get("workflow_runs") or []
+    if not runs:
+        return ""
+    run = runs[0]
+    if run.get("conclusion") in ("failure", "cancelled", "timed_out", "startup_failure"):
+        return ""
+    try:
+        created = datetime.datetime.fromisoformat(str(run.get("created_at", "")).replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    age = (now - created).total_seconds() / 60
+    if age > gap:
+        return ""
+    return (f"dispatch run {run.get('id')} of {str(run.get('head_sha', ''))[:12]} started {age:.0f} min ago "
+            f"({run.get('status')}{'/' + run['conclusion'] if run.get('conclusion') else ''})")
 
 
 def verdict(event: str, ref: str, sha: str, key: str, run_id: str,
@@ -346,6 +389,15 @@ def verdict(event: str, ref: str, sha: str, key: str, run_id: str,
         if attempt > 1:
             return False, f"attempt {attempt} of a {ref} push is a requested build of this commit; kept"
         if coalesce_base:
+            recent = recent_trunk_dispatch()
+            if recent:
+                reason = (f"this {ref} push is its coalesce window's one build, but {recent}: that run builds "
+                          "the tip, and the next nightly-next tick dispatches the newer tip")
+                if key:
+                    waiting = deferred_to(key, run_id)
+                    if waiting:
+                        return False, f"{reason}, but run {waiting} deferred tree {key[:12]} to this run; keeping it"
+                return True, reason
             return False, (f"this {ref} push is its coalesce window's one build (the window's later pushes "
                            "build nothing, so no newer run builds the tip); kept")
         stale, reason = lane_verdict(ref, sha)

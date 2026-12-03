@@ -4,6 +4,7 @@ import CmuxNextAgentPane
 import CmuxNextActions
 import CmuxNextCompat
 import CmuxNextDaemonRecovery
+import CmuxNextHibernation
 import CmuxNextHistory
 import CmuxNextBridge
 import CmuxNextBrowser
@@ -36,21 +37,21 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     var parked: [String: WorkspaceContentController] = [:]
     /// Orders `parked` by when each was parked (`mountedContents`).
     var parkSerial: UInt64 = 0
-    /// The next Cmd-N's view, built before the key in idle steps on the daemon's reserved workspace (its own slot).
+    /// The next Cmd-N's view, built before the key in idle steps on the daemon's reserved workspace (its own slot); none while memory pressure holds it.
     private(set) lazy var reservedContent = WorkspaceSpareSlot<WorkspaceContentController>(owner: "WorkspaceSpare", on: services.mainWork, wanted: { [weak self] in
-        self.map { $0.services.windows.active === $0 && $0.content != nil && $0.services.daemon.reservesWorkspace && $0.services.windows.deferredWindows.isEmpty } ?? false
+        self.map { $0.services.windows.active === $0 && $0.content != nil && $0.services.daemon.reservesWorkspace && $0.services.windows.deferredWindows.isEmpty && $0.services.memoryPressure.allowsWarming() } ?? false
     }, reserve: { [weak self] in
         self.flatMap { $0.services.agentTabs.reserveWorkspace(on: $0.services.daemon, cwd: WorkspaceSpawn().startFolder(roomFolder: $0.services.machines.local.store.profile($0.state.profileID)?.defaults?.cwd, local: true, daemonDefault: NewTerminalStart.defaultFolder(on: $0.services.daemon))) }
     }, build: { [weak self] model in
-        self.map { window in BenchSpans.measure("cmdN.reserved.build.init") { WorkspaceContentController(workspace: model, daemon: window.services.daemon, services: window.services, state: window.state, parked: true) } }
+        self.map { window in BenchSpans.measure("cmdN.reserved.build.init") { WorkspaceContentController(workspace: model, daemon: window.services.daemon, services: window.services, state: window.state, parked: true, parentThemeScope: window.themeScope) } }
     }, mount: { [weak self] content in
         BenchSpans.measure("cmdN.reserved.build.mount") {
             guard let self else { return }
             content.contentView.setParked(true)
             self.root.contentHost.addPrewarmedSubview(content.contentView)
         }
-    },
-       teardown: { $0.teardown() }, workspace: { $0.workspace }, isReserved: { [weak self] in self?.services.daemon.store.reserves($0) ?? false })
+    }, teardown: { $0.teardown() }, workspace: { $0.workspace }, isReserved: { [weak self] in self?.services.daemon.store.reserves($0) ?? false })
+    private(set) lazy var prewarm = WorkspacePrewarmer<WorkspaceContentController>(owner: "WorkspacePrewarm", on: services.mainWork, hooks: prewarmHooks) // what this window likely shows next, warmed within a memory budget (workspace-prewarm-DESIGN.md)
     /// Workspaces Toggle Left/Right/Top/Bottom Dock created for an empty edge, docked there once the daemon reports
     /// them (`arrangeOnScreen`). In memory only.
     var pendingDocks: [String: DockEdge] = [:]
@@ -190,7 +191,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         state.roomBrowserProfileOf = nil
         content?.teardown()
         content = nil
-        reservedContent.drop()
+        reservedContent.drop(); prewarm.dropAll()
         parked.values.forEach { $0.teardown() }
         parked.removeAll()
         topPages.teardown()
@@ -270,13 +271,13 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     func showWorkspace(requested: String?) {
         let machines = services.machines
         // A parked workspace that closed, whose machine left, or that moved to another window goes now.
-        let unlisted = services.windows.registry.unlisted(parked.keys, in: state.id) // O(parked), never the window's whole list
+        let unlisted = services.windows.registry.unlisted(Array(parked.keys) + prewarm.views.keys, in: state.id) // O(parked), never the window's whole list
         let guests = services.windows.registry.value.window(state.id)?.guests ?? [] // a guest that became this window's own, or the reverse, is built again
         if let content, content.isGuestView != guests.contains(content.workspace.id) { self.content = nil; content.teardown() }
         for (id, controller) in parked where unlisted.contains(id) || machines.workspace(id: id)?.0 !== controller.workspace || controller.isGuestView != guests.contains(id) {
             parked[id] = nil
             controller.teardown()
-        }
+        }; prewarm.prune { id, controller in !unlisted.contains(id) && machines.workspace(id: id)?.0 === controller.workspace } // and a warm-up's
         if state.page.map(showTopPage) == true || showCreation() { return arrangeOnScreen() }
         if let requested, let (workspace, daemon) = machines.workspace(id: requested) { return showsHomePage(instead: workspace) ? () : show(workspace, on: daemon) }
         if requested != nil, state.machineID != MachineRegistry.localID, isWaiting(for: state.machineID) || showPausedMachine(state.machineID) { return }
@@ -317,35 +318,33 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         // Parking the current one never trims the one to show; a current one of the same id (a rebuilt model) is torn down below.
         if let current = content { park(current, leaving: workspace.id) }
         DebugWorkspaceSwitch.mark(self, "park")
-        let reserved = parked[workspace.id] == nil ? reservedContent.take { $0.workspace === workspace } : nil // Cmd-N's, built before the key
-        let controller: WorkspaceContentController, kept = parked.removeValue(forKey: workspace.id) ?? reserved
+        let reserved = parked[workspace.id] == nil ? reservedContent.take { $0.workspace === workspace } : nil, warmed = parked[workspace.id] == nil && reserved == nil ? prewarm.take(workspace.id, fits: { prewarmFits($0, workspace, daemon) }) : nil // Cmd-N's, built before the key; a hover's, before the click
+        let controller: WorkspaceContentController, kept = parked.removeValue(forKey: workspace.id) ?? reserved ?? warmed
         if let kept, kept.workspace === workspace, kept.daemon === daemon {
             controller = kept
             controller.unpark()
         } else {
             kept?.teardown()
-            controller = WorkspaceContentController(workspace: workspace, daemon: daemon, services: services, state: state); controller.layoutView.holdAttention() // cold: its rings wait too (cmux#59901)
+            controller = WorkspaceContentController(workspace: workspace, daemon: daemon, services: services, state: state, parentThemeScope: themeScope); controller.layoutView.holdAttention() // cold: its rings wait too (cmux#59901)
         }
         content = controller
         // Panes pan and spring per display frame: shortcut chips over them follow.
         controller.layoutView.onFramePlaced = { [weak self] in self?.shortcutHints?.scrollDidChange() }
         // One synchronous swap: the old view leaves (its panes stay mounted, paused) and the new
         // one draws in the same frame, its sidebar row already listed (a listed one pays no walk of every row) and selected.
-        DebugWorkspaceSwitch.kind(self, controller === reserved ? "reserved" : controller === kept ? "warm" : "cold")
-        DebugWorkspaceSwitch.mark(self, "content")
+        DebugWorkspaceSwitch.kind(self, controller === reserved ? "reserved" : controller === warmed ? "prewarmed" : controller === kept ? "warm" : "cold")
+        DebugWorkspaceSwitch.mark(self, "content"); prewarm.didShow(workspace.id) // a rest's guess came true; resting shown, its sidebar neighbors attach ahead
         sidebar.sameTurn.syncNow(rows: sidebar.sameTurn.listsAnotherSpace(than: state.profileID.rawValue) || ((controller !== kept || controller === reserved) && !sidebar.model.lists(SidebarWorkspaceID(workspace.id))))
         DebugWorkspaceSwitch.mark(self, "sidebar")
+        // Catch up parked workspace theme/background before unhiding its view, so no stale color shows on switch.
+        services.themes.contentDidShow(controller)
         root.show(controller.contentView); controller.layoutView.releaseHeldAttention { [hold = root.paintHold, view = controller.contentView] release in hold.kept.map { $0 !== view && hold.afterHold(of: $0, release) } ?? false } // never on the kept workspace
         DebugWorkspaceSwitch.mark(self, "root")
         arrangeOnScreen() // with `sidebar.multiView`, the workspaces shown beside it
-        // The workspace's theme first, so the chrome repaints once: only the room's own views (sidebar,
-        // titlebar, backdrop) run their theme hook, and their layer colors blend from the ones on
-        // screen (appearance.colorTransition); the content swap itself never blends.
-        services.themes.contentDidShow(controller)
+        // Only the room's own views (sidebar, titlebar, backdrop) run their theme hook and blend; content never blends.
         themeScope.show(controller.themeScope, animated: true)
         DebugWorkspaceSwitch.mark(self, "theme")
-        startupObservation?.cancel()
-        startupObservation = nil
+        startupObservation?.cancel(); startupObservation = nil
         if connectingView != nil { DebugTimings.markLaunch("connecting_view_left") }
         connectingView = nil
         DebugTimings.markLaunch("workspace_content_shown")
@@ -500,6 +499,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
     weak var focus: FocusCoordinator?
     weak var focusLog: FocusLog? // AppServices.focusLog: this window's focus changes, while it is on
     var routeInFlight: FocusRoute? // FocusRouting: the route of the move being made now
+    var responderMoveDepth = 0 // nested makeFirstResponder calls now: a routed move names only the outermost one's responder
     private(set) lazy var overlayLayer = WindowOverlayLayer(window: self)
 
     /// Zoom without AppKit's blocking animation (``WindowZoom``): every entrypoint comes here.
@@ -525,7 +525,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
 
     /// Every frame stays on the test screen in an agent screenshot launch, whichever path sets it
     /// (`WindowPlacement.containedOnTestScreen`), and is kept as given with no display (`constrainsToScreen`).
-    override func setFrame(_ frameRect: NSRect, display flag: Bool) { super.setFrame(WindowPlacement.containedOnTestScreen(frameRect), display: flag) }
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) { ResizeStepTimes.windowStep(self) { super.setFrame(WindowPlacement.containedOnTestScreen(frameRect), display: flag) } }
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { WindowPlacement.constrainsToScreen ? super.constrainFrameRect(frameRect, to: screen) : frameRect }
 
     /// The traffic lights, found once (`StandardWindowButtons`, cx-8w027.25).
@@ -538,6 +538,8 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // An in-window modal overlay (in-tree pages) takes the window's key equivalents alone, as its panel did.
+        if let modal = WindowOverlayHost.inWindowModalContent(of: self) { return modal.performKeyEquivalent(with: event) }
         // A panel over this window has the keys: no Ghostty keybind below (`KeyRouter.overlayHasKeys`).
         if !isKeyWindow, let focus, KeyRouter.overlayHasKeys(focus.state) { return false }
         if let keyRouter, let focus, let controller = windowController as? WindowController, keyRouter.routeContentKeyEquivalent(event, focus: focus.state, facts: keyRouter.facts(in: self, controller: controller)) { return true }
@@ -550,14 +552,14 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
     /// frame with the page over the focus ring; the notifications that
     /// follow the page would come a frame late.
     override func addChildWindow(_ childWin: NSWindow, ordered place: NSWindow.OrderingMode) {
-        // Only the overlay host panel and page windows belong here (debug and test builds record the rest).
-        ChildWindowPolicy.check(childWin, parent: self)
+        ChildWindowPolicy.admit(childWin, parent: self) // only the overlay host panel and page windows belong here (debug and test builds record the rest); a panel joins full screen Spaces only with this window
         ChromiumPageWindowMissionControl.keepOut(childWin) // a parked page's input window, 100 000 pt off, shrank Mission Control to nothing (cmux#48535)
         super.addChildWindow(childWin, ordered: place)
         if WindowOverlayLayer.isContent(childWin) { overlayLayer.evaluate() }
         WindowOverlayHost.childWindowsDidChange(of: self)
         if childWin.isChromiumPageWindow, let c = windowController as? WindowController { c.services.notifications.focusDidSettle(c.focus.state, in: c) } // a page window that took the keys first (a chat still loading) holds them only now, with no key change: look again (cmux#46908)
     }
+    override func removeChildWindow(_ childWin: NSWindow) { super.removeChildWindow(childWin); ChildWindowPolicy.release(childWin) } // a panel off this window gets its own full screen behavior back
 
     /// The display cycle's layout pass (`-[NSWindow layoutIfNeeded]`).
     /// Work that crosses windows (the overlay panel's planes, Chromium page
@@ -575,7 +577,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
         #endif
         let layouts = LayoutPassGuard.shared.viewLayoutCalls // AppKit runs this pass before every display (each key): one that laid out no view moved no traffic light
         overlayLayer.windowWillLayout()
-        DebugTimings.markLaunch("window.present.layout_start"); super.layoutIfNeeded(); DebugTimings.markLaunch("window.present.layout_done") // startup-tti: the first layout pass (markLaunch keeps the first only)
+        DebugTimings.markLaunch("window.present.layout_start"); LayoutPassGuard.shared.timingFirstPass { super.layoutIfNeeded() }; DebugTimings.markLaunch("window.present.layout_done") // startup-tti: the first layout pass (markLaunch keeps the first only), its view classes timed once (LayoutPassGuard.onFirstPass)
         // The outermost pass only, and before the overlay layer's own after-pass work, so an occluder change it causes joins that work.
         if overlayLayer.layoutDepth == 1 {
             (contentView as? WindowRootView)?.windowDidLayout(placesTrafficLights: !LayoutPassGuard.shared.isInstalled || LayoutPassGuard.shared.viewLayoutCalls != layouts)
@@ -620,7 +622,11 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
 
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         let gate = ResponderMoveGate(window: self, log: focusLog, inInputEvent: (NSApp as? CmuxApplication)?.isHandlingSendEvent() == true, focusModelApplies: focus?.isApplying == true, route: routeInFlight)
-        if gate.refuses(responder, or: { if let controller = windowController as? WindowController, AgentPaneView.refusesSelfFocus(responder, inInputEvent: gate.inInputEvent, focusModelApplies: controller.focus.isApplying, focusedPane: { controller.focus.currentState().pane }, pane: { if case .content(let pane) = FocusResponderClassifier.classify($0, in: controller) { pane } else { nil } }) { true } else { false } }) { return false }
+        // In-tree pages: a page view takes the keys only for input aimed at it, a focus-model move to its pane or cmux's own grant.
+        let routeTarget = routeInFlight != nil && responderMoveDepth == 0 ? responder : nil
+        responderMoveDepth += 1
+        defer { responderMoveDepth -= 1 }
+        if gate.refuses(responder, or: { if refusesInTreePage(responder, routeTarget: routeTarget) { return true }; if let controller = windowController as? WindowController, AgentPaneView.refusesSelfFocus(responder, inInputEvent: gate.inInputEvent, focusModelApplies: controller.focus.isApplying, focusedPane: { controller.focus.currentState().pane }, pane: { if case .content(let pane) = FocusResponderClassifier.classify($0, in: controller) { pane } else { nil } }) { return true }; return false }) { return false }
         let accepted = holdingResponderReports { () -> Bool in DebugTimings.markLaunch("window.present.first_responder_start"); let moved = BenchSpans.measure("window.makeFirstResponder") { super.makeFirstResponder(responder) }; DebugTimings.markLaunch("window.present.first_responder_done"); editTeardown.pending = editTeardown.pending || moved; return moved }
         if accepted { cursorRectHold?.firstResponderDidChange(in: self); (windowController as? WindowController)?.chiefPanelView?.firstResponderDidChange(); gate.moved(to: firstResponder) }
         return accepted

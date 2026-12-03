@@ -39,7 +39,7 @@ test("search finds rows by keyword across sections, highlighted and editable", a
   expect(keys).toContain("appearance.metrics.chromeFontSize");
   expect(page.container.querySelector("[data-search-results] mark")?.textContent?.toLowerCase()).toBe("font");
   expect(
-    page.container.querySelector('[data-search-results] [data-row-key="terminal.fontSize"] input.number'),
+    page.container.querySelector('[data-search-results] [data-row-key="terminal.fontSize"] select.field'),
   ).not.toBeNull();
 });
 
@@ -133,13 +133,15 @@ test("Up/Down move between rows, Space toggles; dispatcher commands reset, go ba
   expect(document.activeElement).toBe(search(page));
 });
 
-test("Up/Down in search skip rows an earlier, wider query left mounted but filtered out", async () => {
+test("Up/Down in search walk only the rows the narrower query shows, after a wider one", async () => {
   page = await renderPage({ path: "/settings/general" });
   await changeValue(search(page), "font");
   await changeValue(search(page), "font family");
   const visible = resultKeys(page);
   expect(visible.length).toBeGreaterThan(0);
-  expect(page.container.querySelector("[data-search-results] [data-filtered]")).not.toBeNull();
+  // A row the wider query drew drops its editor once it stops matching (GroupList's SearchSlot):
+  // nothing filtered out stays mounted for the keys to land on.
+  expect(page.container.querySelector("[data-search-results] [data-filtered]")).toBeNull();
   await fire(search(page), "keydown", { key: "ArrowDown" });
   const first = document.activeElement as HTMLElement;
   expect(first.hasAttribute("data-filtered")).toBe(false);

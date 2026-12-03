@@ -71,6 +71,7 @@ pub(crate) mod cancel;
 mod capacity_retry;
 /// A chat waiting for capacity: the one calm state every client draws.
 pub(crate) mod capacity_wait;
+mod history_bytes;
 // A turn ends when its agent ends it; the steers it runs on with are the next turn's.
 mod carried_turn;
 mod catalog_reload;
@@ -252,6 +253,8 @@ mod model_lists;
 mod model_options;
 mod model_probe;
 mod models_view;
+mod outside_hooks;
+mod turn_terminal;
 use message_key::message_key;
 pub(crate) mod move_authority;
 mod moved_forward;
@@ -578,9 +581,14 @@ pub use agent_pairs::PairGuard;
 pub use auto_background::AUTO_BACKGROUND_ENV;
 pub(crate) use auto_give::TurnStop;
 pub(crate) use auto_hold::{AUTO_AWAY, AUTO_CLIENT};
+/// A failed turn's error as auto-resume reads it, for a client that waits on the chat (`cmux cloud
+/// start-chat`): why it is continued by itself (`capacity`, `transport`), and the wait its own
+/// `retry after` names.
+pub use auto_resume::reset_hint::retry_after_ms;
 pub use bg_tasks::{BgScope, bg_owner_words};
 pub use cloud_offload::HistoryOffloadRequest;
 pub(crate) use cold_archive::COLD_CHANGED;
+pub use digest::{MAX_FROM_AGENT_CHARS, declared_sender, on_peer_host};
 pub use file_uploads::FEATURE as FILE_PUT_FEATURE;
 /// The windowed upload sender (`file_uploads/window.rs`), for the upload bench.
 pub use file_uploads::window as file_put_window;
@@ -591,6 +599,7 @@ pub use history_delete::HistoryDeleteRequest;
 pub(crate) use idle::SessionAtWork;
 pub(crate) use idle_census::LaunchServers;
 pub use idle_census::{Sidecar, StoredLaunch};
+pub use key_store::{CliKeyStore, KeepAsk, KeyStore};
 pub(crate) use lane_reports::TAG as REPORTS_TO_TAG;
 pub use list_guard::{RequestHold, RequestStage};
 pub(crate) use log_load::AdoptionReady;
@@ -604,46 +613,31 @@ pub use model_options::{
     web_url_for_session,
 };
 pub use native_history::FEATURE as NATIVE_HISTORY_FEATURE;
+pub use outside_hooks::prompt_attribution_lead;
+#[cfg(test)]
+pub(crate) use outside_hooks::prompt_attribution_mark;
+#[cfg(debug_assertions)]
+pub use outside_hooks::{peer_snapshot_bound, peer_snapshot_reads_fail};
 pub use peer_row::PeerRow;
 pub use person_hold::PromptTriager;
 pub(crate) use policy_mode::SetRequest;
+pub use pool::{
+    PrewarmRequest, PrewarmShape, RssProbe, parse_home_shapes, person_spare_shapes, tree_rss_bytes,
+};
 pub(crate) use pool::{SESSION_NEW_BUDGET, breaker_status_line};
 pub use prompt_coach::CoachRewriter;
+pub(crate) use queue::approved_prompts_error;
+pub use queue::{Approver, QueuedPrompt, Withdrawn, supersede::key as supersede_key};
 pub use retention::RetentionRequest;
+pub use route_switch::HarnessRestarts;
 pub(crate) use route_switch::is_chief;
+pub(crate) use route_switch::route_error;
+pub(crate) use seen::{Look, reader_of};
+pub use session::{Session, live_tags};
 pub use session_lifecycle::LifecycleRequest;
 pub use subagent_transcript::FEATURE as SUBAGENT_TRANSCRIPT_FEATURE;
 pub use tool_start::{ToolStart, tool_start};
 pub use transcript_offload::TranscriptOffloadRequest;
-/// Whether a prompt block is acpmux's lead mark of who wrote it (`prompt_attribution.rs`).
-pub fn prompt_attribution_lead(block: &Value) -> bool {
-    prompt_attribution::is_lead(block)
-}
-/// Adds acpmux's marks of who wrote a prompt to `params` (`prompt_attribution.rs`), for tests
-/// of the readers that pick its blocks.
-#[cfg(test)]
-pub(crate) fn prompt_attribution_mark(
-    params: &mut Value,
-    sender: Option<&str>,
-    provenance: Option<&Value>,
-) {
-    prompt_attribution::mark(params, sender, provenance);
-}
-/// A failed turn's error as auto-resume reads it, for a client that waits on the chat (`cmux cloud
-/// start-chat`): why it is continued by itself (`capacity`, `transport`), and the wait its own
-/// `retry after` names.
-pub use auto_resume::reset_hint::retry_after_ms;
-pub use digest::{MAX_FROM_AGENT_CHARS, declared_sender, on_peer_host};
-pub use key_store::{CliKeyStore, KeepAsk, KeyStore};
-pub use pool::{
-    PrewarmRequest, PrewarmShape, RssProbe, parse_home_shapes, person_spare_shapes, tree_rss_bytes,
-};
-pub(crate) use queue::approved_prompts_error;
-pub use queue::{Approver, QueuedPrompt, Withdrawn, supersede::key as supersede_key};
-pub use route_switch::HarnessRestarts;
-pub(crate) use route_switch::route_error;
-pub(crate) use seen::{Look, reader_of};
-pub use session::{Session, live_tags};
 pub(crate) use transfer_out::TOOL_IN_FLIGHT;
 pub(crate) use turn_errors::is_limit_error;
 pub use turn_errors::transient_cause;
@@ -651,8 +645,10 @@ pub use turn_errors::transient_cause;
 /// [`Hub::withdraws`]: each withdraw's answer once its notice is accepted or refused.
 type WithdrawsInFlight =
     HashMap<(String, String), tokio::sync::watch::Receiver<Option<Result<Value, RpcError>>>>;
+pub(crate) use crate::questions;
 pub(crate) use crate::shell_readonly;
 pub(crate) use crate::time_breakdown;
+pub use moved_forward::{MAX_MOVES_FOLLOWED, MOVED_HOPS_FIELD};
 pub use new_request::{
     NewRequest, SUFFIX_TAKEN_NAME, declared_model_json, profile_takes_model_at_spawn,
     suffixed_name, terminal_harness_refusal,
@@ -661,34 +657,17 @@ pub use paging::{
     DEFAULT_PAGE_BYTES, EventFilter, EventPage, MAX_PAGE_BYTES, fit_reply, page_bytes,
 };
 pub use peer_lease::PeerLease;
+pub(crate) use peers::{
+    PEER_LAGGED, PEER_PERMISSION_PENDING, PEER_ROWS_CHANGED, PEER_SETTLE_BUDGET, is_permission_ask,
+};
+pub use permission_groups::PERMISSION_GROUP_OPERATIONS;
+pub(crate) use permissions::drop_display_lines;
 pub(super) use session::{newest_first, prompt_text, short_text};
 pub use shutdown::SHUTTING_DOWN;
 pub(crate) use shutdown::{
     AGENT_END_BUDGET, CREATED as REFUSED_CREATED, shutting_down_before_create,
 };
 pub use spawn::expand_env_value;
-/// Debug builds only: the next `n` reads of whether a copy of `peer` is ahead fail, as a timed
-/// out or dead store would (`peer_snapshot/restore.rs`).
-#[cfg(debug_assertions)]
-#[doc(hidden)]
-pub fn peer_snapshot_reads_fail(peer: &str, n: u32) {
-    peer_snapshot::reads_fail(peer, n);
-}
-
-/// Debug builds only: each copy keeps at most `n` records from its next change on (0: the
-/// bound as built), as a turn past the bound would leave it (`peer_snapshot.rs` `bound`).
-#[cfg(debug_assertions)]
-#[doc(hidden)]
-pub fn peer_snapshot_bound(n: usize) {
-    peer_snapshot::BOUND_EVENTS.store(n, std::sync::atomic::Ordering::SeqCst);
-}
-pub(crate) use crate::questions;
-pub use moved_forward::{MAX_MOVES_FOLLOWED, MOVED_HOPS_FIELD};
-pub(crate) use peers::{
-    PEER_LAGGED, PEER_PERMISSION_PENDING, PEER_ROWS_CHANGED, PEER_SETTLE_BUDGET, is_permission_ask,
-};
-pub use permission_groups::PERMISSION_GROUP_OPERATIONS;
-pub(crate) use permissions::drop_display_lines;
 pub(crate) use start_gate::host_label;
 pub use subsession_send::Delivery;
 pub use vm_boundary::vm_boundary_peer_approves;
@@ -1159,40 +1138,7 @@ pub struct PromptOptions {
 /// The outcome of one client prompt id, shared with a resend of it.
 pub(super) type PromptOutcome = Arc<tokio::sync::watch::Sender<Option<Result<Value, RpcError>>>>;
 
-/// What the agent's stream says about the current assistant message, used
-/// to record `message_superseded` and to attach streamed error text to
-/// `turn_result`.
-#[derive(Debug, Default)]
-pub(super) struct StreamState {
-    capacity_retries: capacity_retry::Retries,
-    /// `messageId` of the assistant message streaming now.
-    pub(super) open_message: Option<String>,
-    /// Set by a harness retry signal while `open_message` was streaming:
-    /// (abandoned messageId, the retry notice text).
-    pub(super) retry_from: Option<(String, String)>,
-    /// A terminal error the harness reported in-band during this turn.
-    pub(super) harness_error: Option<Value>,
-    /// Text and sequences of the trailing `agent_message_chunk` records of
-    /// the current message; compared with the error text when a turn fails.
-    pub(super) trailing_text: String,
-    pub(super) trailing_seqs: Vec<u64>,
-    pub(super) trailing_overflow: bool,
-    /// The reply segment streaming now (`stream.rs` `reply_segment`): the id stamped on each of
-    /// its `agent_message_chunk` records, until a new message or a prompt (a steer) ends it.
-    pub(super) reply_segment: Option<String>,
-    /// Reply segments started in this turn, which numbers the next one.
-    pub(super) reply_segments: u32,
-    /// Reply segments started outside any turn since the daemon started (`reply_segment_for`):
-    /// never reset, so text between turns never reuses an earlier id.
-    pub(super) loose_segments: u32,
-    /// The turn `reply_segments` counts in, and the `messageId` of the segment streaming now.
-    pub(super) segment_turn: Option<String>,
-    pub(super) segment_message: Option<String>,
-    /// This turn's agent thought or called a tool (`stream.rs`), and how much reply
-    /// text it streamed (`after_agent_update`): what `unstored_turn_worked` reads.
-    pub(super) agent_worked: bool,
-    pub(super) reply_chars: usize,
-}
+use stream::StreamState;
 
 /// An inline `/btw` side session's transcript owner: its family and the parent chat's env.
 pub(super) type InlineBtwOwner = (String, std::collections::BTreeMap<String, String>);
@@ -2636,11 +2582,13 @@ impl Hub {
             idle_refusal_logged: AtomicU64::new(0),
             append_lock: Default::default(),
             time_breakdown: StdMutex::new(Default::default()),
+            turn_clock: StdMutex::new(Default::default()),
             meta_writer: Default::default(),
             message_ids: StdMutex::new(None),
             log_deferral: StdMutex::new(Default::default()),
             reply_slot: Default::default(),
             history_fold: StdMutex::new(None),
+            pending_synthetic_full_access: AtomicU64::new(0),
             loading: AtomicBool::new(false),
             replaying: StdMutex::new(Vec::new()),
             caught_up: AtomicBool::new(true),
@@ -2779,6 +2727,7 @@ impl Hub {
             prompts: StdMutex::new(std::collections::VecDeque::new()),
             kept_messages: StdMutex::new(std::collections::VecDeque::new()),
             accepted_prompts: StdMutex::new(std::collections::VecDeque::new()),
+            open_turns: StdMutex::new(Default::default()),
             pending_acceptances: StdMutex::new(std::collections::HashMap::new()),
             accepted_seq: tokio::sync::watch::channel(0).0,
             append_errors: AtomicU64::new(0),
@@ -3413,7 +3362,8 @@ impl Hub {
                 host_seq,
             }
         } else {
-            EventRecord { seq, at, dir: dir.into(), kind: kind.into(), msg, host_seq }
+            let record = EventRecord { seq, at, dir: dir.into(), kind: kind.into(), msg, host_seq };
+            history_timing::stamp(session, record)
         };
         // The agent message runaway guard reads progress from here, not the store.
         if agent_pairs::progress_record(&record) {
@@ -3665,18 +3615,6 @@ impl Hub {
     /// chat's last read, folded onto what that read kept.
     pub fn history(&self, session: &Session, limit: usize) -> Vec<Value> {
         self.history_folded(session, limit)
-    }
-
-    /// The seq of the log's last `turn_result`; only those records are parsed.
-    pub(super) fn latest_turn_result(&self, id: &str) -> Result<Option<u64>, RpcError> {
-        let mut latest = None;
-        self.store
-            .scan_kinds(id, &["turn_result"], &mut |e: EventRecord| {
-                latest = latest.max(Some(e.seq));
-                true
-            })
-            .map_err(|e| RpcError::internal(e.to_string()))?;
-        Ok(latest)
     }
 
     /// Lists the temporary folders of sessions this daemon no longer has
