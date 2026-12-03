@@ -97,8 +97,9 @@ struct CloudMove {
         // An unresolved move finishes on the machine it started on.
         if let machineID = left?.machineID, invocation["machine"] == nil { invocation.arguments["machine"] = .string(machineID) }
         let cli = CloudMoveCLI(binary: binary, timeout: services.cloud.move.timeout)
-        perform(tab: tab, invocation: invocation, session: session) { [invocation] progress in
-            try await Self.updatingFirst(invocation) { invocation in
+        perform(tab: tab, invocation: invocation, session: session) { [invocation, services] progress in
+            if let moved = try await AcpmuxEnvironment.moveAutoChatToCloud(session: session, build: services.environment.build) { services.cloud.chatMoves.end(tab: tab.id); return moved.machine.map { services.machines.machineName($0) ?? $0 } ?? CloudMoveStrings.cloud }  // an Auto chat
+            return try await Self.updatingFirst(invocation) { invocation in
                 try await run(tab: tab, in: pane, record: record, session: session, cli: cli, invocation: invocation, progress: progress)
             }
         }
@@ -134,7 +135,7 @@ struct CloudMove {
         let asks = services.cloud.moveAsks
         let carded = asks.hasCard(tabID)
         // A failure toast an earlier move without a card left up (with its Retry) goes too.
-        if carded { CmuxToastCenter.shared.close(id: toastID) } else { toast(toastID, CloudMoveStrings.moving, duration: Self.working, working: true) }
+        if carded { CmuxToastCenter.shared.close(id: toastID) } else { Self.toast(services, toastID, CloudMoveStrings.moving, duration: Self.working, working: true) }
         asks.moveStarted(tabID, services: services)
         let progress = CloudMoveProgress(.move) { [services] in if !carded { Self.toast(services, toastID, CloudMoveStrings.moving + "\n" + $0, duration: Self.working, working: true) } }
         services.cloud.chatMoves.begin(tab, of: services.machines.daemon(forTab: tab).store, to: invocation["machine"]?.stringValue, progress: progress)
@@ -147,7 +148,7 @@ struct CloudMove {
                 retries[tabID] = nil
                 services.cloud.chatMoves.landed(tab: tabID) // its row stays on the machine until the chat's own row is there
                 place.live(session)
-                toast(toastID, CloudMoveStrings.moved(machine), duration: .seconds(6))
+                Self.toast(services, toastID, CloudMoveStrings.moved(machine), duration: .seconds(6))
                 asks.moveEnded(tabID, failure: nil, services: services)
                 return nil
             } catch {
@@ -231,7 +232,7 @@ struct CloudMove {
             try await CloudMachineUpdate.run(services, name: name, socket: machineSocket, cli: cli, toast: carded ? nil : "cloud-move-" + tab.id,
                                              retry: .update(machineID: machine.machineID))
             if carded { CmuxToastCenter.shared.close(id: "cloud-move-" + tab.id) } else {
-                toast("cloud-move-" + tab.id, CloudMoveStrings.moving, duration: Self.working, working: true)
+                Self.toast(services, "cloud-move-" + tab.id, CloudMoveStrings.moving, duration: Self.working, working: true)
             }
         }
         try place.advance(session, "sync")
@@ -433,7 +434,6 @@ struct CloudMove {
         workspace?.kind == SidebarMapping.homeKind ? (folder as NSString).lastPathComponent : workspace?.name
     }
 
-    private func toast(_ id: String, _ message: String, duration: Duration, working: Bool = false) { Self.toast(services, id, message, duration: duration, working: working) }
     /// A run's working toast (Moving, Bringing back) never times out: its result replaces it (a fixed 10 minutes ended it mid-copy).
     static let working = CmuxToast.untilClosed
 

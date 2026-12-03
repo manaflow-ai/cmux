@@ -12,6 +12,8 @@ public struct CloudMoveStrings {
     public static var movingRow: String {
         String(localized: "cloud.move.movingRow", defaultValue: "Moving…", table: "Cloud", bundle: .localizedModule)
     }
+    /// Where an Auto chat now runs when acpmux names no Cloud machine yet (``moved(_:)``'s machine).
+    public static var cloud: String { String(localized: "cloud.move.cloud", defaultValue: "Cloud", table: "Cloud", bundle: .localizedModule) }
     public static func moved(_ machine: String) -> String {
         String(format: String(localized: "cloud.move.moved", defaultValue: "This chat now runs on %@.", table: "Cloud", bundle: .localizedModule), machine)
     }
