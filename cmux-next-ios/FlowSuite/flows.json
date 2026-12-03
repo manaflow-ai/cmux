@@ -479,6 +479,24 @@
         "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/WorkspacesArrivalsUnderFingerTests.swift",
         "cmux-next-ios/UITests/WorkspacesStressUITests.swift"
       ]
+    },
+    {
+      "id": "workspace-group-fold",
+      "title": "A tap on a workspace group's header collapses it (its rows go, the header reads Collapsed with its count) and a second tap expands it; an empty group's header shows and a tap changes nothing; the fold animates: the chevron turns, and the rows a fold adds or removes fade beneath the rows that slide",
+      "source": ["regression:26"],
+      "kit": ["CmuxMobileWorkspacesTests/WorkspaceInboxPatchTests", "CmuxMobileWorkspacesTests/WorkspacesFoldLayeringTests"],
+      "ui": ["WorkspaceGroupFoldUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceInbox.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceListGrouping.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/AppStore.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MockData.swift",
+        "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/WorkspacesFoldLayeringTests.swift",
+        "cmux-next-ios/UITests/WorkspaceGroupFoldUITests.swift"
+      ]
     }
   ]
 }

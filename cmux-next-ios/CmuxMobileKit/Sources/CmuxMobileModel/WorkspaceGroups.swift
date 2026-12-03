@@ -501,9 +501,12 @@ extension WorkspaceCreator {
 }
 
 #if DEBUG
-/// Mock mode: every group change is accepted after the mock latency; no groups to list.
+/// Mock mode: every group change is accepted after the mock latency; the groups listed are
+/// `CMUX_MOBILE_MOCK_GROUPS`'s (none unset).
 extension MockWorkspaceCreationBackend: WorkspaceGroupBackend {
-    public func groups(on macID: String) -> [MacWorkspaceGroup] { [] }
+    public func groups(on macID: String) -> [MacWorkspaceGroup] {
+        macID == MockWorkspaceGroups.macID ? MockWorkspaceGroups.current : []
+    }
     public func place(_ workspace: Workspace, in group: MacWorkspaceGroup?) async throws { try await rename(workspace, to: workspace.title) }
     public func moveToNewGroup(_ workspace: Workspace, name: String, color: WorkspaceColor) async throws { try await rename(workspace, to: workspace.title) }
     public func createGroup(named name: String, color: WorkspaceColor, on macID: String) async throws -> MacWorkspaceGroup {

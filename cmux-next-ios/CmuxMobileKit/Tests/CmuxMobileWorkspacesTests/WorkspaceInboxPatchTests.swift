@@ -200,4 +200,32 @@ import Testing
         #expect(inbox.workspace("w11")?.title == "b")
         #expect(inbox == WorkspaceInbox(scope: .all, macs: Self.macs, workspaces: store.workspaces))
     }
+
+    /// Collapse / Expand Workspace Group changes only the members' `group.isCollapsed`, not their
+    /// group's id. The inbox's section keeps the group its header draws and whether its rows show:
+    /// an in-place patch that compared group ids alone left the old fold there, so a header tap
+    /// changed nothing on screen (regression from #47342). The same holds for a rename or recolor.
+    @Test(arguments: ["fold", "unfold", "rename", "color"]) func aGroupEditBuildsTheSectionAgain(_ edit: String) {
+        let group = MacWorkspaceGroup(id: "g1", name: "Frontend", color: "blue", isCollapsed: edit == "unfold")
+        var rows = Self.rows(12, macOrder: true, macs: ["m1"])
+        for i in 2..<5 { rows[i].group = group }
+        let store = Self.store(rows)
+        let memo = WorkspaceInbox.Memo()
+        _ = memo.inbox(Self.input(store, memo))
+        var changed = group
+        switch edit {
+        case "fold": changed.isCollapsed = true
+        case "unfold": changed.isCollapsed = false
+        case "rename": changed.name = "Web"
+        default: changed.color = "red"
+        }
+        var next = store.workspaces
+        for i in 2..<5 { next[i].group = changed }
+        store.updateWorkspaces(macID: "m1", rows: Array(next[2..<5]))
+        let inbox = memo.inbox(Self.input(store, memo))
+        let section = inbox.recentSections.first { $0.group?.id == "g1" }
+        #expect(section?.group == changed, "the section still draws the group as it was: \(String(describing: section?.group))")
+        #expect(memo.lastPatchedRows == nil, "the list redrew the member rows alone, not the group's header")
+        #expect(inbox == WorkspaceInbox(scope: .all, macs: Self.macs, workspaces: store.workspaces))
+    }
 }
