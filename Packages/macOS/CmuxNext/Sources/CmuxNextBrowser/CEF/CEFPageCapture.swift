@@ -191,44 +191,82 @@ import os
 
     /// One line of the worker, or `{"gone":{}}` once its channel closed (``CEFPageCaptureLines``).
     func workerSaid(_ json: String) {
-        guard let line = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any], line.count == 1,
-              let first = line.first, let body = first.value as? [String: Any] else { return }
-        switch first.key {
-        case "ready":
+        guard let said = CEFPageCaptureWorkerLine(json: json) else { return }
+        switch said {
+        case .ready:
             guard case .starting(let waiters) = worker else { return }
             worker = .ready
             waiters.forEach { $0.resume(returning: true) }
-        case "gone":
+        case .gone:
             // Held requests stay held: the next probe starts a new worker.
             _ = workerEnded()
-        case "permissions":
-            guard let granted = body["screen_recording"] as? Bool else { return }
+        case .permissions(let granted):
             workerSawGrantOff = !granted
             if !grantWaiters.isEmpty { grantWaiters.removeFirst().resume(returning: granted) }
-        case "sources":
-            guard let id = (body["id"] as? NSNumber)?.int32Value, let waiter = sourceWaiters.removeValue(forKey: id) else { return }
-            waiter.resume(returning: .listed(Self.sources(body)))
-        case "error":
-            let code = body["code"] as? String
-            // Only an error that answers a `sources` (`of`): a capture's start with the same number answers its own.
-            if body["of"] as? String == "sources", let id = (body["id"] as? NSNumber)?.int32Value,
-               let waiter = sourceWaiters.removeValue(forKey: id) {
+        case .sources(let id, let listed):
+            guard let waiter = sourceWaiters.removeValue(forKey: id) else { return }
+            waiter.resume(returning: .listed(listed))
+        case .error(let code, let id, let unaddressed):
+            if let id, let waiter = sourceWaiters.removeValue(forKey: id) {
                 if code == "needs_grant" { workerSawGrantOff = true }
                 waiter.resume(returning: code == "needs_grant" ? .needsGrant : .failed)
-            } else if body["id"] == nil, code == "capture_failed", !grantWaiters.isEmpty {
+            } else if unaddressed, code == "capture_failed", !grantWaiters.isEmpty {
                 // The grant could not be read.
                 grantWaiters.removeFirst().resume(returning: nil)
             }
-        case "location":
+        case .location(let status, let services):
             // The helper's Location Services status, on a session's open and on every change (the shim tells Chromium).
-            locationStatus(status: (body["status"] as? NSNumber)?.intValue ?? 0, services: body["services"] as? Bool ?? true)
-        case "location_refused":
-            // Only a refused session open carries the line's id (and its tab); a watch with no session is the page's
-            // own denial.
-            if body["id"] != nil { locationRefused(browser: (body["browser"] as? NSNumber)?.int32Value) }
-        default:
+            locationStatus(status: status, services: services)
+        case .locationRefused(let browser):
+            locationRefused(browser: browser)
+        case .other:
             // started, stopped, ended, position, location_error: the shim ends Chromium's devices and hands it fixes itself.
             break
+        }
+    }
+}
+
+/// One line of the page capture worker, read from its JSON by this nonisolated value type rather than in
+/// ``CEFPageCapture``'s main-actor code: a `sources` answer lists every display and window the helper can share.
+nonisolated enum CEFPageCaptureWorkerLine: Sendable {
+    case ready
+    case gone
+    case permissions(screenRecording: Bool)
+    /// The answer to the `sources` request `id`.
+    case sources(id: Int32, [BrowserCaptureSource])
+    /// An error. `id` names the `sources` request it answers, only when the line says so (`of`): a capture's start
+    /// with the same number answers its own. `unaddressed` when the line names no request at all (a grant that could
+    /// not be read).
+    case error(code: String?, id: Int32?, unaddressed: Bool)
+    /// The helper's Location Services status.
+    case location(status: Int, services: Bool)
+    /// A refused location session open, for the tab `browser`. A refused watch with no session (no `id`) is the
+    /// page's own denial and reads as ``other``.
+    case locationRefused(browser: Int32?)
+    /// started, stopped, ended, position, location_error.
+    case other
+
+    /// The line `json` holds: one key naming what the worker said, with an object body; nil for anything else.
+    init?(json: String) {
+        guard let line = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any], line.count == 1,
+              let first = line.first, let body = first.value as? [String: Any] else { return nil }
+        switch first.key {
+        case "ready": self = .ready
+        case "gone": self = .gone
+        case "permissions":
+            guard let granted = body["screen_recording"] as? Bool else { return nil }
+            self = .permissions(screenRecording: granted)
+        case "sources":
+            guard let id = (body["id"] as? NSNumber)?.int32Value else { return nil }
+            self = .sources(id: id, Self.sources(body))
+        case "error":
+            let sourcesID = body["of"] as? String == "sources" ? (body["id"] as? NSNumber)?.int32Value : nil
+            self = .error(code: body["code"] as? String, id: sourcesID, unaddressed: body["id"] == nil)
+        case "location":
+            self = .location(status: (body["status"] as? NSNumber)?.intValue ?? 0, services: body["services"] as? Bool ?? true)
+        case "location_refused":
+            self = body["id"] != nil ? .locationRefused(browser: (body["browser"] as? NSNumber)?.int32Value) : .other
+        default: self = .other
         }
     }
 
