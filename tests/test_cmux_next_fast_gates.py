@@ -257,7 +257,7 @@ class WorkflowShape(unittest.TestCase):
             git(seed, "add", "-A")
             git(seed, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "two")
             sha = git(seed, "rev-parse", "HEAD").strip()
-            git(tmp, "clone", "-q", "--bare", str(seed), str(tmp / "mirror.git"))
+            git_fixture_env.clone_repo(seed, tmp / "mirror.git", "--bare")
             run = step["run"].replace("/var/lib/cmux-git/cmux.git/objects", str(tmp / "mirror.git/objects")).replace(
                 "https://github.com/$GITHUB_REPOSITORY", "file://" + str(seed))
             ws = tmp / "ws"
@@ -1704,7 +1704,7 @@ class ScriptBehavior(unittest.TestCase):
     def test_pull_request_on_a_pool_mirror_unshallows_locally_without_a_deepen_fetch(self):
         base, head, own = self.pool_merge("11")
         mirror = self.tmp / "mirror.git"
-        subprocess.run(["git", "clone", "-q", "--mirror", str(self.remote), str(mirror)], check=True)
+        git_fixture_env.clone_repo(self.remote, mirror, "--mirror")
         work = self.pool_checkout("11", mirror)
 
         result = self.script(work, "prepare", "--event", "pull_request", "--head", head, "--base", base,
@@ -1719,7 +1719,7 @@ class ScriptBehavior(unittest.TestCase):
 
     def test_pull_request_on_a_stale_pool_mirror_deepens_from_the_remote(self):
         mirror = self.tmp / "mirror.git"
-        subprocess.run(["git", "clone", "-q", "--mirror", str(self.remote), str(mirror)], check=True)
+        git_fixture_env.clone_repo(self.remote, mirror, "--mirror")
         base, head, own = self.pool_merge("12")  # all of it newer than the mirror's sync
         work = self.pool_checkout("12", mirror)
 

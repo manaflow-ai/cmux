@@ -204,9 +204,21 @@ impl AppError {
         self.data.as_ref()?.get("recovery")?.as_str()
     }
 
-    /// The text-mode report: `acpmux: <code>: <message>`, then what to do on its own line.
+    /// The text-mode report, then what to do on its own line, as the command the caller typed.
     pub fn text(&self) -> String {
-        let mut text = format!("acpmux: {}: {}", self.code.name(), self.message);
+        self.text_as(crate::cli::entry::program())
+    }
+
+    /// `<program>: <code>: <message>`, named as the caller typed it: `cmux: …` under the cmux front door
+    /// (`cmux harness …` in an app terminal), never the engine's name. The cmux front door leaves out `runtime`,
+    /// the code that says nothing (any failure without a kind); codes a script retries on (`busy`, `usage`,
+    /// `not_idle`, …) stay.
+    pub fn text_as(&self, program: &str) -> String {
+        let mut text = if program != "acpmux" && self.code == Code::Runtime {
+            format!("{program}: {}", self.message)
+        } else {
+            format!("{program}: {}: {}", self.code.name(), self.message)
+        };
         if let Some(recovery) = self.recovery() {
             text.push_str(&format!("\n  {recovery}"));
         }
@@ -353,7 +365,7 @@ fn classify_message(e: &anyhow::Error, msg: String) -> AppError {
     AppError::new(Code::Runtime, detail, msg)
 }
 
-/// Print and exit. Text mode prints `acpmux: <code>: <message>` and what to do; JSON mode
+/// Print and exit. Text mode prints `AppError::text` and what to do; JSON mode
 /// prints the envelope, both on stderr, nothing on stdout.
 /// Ends a command that already printed its own output with a non-zero `code` (1 to 255): a
 /// wait that timed out, a wrapped `gh` that failed. The one bare exit the CLI's commands share.

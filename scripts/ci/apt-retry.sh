@@ -35,7 +35,7 @@ pause="${APT_RETRY_PAUSE_S:-15}"
 update_s="${APT_RETRY_UPDATE_S:-120}"
 install_s="${APT_RETRY_INSTALL_S:-600}"
 # Ubuntu mirrors outside Canonical's archive hosts, tried in order after the archive stops answering.
-read -r -a mirrors <<< "${APT_RETRY_MIRRORS-http://azure.archive.ubuntu.com/ubuntu http://mirrors.edge.kernel.org/ubuntu}"
+read -r -a mirrors < <(printf '%s\n' "${APT_RETRY_MIRRORS-http://azure.archive.ubuntu.com/ubuntu http://mirrors.edge.kernel.org/ubuntu}")
 sources_dir="${APT_RETRY_SOURCES_DIR:-/etc/apt}"
 bound=(bash "$(dirname "${BASH_SOURCE[0]}")/timeout.sh" --kill-after=10)
 opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
