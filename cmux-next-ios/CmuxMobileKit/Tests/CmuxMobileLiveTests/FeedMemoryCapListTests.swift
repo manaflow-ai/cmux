@@ -79,6 +79,140 @@ import UIKit
         try await slideAtTheEnd { ($0 >= 2940 || $0 < 2000) ? FeedReadBackPillTests.item($0) : FeedSpillTests.item($0) }
     }
 
+    /// At the window's first row while newer events wait on disk the list is not at the Feed's top:
+    /// the pill stays. A status-bar tap jumps as the pill does and brings the newest back, at the top.
+    @Test func aStatusBarTapWhileDeepReturnsToTheNewest() async throws {
+        let rig = try await Rig.deep({ FeedReadBackPillTests.item($0) }, reader: "e2700")
+        defer { rig.close() }
+        let table = rig.table
+        table.contentOffset.y = -table.adjustedContentInset.top
+        #expect(!rig.control.atTop, "the window's first row counts as the Feed's top with \(rig.store.newerOnDisk) newer events on disk")
+        await rig.quiet()
+        #expect(!rig.list.scrollViewShouldScrollToTop(table), "UIKit's own scroll to the top ran")
+        // The jump's animation, ended at the top (a test's list does not run it).
+        table.contentOffset.y = -table.adjustedContentInset.top
+        rig.list.scrollViewDidEndScrollingAnimation(table)
+        try await rig.newest()
+    }
+
+    /// A filter while deep (every tenth event an error): a newer page may add no row to show, so none
+    /// is asked for; at the list's top, at rest, the Feed returns to its newest (review 10: the
+    /// newest were out of reach).
+    @Test func aFilteredListAtTheWindowsTopReturnsToTheNewest() async throws {
+        let rig = try await Rig.deep({ Self.failing($0, when: $0 % 10 == 0) }, reader: "e2700")
+        defer { rig.close() }
+        rig.store.filter = .errors
+        rig.update()
+        await rig.quiet()
+        let table = rig.table
+        // A fling ends at the top: its end callback comes in the frame of its last move (review 12:
+        // the list still counted as moving and never asked again).
+        table.contentOffset.y = -table.adjustedContentInset.top
+        rig.list.scrollViewDidEndDecelerating(table)
+        try await rig.newest(top: "e2990")
+    }
+
+    /// A filter that matches nothing in the window while its matches wait on disk above it: the list
+    /// shows no row (no cell asks for a page, no touch comes), and once it rests the Feed returns to
+    /// its newest (review 11: "No matching events" with the matches on disk).
+    @Test func aFilterWithNoMatchInTheWindowReturnsToTheNewest() async throws {
+        let rig = try await Rig.deep({ Self.failing($0, when: $0 >= 2900) }, reader: "e2700")
+        defer { rig.close() }
+        rig.store.filter = .errors
+        rig.update()
+        try await rig.newest(top: "e2999")
+    }
+
+    private static func failing(_ index: Int, when fails: Bool) -> FeedItem {
+        var item = FeedReadBackPillTests.item(index)
+        if fails { item.kind = .failed }
+        return item
+    }
+
+    /// A window of one chat's run is two rows (its newest event and the fold line): no newer page
+    /// can be asked for below the reader, so at the list's top, at rest, the Feed returns to its newest.
+    @Test func aFoldedWindowAtItsTopReturnsToTheNewest() async throws {
+        let rig = try await Rig.deep({ $0 >= 2800 ? FeedReadBackPillTests.item($0) : FeedSpillTests.item($0) }, reader: nil)
+        defer { rig.close() }
+        rig.list.scrollViewDidEndDecelerating(rig.table)
+        try await rig.newest()
+    }
+
+    /// A list over a store whose window slid seven pages: 200 newer events on disk.
+    @MainActor struct Rig {
+        let store: FeedStore
+        let control: FeedListControl
+        let list: FeedListController
+        let window: UIWindow
+        let table: UITableView
+
+        /// `reader`: the list shows the newest and scrolls there before the window slides; nil: the
+        /// list comes up over the slid window.
+        static func deep(_ item: @escaping (Int) -> FeedItem, reader: String?) async throws -> Rig {
+            let store = FeedStore(items: [], memoryPressure: MemoryPressure(observesSystem: false))
+            store.useSpill(FeedSpillTests.spill())
+            for start in stride(from: 0, to: 3000, by: 500) { store.mergeHistory((start..<(start + 500)).map(item)) }
+            let control = FeedListControl()
+            let list = FeedListController(context: FeedRowContext(store: store), swipe: FeedSwipeCoordinator(), control: control)
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+            if reader == nil { for _ in 0..<7 { await store.loadOlderPage() } }
+            window.rootViewController = FeedCollectionController(collection: list.makeView())
+            window.makeKeyAndVisible()
+            let table = try #require(list.collectionView)
+            let rig = Rig(store: store, control: control, list: list, window: window, table: table)
+            rig.update()
+            await rig.quiet()
+            if let reader {
+                list.scrollTo(id: reader, animated: false)
+                await rig.quiet()
+                for _ in 0..<7 {
+                    await store.loadOlderPage()
+                    rig.update()
+                    await rig.quiet()
+                }
+                #expect(store.newerOnDisk == 200)
+            }
+            return rig
+        }
+
+        func update() {
+            list.update(items: store.visibleItems, header: AnyView(EmptyView()), signature: AnyHashable(0), headerContent: AnyHashable(0))
+        }
+
+        func quiet() async {
+            let deadline = Date().addingTimeInterval(30)
+            var calm = 0
+            while calm < 6, Date() < deadline {
+                window.layoutIfNeeded()
+                try? await Task.sleep(for: .milliseconds(16))
+                calm = list.hasPendingWork || store.isLoadingOlder || store.isLoadingNewer ? 0 : calm + 1
+            }
+        }
+
+        /// The return to the newest runs to the end: the newest event is the list's first row, at the
+        /// top, and the list is at the Feed's top.
+        func newest(top: String = "e2999", sourceLocation: SourceLocation = #_sourceLocation) async throws {
+            let deadline = Date().addingTimeInterval(30)
+            while store.newerOnDisk > 0 || store.isLoadingNewer, Date() < deadline {
+                update()
+                await quiet()
+            }
+            update()
+            await quiet()
+            #expect(store.newerOnDisk == 0, "the newest stayed on disk: \(store.newerOnDisk)", sourceLocation: sourceLocation)
+            #expect(store.items.first?.id == "e2999", sourceLocation: sourceLocation)
+            #expect(store.items.count <= FeedStore.memoryCap, sourceLocation: sourceLocation)
+            #expect(FeedReadBackPillTests.topRow(table) == top,
+                    "the list shows \(FeedReadBackPillTests.topRow(table) ?? "none") at the top, not the newest", sourceLocation: sourceLocation)
+            #expect(control.atTop, "the list is not at the Feed's top after the return", sourceLocation: sourceLocation)
+        }
+
+        func close() {
+            window.isHidden = true
+            store.useSpill(nil)
+        }
+    }
+
     private func slideAtTheEnd(_ item: @escaping (Int) -> FeedItem) async throws {
         let store = FeedStore(items: [], memoryPressure: MemoryPressure(observesSystem: false))
         store.useSpill(FeedSpillTests.spill())
