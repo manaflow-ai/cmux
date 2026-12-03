@@ -74,6 +74,7 @@ import UIKit
         #expect(most <= startBytes * 4, "resident bytes grew from \(startBytes) to \(most)")
         #expect((bytes.last ?? 0) <= (bytes.first ?? 0) * 3 / 2 + 1, "resident bytes kept growing: \(bytes.first ?? 0) to \(bytes.last ?? 0)")
         Self.expectInOrder(store, "at the top")
+        let upHeld = held
 
         // And back down: the turns below come back in order, and the window still holds.
         held = 0
@@ -87,6 +88,8 @@ import UIKit
         #expect(store.turns.last?.id == "t9999")
         #expect(store.turnsOnDiskNewer == 0)
         Self.expectInOrder(store, "back at the newest turn")
+        // The numbers for the evidence report (one line, read from the fleet log).
+        print("MEMCAP chat turns=10000 pages=\(pages) heldUp=\(upHeld) heldDown=\(held) cap=\(AgentChatStore.turnsCap) startBytes=\(startBytes) bytes=\(bytes.map(String.init).joined(separator: ","))")
     }
 
     @Test func jumpToLatestShowsTheNewestTurnsAndScrollingUpReadsEveryTurnInOrder() async {
