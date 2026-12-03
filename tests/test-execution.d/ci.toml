@@ -725,6 +725,10 @@ path = "tests/test_ci_macos_cross_shadow_jobs.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_macos_matrix_gate.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_macos_stubs.py"
 lane = "linux-guard"
 
