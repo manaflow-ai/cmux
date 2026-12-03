@@ -299,6 +299,11 @@ final class FeedShiftProbe {
             let credit = Self.decelerationCredit(move: move, step: step)
             explained += credit.explained
             if step { deceleration.step(move, at: CACurrentMediaTime()) }
+            // A step far past a fling's frame (the list's correction for rows above, folded into the step's
+            // set) is kept with who made it, so a shifted frame names it.
+            if step, abs(move) > 120 {
+                capture("decel-step-big", String(format: "decel step %+.1f to %.1f%@", move, offset, inTableLayout ? " in layout" : ""))
+            }
             unexplained += credit.unexplained
             // Who set it: kept like a set at rest (runE 194.86's layout pass, unnamed in that run).
             if !step, abs(move) > 0.5 {
