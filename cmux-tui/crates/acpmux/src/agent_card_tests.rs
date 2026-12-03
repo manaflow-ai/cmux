@@ -139,6 +139,7 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
         "preview",
         "message-agent",
         "folders",
+        "browser",
         "apps",
     ];
     assert_eq!(ids(Place::Cloud, &[]), verbs);

@@ -172,6 +172,26 @@ in the app.",
         state: State::Works,
     },
     Verb {
+        id: "browser",
+        line: "Browse: browser_repl_open, browser_repl_eval (Playwright code with `page`, `screenshot()`), \
+browser_repl_list, browser_repl_close drive a headless browser on this machine (the browser host \
+the image bakes); localhost here is this machine.",
+        cli: &[],
+        // The browser host's operations (`spec/browser-host-operations.json`), one tool each
+        // (cmux-tui `mcp/browser_tools.rs`); a drift test keeps this list equal to that catalog.
+        mcp: &[
+            "browser_repl_close",
+            "browser_repl_eval",
+            "browser_repl_guide",
+            "browser_repl_list",
+            "browser_repl_open",
+            "browser_repl_reset",
+        ],
+        socket: &[],
+        platform: &[],
+        state: State::Works,
+    },
+    Verb {
         id: "apps",
         line: "Publish an app from this machine: `cmux app publish`, `versions`, `rollback`, `ls`.",
         cli: &["app publish", "app versions", "app rollback", "app ls"],
