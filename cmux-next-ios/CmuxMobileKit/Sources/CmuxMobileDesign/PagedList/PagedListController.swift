@@ -528,7 +528,7 @@ public final class PagedListCollectionView: UICollectionView {
 
     /// The offset's bounds: a move here outside any `contentOffset` set is one no `contentOffset`
     /// observer sees (``PagedListProbe/offsetCorrected``). Inside a set, the set tells it at its end.
-    override var bounds: CGRect {
+    public override var bounds: CGRect {
         get { super.bounds }
         set {
             let before = super.bounds.origin.y
