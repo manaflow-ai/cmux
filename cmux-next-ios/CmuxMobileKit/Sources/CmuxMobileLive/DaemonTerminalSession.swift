@@ -545,7 +545,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         ahead = TerminalAheadEvents()
         aheadSpoiled = spoiled
         log.notice("surface \(self.surface, privacy: .public): attaching ahead of its page")
-        start { [weak self] event in self?.keepAhead(event) }
+        // `start`'s work, not `start` itself: `start` is the page's, and adopts what waits.
+        handler = { [weak self] event in self?.keepAhead(event) }
+        if !parked { Task { await attach() } }
         return true
     }
 

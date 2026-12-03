@@ -31,10 +31,11 @@ import Testing
         private var next = 0
         private(set) var pending: [(id: Int, delay: Duration, work: @MainActor () -> Void)] = []
         var run: TerminalAheadSchedule.Run {
-            { [unowned self] delay, work in
-                next += 1
-                let id = next
-                pending.append((id, delay, work))
+            // Strong: a test may pass `Deadlines().run` and keep no other reference.
+            { delay, work in
+                self.next += 1
+                let id = self.next
+                self.pending.append((id, delay, work))
                 return { [weak self] in self?.pending.removeAll { $0.id == id } }
             }
         }
@@ -138,12 +139,13 @@ import Testing
     }
 
     @Test func nothingStartsWhileMemoryIsShort() {
-        var low = true
-        let pool = TerminalAttachAhead<String>(limits: Self.limits, memoryLow: { low }, schedule: Deadlines().run)
+        @MainActor final class Low { var value = true }
+        let low = Low()
+        let pool = TerminalAttachAhead<String>(limits: Self.limits, memoryLow: { low.value }, schedule: Deadlines().run)
         var asked = 0
         #expect(!pool.warm("t1") { asked += 1; return AheadSession() })
         #expect(asked == 0)
-        low = false
+        low.value = false
         #expect(pool.warm("t1") { AheadSession() })
     }
 
