@@ -424,8 +424,8 @@ public final class CloudMachinesModel {
             restore()
         } catch let failure as AccountCloud.Failure where failure.code == "approval.pending" {
             restore()
-            // The request waits in the Feed; a build without it (FeedGate) points at the Mac app's.
-            notice = FeedGate.feedEnabled ? String(localized: "Approve it in your Feed to finish.")
+            // The request waits in the Feed; while it is hidden (FeedGate), at the Mac app's.
+            notice = FeedGate.isEnabled() ? String(localized: "Approve it in your Feed to finish.")
                 : String(localized: "Approve it in cmux on your Mac to finish.")
         } catch {
             restore()

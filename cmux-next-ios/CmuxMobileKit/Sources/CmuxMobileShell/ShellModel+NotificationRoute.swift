@@ -131,7 +131,7 @@ extension ShellModel {
                 tab = .feed
                 feedPath = [destination]
             } else {
-                // No Feed in this build: the chat opens on Home, which shows agent chats too.
+                // The Feed is hidden: the chat opens on Home, which shows agent chats too.
                 tab = .home
                 homePath = NavigationPath([destination])
             }
@@ -159,7 +159,7 @@ extension ShellModel {
     }
 
     /// Where a tapped notification that names no screen still open lands, and where a route
-    /// waits for its Mac: the Feed, or Home (the app's default screen) in a build without it
+    /// waits for its Mac: the Feed, or Home (the app's default screen) while it is hidden
     /// (``FeedGate``).
     var routeFallbackTab: RootTab { feedEnabled ? .feed : .home }
 
@@ -173,9 +173,9 @@ extension NotificationTarget {
     /// Said when a tap that named a chat, workspace or tab settles for the Feed
     /// (the screen is gone, its Mac is offline, or its tree never came): the
     /// person sees why the exact screen did not open. Nil when the Feed is what
-    /// the notification points at. A build without the Feed (``FeedGate``) lands
-    /// on Home and never names the Feed.
-    static func fallbackToast(_ route: NotificationRoute, macName: String?, feedEnabled: Bool = FeedGate.feedEnabled) -> CmuxMobileToast? {
+    /// the notification points at. With the Feed hidden (``FeedGate``) the tap lands
+    /// on Home and the toast never names the Feed.
+    static func fallbackToast(_ route: NotificationRoute, macName: String?, feedEnabled: Bool = FeedGate.isEnabled()) -> CmuxMobileToast? {
         guard route.kind != "chief", route.sessionID != nil || route.workspaceID != nil || route.tabID != nil else { return nil }
         let mac = macName ?? String(localized: "your Mac")
         let text = feedEnabled ? String(localized: "Couldn't open that on \(mac). Showing the Feed.") : String(localized: "Couldn't open that on \(mac).")

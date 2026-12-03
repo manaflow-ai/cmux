@@ -73,6 +73,8 @@ public enum DevSwitches {
         DevSwitch("tabs.newTabMenu", title: "New Tab Menu", default: "on", [
             "on": "Chip menu", "off": "Old chip (stops at last tab)",
         ]),
+        // The Feed tab, its routes and its loads (FeedGate): hidden by default; release builds ignore the switch.
+        FeedGate.devSwitch,
     ]
 
     public static let keyPrefix = "devswitch."

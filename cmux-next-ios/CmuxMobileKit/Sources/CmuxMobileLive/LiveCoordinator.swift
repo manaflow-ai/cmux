@@ -85,12 +85,14 @@ public final class LiveCoordinator {
     @ObservationIgnored private var blockUDP: Bool
     @ObservationIgnored private let dialer: any MacLinkDialer
     @ObservationIgnored let feedStore: FeedStore
-    /// Whether this build has the Feed (``FeedGate``; a test names it). Without it nothing reads
-    /// what only the Feed shows: its saved copy on disk, finished turns' cards and their whole
-    /// replies (`LiveFeed.cards`), and the Mac app's own Feed requests (`MacNeedsYouFeed`). Asks
-    /// and terminal agents' events still reach `feedStore`: Workspaces' Needs-you marks, a
-    /// notification's answer and voice mode read them there.
-    @ObservationIgnored let feedEnabled: Bool
+    /// Whether the Feed shows (``FeedGate``, read live; a test names it). While it is hidden
+    /// nothing reads what only the Feed shows: its saved copy on disk (read at sign-in), finished
+    /// turns' cards and their whole replies (`LiveFeed.cards`), and the Mac app's own Feed
+    /// requests (`MacNeedsYouFeed`, asked on each link). Asks and terminal agents' events still
+    /// reach `feedStore`: Workspaces' Needs-you marks, a notification's answer and voice mode
+    /// read them there.
+    @ObservationIgnored let feedOverride: Bool?
+    var feedEnabled: Bool { feedOverride ?? FeedGate.isEnabled() }
 
     /// One Mac's answer about this phone (verify/phone-approvals.md).
     public enum MacAccess: Equatable, Sendable {
@@ -319,9 +321,9 @@ public final class LiveCoordinator {
         push: PushKeys? = nil,
         clock: any Clock<Duration> = ContinuousClock(),
         watchesConnectivity: Bool = true,
-        feedEnabled: Bool = FeedGate.feedEnabled
+        feedEnabled: Bool? = nil
     ) {
-        self.feedEnabled = feedEnabled
+        feedOverride = feedEnabled
         self.secrets = secrets
         ConnectTimeline.shared.mark("coordinator_start")
         self.snapshots = snapshots
@@ -356,13 +358,13 @@ public final class LiveCoordinator {
         idleSession = MacSession(
             macID: "", name: "", link: LinkController(transport: transport, dialer: dialer, clock: clock,
                                                      accessToken: { try await apiForLink.accessToken($0) }),
-            deviceID: identity.link, deviceName: deviceName, feedStore: feedStore, feedEnabled: feedEnabled)
+            deviceID: identity.link, deviceName: deviceName, feedStore: feedStore, feedEnabled: feedOverride)
         // The default Chief is the account's Cloud Chief (same sign-in);
         // the Mac Chief below stays reachable beside it.
         // In the same build space as the mobile service (a dev build's own cloud data).
         ChiefSources.shared.start(userID: userID, config: .current(buildSpace: api.buildSpace)) { try await apiForLink.accessToken($0) }
-        // The Feed as this phone last saw it; the Mac's history merges in on connect. A build
-        // without the Feed reads none of it and keeps none (FeedGate).
+        // The Feed as this phone last saw it; the Mac's history merges in on connect. While the
+        // Feed is hidden (FeedGate) none of it is read or kept.
         let archive: FeedArchive? = feedEnabled ? FeedArchive.forAccount(userID) : nil
         feedStore.useReadMarks(readMarks ?? .forAccount(userID))
         // Events past the Feed's window wait on disk while the app runs, not in memory.
@@ -915,7 +917,7 @@ public final class LiveCoordinator {
                                         accessToken: { try await apiForLink.accessToken($0) })
         if isBackgrounded { controller.send(.background) }
         let session = MacSession(macID: mac.id, name: mac.name, link: controller, deviceID: identity.link,
-                                 deviceName: deviceName, feedStore: feedStore, feedEnabled: feedEnabled)
+                                 deviceName: deviceName, feedStore: feedStore, feedEnabled: feedOverride)
         session.acpmux.transcriptCache = transcriptCache
         let macID = mac.id
         session.acpmux.onStall = { [weak self] in await self?.recoverAcpmuxChannel(macID: macID) }

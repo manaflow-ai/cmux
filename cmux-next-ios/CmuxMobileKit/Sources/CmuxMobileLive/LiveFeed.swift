@@ -47,9 +47,11 @@ public final class LiveFeed: FeedActions {
     /// The transcript read of each turn item whose reply is being read (one per item).
     var replyReads: [String: Task<Void, Never>] = [:]
     /// Whether finished turns become Feed cards (each reading its whole reply) and a connect
-    /// reads the Mac's history of them. Off in a build without the Feed (``FeedGate``): those
-    /// cards show nowhere else. Asks are kept either way (``waitingFor``, their answers).
-    var cards = FeedGate.feedEnabled
+    /// reads the Mac's history of them. Off while the Feed is hidden (``FeedGate``, read live):
+    /// those cards show nowhere else. Asks are kept either way (``waitingFor``, their answers).
+    var cards: Bool { cardsOverride ?? FeedGate.isEnabled() }
+    /// A fixed answer for ``cards`` (tests, a coordinator that names one).
+    var cardsOverride: Bool?
 
     /// Whether `itemID` is an ask this feed put in the Feed (its Mac answers it).
     func owns(_ itemID: String) -> Bool { askSessions[itemID] != nil }

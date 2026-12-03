@@ -305,8 +305,8 @@ extension LiveCoordinator {
         }
         // Streamed browser tabs that dropped open again on the focused Mac's link.
         StreamedBrowserDirectory.shared.linkChanged(macID: session.macID)
-        // The Mac app's own Feed requests, for as long as this link lives (#33818). Only a build
-        // with the Feed asks for them (FeedGate): they show nowhere else.
+        // The Mac app's own Feed requests, for as long as this link lives (#33818). Asked only
+        // while the Feed shows (FeedGate): they show nowhere else.
         if feedEnabled {
             let needsYou = session.needsYou
             Task { await needsYou.read(on: link, macID: macID) }

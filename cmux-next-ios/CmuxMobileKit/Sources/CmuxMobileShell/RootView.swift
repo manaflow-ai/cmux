@@ -903,7 +903,7 @@ struct ShellView: View {
             #if DEBUG
             if let demo = options.demo { await DemoDriver(shell: shell).run(demo) }
             await ListStressRig.runIfConfigured(shell: shell)
-            await DebugLaunch.run(selectTab: { shell.tab = $0 })
+            await DebugLaunch.run(selectTab: { if $0 == .feed { shell.showFeedForDemo() } else { shell.tab = $0 } })
             #endif
         }
     }
@@ -1086,14 +1086,17 @@ private struct LiveCallHost: ViewModifier {
     }
 }
 
-/// Home, Workspaces, Feed, Settings; the Feed only in a DEV build
-/// (``FeedGate``, ``ShellModel/feedEnabled``). The selected tab is
+/// Home, Workspaces, Feed, Settings; the Feed only while ``FeedGate`` allows it
+/// (``ShellModel/feedEnabled``, a DEV build's `features.feed` switch). The selected tab is
 /// `label` (neutral accent), never blue. The bar stays fully visible while
 /// content scrolls: it never minimizes to the selected tab's pill. Whether it
 /// shows at all is ``ShellModel/showsTabBar(on:)``, set here on each tab's
 /// content, outside its stack.
 struct ShellTabs: View {
     let shell: ShellModel
+    /// The DEV switch `features.feed` (``FeedGate``): flipping it shows or hides the tab live.
+    /// Release builds ignore it.
+    @AppStorage(FeedGate.devSwitch.key) private var feedSwitch: String?
 
     var body: some View {
         @Bindable var shell = shell
@@ -1147,6 +1150,7 @@ struct ShellTabs: View {
             }
         }
         .tabBarMinimizeBehavior(.never)
+        .onChange(of: feedSwitch) { _, value in shell.feedEnabled = FeedGate.isEnabled(stored: value) }
         .tint(theme.colors.label.color)
         .cmuxMobileSensoryFeedback(.selection, trigger: shell.tab)
         // A closed ask's notification leaves Notification Center; only when an ask opens or

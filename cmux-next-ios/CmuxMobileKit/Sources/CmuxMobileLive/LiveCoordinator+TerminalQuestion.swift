@@ -23,7 +23,7 @@ extension LiveCoordinator {
         }
         // A push that names no question (an older Mac) is answered from the Feed card.
         guard reply.eventId?.hasPrefix("q-") == true else {
-            throw PushReplyFailure(reason: .refused(FeedGate.feedEnabled ? String(localized: "Answer this question from its card in the Feed.")
+            throw PushReplyFailure(reason: .refused(FeedGate.isEnabled() ? String(localized: "Answer this question from its card in the Feed.")
                 : String(localized: "Answer this question in its terminal.")))
         }
         // The card shows once the ledger is read on this link.

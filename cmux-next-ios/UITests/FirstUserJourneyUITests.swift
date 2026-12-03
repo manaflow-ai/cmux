@@ -195,7 +195,7 @@ final class FirstUserJourneyUITests: XCTestCase {
             testDeadline = min(Date().addingTimeInterval(Self.testBudget / 3 + 20), Self.journeyDeadline ?? .distantFuture)
             let cell = "ios/\(tab)"
             begin(cell)
-            let app = launch(arguments: ["-cmux-mobile-tab", tab])
+            let app = launch(arguments: Self.tabArguments(tab))
             guard app.tabBars.firstMatch.waitForExistence(timeout: 30) else {
                 red(cell, "crash", where: tab, step: "open \(tab)", detail: "the shell never showed: \(onScreen(app))", app: app)
                 app.terminate()
@@ -206,7 +206,7 @@ final class FirstUserJourneyUITests: XCTestCase {
             judge(cell, where: tab, step: "open \(tab)", app: app)
             app.terminate()
             walk(cell, where: tab, reach: {
-                let app = self.launch(arguments: ["-cmux-mobile-tab", tab])
+                let app = self.launch(arguments: Self.tabArguments(tab))
                 _ = app.tabBars.firstMatch.waitForExistence(timeout: 30)
                 self.settle(app)
                 return app
@@ -359,7 +359,7 @@ final class FirstUserJourneyUITests: XCTestCase {
         begin(cell)
         var found = false
         for tab in ["settings", "workspaces", "home"] {
-            let app = launch(arguments: ["-cmux-mobile-tab", tab])
+            let app = launch(arguments: Self.tabArguments(tab))
             _ = app.tabBars.firstMatch.waitForExistence(timeout: 30)
             let ssh = app.descendants(matching: .any)
                 .matching(NSPredicate(format: "label CONTAINS[c] 'SSH' OR label CONTAINS[c] 'Add host' OR label CONTAINS[c] 'Remote host'"))
@@ -742,6 +742,11 @@ final class FirstUserJourneyUITests: XCTestCase {
     /// The mock account (DEBUG builds only), signed in past setup or signed
     /// out on sign-in, in English, never restoring the last tab.
     @MainActor
+    /// Opens on `tab`; the Feed is hidden unless its DEV switch is on (FeedGate), so it turns it on.
+    static func tabArguments(_ tab: String) -> [String] {
+        ["-cmux-mobile-tab", tab] + (tab == "feed" ? ["-devswitch.features.feed", "on"] : [])
+    }
+
     private func launch(
         app: XCUIApplication = XCUIApplication(),
         signedIn: Bool = true,

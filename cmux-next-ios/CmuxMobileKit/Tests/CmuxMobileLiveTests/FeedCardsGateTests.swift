@@ -5,7 +5,7 @@ import Foundation
 import Testing
 @testable import CmuxMobileLive
 
-/// A build without the Feed (`FeedGate`, Release) reads none of what only the Feed shows: no
+/// While the Feed is hidden (`FeedGate`: Release, and DEV without `features.feed`) nothing reads what only it shows: no
 /// finished-turn cards, no history of them on connect, no whole-reply transcript reads. The asks
 /// stay: Workspaces' Needs-you marks (`waitingFor`) and a notification's answer read them.
 @MainActor
@@ -20,16 +20,19 @@ import Testing
     func feed(cards: Bool) -> (LiveFeed, FeedStore) {
         let store = FeedStore(items: [])
         let feed = LiveFeed(store: store, hub: AcpmuxHub(), place: { _ in nil })
-        feed.cards = cards
+        feed.cardsOverride = cards
         return (feed, store)
     }
 
-    @Test func theGateFollowsTheBuild() {
-        // A DEBUG test build is a DEV build: cards on by default, as before.
-        #expect(LiveFeed(store: FeedStore(items: []), hub: nil, place: { _ in nil }).cards == FeedGate.feedEnabled)
+    @Test func theGateFollowsTheSwitch() {
+        // No override: the live FeedGate decision (hidden unless a DEV build's switch is on).
+        let feed = LiveFeed(store: FeedStore(items: []), hub: nil, place: { _ in nil })
+        #expect(feed.cards == FeedGate.isEnabled())
+        feed.cardsOverride = true
+        #expect(feed.cards)
     }
 
-    @Test func releaseMakesNoTurnCardsAndReadsNoHistory() throws {
+    @Test func aHiddenFeedMakesNoTurnCardsAndReadsNoHistory() throws {
         let (feed, store) = feed(cards: false)
         let session = try session()
         feed.handle(.sessionsLoaded([session]), sessions: ["s1": session])
@@ -41,7 +44,7 @@ import Testing
         #expect(feed.waitingFor == ["s1": .permission])
     }
 
-    @Test func devStillMakesTurnCards() throws {
+    @Test func theSwitchOnStillMakesTurnCards() throws {
         let (feed, store) = feed(cards: true)
         let session = try session()
         feed.handle(.sessionsLoaded([session]), sessions: ["s1": session])
