@@ -27,7 +27,8 @@ import Testing
     }
 
     /// The scan itself: it sees extension and generic conformances, and a body declared in another
-    /// file than the conformance, and it flags a body that isn't nonisolated.
+    /// file than the conformance, and it flags a body that isn't nonisolated, even under a comment
+    /// that says `nonisolated`.
     @Test func scanCoversEveryConformanceForm() {
         let scan = TransitionScan(files: [
             "A.swift": "struct Plain: Transition {\n    nonisolated func body(content: Content, phase: TransitionPhase) -> some View { content }\n}",
@@ -35,10 +36,12 @@ import Testing
             "C.swift": "struct Split {}\nextension Split: Transition {}",
             "D.swift": "extension Split {\n    func body(content: Content, phase: TransitionPhase) -> some View { content }\n}",
             "E.swift": "struct Missing: View, Transition {}",
+            "F.swift": "struct Commented: Transition {\n    /// Should be nonisolated. /* nonisolated */\n    @ViewBuilder func body(content: Content, phase: TransitionPhase) -> some View { content }\n}",
+            "G.swift": "struct Attributed: Transition {\n    @ViewBuilder\n    nonisolated func body(content: Content, phase: TransitionPhase) -> some View { content }\n}",
         ])
-        #expect(scan.conformers == ["Missing", "Plain", "Split", "Wrapped"])
+        #expect(scan.conformers == ["Attributed", "Commented", "Missing", "Plain", "Split", "Wrapped"])
         #expect(scan.withoutBody == ["Missing"])
-        #expect(scan.isolatedBodies == ["B.swift: Wrapped", "D.swift: Split"])
+        #expect(scan.isolatedBodies == ["B.swift: Wrapped", "D.swift: Split", "F.swift: Commented"])
     }
 
     private static func swiftFiles(under root: URL) throws -> [String: String] {
@@ -75,9 +78,13 @@ struct TransitionScan {
                 let before = text[..<match.range.lowerBound]
                 let owner = before.matches(of: scope).last.map { String($0.output.1) } ?? "?"
                 owners.insert(owner)
-                // The modifiers since the previous statement or brace.
+                // The modifiers since the previous statement or brace, without comments and strings.
                 let start = before.lastIndex(where: { "{};".contains($0) }).map { before.index(after: $0) } ?? before.startIndex
-                if !before[start...].contains("nonisolated") {
+                let modifiers = String(before[start...])
+                    .replacing(/\/\*[\s\S]*?\*\//, with: " ")
+                    .replacing(/\/\/[^\n]*/, with: " ")
+                    .replacing(/"[^"\n]*"/, with: " ")
+                if !modifiers.contains(/\bnonisolated\b/) {
                     isolatedBodies.append("\(URL(fileURLWithPath: path).lastPathComponent): \(owner)")
                 }
             }
