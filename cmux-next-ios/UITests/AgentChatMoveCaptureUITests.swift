@@ -23,7 +23,7 @@ final class AgentChatMoveCaptureUITests: XCTestCase {
         app.launchArguments += ["-cmux-mobile-recovery-gallery", "chatmove", "-cmux-mobile-no-restore",
                                 "-cmux-mobile-gallery-appearance", "dark"]
         app.launch()
-        XCTAssertTrue(app.descendants(matching: .any)["chatMoveGallery"].waitForExistence(timeout: 30), "gallery\n\(app.debugDescription)")
+        XCTAssertTrue(app.descendants(matching: .any)["recoveryGallery.chatmove"].waitForExistence(timeout: 30), "gallery\n\(app.debugDescription)")
         return app
     }
 
