@@ -270,7 +270,7 @@ mod tests {
         // Everything outside the tree, and every non-null value, is untouched.
         assert_eq!(out["data"]["workspace_revision"], json!(3));
         assert_eq!(out["id"], json!(7));
-        let mut back = answer.clone();
+        let mut back = answer;
         super::trim(back.pointer_mut("/data/workspaces").unwrap());
         assert_eq!(out, back);
     }
