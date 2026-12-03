@@ -1,11 +1,10 @@
 import Foundation
 
-/// Leo's chats as his Mac (cosmic-gray) listed them on 2026-12-03 07:32Z, sizes and times only
-/// (no ids, titles, paths or contents: RFD 0109 keeps his conversations his). Read with
-/// `acpmux ls --json --machine cosmic-gray` (live, `--archived`, `--closed`) and
-/// `acpmux --json session info` per chat: `historyBytes`, `lastSeq`, `turnCount`, `updatedAt`.
-/// Newest first. 42 chats then; Leo, 2026-12-01: "there may well be hundreds of chats", so
-/// ``rows(count:)`` repeats his shape (sizes and the spacing of his recency) out to any count.
+/// Leo's chats as his Mac listed them on 2026-12-03, sizes and times only (no ids, titles, paths
+/// or contents: his conversations stay his). Per chat: history bytes, records, turns, last
+/// activity. Newest first. 42 chats then; Leo, 2026-12-01: "there may well be hundreds of
+/// chats", so ``rows(count:)`` repeats his shape (sizes and the spacing of his recency) out to
+/// any count.
 enum LeoChatShape {
     struct Row {
         /// Seconds since the chat's last activity.
