@@ -92,7 +92,10 @@ import Testing
     }
 
     static func report(_ cell: String, _ setting: Bool, _ fields: String) {
-        print("KEEPSENDS_DURESS cell=\(cell) setting=\(setting ? "on" : "off") \(fields)")
+        let line = "KEEPSENDS_DURESS cell=\(cell) setting=\(setting ? "on" : "off") \(fields)"
+        print(line)
+        // The fleet's simulator run keeps attachments (its console log is not always there).
+        Attachment.record(line, named: "keepsends-duress-\(cell)-\(setting ? "on" : "off").txt")
     }
 
     /// 50 sends while the Mac is out of reach for six hold windows, then the link comes back.
