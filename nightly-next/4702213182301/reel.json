@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "build": "4702213182301",
+  "notes": "notes/4702213182301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": null,
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 73211,
+      "title": "base red: router-failure reads and nightly-guards' pull request skip (from #57198, #71757, #50010)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73213,
+      "title": "base red: five workflows load the API call log like the rest (from #68857, #45778, #69897, #72202, #69233)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73212,
+      "title": "base red: list seven post-merge-only workflows, fold shim-cpp into its table step (from #54935, #70854, #68327, #69598, #67817, #67575, #68495, #68521)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73216,
+      "title": "bench_tab_discard: --expect-discard opts the app in to discards and its plain page has nothing that keeps it",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73187,
+      "title": "base red: cmux-next-degenerate-lab-seed.yml meets the workflow guards (from #70366)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73203,
+      "title": "ci(cmux-next): CloudBringBack budgets each case for its arguments and the startup-hang retry",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73220,
+      "title": "base red: the Iroh release gate test expects every mode refused (from #60065)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73181,
+      "title": "base red: the short timeout ratchet reads cfg(all(test, ...)) modules as tests; reasons for the new short timeouts (from #66007, #69776 and others)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73204,
+      "title": "base red: PR trigger paths: rust-workspaces rewritten, merged-before-compile listed, the reader follows anchors (from #66904, #57704, #57839, #66896, #73082, #69897, #65808)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73209,
+      "title": "Cloud chats: size a projected folder's machine for the whole folder; cap the bulk copy's disk",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73199,
+      "title": "Projected folders: a folder too big to list fits by leaving folders on the Mac; head files read at once",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73194,
+      "title": "Cloud chats start in Bypass permissions, not Auto",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73001,
+      "title": "browser: a cmux page that takes the spare placeholder draws as soon as it opens",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73139,
+      "title": "fix(browser): an in-tree hidden tab freezes: no leave picture it cannot answer",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    }
+  ]
+}
