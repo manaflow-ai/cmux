@@ -26,7 +26,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only"]).union(feedClosedTabsNames)
+    nonisolated static let names: Set<String> = Set(["ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "home-pull-refresh", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff"]).union(feedClosedTabsNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -67,11 +67,56 @@ struct DemoDriver {
         case "retry-refresh-failed":
             shell.tab = .workspaces
             shell.store.teamDataState = .failed
+        // The first-load hand-off (#48907, #48947; WorkspacesLaunchStatesUITests): the team loads,
+        // then the Macs are known and their lists still on the way, then an offline Mac's line, then
+        // the rows, 2.5 s each, so the placeholder rows must stay on screen from the first phase to the rows.
+        case "retry-first-launch-handoff":
+            shell.tab = .workspaces
+            let store = shell.store
+            let teams = store.teams, rows = store.workspaces
+            store.workspaces = []
+            store.teams = teams.map { var team = $0; team.macs = []; return team }
+            store.isOffline = false
+            store.teamDataState = .loading
+            try? await Task.sleep(for: .seconds(2.5))
+            let macIDs = teams.flatMap(\.macs).map(\.id)
+            store.accountMacCount = macIDs.count
+            for id in macIDs {
+                var machine = MacDataMachine()
+                machine.handle(.connecting)
+                store.macData[id] = machine
+            }
+            store.tracksMacData = true
+            store.teams = teams
+            store.teamDataState = .loaded
+            try? await Task.sleep(for: .seconds(2.5))
+            // The Mac line (#48947): an offline Mac's rows arrive first, folded under its line, while
+            // the online Mac's list still loads, so the list's own loading rows take over from the page's.
+            let offline = Set(teams.flatMap(\.macs).filter { !$0.isOnline }.map(\.id))
+            store.workspaces = rows.filter { offline.contains($0.macID) }
+            try? await Task.sleep(for: .seconds(2.5))
+            store.workspaces = rows
+            for id in macIDs {
+                store.macData[id]?.handle(.received(count: rows.filter { $0.macID == id }.count))
+            }
         case "retry-feed":
             shell.tab = .feed
             // A failed real refresh is the fixture; no private connection is used.
             FeedStore.shared.actions = nil
             FeedStore.shared.setRefreshErrorForDemo()
+        // The Feed's other states, each from one launch argument (a shots step renders them
+        // without reaching them live): nothing yet, nothing for the filter, waiting for the Mac,
+        // and the phone offline with the events it kept.
+        case "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting":
+            shell.tab = .feed
+            FeedStore.shared.actions = nil
+            FeedStore.shared.replaceAll([])
+            if name == "retry-feed-filtered-empty" { FeedStore.shared.filter = .errors }
+            FeedStore.shared.syncState = name == "retry-feed-connecting" ? .connecting : .live
+        case "retry-feed-offline":
+            shell.tab = .feed
+            FeedStore.shared.actions = nil
+            shell.store.isOffline = true
         case "retry-home-offline":
             // CMUX-489: Home's Mac is not connected; the rows this phone kept show under the
             // top bar (no link is dialed: the mock store marks the Mac's link failed).
@@ -102,6 +147,12 @@ struct DemoDriver {
             }
             shell.store.tracksMacData = true
             shell.store.macConnection["mac-studio"] = .failed("Can't reach the Mac right now.")
+            shell.tab = .home
+        case "home-pull-refresh":
+            // Home's pull to refresh (the user, 2026-11-23): a live list of eight Chiefs.
+            MacHomeFeed.shared.seedStressRows(count: 8, macID: "mac-studio")
+            shell.store.tracksMacData = true
+            shell.store.macConnection["mac-studio"] = .connected
             shell.tab = .home
         case "retry-terminal":
             shell.terminalTabs.mockDataEnabled = false
@@ -158,9 +209,30 @@ struct DemoDriver {
             shell.tab = .home
             shell.homePath.append(ChiefRoute())
         case "ws-terminal": await workspaceTerminal()
-        case "ws-terminal-idle":
-            // The zsh tab of a workspace, as the app shows it (TabsKit chrome), and nothing scripted after.
-            shell.store.requestOpen(tabID: "t-zsh", in: "ws-cmux")
+        case "ws-terminal-idle", "ws-agent-idle", "ws-browser-idle":
+            // A tab of a workspace, as the app shows it (TabsKit chrome), and nothing scripted after:
+            // the zsh tab, the Claude session or the browser tab (setup's intro screenshots).
+            let tab = ["ws-agent-idle": "t-claude", "ws-browser-idle": "t-docs"][name] ?? "t-zsh"
+            if name == "ws-browser-idle", let w = shell.store.workspaces.firstIndex(where: { $0.id == "ws-cmux" }),
+               let t = shell.store.workspaces[w].tabs.firstIndex(where: { $0.id == tab }) {
+                // The page CMUX_MOBILE_DEMO_BROWSER_URL names (setup's intro screenshot shows
+                // cmux.com, Aziz 2026-12-02), else a dev server on the Mac. CMUX_MOBILE_DEMO_BROWSER_QUERY
+                // adds a query a fleet `shots` scene can't spell (it allows no `?`): `demo` holds
+                // cmux.com's typed headline still, so the light and dark pictures say the same.
+                let env = ProcessInfo.processInfo.environment
+                var url = env["CMUX_MOBILE_DEMO_BROWSER_URL"].flatMap { URL(string: $0) }
+                    ?? URL(string: "http://localhost:4321")
+                if let query = env["CMUX_MOBILE_DEMO_BROWSER_QUERY"], let base = url,
+                   var parts = URLComponents(url: base, resolvingAgainstBaseURL: false) {
+                    parts.query = query
+                    url = parts.url ?? base
+                }
+                let host = url?.host() ?? "localhost"
+                shell.store.workspaces[w].tabs[t].title = host == "localhost" ? "Preview" : host
+                shell.store.workspaces[w].tabs[t].subtitle = url?.port.map { "\(host):\($0)" } ?? host
+                shell.store.workspaces[w].tabs[t].url = url
+            }
+            shell.store.requestOpen(tabID: tab, in: "ws-cmux")
             shell.tab = .workspaces
             await pause(1.0)
             if let ws = shell.store.workspace(id: "ws-cmux") { shell.workspacesPath = [ws] }

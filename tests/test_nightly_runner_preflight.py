@@ -146,6 +146,23 @@ class Preflight(unittest.TestCase):
                 self.assertNotIn("::warning", "".join(lines))
 
 
+class VmHost(unittest.TestCase):
+    """The macOS matrix job's runner (nightly.yml skips that job when its label is offline, so it never sits queued for
+    a day): offline only on proof, and it never fails the preflight."""
+
+    def test_offline_only_on_a_fresh_census(self) -> None:
+        self.assertEqual(preflight.label_state(env(), NOW, "cmux-lawrence-2"), "offline")
+        rows = ROWS[:4] + [runner("cmux-lawrence-2", "online", "cmux-lawrence-2")] + ROWS[5:]
+        self.assertEqual(preflight.label_state(env(CI_RUNNER_STATE=census(rows)), NOW, "CMUX-LAWRENCE-2"), "online")
+        self.assertEqual(preflight.label_state(env(CI_RUNNER_STATE=""), NOW, "cmux-lawrence-2"), "unknown")
+        old = census(at=NOW - dt.timedelta(minutes=30))
+        self.assertEqual(preflight.label_state(env(CI_RUNNER_STATE=old), NOW, "cmux-lawrence-2"), "unknown")
+
+    def test_an_offline_vm_host_never_fails_the_preflight(self) -> None:
+        ok, _ = preflight.judge(env(NIGHTLY_VM_HOST_LABEL="cmux-lawrence-2"), NOW)
+        self.assertTrue(ok)
+
+
 class Notice(unittest.TestCase):
     """A failed preflight files the nightly's failure incident: report-nightly-failure never runs for it."""
 
