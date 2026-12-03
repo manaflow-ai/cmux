@@ -9,8 +9,9 @@ import Observation
 /// `PagedList(items:)`, which held every row and rebuilt them all on each body pass.
 @MainActor
 final class SubagentsList {
-    /// Rows held in memory at most (``PagedListMemory/window(_:)``).
-    static let window = 120
+    /// Rows held in memory at most (``PagedListMemory/window(_:)``): 140 shows 105 (a quarter is
+    /// read ahead), so the first page of 100 shows whole.
+    static let window = 140
     /// Rows per page: a session's subagents are on the phone, so the first page covers most lists.
     static let pageSize = 100
     let source: LiveRowsSource<SubagentsListItem>

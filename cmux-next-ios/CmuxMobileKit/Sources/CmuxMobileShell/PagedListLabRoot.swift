@@ -112,8 +112,9 @@ public struct PagedListLabRoot: View {
             })
         }, row: row, empty: empty)
         .pagedAppearance(grouped ? .insetGrouped : .plain)
-        .pagedHeader {
-            // Tiles above every section, as Home's pinned grid: their height changes as the reader scrolls.
+        .pagedHeader(id: tilesHeight) {
+            // Tiles above every section, as Home's pinned grid: their height changes as the reader
+            // scrolls. Drawn and measured again only when it does (its id).
             RoundedRectangle(cornerRadius: 12).fill(Color.accentColor.opacity(0.25))
                 .frame(height: tilesHeight)
                 .padding(.horizontal, 16).padding(.vertical, 8)
@@ -169,6 +170,8 @@ public struct PagedListLabRoot: View {
             probe.shiftDetail = { [hud] shift, detail in hud.shifted(shift, detail) }
             probe.slid = { [hud] frames in hud.slid(frames) }
             probe.held = { [hud] rows in hud.hold(rows) }
+            probe.applied = { [hud] timing in hud.applied(timing) }
+            probe.cost = { [hud] kind, ms in hud.cost(kind, ms) }
             await model.loadFirst()
         }
         .task { await model.listen() }
@@ -176,7 +179,13 @@ public struct PagedListLabRoot: View {
             // The memory the model holds, twice a second (the bench reads it from the HUD).
             while !Task.isCancelled {
                 hud.inMemory = model.valuesInMemory
+                hud.maxInMemory = max(hud.maxInMemory, model.valuesInMemory)
                 hud.total = model.total
+                hud.windowMoves = model.windowMoves
+                hud.preparedMoves = model.preparedMoves
+                hud.unpreparedMoves = model.unpreparedMoves
+                hud.windowWorkMs = model.windowWorkMs
+                hud.windowWorkMaxMs = model.windowWorkMaxMs
                 model.spillStats { [hud] onDisk, _, bytes in
                     hud.onDisk = onDisk
                     hud.diskBytes = bytes
@@ -469,7 +478,34 @@ final class PagedLabHUD {
     var heldRows = 0
     /// Row values in memory, rows known, rows on disk and the disk file's size.
     var inMemory = 0
+    /// The most row values in memory at any HUD refresh (the window's cap holds through moves).
+    var maxInMemory = 0
     var total = 0
+    /// The window's moves and the model's own main-thread time for them (ms, in all and at most).
+    var windowMoves = 0
+    var preparedMoves = 0
+    var unpreparedMoves = 0
+    var windowWorkMs: Double = 0
+    var windowWorkMaxMs: Double = 0
+    /// Updates that changed the rows shown, their main-thread time (ms) in all and at most, the
+    /// worst of each part (diff, UIKit's snapshot apply, the layout pass, the reader's restore), and
+    /// how many took longer than a frame (16.7 ms).
+    var applies = 0
+    var applyMs: Double = 0
+    var applyMaxMs: Double = 0
+    var slowApplies = 0
+    var worstApply = ""
+    @ObservationIgnored private var applyParts = [Double](repeating: 0, count: 4)
+    /// The list's hosting and sizing time by kind (``PagedListProbe/cost``): ms in all, count, worst.
+    @ObservationIgnored private var costs: [String: (ms: Double, count: Int, max: Double)] = [:]
+
+    func cost(_ kind: String, _ ms: Double) {
+        var entry = costs[kind] ?? (0, 0, 0)
+        entry.ms += ms
+        entry.count += 1
+        entry.max = max(entry.max, ms)
+        costs[kind] = entry
+    }
     var onDisk = 0
     var diskBytes = 0
     var frames = 0
@@ -492,6 +528,19 @@ final class PagedLabHUD {
         worstMs = max(worstMs, stats.maxMs)
         hitchMs += stats.hitchMsPerSecond * stats.durationSeconds
         seconds += stats.durationSeconds
+    }
+
+    func applied(_ timing: PagedListApplyTiming) {
+        guard timing.rowsChanged else { return }
+        applies += 1
+        applyMs += timing.total
+        if timing.total > 16.7 { slowApplies += 1 }
+        let parts = [timing.diff, timing.snapshot, timing.layout, timing.restore]
+        for i in parts.indices { applyParts[i] += parts[i] }
+        if timing.total > applyMaxMs {
+            applyMaxMs = timing.total
+            worstApply = parts.map { String(format: "%.1f", $0) }.joined(separator: "/")
+        }
     }
 
     func sampled(_ shift: CGFloat) {
@@ -536,7 +585,11 @@ final class PagedLabHUD {
 
     func json(edge: String, newer: String = "end", changes: Int = 0, flushes: Int = 0) -> String {
         let ratio = seconds > 0 ? hitchMs / seconds : 0
-        return #"{"edge":"\#(edge)","newer":"\#(newer)","rows":\#(rows),"landings":\#(landings),"maxShift":\#(maxShift),"frameShift":\#(frameShift),"samples":\#(samples),"shiftedFrames":\#(shiftedFrames),"frames":\#(frames),"hitches":\#(hitches),"dropped":\#(dropped),"worstMs":\#(worstMs),"hitchMsPerS":\#(ratio),"changes":\#(changes),"flushes":\#(flushes),"inMemory":\#(inMemory),"total":\#(total),"onDisk":\#(onDisk),"diskBytes":\#(diskBytes),"slides":\#(slides),"slideFrames":\#(slideFrames),"held":\#(heldRows),"worstShift":"\#(worstShift)","worstLanding":"\#(worstLanding)"}"#
+        let partsText = applyParts.map { String(format: "%.0f", $0) }.joined(separator: "/")
+        let costsText = costs.sorted { $0.key < $1.key }.map { key, entry in
+            String(format: "%@=%.0f/%d/%.1f", key, entry.ms, entry.count, entry.max)
+        }.joined(separator: " ")
+        return #"{"edge":"\#(edge)","newer":"\#(newer)","rows":\#(rows),"landings":\#(landings),"maxShift":\#(maxShift),"frameShift":\#(frameShift),"samples":\#(samples),"shiftedFrames":\#(shiftedFrames),"frames":\#(frames),"hitches":\#(hitches),"dropped":\#(dropped),"worstMs":\#(worstMs),"hitchMsPerS":\#(ratio),"changes":\#(changes),"flushes":\#(flushes),"inMemory":\#(inMemory),"total":\#(total),"onDisk":\#(onDisk),"diskBytes":\#(diskBytes),"slides":\#(slides),"slideFrames":\#(slideFrames),"held":\#(heldRows),"worstShift":"\#(worstShift)","worstLanding":"\#(worstLanding)","maxInMemory":\#(maxInMemory),"windowMoves":\#(windowMoves),"preparedMoves":\#(preparedMoves),"unpreparedMoves":\#(unpreparedMoves),"windowWorkMs":\#(windowWorkMs),"windowWorkMaxMs":\#(windowWorkMaxMs),"applies":\#(applies),"applyMs":\#(applyMs),"applyMaxMs":\#(applyMaxMs),"slowApplies":\#(slowApplies),"worstApply":"\#(worstApply)","applyPartsMs":"\#(partsText)","costs":"\#(costsText)"}"#
     }
 }
 
