@@ -24,7 +24,7 @@ final class FeedMemCapReturnUITests: XCTestCase {
         for round in 0..<2 {
             deep(app, all, round: round)
             attach(app, "round\(round)-deep-before-statusbar")
-            let path = tapStatusBar(app, all)
+            let path = tapStatusBar(app)
             reached += measure(app, all, top: topFrame, label: "round=\(round) via=statusbar-\(path)") ? 1 : 0
             attach(app, "round\(round)-after-statusbar")
 
@@ -68,65 +68,63 @@ final class FeedMemCapReturnUITests: XCTestCase {
         print("MEMCAP-DEEP round=\(round) swipes=\(swipes) deepest=#\(depth)\(depth < 1100 ? " shallow" : "") seconds=\(Int(Date().timeIntervalSince(t0)))")
     }
 
-    /// The largest stress index (`#N`) among the cells on screen.
+    /// The largest seeded index among the event rows on screen (`feed.row.stress-N`; live rows,
+    /// `stress-live-N`, are skipped).
     @MainActor private func deepestIndex(_ app: XCUIApplication) -> Int {
-        var best = 0
-        for cell in app.cells.allElementsBoundByIndex.prefix(12) {
-            for index in Self.indices(in: cell.label + " " + (cell.value as? String ?? "")) { best = max(best, index) }
-            if best == 0 {
-                for text in cell.staticTexts.allElementsBoundByIndex.prefix(4) {
-                    for index in Self.indices(in: text.label) { best = max(best, index) }
-                }
-            }
-        }
-        return best
-    }
-
-    private static func indices(in text: String) -> [Int] {
-        guard let regex = try? NSRegularExpression(pattern: "#(\\d+)") else { return [] }
-        let range = NSRange(text.startIndex..., in: text)
-        return regex.matches(in: text, range: range).compactMap { match in
-            Range(match.range(at: 1), in: text).flatMap { Int(text[$0]) }
-        }
+        eventRows(app, below: -.greatestFiniteMagnitude).compactMap { Int($0.id.dropFirst("feed.row.stress-".count)) }.max() ?? 0
     }
 
     /// The status bar as a person taps it (the clock, left of the island): UIKit scrolls the list
-    /// to the top. If the list has not begun to move in 2 s, the SpringBoard status bar element.
-    /// Returns which tap moved it.
-    @MainActor private func tapStatusBar(_ app: XCUIApplication, _ all: XCUIElement) -> String {
-        let probe = app.cells.firstMatch
-        let before = probe.exists ? probe.frame.minY : 0
+    /// to the top. Taps once the list is still; if the row on top has not moved in 2 s, the
+    /// SpringBoard status bar element. Returns which tap moved it.
+    @MainActor private func tapStatusBar(_ app: XCUIApplication) -> String {
+        guard let still = stillTopRow(app) else { return "no-row" }
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0)).withOffset(CGVector(dx: 0, dy: 14)).tap()
-        if moved(app, from: before) { return "clock" }
+        if moved(app, still) { return "clock" }
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let bar = springboard.statusBars.firstMatch
         if bar.exists {
             bar.tap()
-            if moved(app, from: before) { return "springboard" }
+            if moved(app, still) { return "springboard" }
         }
         return "none"
     }
 
-    @MainActor private func moved(_ app: XCUIApplication, from before: CGFloat) -> Bool {
+    /// The top event row once two reads 200 ms apart agree (the swipes' deceleration over).
+    @MainActor private func stillTopRow(_ app: XCUIApplication) -> (id: String, y: CGFloat)? {
+        var last = eventRows(app, below: -.greatestFiniteMagnitude).first
+        for _ in 0..<50 {
+            usleep(200_000)
+            let now = eventRows(app, below: -.greatestFiniteMagnitude).first
+            if let a = last, let b = now, a.id == b.id, abs(a.y - b.y) <= 0.5 { return b }
+            last = now
+        }
+        return last
+    }
+
+    /// Whether the row that was on top moved or left within 2 s.
+    @MainActor private func moved(_ app: XCUIApplication, _ still: (id: String, y: CGFloat)) -> Bool {
+        let cell = app.cells[still.id]
         let t0 = Date()
         while Date().timeIntervalSince(t0) < 2 {
-            let cell = app.cells.firstMatch
-            if !cell.exists || abs(cell.frame.minY - before) > 2 { return true }
+            if !cell.exists || abs(cell.frame.minY - still.y) > 2 { return true }
             usleep(100_000)
         }
         return false
     }
 
-    /// The first event row under the chips: its stress index (or label head) and its top.
-    @MainActor private func firstRow(_ app: XCUIApplication, below chipsBottom: CGFloat) -> (id: String, y: CGFloat)? {
-        let rows = app.cells.allElementsBoundByIndex.prefix(8)
-            .map { ($0, $0.frame) }
-            .filter { $0.1.maxY > chipsBottom + 1 && $0.1.height > 1 }
+    /// The event rows on screen whose bottom is below `top`, top first: identifier and top.
+    @MainActor private func eventRows(_ app: XCUIApplication, below top: CGFloat) -> [(id: String, y: CGFloat)] {
+        app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'feed.row.'")).allElementsBoundByIndex.prefix(10)
+            .map { ($0.identifier, $0.frame) }
+            .filter { $0.1.maxY > top + 1 && $0.1.height > 1 }
             .sorted { $0.1.minY < $1.1.minY }
-        guard let (cell, frame) = rows.first else { return nil }
-        let text = cell.label.isEmpty ? (cell.staticTexts.firstMatch.exists ? cell.staticTexts.firstMatch.label : "") : cell.label
-        let id = Self.indices(in: text).first.map { "#\($0)" } ?? String(text.prefix(24))
-        return (id, frame.minY)
+            .map { (id: $0.0, y: $0.1.minY) }
+    }
+
+    /// The first event row under the chips (seeded or live): its id and top.
+    @MainActor private func firstRow(_ app: XCUIApplication, below chipsBottom: CGFloat) -> (id: String, y: CGFloat)? {
+        eventRows(app, below: chipsBottom).first.map { (id: String($0.id.dropFirst("feed.row.".count)), y: $0.y) }
     }
 
     /// Waits up to 60 s for the chips at their launch place, then samples the chips and the first
