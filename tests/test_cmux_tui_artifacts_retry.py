@@ -259,9 +259,6 @@ class RetryPolicyTests(unittest.TestCase):
         self.assertEqual(retry.decide(run(conclusion="cancelled"), [job(2, "cancelled")], {}).action, "skip")
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
 COMPILE_LOG = ("2026-11-23T20:45:31.0255786Z error[E0599]: no method named `lock_or_recover` found for struct `ChatLocks`\n"
                "2026-11-23T20:45:31.0263638Z error: could not compile `acpmux` (lib) due to 1 previous error\n")
 LEG = {"id": 5, "name": "build / build aarch64-unknown-linux-musl", "conclusion": "failure"}
@@ -293,10 +290,31 @@ class CompileErrorTests(unittest.TestCase):
     def test_main_holds_a_compile_red_run(self):
         self.assertEqual(self._main(COMPILE_LOG), [])
 
+    def test_main_holds_compile_red_when_shell_echo_mentions_a_runner_fault(self):
+        echoed_script = (
+            "2026-12-01T17:23:23.2661000Z ##[group]Run cargo build\n"
+            "2026-12-01T17:23:23.2672297Z \x1b[36;1m# rustc was SIGKILLed in an earlier run\x1b[0m\n"
+            "2026-12-01T17:23:23.2679000Z ##[endgroup]\n"
+        )
+        self.assertEqual(self._main(echoed_script + COMPILE_LOG), [])
+
     def test_main_reruns_a_runner_fault_or_unreadable_log(self):
-        for text in ("error: process didn't exit successfully (signal: 9, SIGKILL)\n", None):
+        killed = "error: process didn't exit successfully (signal: 9, SIGKILL)\n"
+        for text in (killed, COMPILE_LOG + killed, None):
             with self.subTest(text=text):
                 self.assertEqual(self._main(text), ["https://api.github.com/repos/o/r/actions/runs/7/rerun-failed-jobs"])
+
+    def test_main_reruns_a_runner_fault_after_a_truncated_step_header(self):
+        interrupted_header = (
+            "2026-12-01T17:23:23.2661000Z ##[group]Run cargo build\n"
+            "2026-12-01T17:23:23.2672297Z \x1b[36;1mcargo build\x1b[0m\n"
+        )
+        for message in ("The runner was killed", "  The runner was killed",
+                        "##[error]The runner was killed", "##[error]\x1b[36;1mThe runner was killed\x1b[0m"):
+            with self.subTest(message=message):
+                killed = f"2026-12-01T17:23:23.2679000Z {message}\n"
+                self.assertEqual(self._main(COMPILE_LOG + interrupted_header + killed),
+                                 ["https://api.github.com/repos/o/r/actions/runs/7/rerun-failed-jobs"])
 
 
 class RateLimitTests(unittest.TestCase):
