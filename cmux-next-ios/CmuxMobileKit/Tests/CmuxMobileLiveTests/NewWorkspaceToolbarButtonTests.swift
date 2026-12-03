@@ -17,9 +17,9 @@ import UIKit
 /// permanently even after the channel bound and the list populated: on iOS 26 the
 /// `UIBarButtonItem` of a `Menu(..., primaryAction:)` does not re-enable in place.
 ///
-/// On the 11-22 code `WorkspaceSync` publishes its client as soon as a prepared channel binds
-/// (there is no separate "setting up" state), so each test covers the disabled -> enabled
-/// transition across a bind.
+/// The button's edit rights wait for `WorkspaceSync.isBound` (a channel bound and its setup
+/// answered), so each test holds the setup's list answer and covers the disabled -> enabled
+/// transition when it arrives.
 @MainActor
 @Suite(.serialized) struct NewWorkspaceToolbarButtonTests {
     private func settle(_ rounds: Int = 6) {
@@ -124,11 +124,17 @@ import UIKit
         let line = ReplayDaemonChannel(snapshotBody: ReplayDaemonChannel.snapshot(title: "line"), holdSnapshotRequest: 1,
                                        onSnapshotHeld: { listedContinuation.yield(()) })
         defer { line.finish() }
-        let binding = Task { await sync.bind(line, macID: mac) }
+        let binding = Task { await sync.bind(line, macID: mac, owner: MockMacLink()) }
         _ = try await replayValue(listed) { _ in true }
+        for _ in 0..<200 where sync.daemon == nil { await Task.yield() }
+        try #require(sync.daemon != nil && !sync.isBound)
+        let during = try #require(waitForItem(in: window, enabled: false),
+                                  "New Workspace toolbar button missing during setup: \(describeItems(in: window))")
+        #expect(!during.item.isEnabled, "New Workspace should stay disabled while setup is in flight: \(describeItems(in: window))")
+
         line.releaseHeldSnapshot()
         await binding.value
-        #expect(sync.daemon != nil)
+        #expect(sync.isBound)
         #expect(creator.targetMac?.id == mac)
 
         let after = try #require(waitForItem(in: window, enabled: true),
@@ -149,7 +155,7 @@ import UIKit
         settle(2)
         #expect(!opened.isEmpty, "tapping the enabled New Workspace toolbar button did not create a workspace")
 
-        await sync.bind(nil, macID: mac)
+        await sync.unbind()
     }
 
     @Test(.timeLimit(.minutes(1))) func newWorkspaceToolbarButtonReEnablesAfterChannelLossAndRebind() async throws {
@@ -178,7 +184,7 @@ import UIKit
 
         let first = ReplayDaemonChannel(snapshotBody: ReplayDaemonChannel.snapshot(title: "first"))
         defer { first.finish() }
-        await sync.bind(first, macID: mac)
+        await sync.bind(first, macID: mac, owner: MockMacLink())
 
         let host = UIHostingController(rootView: NavigationStack {
             WorkspacesList(store: store, creator: creator, open: { _ in })
@@ -192,8 +198,7 @@ import UIKit
                                    "New Workspace toolbar button missing: \(describeItems(in: window))")
         #expect(initial.item.isEnabled, "New Workspace should be enabled once bound: \(describeItems(in: window))")
 
-        // The link drops: the coordinator unbinds the daemon channel.
-        await sync.bind(nil, macID: mac)
+        // The Mac closes the daemon channel: the sync unbinds itself.
         first.finish()
         let dropped = try #require(waitForItem(in: window, enabled: false))
         #expect(!dropped.item.isEnabled, "New Workspace should disable when the daemon channel closes")
@@ -203,8 +208,12 @@ import UIKit
         let second = ReplayDaemonChannel(snapshotBody: ReplayDaemonChannel.snapshot(title: "second"), holdSnapshotRequest: 1,
                                          onSnapshotHeld: { listedContinuation.yield(()) })
         defer { second.finish() }
-        let binding = Task { await sync.bind(second, macID: mac) }
+        let binding = Task { await sync.bind(second, macID: mac, owner: MockMacLink()) }
         _ = try await replayValue(listed) { _ in true }
+        for _ in 0..<200 where sync.daemon == nil { await Task.yield() }
+        try #require(sync.daemon != nil && !sync.isBound)
+        let during = try #require(waitForItem(in: window, enabled: false))
+        #expect(!during.item.isEnabled, "New Workspace should stay disabled while the new channel's setup is in flight")
 
         second.releaseHeldSnapshot()
         await binding.value
@@ -215,7 +224,7 @@ import UIKit
         #expect(recovered.control?.isEnabled ?? true,
                 "New Workspace control stayed disabled after channel rebind finished: \(describeItems(in: window))")
 
-        await sync.bind(nil, macID: mac)
+        await sync.unbind()
     }
 
     @Test(.timeLimit(.minutes(1))) func newWorkspaceToolbarButtonEnablesWhenBackendAttachesAndLinkMarksMacOnline() async throws {
@@ -255,7 +264,7 @@ import UIKit
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         let channel = ReplayDaemonChannel(snapshotBody: ReplayDaemonChannel.snapshot(title: "live"))
         defer { channel.finish() }
-        await sync.bind(channel, macID: mac)
+        await sync.bind(channel, macID: mac, owner: MockMacLink())
 
         creator.backend = LiveWorkspaceCreationBackend(sync: sync, link: controller)
         store.macConnection[mac] = .connected
@@ -266,7 +275,7 @@ import UIKit
         #expect(enabled.control?.isEnabled ?? true,
                 "New Workspace control stayed disabled after backend attached: \(describeItems(in: window))")
 
-        await sync.bind(nil, macID: mac)
+        await sync.unbind()
     }
 }
 #endif
