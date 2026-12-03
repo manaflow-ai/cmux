@@ -199,7 +199,7 @@ fn nested_install_is_idempotent_and_migrates_the_legacy_tee() {
 /// Trust hashes of the current `hook_command`, from the same identity hash
 /// that reproduces `LEGACY_CODEX_TRUSTED_HASHES` below.
 const CODEX_TRUSTED_HASHES: &[(&str, &str)] = &[
-    ("session_start", "sha256:62dec7fda2eedda09e521ed25f5a3e56fdf259e2cf6e09c61caf6fde04cf9169"),
+    ("session_start", "sha256:b2182404c976d41901fbe1d9a6aff6bec6a5bee3bb8873e4023a96889242ee4e"),
     (
         "user_prompt_submit",
         "sha256:91bfad4b3a61a1ebf6a96ac16455b6556ae57fd5dacb87b18c52bdc6910d8d97",
@@ -215,7 +215,7 @@ const CODEX_TRUSTED_HASHES: &[(&str, &str)] = &[
     ("post_compact", "sha256:adbb48bf6be51c36f594b09dc5b9b008d2de4b7e72bf20c7e897459beb295d6c"),
     ("subagent_start", "sha256:25a7790bb05c595170f35ce823c0e64080c31ec43e5c65003875466ace055dbd"),
     ("subagent_stop", "sha256:46e1ebc2d41d01b8f4c7ec6ee657e2cfc66ed0b0531fef08cfe52f7fd8f1a479"),
-    ("session_end", "sha256:b8231b7c25e8a4c9ecfbfa026269958f32763c359db6b16d4c7579416f5f3097"),
+    ("session_end", "sha256:3f799ae79732207f0df15c906808bbf7af75d607788cbd92b25eb996c7d167f1"),
 ];
 
 /// Trust hashes of `legacy_hook_command`, verified against the real codex 0.150.1 binary: with these

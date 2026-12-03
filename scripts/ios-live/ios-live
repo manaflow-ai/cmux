@@ -408,21 +408,22 @@ pair_at() { host="${1%/*}"; pair="${1##*/}"; slot=""; person=""; [[ "$pair" =~ ^
 # IOS_LIVE_PAIR_WAIT seconds (default 900), retrying every 10 s, oldest waiter first (each waiter retries at the
 # same pace, so none overtakes another for long). Prints HOST/N.
 pair_take() {
-  local minutes="${1:-15}" p order=() rc deadline
+  local minutes="${1:-15}" p order=() rc deadline err
   pair_list
+  err="$(mktemp)"  # the last refusal, shown when the wait runs out
   if [[ -s "$pair_held_file" ]]; then order+=("$(cat "$pair_held_file")"); fi
   for p in "${pairs[@]}"; do [[ " ${order[*]} " == *" $p "* ]] || order+=("$p"); done
   deadline=$(( $(date +%s) + ${IOS_LIVE_PAIR_WAIT:-900} ))
   while :; do
     for p in "${order[@]}"; do
       pair_at "$p"; rc=0
-      host_sh pair-take "$owner" "$minutes" >/dev/null 2>"${TMPDIR:-/tmp}/ios-live-pair-take.$$" || rc=$?
+      host_sh pair-take "$owner" "$minutes" >/dev/null 2>"$err" || rc=$?
       if [[ "$rc" == 0 ]]; then
-        mkdir -p "$(dirname "$pair_held_file")"; echo "$p" >"$pair_held_file"; rm -f "${TMPDIR:-/tmp}/ios-live-pair-take.$$"
+        mkdir -p "$(dirname "$pair_held_file")"; echo "$p" >"$pair_held_file"; rm -f "$err"
         echo "$p"; return 0
       fi
     done
-    (( $(date +%s) < deadline )) || { cat "${TMPDIR:-/tmp}/ios-live-pair-take.$$" >&2; die "every pair is held (ios-live pair list); waited ${IOS_LIVE_PAIR_WAIT:-900} s"; }
+    (( $(date +%s) < deadline )) || { cat "$err" >&2; rm -f "$err"; die "every pair is held (ios-live pair list); waited ${IOS_LIVE_PAIR_WAIT:-900} s"; }
     echo "ios-live: every pair is held; waiting your turn" >&2
     sleep 10
   done
