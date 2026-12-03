@@ -33,9 +33,10 @@
 //! Surfaces are reused (ScreenCaptureKit's pool, the synthetic source's ring), so the receiver
 //! keeps its port's queue limit at 1 (`MACH_PORT_LIMITS_INFO`) and takes a use count on each
 //! surface as it receives it (`IOSurfaceIncrementUseCount`, as Chromium's `ScopedInUseIOSurface`);
-//! the worker keeps the last frames it sent retained (`HELD_FRAMES` in src/browser_capture.rs:
-//! the one queued, the one being received, one more), so no surface is written while a message
-//! naming it is on its way.
+//! the worker keeps the last frames it sent from being written again (`HELD_FRAMES` in
+//! src/browser_capture.rs: the one queued, the one being received, one more: ScreenCaptureKit's
+//! stay retained, the synthetic ring's slots are skipped), so no surface is written while a
+//! message naming it is on its way or before its receiver took its use count.
 
 use cmux_encode::framework;
 use std::ffi::{c_char, c_void, CString};
@@ -55,6 +56,13 @@ const MACH_MSGH_BITS_COMPLEX: u32 = 0x8000_0000;
 const MACH_MSG_PORT_DESCRIPTOR: u32 = 0;
 const MACH_SEND_INVALID_DEST: i32 = 0x1000_0003;
 const MACH_SEND_TIMED_OUT: i32 = 0x1000_0004;
+/// The send failures that destroyed some or all of the message, its rights included (mach_msg(2):
+/// INVALID_MEMORY, INVALID_RIGHT, INVALID_TYPE, MSG_TOO_SMALL); every other failure left them
+/// with the sender, by doing nothing or by a pseudo-receive. Current XNU returns MSG_TOO_SMALL
+/// before it copies anything in (the rights stay here); it is kept on this list because a leak is
+/// the safe side of that doubt (a free here would be a double free if the kernel took them), and a
+/// message of this fixed size never gets it.
+const MACH_SEND_DESTROYED: [i32; 4] = [0x1000_000c, 0x1000_000a, 0x1000_000f, 0x1000_0008];
 /// `BOOTSTRAP_MAX_NAME_LEN`.
 const MAX_NAME: usize = 128;
 
@@ -222,33 +230,35 @@ impl FramePort {
             scale: info.scale,
         };
         // SAFETY: a complete complex message of the size its header states, one port descriptor.
-        let sent = unsafe { self.send((&raw mut frame).cast(), size_of::<Frame>()) };
-        if sent == Err(SendError::Gone) {
-            // The destination failed before the body was taken: the surface right is still ours.
-            // SAFETY: the send right IOSurfaceCreateMachPort gave this call.
-            unsafe { mach::mach_port_deallocate(mach::mach_task_self_(), right) };
-        }
-        sent
+        unsafe { self.send((&raw mut frame).cast(), size_of::<Frame>()) }
     }
 
+    /// Sends `message`, which moves its descriptors' rights; when it does not go, the rights it
+    /// still holds are freed, so a failed frame never leaks its surface's send right.
+    ///
     /// # Safety
-    /// `message` points at a complete message of `size` bytes whose header names this port.
+    /// `message` points at a complete message of `size` bytes whose header names this port with
+    /// `MACH_MSG_TYPE_COPY_SEND`.
     unsafe fn send(&self, message: *mut c_void, size: usize) -> Result<(), SendError> {
         // SAFETY: the caller's; a zero timeout never blocks.
         let result = unsafe {
             mach::mach_msg(message, MACH_SEND_MSG | MACH_SEND_TIMEOUT, size as u32, 0, 0, 0, 0)
         };
-        match result {
-            0 => Ok(()),
-            MACH_SEND_TIMED_OUT => {
-                // The kernel handed the message back with its rights (a pseudo-receive): free them.
-                // SAFETY: the message buffer the kernel just rewrote.
-                unsafe { mach::mach_msg_destroy(message) };
-                Err(SendError::Full)
-            }
-            MACH_SEND_INVALID_DEST => Err(SendError::Gone),
-            other => Err(SendError::Failed(format!("mach_msg returned {other:#x}"))),
+        if result == 0 {
+            return Ok(());
         }
+        if !MACH_SEND_DESTROYED.contains(&result) {
+            // The rights are still in the message: as sent (it did nothing; the header's
+            // COPY_SEND destroys nothing, each descriptor's moved right is freed) or as the
+            // kernel handed it back (a pseudo-receive). Either way this frees exactly them.
+            // SAFETY: the message buffer, as sent or as the kernel rewrote it.
+            unsafe { mach::mach_msg_destroy(message) };
+        }
+        Err(match result {
+            MACH_SEND_TIMED_OUT => SendError::Full,
+            MACH_SEND_INVALID_DEST => SendError::Gone,
+            other => SendError::Failed(format!("mach_msg returned {other:#x}")),
+        })
     }
 }
 

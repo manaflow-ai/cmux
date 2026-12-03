@@ -4,7 +4,7 @@
 //! input bumping the marker counter instead of posting CGEvents. No Screen Recording or
 //! Accessibility grant is needed, so a run is two Macs over ssh.
 
-use super::sys::{cf, cv, CFDictionaryRef, CFStringRef, CFTypeRef, CVPixelBufferRef};
+use super::sys::{cf, cv, CFDictionaryRef, CFStringRef, CFTypeRef, CVPixelBufferRef, IOSurfaceRef};
 use crate::desktop::{Desktop, FrameSource, Halves};
 use crate::stream::SessionCfg;
 use crate::synthetic::{self, Motion, Nv12, Painter, Synthetic};
@@ -89,8 +89,7 @@ pub struct SyntheticFrames {
     name: String,
 }
 
-/// An IOSurface-backed NV12 pixel buffer this source owns (also `__browser-capture`'s synthetic
-/// source, src/browser_capture.rs).
+/// An IOSurface-backed NV12 pixel buffer this source owns (`Surface` keeps only its surface).
 pub(crate) struct PixelBuffer(CVPixelBufferRef);
 
 // SAFETY: the buffer is used by one thread at a time (the session's encode thread, or one
@@ -238,6 +237,104 @@ impl Drop for PixelBuffer {
     fn drop(&mut self) {
         // SAFETY: the reference CVPixelBufferCreate gave this value.
         unsafe { cf::CFRelease(self.0 as CFTypeRef) }
+    }
+}
+
+framework! {
+    mod surface_api = "/System/Library/Frameworks/IOSurface.framework/IOSurface" {
+        fn IOSurfaceLock(surface: IOSurfaceRef, options: u32, seed: *mut u32) -> i32;
+        fn IOSurfaceUnlock(surface: IOSurfaceRef, options: u32, seed: *mut u32) -> i32;
+        fn IOSurfaceGetBaseAddressOfPlane(surface: IOSurfaceRef, plane: usize) -> *mut c_void;
+        fn IOSurfaceGetBytesPerRowOfPlane(surface: IOSurfaceRef, plane: usize) -> usize;
+        fn IOSurfaceGetHeightOfPlane(surface: IOSurfaceRef, plane: usize) -> usize;
+    }
+}
+
+/// An NV12 IOSurface held with no use count of this process (`__browser-capture`'s synthetic
+/// source, src/browser_capture.rs), so `IOSurfaceIsInUse` reads only others' use: a frame on its
+/// way to the frame port's receiver, or one it holds, as for ScreenCaptureKit's pool. A
+/// [`PixelBuffer`]'s surface reads as in use for the buffer's whole life: CoreVideo holds a use
+/// count on it.
+#[cfg(feature = "browser-capture")]
+pub(crate) struct Surface(IOSurfaceRef);
+
+// SAFETY: as `PixelBuffer`: one capture's thread uses it.
+#[cfg(feature = "browser-capture")]
+unsafe impl Send for Surface {}
+
+#[cfg(feature = "browser-capture")]
+impl Surface {
+    /// A `width` x `height` 420v surface: CoreVideo lays out its planes, then its buffer goes.
+    pub(crate) fn new(width: u32, height: u32) -> Res<Self> {
+        cf::available()?;
+        surface_api::available()?;
+        let buffer = PixelBuffer::new(width, height)?;
+        let surface = buffer.io_surface().ok_or("the synthetic pixel buffer has no IOSurface")?;
+        // SAFETY: a live surface; this reference outlives the buffer, dropped (with CoreVideo's
+        // use count) as this returns.
+        if unsafe { cf::CFRetain(surface.cast_const()) }.is_null() {
+            return Err("CFRetain of the synthetic surface failed".into());
+        }
+        Ok(Self(surface))
+    }
+
+    pub(crate) fn as_ptr(&self) -> IOSurfaceRef {
+        self.0
+    }
+
+    /// Paints one picture (`Painter::paint`) with the surface locked for writing.
+    pub(crate) fn paint(
+        &mut self,
+        painter: &Painter,
+        size: (u32, u32),
+        counter: u32,
+        phase: u32,
+    ) -> Res<()> {
+        let surface = self.0;
+        let plane = |index: usize| {
+            // SAFETY: getters on our own surface, locked for writing while the slice is used
+            // (below); the two planes never overlap.
+            unsafe {
+                let base = surface_api::IOSurfaceGetBaseAddressOfPlane(surface, index).cast::<u8>();
+                let stride = surface_api::IOSurfaceGetBytesPerRowOfPlane(surface, index);
+                let rows = surface_api::IOSurfaceGetHeightOfPlane(surface, index);
+                let len = stride.checked_mul(rows)?;
+                (!base.is_null()).then(|| (std::slice::from_raw_parts_mut(base, len), stride))
+            }
+        };
+        // SAFETY: our own surface, locked for the writes and unlocked before return.
+        if unsafe { surface_api::IOSurfaceLock(surface, 0, null_mut()) } != 0 {
+            return Err("IOSurfaceLock failed".into());
+        }
+        let result = match (plane(0), plane(1)) {
+            (Some((y, y_stride)), Some((uv, uv_stride))) => {
+                painter.paint(
+                    &mut Nv12 {
+                        y,
+                        y_stride,
+                        uv,
+                        uv_stride,
+                        width: size.0 as usize,
+                        height: size.1 as usize,
+                    },
+                    counter,
+                    phase,
+                );
+                Ok(())
+            }
+            _ => Err("the synthetic surface has no planes".into()),
+        };
+        // SAFETY: the lock taken above.
+        unsafe { surface_api::IOSurfaceUnlock(surface, 0, null_mut()) };
+        result
+    }
+}
+
+#[cfg(feature = "browser-capture")]
+impl Drop for Surface {
+    fn drop(&mut self) {
+        // SAFETY: the reference `new` took.
+        unsafe { cf::CFRelease(self.0.cast_const()) }
     }
 }
 
