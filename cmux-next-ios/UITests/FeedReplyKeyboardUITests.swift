@@ -348,7 +348,7 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         _ = feedChipsAfterSetup(app)
         // The Finished filter: plain events in time order (no pinned asks), each with Reply.
         app.buttons["Finished"].firstMatch.tap()
-        let list = app.tables["feed.list"]
+        let list = app.collectionViews["feed.list"]
         XCTAssertTrue(list.waitForExistence(timeout: 10), "the Feed's table\n\(app.debugDescription)")
         return (app, list)
     }

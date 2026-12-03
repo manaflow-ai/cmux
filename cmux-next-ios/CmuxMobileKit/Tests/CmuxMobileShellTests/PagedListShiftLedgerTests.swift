@@ -8,7 +8,7 @@ import Testing
 /// moved the offset by the same amount to keep the reader still (the row did not move on screen),
 /// and the measure took that move for the person's drag: `trail=m+86.3,d-20.0 moved=0.0
 /// explained=-20.0`, a 20 pt shift no one saw.
-struct PagedListShiftLedgerTests {
+@Suite(.timeLimit(.minutes(1))) struct PagedListShiftLedgerTests {
     /// The probe's shift for an interval: how far the row moved on screen plus what the scroll explains.
     private func shift(_ ledger: PagedListShiftLedger, moved: CGFloat) -> CGFloat { moved + ledger.explained }
 
@@ -109,5 +109,54 @@ struct PagedListShiftLedgerTests {
         #expect(ledger.pending == 12)
         ledger.settle(40)
         #expect(ledger.pending == 0)
+    }
+
+    /// Outside pushes against the list's slide: held until a run of them shows they were the reader's,
+    /// then explained, only for the interval they fell in (review r8 of #73462).
+    @Test func heldPushesAreExplainedOnlyInTheirOwnInterval() {
+        var ledger = PagedListShiftLedger()
+        // Two pushes in one interval, then the third makes the run: all three explained.
+        ledger.hold(10)
+        ledger.hold(10)
+        ledger.hold(10)
+        ledger.explainHeld()
+        #expect(shift(ledger, moved: -30) == 0)
+
+        // (The list keeps a sampled interval open while a run is; when the app's lists, with no
+        // measure, end the interval anyway, the pushes before it are no one's.)
+        ledger.reset()
+        ledger.hold(10)
+        ledger.hold(10)
+        ledger.reset()
+        ledger.hold(10)
+        ledger.explainHeld()
+        #expect(shift(ledger, moved: -10) == 0)
+        #expect(ledger.explained == 10)
+    }
+
+    /// A run that broke: its held pushes stay unexplained, measured as the shift they were.
+    @Test func droppedPushesStayUnexplained() {
+        var ledger = PagedListShiftLedger()
+        ledger.hold(10)
+        ledger.hold(10)
+        ledger.dropHeld()
+        ledger.explainHeld()
+        #expect(ledger.explained == 0)
+        #expect(shift(ledger, moved: -20) == -20)
+    }
+
+    /// A sample that waits for a push run still ends what is owed for rows that sized, as a list with
+    /// no measure does at that pass; the measure's account stays open.
+    @Test func closingCorrectionsKeepsTheMeasuresAccount() {
+        var ledger = PagedListShiftLedger()
+        ledger.hold(10)
+        ledger.explain(4)
+        ledger.sized(item: 3, by: 20, aboveReader: true)
+        ledger.closeCorrections()
+        #expect(ledger.pending == 0)
+        let paid = ledger.pays(20)
+        #expect(!paid)
+        ledger.explainHeld()
+        #expect(ledger.explained == 14)
     }
 }

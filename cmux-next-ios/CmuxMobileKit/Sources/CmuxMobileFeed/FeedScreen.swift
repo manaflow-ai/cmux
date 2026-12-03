@@ -13,16 +13,18 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
     let reconnect: @MainActor () async -> Void
     @State private var store = FeedStore.shared
     @Binding private var path: [AgentChatDestination]
-    /// The list's scroll commands, whether it shows its top, and the events that arrived above the reader.
-    @State private var list = FeedListControl()
+    /// The rows on PagedList, their state and layouts, and what a row asks of its list.
+    @State private var model = FeedPagedModel(store: FeedStore.shared)
+    /// PagedList's probe: when the reader starts and stops moving the list (web views wait, heights hold).
+    @State private var probe = PagedListProbe()
     @State private var swipe = FeedSwipeCoordinator()
     /// Why Clear All Notifications failed, shown once.
     @State private var clearFailure: String?
     /// Why Mark All Notifications as Read failed on a Mac, shown once.
     @State private var markFailure: String?
-    @State private var rowContext = FeedRowContext(store: FeedStore.shared)
     @Environment(AppStore.self) private var appStore
     @Environment(\.openURL) private var openURL
+    @Environment(\.cmuxMobileFloatingBottomRoom) private var floatingBottomRoom
     #if DEBUG
     private let director = DemoDirector.shared
     #endif
@@ -38,20 +40,8 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
 
     public var body: some View {
         NavigationStack(path: $path) {
-            // Keep the SwiftUI overlay coordinate space inside the safe area while the
-            // UIKit collection itself extends under the navigation and tab bars.
-            Color.clear
-                .background {
-                    // UIKit rows (FeedRowCell), laid out off the main thread (verify/feed-perf-20261022.md).
-                    FeedCollection(
-                        items: store.visibleItems, context: rowContext, swipe: swipe, control: list,
-                        header: AnyView(header), headerSignature: AnyHashable(headerSignature),
-                        headerContent: AnyHashable(store.needsYouCount)
-                    )
-                    .ignoresSafeArea(.container, edges: .vertical)
-                }
+            list
             .overlay(alignment: .bottom) { DoneUndoBar(store: store) }
-            .overlay(alignment: .top) { newPill }
             #if DEBUG
             .overlay(alignment: .bottomLeading) { if FeedWebCensusProbe.isEnabled { FeedWebCensusProbe() } }
             #endif
@@ -75,7 +65,8 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
             }
         }
         .onAppear {
-            rowContext.open = { open($0) }
+            model.open = { open($0) }
+            probe.scrolling = { [model] moving in model.setMoving(moving) }
             #if DEBUG
             FeedStressRig.shared.start(store: store)
             // Screenshot rig: CMUX_MOBILE_FEED_SHOT_EVENT=<event id> scrolls that event to the top.
@@ -107,9 +98,25 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                 return .sent(chat)
             }
         }
+        .onChange(of: store.visibleItems, initial: true) { _, items in model.update(items) }
+        .onChange(of: floatingBottomRoom, initial: true) { _, room in model.setBottomRoom(room) }
+        .onChange(of: swipe.demoSerial) {
+            if let pending = swipe.demoPerform { model.performSwipe(id: pending.id, action: pending.action) }
+        }
         #if DEBUG
         .onChange(of: director.serial) { runDemoCommand() }
         #endif
+    }
+
+    /// The events on PagedList (verify/paged-list.md): UIKit rows (FeedRowCell) laid out off the main
+    /// thread (verify/feed-perf-20261022.md), the chips and states above them, older events read back
+    /// from disk as the reader nears the end.
+    private var list: some View {
+        FeedEventsList(model: model, probe: probe, refresh: { [store] in await store.refresh() }) { [store, reconnect, appStore] in
+            FeedListHeader(store: store, reconnect: reconnect).environment(appStore)
+        } pill: { [store, model] newest in
+            FeedNewPill(newest: newest, store: store, model: model)
+        }
     }
 
     private func open(_ item: FeedItem) {
@@ -127,164 +134,14 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
         path.append(AgentChatDestination(workspaceID: item.workspaceID, tabID: item.tabID))
     }
 
-    /// What can change the list header's height: it is measured again only when this changes (a
-    /// chip's count or the selected chip redraw in place; the header cell re-reads its view).
-    private var headerSignature: [String] {
-        [store.refreshError ?? "", "\(store.visibleItems.isEmpty)", "\(store.syncState)", "\(store.needsYouCount > 0)", store.filter.rawValue]
-    }
-
-    /// The filter chips, a refresh error and an empty or connecting state, above the events.
-    private var header: some View {
-        VStack(spacing: 0) {
-            chips
-            if let refreshError = store.refreshError {
-                refreshErrorRow(refreshError)
-            }
-            switch FeedEmptyBody.resolve(isEmpty: store.visibleItems.isEmpty, sync: store.syncState,
-                                         filter: store.filter, known: store.hasKnownData) {
-            case .connecting: connectingState
-            case .noEvents: noEventsState
-            case nil: EmptyView()
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .background(Color.cmuxMobileBackground)
-        .environment(appStore)
-    }
-
-    private var chips: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(FeedFilter.allCases, id: \.self) { filter in
-                    Button {
-                        withAnimation(.cmuxMobileSnap.unlessReduceMotion) { store.filter = filter }
-                    } label: {
-                        HStack(spacing: 10) {
-                            Text(filter.rawValue)
-                            if filter == .needsYou, store.needsYouCount > 0 {
-                                Text("\(store.needsYouCount)")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(Color.cmuxMobileOnAccent)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 1)
-                                    .frame(minWidth: 18, minHeight: 18)
-                                    .background(Color.cmuxMobileAccent, in: .capsule)
-                                    .contentTransition(.numericText())
-                            }
-                        }
-                        .font(.subheadline.weight(.medium))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        // Grows with Dynamic Type: at AX sizes the text and badge stay inside the capsule.
-                        .frame(minHeight: 36)
-                        .cmuxMobilePressBackground(store.filter == filter ? Color.cmuxMobileFillSelected : Color.clear, in: .capsule)
-                        // 44 pt target around the 36 pt capsule.
-                        .frame(minHeight: 44)
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.cmuxPressFillInLabel)
-                    .accessibilityAddTraits(store.filter == filter ? .isSelected : [])
-                }
-            }
-            // 16 pt: the first chip's capsule shares a left edge with the rows' avatars
-            // (FeedRowLayout's avatar x) and the navigation bar's leading button.
-            .padding(.horizontal, 16)
-        }
-        .scrollIndicators(.hidden)
-        .trailingOverflowFade(width: 32)
-        .padding(.vertical, 2)
-        .sensoryFeedback(.selection, trigger: store.filter)
-    }
-
-    private func refreshErrorRow(_ message: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary)
-            Text(message).font(.footnote).foregroundStyle(.secondary)
-            Spacer(minLength: 8)
-            RetryButton { await store.retry(reconnect: reconnect) }
-                .accessibilityIdentifier("feed.retry")
-            Button {
-                store.clearRefreshError()
-            } label: {
-                Image(systemName: "xmark").font(.footnote.weight(.semibold)).frame(width: 28, height: 28)
-            }
-            .buttonStyle(.cmuxPressFill)
-            .accessibilityLabel("Dismiss")
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder
-    private var newPill: some View {
-        let count = list.newAbove + store.unseenNewIDs.count
-        // The pill stays through its jump: had it gone at the tap, a second tap on the same spot
-        // reached the row moving under it mid-jump. Its count clears (and it goes) once the top holds.
-        if count > 0, !list.atTop || list.jumpingToTop {
-            Button {
-                list.scrollToTop()
-            } label: {
-                Label("\(count) new", systemImage: "arrow.up")
-                    .font(.footnote.weight(.semibold))
-                    .padding(.horizontal, 14)
-                    .frame(height: 36)
-                    // The whole capsule takes the tap: a plain button's padding is not hit-testable,
-                    // so a tap on the glass around the text fell through to the row under the pill.
-                    .contentShape(.capsule)
-            }
-            .buttonStyle(.cmuxPressGlass)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .accessibilityIdentifier("feed.newPill")
-            .padding(.top, 8)
-            .transition(.offset(y: -12).combined(with: .opacity))
-        }
-    }
-
-    /// No events known yet and the Mac has not answered: not "Nothing yet".
-    private var connectingState: some View {
-        VStack(spacing: 10) {
-            CmuxSpinner()
-            Text("Connecting to your Mac…")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-        }
-        .padding(.top, 160)
-        .accessibilityIdentifier("feed.connecting")
-        .placeholderBound("feed.connecting", .milliseconds(0))
-    }
-
-    private var noEventsState: some View {
-        VStack(spacing: 6) {
-            Image(systemName: store.filter == .all ? "bubble.left.and.text.bubble.right" : "line.3.horizontal.decrease")
-                .font(.system(size: 28))
-                .padding(.bottom, 10)
-                .accessibilityHidden(true)
-            Text(store.filter == .all ? "No events" : "No matching events").font(.headline)
-            Text(store.filter == .all ? "Agent updates, questions and finished tasks show up here." : "Try another filter.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 300)
-            if store.filter != .all {
-                Button("Show all") { store.filter = .all }
-                    .buttonStyle(CmuxMobileCapsuleButtonStyle(.primary))
-                    .padding(.top, 14)
-            }
-        }
-        .padding(.top, 160)
-    }
-
     #if DEBUG
     private func runDemoCommand() {
         guard let command = director.command else { return }
         switch command {
         case .feedScroll(let id):
-            list.scrollTo(id: id)
+            model.scrollTo(id: id, animated: true)
         case .feedScrollTop:
-            list.scrollToTop()
+            model.jumpToTop?()
             store.clearUnseen()
         case .feedOpen(let id):
             if let item = store.items.first(where: { $0.id == id }) { open(item) }
@@ -292,7 +149,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
             swipe.demoPerform = (id, action)
             swipe.demoSerial += 1
         case .feedExpand, .feedReply, .answerQuestion, .feedStack:
-            list.demo(command)
+            model.demo(command)
         default:
             break
         }
