@@ -34,6 +34,9 @@
     {"case": "frontendBrowserTabProfile", "wire": "frontend-browser-tab-profile-v1", "tier": "optional", "doc": [
       "`profile_id` on `update-frontend-browser-tab`: the tab moves to another browser profile in place."
     ]},
+    {"case": "frontendBrowserTabEngine", "wire": "frontend-browser-tab-engine-v1", "tier": "optional", "doc": [
+      "`engine` on `update-frontend-browser-tab`: the tab moves to the other engine in place."
+    ]},
     {"case": "tabDrag", "wire": "tab-drag-v1", "tier": "optional"},
     {"case": "sharedSizing", "wire": "shared-sizing-v1", "tier": "optional", "doc": [
       "`set-size-counts` (protocol 12): a hidden view keeps its lease and stops counting toward",

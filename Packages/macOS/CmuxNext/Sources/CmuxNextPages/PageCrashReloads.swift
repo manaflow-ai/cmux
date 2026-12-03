@@ -20,4 +20,14 @@ public nonisolated struct PageCrashReloads: Equatable, Sendable {
         crashes.append(now)
         return crashes.count <= Self.limit
     }
+
+    /// How long a page held after ``limit`` ran out waits before it loads again, when no host shows a crash
+    /// notice for it (a viewer: ``PageWebView/showsCrashNotice``): 30 s, doubling per try that crashed again,
+    /// at most 10 minutes. Without it such a page stayed blank for good (Lawrence, 2026-12-02).
+    public static func heldRetryDelay(attempt: Int) -> Duration {
+        let first = 30, longest = 600
+        guard attempt > 0 else { return .seconds(first) }
+        let shift = min(attempt, 10)
+        return .seconds(min(first << shift, longest))
+    }
 }
