@@ -1707,7 +1707,7 @@ class WebLintPrePushTests(unittest.TestCase):
         lint = load_lint(self.repo)
         real = subprocess.run
         lock = threading.Lock()
-        running, peak, overlapped = set(), {}, []
+        running, peak, overlapped, stalled = set(), {}, [], []
         cores = {0, 1}
         # Set once a light check and a type-aware one run at the same time. Which thread reaches its core first is
         # the OS's call: the type-aware one takes its own slot and the pool's before a core, so on a quiet machine
@@ -1717,7 +1717,11 @@ class WebLintPrePushTests(unittest.TestCase):
         # overlap is an event the run reaches whatever the thread order, never a race against a sleep. A light check
         # does not wait when light checks hold every core: the type-aware one needs one of them to start.
         beside = threading.Event()
-        rendezvous_deadline = 30.0  # only a pool that never runs the two kinds together waits it out, then fails
+        # With a right pool no wait runs out: whichever kind waits first, the other has a free core (a type-aware one
+        # holds the gate and its pool slot, a second light one never waits). A wait that runs out is the failure: the
+        # other kind could not start beside this check (light checks held behind the gate, or a queued type-aware
+        # check holding the core a light one needed).
+        rendezvous_deadline = 30.0
 
         def weighty(words):
             return words[:2] in (["vp", "lint"], ["vp", "check"]) or "check:nested" in words
@@ -1744,8 +1748,9 @@ class WebLintPrePushTests(unittest.TestCase):
                     overlapped.append(name)
                     beside.set()
                 waits = not beside.is_set() and (weighty(words) or len(light_now) < len(cores))
-            if waits:
-                beside.wait(rendezvous_deadline)
+            if waits and not beside.wait(rendezvous_deadline):
+                with lock:
+                    stalled.append(name)
             # sleep-ok: a simulated command run time, the window the caps are measured in: long enough for the pool
             # to start whatever it would wrongly run beside this one (a third check, a second type-aware one).
             time.sleep(0.3)
@@ -1757,6 +1762,7 @@ class WebLintPrePushTests(unittest.TestCase):
         for ci in ("true", ""):
             peak.clear()
             overlapped.clear()
+            stalled.clear()
             beside.clear()
             with mock.patch.dict(os.environ, {"CMUX_LOCAL_HEAVY_CHECKS": "1", "GITHUB_ACTIONS": ci, "CI": ""}), \
                     mock.patch.object(lint.subprocess, "run", spy), \
@@ -1768,6 +1774,8 @@ class WebLintPrePushTests(unittest.TestCase):
             self.assertEqual(peak.get("heavy"), 1, f"CI={ci!r}: type-aware checks at once on 2 cores")
             self.assertLessEqual(peak.get("all", 0), 2, f"CI={ci!r}: checks at once on 2 cores")
             self.assertTrue(overlapped, f"CI={ci!r}: light checks run beside the type-aware one, not after it")
+            self.assertEqual(stalled, [], f"CI={ci!r}: checks that ran alone past the deadline, the other kind "
+                                          "kept from starting beside them")
 
     def test_new_only_reruns_a_piece_on_the_base_niced_and_capped(self):
         # Both the head and the base fail `vp lint` with the same finding: the base rerun is a second type check,
