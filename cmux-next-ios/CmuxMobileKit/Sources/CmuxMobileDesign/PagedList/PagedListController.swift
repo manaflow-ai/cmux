@@ -248,7 +248,7 @@ final class PagedListCell: UICollectionViewCell, PagedListSizingView {
     }
 
     override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
-        sizing.fit(attributes) { super.preferredLayoutAttributesFitting($0) }
+        sizing.fit(attributes, textSize: traitCollection.preferredContentSizeCategory) { super.preferredLayoutAttributesFitting($0) }
     }
 }
 
@@ -263,7 +263,7 @@ final class PagedListGroupedCell: UICollectionViewListCell, PagedListSizingView 
     }
 
     override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
-        sizing.fit(attributes) { super.preferredLayoutAttributesFitting($0) }
+        sizing.fit(attributes, textSize: traitCollection.preferredContentSizeCategory) { super.preferredLayoutAttributesFitting($0) }
     }
 }
 
@@ -278,7 +278,7 @@ final class PagedListHeadView: UICollectionViewListCell, PagedListSizingView {
     }
 
     override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
-        sizing.fit(attributes) { super.preferredLayoutAttributesFitting($0) }
+        sizing.fit(attributes, textSize: traitCollection.preferredContentSizeCategory) { super.preferredLayoutAttributesFitting($0) }
     }
 }
 
@@ -293,23 +293,25 @@ protocol PagedListSizingView: UICollectionReusableView {
 /// no estimate to correct on the way back into view), or a measure the list keeps.
 @MainActor
 struct PagedListSizing {
-    var knownHeight: ((CGFloat) -> CGFloat?)?
-    var measured: ((CGFloat, CGFloat) -> Void)?
+    /// The height known for this width and text size (the view's own: during a text size change a
+    /// cell can still carry the old one, and its measure is of that size).
+    var knownHeight: ((CGFloat, UIContentSizeCategory) -> CGFloat?)?
+    var measured: ((CGFloat, CGFloat, UIContentSizeCategory) -> Void)?
     /// Every size the view gives the layout, with the attributes the layout had for it: UIKit may
     /// move the offset for it outside a layout pass (a cell it prepares ahead of the scroll).
     var sized: ((UICollectionViewLayoutAttributes, CGFloat) -> Void)?
 
-    func fit(_ attributes: UICollectionViewLayoutAttributes,
+    func fit(_ attributes: UICollectionViewLayoutAttributes, textSize: UIContentSizeCategory,
              measure: (UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
         let width = attributes.size.width
-        if let height = knownHeight?(width) {
+        if let height = knownHeight?(width, textSize) {
             let fitted = attributes.copy() as? UICollectionViewLayoutAttributes ?? attributes
             fitted.size = CGSize(width: width, height: height)
             sized?(attributes, height)
             return fitted
         }
         let fitted = measure(attributes)
-        measured?(width, fitted.size.height)
+        measured?(width, fitted.size.height, textSize)
         sized?(attributes, fitted.size.height)
         return fitted
     }
@@ -345,16 +347,50 @@ final class PagedListLayoutBox {
 /// The scroll view: tells its controller about each layout pass, where an `.up` list that follows its
 /// newest row stays at the bottom (a keyboard, a rotation, a row that grew) and a short `.up` list
 /// sits at the bottom.
-final class PagedListCollectionView: UICollectionView {
+public final class PagedListCollectionView: UICollectionView {
     var willLayout: (() -> Void)?
     var didLayout: (() -> Void)?
+    /// The host's own work after each layout pass, after the list's (a host that places its rows
+    /// against a composer: ``PagedListEngineList``).
+    public var onLayout: (() -> Void)?
+    /// While set (an update placing the reader), the host's ``onLayout`` waits for the update's restore:
+    /// a host that moved the rows inside the pass (a clamp to the content's end, a fold held while it
+    /// closes) would otherwise read as the anchored row moving, and the restore would undo the move.
+    var defersOnLayout = false
+    private var deferredOnLayout = false
+
+    /// Runs the host's work a deferred pass held back.
+    func flushOnLayout() {
+        defersOnLayout = false
+        guard deferredOnLayout else { return }
+        deferredOnLayout = false
+        onLayout?()
+    }
+    /// A top edge the host draws over the rows (a header that consumed the safe area): the system's
+    /// top edge effect starts under it.
+    public var edgeTopInset: CGFloat = 0 {
+        didSet { if edgeTopInset != oldValue { safeAreaInsetsDidChange() } }
+    }
+
+    public override var safeAreaInsets: UIEdgeInsets {
+        var insets = super.safeAreaInsets
+        insets.top = max(insets.top, edgeTopInset)
+        return insets
+    }
+    /// Back in a window (a screen pushed over the list was popped): before the first frame it draws.
+    var onWindow: (() -> Void)?
+
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { onWindow?() }
+    }
     /// While a set of the offset runs, what it asked for (each outermost set numbered): UIKit may
     /// move the offset further inside it (rows above it sized as they came into view, with the
     /// content moved by as much), which is its correction, not the finger's or the fling's move.
     private(set) var offsetRequest: (serial: Int, from: CGFloat, y: CGFloat)?
     private var requests = 0
 
-    override var contentOffset: CGPoint {
+    public override var contentOffset: CGPoint {
         get { super.contentOffset }
         set {
             let outer = offsetRequest == nil
@@ -369,7 +405,7 @@ final class PagedListCollectionView: UICollectionView {
     /// VoiceOver's three-finger scroll down at the top refreshes, as it does with `UIRefreshControl`.
     var accessibilityRefresh: (() -> Bool)?
 
-    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+    public override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
         if direction == .up, accessibilityRefresh?() == true { return true }
         return super.accessibilityScroll(direction)
     }
@@ -380,18 +416,19 @@ final class PagedListCollectionView: UICollectionView {
     /// Inside the layer's layout, which runs `layoutSubviews` and then UIKit's own work after it.
     private(set) var layingLayer = 0
 
-    override func layoutSubviews() {
+    public override func layoutSubviews() {
         laying += 1
         defer { laying -= 1 }
         willLayout?()
         super.layoutSubviews()
         didLayout?()
+        if defersOnLayout { deferredOnLayout = true } else { onLayout?() }
     }
 
     /// The layer's layout ended (the outermost one): UIKit's own work after `layoutSubviews` is done.
     var didLayoutLayer: (() -> Void)?
 
-    override func layoutSublayers(of layer: CALayer) {
+    public override func layoutSublayers(of layer: CALayer) {
         layingLayer += 1
         defer { layingLayer -= 1 }
         super.layoutSublayers(of: layer)
@@ -403,9 +440,31 @@ final class PagedListCollectionView: UICollectionView {
     /// so a set of the offset is handled as the person's step (and each pass holds the reader as under
     /// a drag). Off, it is UIKit's own.
     var tracksInTests = false
-    override var isTracking: Bool { tracksInTests || super.isTracking }
+    public override var isTracking: Bool { tracksInTests || super.isTracking }
     #endif
 }
+
+extension PagedListController where Row == EmptyView {
+    /// A list whose rows `engine` lays out and draws (``PagedListEngineList``).
+    convenience init<E: PagedListRowEngine>(direction: PagedListDirection, engine: E) where E.ID == Item.ID {
+        let link = PagedListEngineLink()
+        // Weak: the engine owns this list (a screen's transcript holds both).
+        let hooks = Engine(cell: { [weak engine] id, indexPath, view in engine?.cell(for: id, at: indexPath, in: view) },
+                           willApply: { [weak engine] in engine?.willApply() },
+                           redraw: { [weak engine] ids in engine?.redraw(ids) ?? .inPlace })
+        self.init(direction: direction, appearance: .plain, row: { _ in EmptyView() }, edgeView: { _, _ in AnyView(EmptyView()) },
+                  engine: hooks, engineLayout: engine.pagedLayout, link: link)
+        engine.attach(link)
+    }
+}
+
+/// The delegate methods that make UICollectionView install its context-menu interaction: a list with
+/// no menu answers none (``PagedListController/responds(to:)``).
+nonisolated(unsafe) private let pagedListMenuSelectors: Set<Selector> = [
+    #selector(UICollectionViewDelegate.collectionView(_:contextMenuConfigurationForItemsAt:point:)),
+    #selector(UICollectionViewDelegate.collectionView(_:willDisplayContextMenu:animator:)),
+    #selector(UICollectionViewDelegate.collectionView(_:willEndContextMenuInteraction:animator:)),
+]
 
 /// The UIKit side of ``PagedList`` (verify/paged-list.md): a diffable list whose rows are SwiftUI,
 /// which reads the next page ahead of the reader, never moves what they read when a page or a live row
@@ -418,7 +477,28 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     let direction: PagedListDirection
     let appearance: PagedListAppearance
     let collectionView: PagedListCollectionView
-    private let layout: PagedListLayout
+    private let layout: UICollectionViewLayout
+    /// The list's own layout (nil when an engine brings its own, ``PagedListRowEngine``).
+    private let listLayout: PagedListLayout?
+    /// The engine that lays out and draws the rows, when the screen brings one.
+    private let engine: Engine?
+    /// How the engine's layout talks back (the engine holds it weakly: the list keeps it).
+    private let engineLink: PagedListEngineLink?
+    /// A row engine's hooks, typed by the list's ids.
+    struct Engine {
+        /// Nil once the engine is gone (the list's own empty cell stands in).
+        let cell: (Item.ID, IndexPath, UICollectionView) -> UICollectionViewCell?
+        let willApply: () -> Void
+        let redraw: ([Item.ID]) -> PagedListRedraw<Item.ID>
+    }
+    /// A host owns the newest end (``PagedListEngineList``): its insets, the bottom edge, following
+    /// the newest row and jumping to it. The list keeps a reader away from it in place and counts
+    /// arrivals; it never moves to the newest end itself.
+    let hostFollows: Bool
+    /// The host moves the rows on purpose (``PagedListEngineList/holdsPlace``): no place is kept.
+    private(set) var hostHoldsPlace = false
+    /// Collection view callbacks for the screen (``PagedListEngineList/delegate``).
+    weak var forward: (any UICollectionViewDelegate & UICollectionViewDataSourcePrefetching)?
     private var dataSource: UICollectionViewDiffableDataSource<PagedListSectionKey, CellID>!
 
     var row: (Item) -> Row
@@ -461,6 +541,27 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// Rows keep their measured height while their value is the same; off for rows whose height
     /// depends on state outside the item.
     var cachesHeights = true
+    /// A long press's menu for a row, built from the row's value as it opens (nil: no menu).
+    var contextMenu: ((Item) -> UIMenu?)? {
+        didSet {
+            // UICollectionView installs its context-menu interaction only for a delegate that answers
+            // its menu methods (``responds(to:)``): ask it again when the list gains or loses a menu.
+            answersMenus = contextMenu != nil
+            // UIKit sends no end for a menu open when the list stops answering its menu methods.
+            if contextMenu == nil, menuOpen { menuClosed() }
+            guard (oldValue == nil) != (contextMenu == nil), collectionView.delegate === self else { return }
+            collectionView.delegate = nil
+            collectionView.delegate = self
+        }
+    }
+    /// Rows this accepts show the delete control while the list edits (the screen's EditButton),
+    /// which reveals their trailing swipe actions (nil: the list doesn't edit).
+    var canEdit: ((Item) -> Bool)?
+    /// Rows `canEdit` accepted when their cells were filled (``refreshEditAccessories()``).
+    private var editableIDs: Set<Item.ID> = []
+    /// A reorder waits while the person scrolls and slides at rest at the top
+    /// (``PagedList/pagedHoldsReorders(_:)``).
+    var holdsReorders = false
     /// The newest-rows indicator's state.
     let newest = PagedListNewestState()
 
@@ -480,7 +581,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         var footer: String?
         var info: AnyHashable?
     }
-    /// Section headers' and footers' heights as measured, for the text, info and width they were
+    /// Section headers' and footers' heights as measured, for the text, info, width and text size they were
     /// measured with.
     private var headHeights: [HeadKey: CGFloat] = [:]
     private struct HeadKey: Hashable {
@@ -489,6 +590,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         var text: String
         var info: AnyHashable?
         var width: CGFloat
+        var textSize: UIContentSizeCategory
     }
     private var edge: PagedListEdge = .end
     private var newerEdge: PagedListEdge = .end
@@ -499,15 +601,109 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// after the value changed (UIKit sizes the visible cells around the reconfigure); keyed by the
     /// row alone, that old height then sized the new value, and a row that grew on screen stayed
     /// at its old height for good (kit units 0ed39f9c: row 10 laid out at 60 pt, its content 82).
-    private var heights: [Item.ID: KnownHeight] = [:]
+    ///
+    /// One table per text size (the cell's own, ``PagedListSizing``): a text size change and back
+    /// measures nothing again (WS-18), and at most ``keptTextSizes`` tables are kept, the sizes most
+    /// recently shown.
+    ///
+    /// A row the list stops showing keeps its height: a search or a filter that hides most rows and
+    /// is then cleared measures none of them again (review of #72461: pruning by the rows shown made
+    /// every row measure again after a search, at accessibility sizes a SwiftUI sizing pass each).
+    /// Each table is bounded instead: past ``heightCap(rows:)`` entries, the ones used longest ago go.
+    private var heights: [HeightTable: [Item.ID: KnownHeight]] = [:]
+    /// One table per text size and per width mode: a row showing its delete control (edit mode) is
+    /// narrower, so its height is kept apart from the full-width one, and toggling edit mode back and
+    /// forth measures nothing again.
+    private struct HeightTable: Hashable {
+        let size: UIContentSizeCategory
+        let narrowed: Bool
+    }
     private struct KnownHeight {
         let width: CGFloat
         let height: CGFloat
         let item: Item
+        /// When it was last stored or read (``heightClock``): the least recently used go first.
+        var used: Int
     }
+    /// Counts each store and read of a height, for ``KnownHeight/used``.
+    private var heightClock = 0
+    /// The most heights a text size's table keeps: four times the rows the list holds, and at least
+    /// ``minHeightCap``, so a windowed list's table stays bounded with its window (MEM-CAP).
+    static func heightCap(rows: Int) -> Int { max(4 * rows, minHeightCap) }
+    static var minHeightCap: Int { 1000 }
+    /// Heights kept at `size` (tests).
+    func heightCount(at size: UIContentSizeCategory) -> Int {
+        (heights[HeightTable(size: size, narrowed: false)]?.count ?? 0) + (heights[HeightTable(size: size, narrowed: true)]?.count ?? 0)
+    }
+    /// The text sizes whose heights are kept, the one shown last at the end.
+    private var textSizes: [UIContentSizeCategory] = []
+    static var keptTextSizes: Int { 3 }
+    /// Rows SwiftUI measured, and (when set) which (tests: a row with a known height measures nothing).
+    private(set) var rowMeasures = 0
+    var measuredIDs: [Item.ID]?
+    /// What the list holds back: the latest update while it is off screen, applied as it comes back
+    /// (a hidden list is never diffed or laid out), and the latest reorder while the person scrolls,
+    /// applied when it rests (``holdsReorders``).
+    private var heldAway: Pending?
+    private var heldReorder: Pending? {
+        didSet { if heldReorder == nil { stopWatchingForRest() } }
+    }
+    private struct Pending {
+        var sections: [PagedListSection<Item>]
+        var edge: PagedListEdge
+        var newerEdge: PagedListEdge
+    }
+    /// The held reorder's backstop: a tap that stops a coast can end it with no end callback, so the
+    /// list looks for rest every 0.1 s while a reorder waits (WorkspacesListController's).
+    private var restTimer: Timer?
+
+    isolated deinit {
+        // A controller gone with a reorder still held: its rest check stops with it.
+        restTimer?.invalidate()
+        // A list gone mid-scroll: the screen's completion still runs once (the row is no longer held).
+        let ended = seek
+        seek = nil
+        ended?.completion?(.notHeld)
+    }
+    /// A scroll's end callbacks run (UIKit still reads as scrolling in them): the list is at rest.
+    private var endingScroll = false
+    /// Updates held off screen, reorders held while scrolling, held reorders applied at rest, and
+    /// reorders that slid at the top (tests).
+    private(set) var heldAwayUpdates = 0
+    private(set) var heldReorders = 0
+    private(set) var restedReorders = 0
+    private(set) var slidReorders = 0
+    /// A scroll the screen asked for (``PagedListControl``), while it runs.
+    private var seek: Seek?
+    /// Counts the scrolls asked for (``scroll(to:at:animated:completion:)``): a completion that asks
+    /// for another one, even one that ends at once, supersedes the scroll it ended.
+    private var seekRequests = 0
+    /// A finger, the status bar or the newest-rows jump ends the running scroll: a scroll its
+    /// completion asks for is refused (``interruptSeek()``).
+    private var interrupting = false
+    private struct Seek {
+        enum Align { case top, center, bottom }
+        var id: CellID
+        var align: Align
+        var completion: ((PagedListScrollResult) -> Void)?
+    }
+    private let seekSpring = PagedListScrollSpring()
     /// The reader is at the newest end: the top of a `.down` list, the bottom of an `.up` one.
     /// An `.up` list that follows stays at the bottom through every layout pass.
-    private(set) var followsNewest = true
+    var followsNewest: Bool {
+        // A host that never answers (no ``PagedListEngineList/follows``) is away from its newest row:
+        // the list keeps the reader and counts arrivals, rather than silently doing neither.
+        get { hostFollowing?() ?? (hostFollows ? false : ownFollows) }
+        set { ownFollows = newValue }
+    }
+    private var ownFollows = true
+    /// A host's own answer (``PagedListEngineList/follows``): it follows the newest row.
+    var hostFollowing: (() -> Bool)?
+    /// The host is told when the list cleared ``newest``'s arrivals on the host's own turn to following
+    /// (``PagedListEngineList/newestChanged``).
+    var onHostNewestChange: (() -> Void)?
+    /// The host's answer as the list last saw it (a change is handled once, ``syncHostFollows()``).
+    private var sawHostFollow = true
     private var loaded = false
     private var lastBoundsWidth: CGFloat = 0
     /// The viewport's bottom edge in window coordinates after the last layout pass.
@@ -532,6 +728,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var scrollingToTop = false
     private var lastReported: Item.ID?
     private(set) var applies = 0
+    /// Snapshot applies (an engine's rows drawn in place apply none).
+    private(set) var snapshotApplies = 0
     private var refreshAction: (() async -> Void)?
     /// Pull to refresh under the search drawer (`ListPullToRefresh` says why not `UIRefreshControl`).
     private var pullToRefresh: ListPullToRefresh?
@@ -595,26 +793,35 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var layerCorrected: CGFloat = 0
     private var layerMoved: CGFloat = 0
 
-    init(direction: PagedListDirection, appearance: PagedListAppearance = .plain, row: @escaping (Item) -> Row,
-         edgeView: @escaping (PagedListEdge, PagedListEnd) -> AnyView) {
+    convenience init(direction: PagedListDirection, appearance: PagedListAppearance = .plain, row: @escaping (Item) -> Row,
+                     edgeView: @escaping (PagedListEdge, PagedListEnd) -> AnyView) {
+        self.init(direction: direction, appearance: appearance, row: row, edgeView: edgeView, engine: nil, engineLayout: nil, link: nil)
+    }
+
+    init(direction: PagedListDirection, appearance: PagedListAppearance, row: @escaping (Item) -> Row,
+         edgeView: @escaping (PagedListEdge, PagedListEnd) -> AnyView, engine: Engine?, engineLayout: UICollectionViewLayout?,
+         link: PagedListEngineLink?) {
         self.direction = direction
         self.appearance = appearance
         self.row = row
         self.edgeView = edgeView
+        self.engine = engine
+        engineLink = link
+        hostFollows = engine != nil
         pinning = direction == .up ? .ridesBottomEdge : .keepsRows
         let box = PagedListLayoutBox()
-        layout = PagedListLayout { index, environment in
+        let listLayout: PagedListLayout? = engineLayout == nil ? PagedListLayout { index, environment in
             box.section?(index, environment) ?? Self.plainSection(environment)
-        }
+        } : nil
+        self.listLayout = listLayout
+        layout = engineLayout ?? listLayout ?? UICollectionViewFlowLayout()
         collectionView = PagedListCollectionView(frame: .zero, collectionViewLayout: layout)
         super.init()
         box.section = { [weak self] index, environment in self?.layoutSection(index, environment) }
-        layout.corrected = { [weak self] delta, attributes in
-            guard let self else { return }
-            self.ledger.corrected(delta, item: self.ledgerKey(attributes))
-            if !self.updating, self.collectionView.laying == 0, self.collectionView.layingLayer > 0 { self.layerCorrected += delta }
-            self.note(self.collectionView.laying > 0 ? "AL" : self.collectionView.layingLayer > 0 ? "AS" : "A", delta)
-        }
+        listLayout?.corrected = { [weak self] delta, attributes in self?.layoutCorrected(delta, attributes) }
+        link?.correctedHandler = { [weak self] delta, attributes in self?.layoutCorrected(delta, attributes) }
+        link?.sizedHandler = { [weak self] attributes, height in self?.rowSized(attributes, height) }
+        link?.followsHandler = { [weak self] in self?.followsNewest ?? false }
         collectionView.backgroundColor = .clear
         collectionView.alwaysBounceVertical = true
         collectionView.keyboardDismissMode = .interactive
@@ -642,11 +849,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let chromeCell = UICollectionView.CellRegistration<PagedListCell, CellID> { [weak self] cell, _, id in
             self?.configureChrome(cell, id)
         }
-        let grouped = appearance == .insetGrouped
-        dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { view, indexPath, id -> UICollectionViewCell? in
+        dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { [weak self] view, indexPath, id -> UICollectionViewCell? in
             switch id {
             case .row(let rowID):
-                return grouped ? view.dequeueConfiguredReusableCell(using: groupedCell, for: indexPath, item: rowID)
+                if let engine, let cell = engine.cell(rowID, indexPath, view) { return cell }
+                // A list cell for the grouped look, and for a list that edits (its delete control).
+                let listCell = MainActor.assumeIsolated { self?.usesListCells ?? false }
+                return listCell ? view.dequeueConfiguredReusableCell(using: groupedCell, for: indexPath, item: rowID)
                     : view.dequeueConfiguredReusableCell(using: rowCell, for: indexPath, item: rowID)
             case .edge: return view.dequeueConfiguredReusableCell(using: edgeCell, for: indexPath, item: 0)
             case .newerEdge: return view.dequeueConfiguredReusableCell(using: edgeCell, for: indexPath, item: 1)
@@ -676,12 +885,29 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             self.probe?.slid?(frames)
         }
         newest.jump = { [weak self] in self?.jumpToNewest() }
+        seekSpring.target = { [weak self] in
+            guard let self else { return 0 }
+            return self.seekTarget() ?? self.collectionView.contentOffset.y
+        }
+        seekSpring.current = { [weak self] in self?.collectionView.contentOffset.y ?? 0 }
+        seekSpring.holds = { [weak self] in self?.collectionView.isTracking ?? false }
+        seekSpring.apply = { [weak self] y in self?.moveOffset(to: y) }
+        seekSpring.finished = { [weak self] _ in self?.endSeek(.arrived) }
+        collectionView.onWindow = { [weak self] in self?.cameBack() }
         collectionView.willLayout = { [weak self] in self?.willLayout() }
         collectionView.didLayout = { [weak self] in self?.didLayout() }
         collectionView.didLayoutLayer = { [weak self] in self?.didLayoutLayer() }
         collectionView.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { [weak self] (_: PagedListCollectionView, _: UITraitCollection) in
             self?.textSizeChanged()
         }
+    }
+
+    /// The layout moved the offset for a row above the reader that changed height: the shift measure
+    /// pays UIKit's matching move with it.
+    private func layoutCorrected(_ delta: CGFloat, _ attributes: UICollectionViewLayoutAttributes) {
+        ledger.corrected(delta, item: ledgerKey(attributes))
+        if !updating, collectionView.laying == 0, collectionView.layingLayer > 0 { layerCorrected += delta }
+        note(collectionView.laying > 0 ? "AL" : collectionView.layingLayer > 0 ? "AS" : "A", delta)
     }
 
     // MARK: Rows
@@ -706,12 +932,34 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         var sizing = PagedListSizing()
         sizing.sized = { [weak self] attributes, height in self?.rowSized(attributes, height) }
         if cachesHeights {
-            sizing.knownHeight = { [weak self] width in
-                guard let known = self?.heights[id], known.width == width, known.item == item else { return nil }
+            sizing.knownHeight = { [weak self] width, size in
+                guard let self else { return nil }
+                let table = HeightTable(size: size, narrowed: self.showsDeleteControl(id))
+                guard let known = self.heights[table]?[id], known.width == width, known.item == item else { return nil }
+                self.heightClock += 1
+                self.heights[table]?[id]?.used = self.heightClock
                 return known.height
             }
             // The value this cell draws: a measure is of it, whatever the row's value is by then.
-            sizing.measured = { [weak self] width, height in self?.heights[id] = KnownHeight(width: width, height: height, item: item) }
+            sizing.measured = { [weak self] width, height, size in
+                guard let self else { return }
+                self.rowMeasures += 1
+                self.measuredIDs?.append(id)
+                self.keep(textSize: size)
+                self.heightClock += 1
+                let table = HeightTable(size: size, narrowed: self.showsDeleteControl(id))
+                self.heights[table, default: [:]][id] = KnownHeight(width: width, height: height, item: item, used: self.heightClock)
+                self.boundHeights(at: table)
+            }
+        } else {
+            sizing.measured = { [weak self] _, _, _ in self?.rowMeasures += 1 }
+        }
+        // While the list edits, a row it may edit shows the delete control, which reveals its
+        // trailing swipe actions (a list cell's: a plain list that edits uses them too).
+        if let listCell = cell as? UICollectionViewListCell {
+            let editable = canEdit?(item) ?? false
+            if editable { editableIDs.insert(id) } else { editableIDs.remove(id) }
+            listCell.accessories = editable ? [.delete(displayed: .whenEditing)] : []
         }
         cell.sizing = sizing
     }
@@ -755,11 +1003,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         var sizing = PagedListSizing()
         sizing.sized = { [weak self] attributes, height in self?.rowSized(attributes, height) }
         let info = head.info
-        sizing.knownHeight = { [weak self] width in
-            self?.headHeights[HeadKey(id: id, footer: footer, text: text, info: info, width: width)]
+        sizing.knownHeight = { [weak self] width, size in
+            self?.headHeights[HeadKey(id: id, footer: footer, text: text, info: info, width: width, textSize: size)]
         }
-        sizing.measured = { [weak self] width, height in
-            self?.headHeights[HeadKey(id: id, footer: footer, text: text, info: info, width: width)] = height
+        sizing.measured = { [weak self] width, height, size in
+            guard let self else { return }
+            self.keep(textSize: size)
+            self.headHeights[HeadKey(id: id, footer: footer, text: text, info: info, width: width, textSize: size)] = height
         }
         view.sizing = sizing
     }
@@ -858,6 +1108,44 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// text or info changed is drawn again in place, and sections, headers and rows that come or go
     /// above the reader leave what they read where it was.
     func update(sections given: [PagedListSection<Item>], edge newEdge: PagedListEdge, newerEdge newNewerEdge: PagedListEdge = .end) {
+        // Off screen (a screen pushed over the list): the latest update waits and applies as the list
+        // comes back, before the first frame it draws; a hidden list is never diffed or laid out.
+        if loaded, collectionView.window == nil {
+            heldAway = Pending(sections: given, edge: newEdge, newerEdge: newNewerEdge)
+            heldAwayUpdates += 1
+            // The latest update supersedes a reorder held from before: only it applies on return.
+            heldReorder = nil
+            return
+        }
+        heldAway = nil
+        var slides = false
+        if holdsReorders, loaded, isReorder(given) {
+            if isMoving {
+                // The rows keep their places under the finger (their values and the headers' text
+                // update in place); the order lands in one pass when the list rests.
+                heldReorder = Pending(sections: given, edge: newEdge, newerEdge: newNewerEdge)
+                heldReorders += 1
+                watchForRest()
+                apply(sections: shownSections(withValuesOf: given), edge: newEdge, newerEdge: newNewerEdge, slides: false)
+                return
+            }
+            // At rest at the top, the rows slide to their new places (none with Reduce Motion); below
+            // it, the row being read stays put.
+            slides = isAtRestAtTop && !UIAccessibility.isReduceMotionEnabled
+            if slides { slidReorders += 1 }
+        }
+        // Not a pure reorder of the rows shown: rows arrived or left (they apply at once, with the
+        // order they come in, as WorkspacesListController did), or the order is the shown one again
+        // (nothing is left to hold).
+        heldReorder = nil
+        apply(sections: given, edge: newEdge, newerEdge: newNewerEdge, slides: slides)
+    }
+
+    /// Shows `given`. `slides`: a reorder at rest at the top, animated by the collection view, with
+    /// no reader to keep and no new rows.
+    private func apply(sections given: [PagedListSection<Item>], edge newEdge: PagedListEdge,
+                       newerEdge newNewerEdge: PagedListEdge, slides: Bool) {
+        syncHostFollows()
         // The diffable data source raises on a repeated id (a row or a section): a source that sends
         // one twice shows it once (the first).
         var seen = Set<Item.ID>()
@@ -889,8 +1177,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         let edgeChanged = newEdge != edge
         let newerEdgeChanged = newNewerEdge != newerEdge
-        let newShowsEdge = newEdge != .end || edgeHasEndView
-        let newShowsNewerEdge = newNewerEdge != .end
+        // An engine draws its own edge rows: its edges only say when to read.
+        let newShowsEdge = engine == nil && (newEdge != .end || edgeHasEndView)
+        let newShowsNewerEdge = engine == nil && newNewerEdge != .end
         // The list's sections in order: its header, the newest end's edge, the rows' sections, the
         // older edge, its footer (an `.up` list has its older edge on top).
         var keys: [(key: PagedListSectionKey, ids: [CellID])] = []
@@ -918,7 +1207,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // Rows that arrived at the newest end: the rows now on the newest side of the old newest row.
         let oldNewest = newestID(in: order)
         var arrivals = 0
-        if loaded, heldNewest, let oldNewest, oldNewest != newestID(in: newOrder), let at = newOrder.firstIndex(of: oldNewest) {
+        if !slides, loaded, heldNewest, let oldNewest, oldNewest != newestID(in: newOrder), let at = newOrder.firstIndex(of: oldNewest) {
             arrivals = direction == .down ? at : newOrder.count - 1 - at
         }
         let animates = animatesNewest && !UIAccessibility.isReduceMotionEnabled
@@ -944,7 +1233,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // than the spinner): above the rows of an `.up` list read at its oldest end, it moved every row
         // the reader sees, and under a finger nothing put them back (review r3 of #45778, finding M4).
         let edgeResized = (edgeChanged && showsEdge && newShowsEdge) || (newerEdgeChanged && showsNewerEdge && newShowsNewerEdge)
-        let anchor = (rowsChanged || !changed.isEmpty || !changedHeads.isEmpty || edgeResized) && loaded && (!follows || slidesDown || holdsForSlide)
+        // A host that follows the newest row keeps it on its bottom edge itself: only a reader away
+        // from it is kept here.
+        // A host that holds the place moves the rows itself (a fold closing): a change of content is
+        // left to it, but rows that came or went above the reader (an older page) are still kept.
+        let keeps = hostFollows ? (!followsNewest && (!hostHoldsPlace || rowsChanged)) : (!follows || slidesDown || holdsForSlide)
+        let anchor = !slides && (rowsChanged || !changed.isEmpty || !changedHeads.isEmpty || edgeResized) && loaded && keeps
             ? captureAnchor(fromBottom: direction == .up && followsNewest) : nil
         items = next
         order = newOrder
@@ -952,8 +1246,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         heads = newHeads
         showsEdge = newShowsEdge
         showsNewerEdge = newShowsNewerEdge
-        if rowsChanged { heights = heights.filter { next[$0.key] != nil } }
-        if !changedHeads.isEmpty || headHeights.count > 4 * max(16, newHeads.count) {
+        // Rows that leave keep their heights (a cleared filter measures none again), within the cap.
+        if rowsChanged { for table in heights.keys { boundHeights(at: table); boundAbsentHeights(at: table) } }
+        if rowsChanged, !editableIDs.isEmpty { editableIDs = editableIDs.filter { next[$0] != nil } }
+        if !changedHeads.isEmpty || headHeights.count > 2 * Self.keptTextSizes * max(16, newHeads.count) {
             headHeights = headHeights.filter { key, _ in
                 newHeads[key.id].map { key.text == (key.footer ? $0.footer : $0.header) && key.info == $0.info } ?? false
             }
@@ -966,13 +1262,31 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         let present = Set(dataSource.snapshot().itemIdentifiers)
         var reconfigure = changed.filter { present.contains($0) }
+        var reload: [CellID] = []
+        if let engine {
+            // The engine draws changed rows in place itself, or says which the snapshot redraws. Only
+            // rows in both the old and the new list: reconfiguring one the new list leaves out traps.
+            let changedIDs: [Item.ID] = changed.compactMap { (cell: CellID) -> Item.ID? in
+                if case .row(let id) = cell { return id }
+                return nil
+            }
+            let redraw = changedIDs.isEmpty ? PagedListRedraw<Item.ID>.inPlace : engine.redraw(changedIDs)
+            reconfigure = redraw.reconfigure.map { CellID.row($0) }.filter { present.contains($0) && next[rowKey($0)] != nil }
+            reload = redraw.reload.map { CellID.row($0) }.filter { present.contains($0) && next[rowKey($0)] != nil }
+            // A row named in both is reloaded (a new cell): the snapshot raises on one in both lists.
+            if !reload.isEmpty {
+                let reloaded = Set(reload)
+                reconfigure.removeAll { reloaded.contains($0) }
+            }
+        }
         if edgeChanged, present.contains(.edge), newShowsEdge { reconfigure.append(.edge) }
         if newerEdgeChanged, present.contains(.newerEdge), newShowsNewerEdge { reconfigure.append(.newerEdge) }
         snapshot.reconfigureItems(reconfigure)
+        snapshot.reloadItems(reload)
         applies += 1
         // The new rows' move to the newest end is the slide (or, without motion, the jump) below,
-        // the list's own: the layout pass doesn't pin them first.
-        arriving = direction == .up && follows && arrivals > 0
+        // the list's own: the layout pass doesn't pin them first. A host moves to them itself.
+        arriving = !hostFollows && direction == .up && follows && arrivals > 0
         note(anchor == nil ? "@n" : "@a\(changed.count)", 0)
         stillQuerying = false
         querying -= 1
@@ -983,15 +1297,31 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // PagedListCutRowAnchorTests: restore `r'+22`, then keepReader `r'-22`, the rows under a cut
         // row that grew moved 22 pt). The stack's 450e7e4f, same rule.
         placing = anchor != nil
-        // No diff animation: a page lands out of view, or under a reader who stays put; rows that
-        // arrive at the newest end slide in on the list's spring below.
-        dataSource.apply(snapshot, animatingDifferences: false)
+        // A host's own pass work (its insets, a clamp to the end) runs after the restore below: from
+        // here, so passes inside the snapshot apply or a header's redraw wait too.
+        collectionView.defersOnLayout = hostFollows && anchor != nil
+        // The engine's layout takes the new rows now, after the place was taken from the old ones.
+        engine?.willApply()
+        // A reorder at rest at the top slides on the collection view's own move animation (the place
+        // is taken again after it).
+        if slides { kept = nil }
+        if engine == nil || rowsChanged || !reconfigure.isEmpty || !reload.isEmpty {
+            // No diff animation: a page lands out of view, or under a reader who stays put; rows that
+            // arrive at the newest end slide in on the list's spring below.
+            snapshotApplies += 1
+            dataSource.apply(snapshot, animatingDifferences: slides)
+        } else {
+            // The same rows, drawn again in place by the engine (a streamed token): no batch update
+            // over every visible cell, only the layout again for the heights that changed.
+            layout.invalidateLayout()
+        }
         if !changedHeads.isEmpty { redrawHeads(Set(changedHeads)) }
         collectionView.layoutIfNeeded()
         arriving = false
         // Rows that came or went: put the reader back now, also mid-fling (an `.up` list's older page
         // lands above a reader who is still scrolling into it).
         let used = anchor.flatMap { restore($0) }
+        collectionView.flushOnLayout()
         let landingTrail = probe?.landingDetail == nil ? "" : trail.joined(separator: ",")
         placing = false
         // The update placed the reader with its own anchor: the place kept from before it is older
@@ -1001,15 +1331,20 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // place is taken again from where the update left the reader.
         if used != nil { kept = nil }
         keepReader()
-        if !loaded, direction == .up { scrollToNewest() }
+        if !loaded, direction == .up, !hostFollows { scrollToNewest() }
         updating = false
-        if arrivals > 0, followsNewest, !follows {
+        if arrivals > 0, followsNewest, !follows, !hostFollows {
             heldHeight += max(0, distanceToNewest - distanceBefore)
         }
         loaded = true
-        // The state this update leaves is what the next frame draws: measure it once, here.
+        // The state this update leaves is what the next frame draws: measure it once, here. A slide
+        // at the top is the reorder itself, seen by the reader, not a shift of what they read.
+        if slides { shiftSample = nil }
         sampleShift(from: "update")
-        if arrivals > 0 {
+        if arrivals > 0, hostFollows {
+            // The host follows the newest row (it moves there itself), or the reader is away: they count.
+            if !followsNewest { newest.arrived += arrivals }
+        } else if arrivals > 0 {
             if follows {
                 if animates {
                     spring.run(from: collectionView.contentOffset.y)
@@ -1029,6 +1364,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         if rowsChanged { reportShift(used, trail: landingTrail) }
         queueReadAhead()
+        // A scroll the screen asked for whose row left the list ends here.
+        if let seek, dataSource.indexPath(for: seek.id) == nil { endSeek(.notHeld) }
+    }
+
+    /// A row cell's id (only called for `.row`).
+    private func rowKey(_ id: CellID) -> Item.ID {
+        guard case .row(let rowID) = id else { preconditionFailure("not a row") }
+        return rowID
     }
 
     /// Whether `.end` shows a row (an end label).
@@ -1130,7 +1473,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
 
     private func windowY(_ attributes: UICollectionViewLayoutAttributes, bottom: Bool = false) -> CGFloat {
-        collectionView.convert(CGPoint(x: 0, y: bottom ? attributes.frame.maxY : attributes.frame.minY), to: nil).y
+        let y = bottom ? attributes.frame.maxY : attributes.frame.minY
+        // A host's list is measured in its own visible bounds: a page the host's ancestors move or
+        // scale whole (a push, a tab grid's zoom into a card) moves nothing the reader reads in it.
+        if hostFollows { return y - collectionView.contentOffset.y }
+        return collectionView.convert(CGPoint(x: 0, y: y), to: nil).y
     }
 
     private func windowY(of id: CellID, bottom: Bool = false) -> CGFloat? {
@@ -1184,8 +1531,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         defer { keeping = false }
         // While the reader scrolls the place isn't kept between passes (the scroll moves it; each
         // pass keeps it within itself, `holdAcrossPass`); it is taken again when the scroll ends.
-        let reading = collectionView.isTracking || collectionView.isDecelerating || scrollingToTop
-        guard loaded, !reading, !followsNewest, !spring.isRunning, collectionView.window != nil else {
+        let reading = collectionView.isTracking || collectionView.isDecelerating || scrollingToTop || seek != nil
+        guard loaded, !reading, !followsNewest, !hostHoldsPlace, !spring.isRunning, collectionView.window != nil else {
             kept = nil
             return
         }
@@ -1295,6 +1642,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     /// The newest-rows indicator's jump: a windowed model brings its newest rows back first.
     private func jumpToNewest() {
+        // A host owns its newest end (``PagedListEngineList``): it jumps there itself and says so
+        // (``hostMovedReader()``); the list never moves the offset behind its back.
+        guard !hostFollows else { return }
+        interruptSeek()
         showNewest?()
         followsNewest = true
         newest.arrived = 0
@@ -1364,6 +1715,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// row stays on it (keyboard, rotation, a row that grew); otherwise the bottom edge's move is
     /// answered as `pinning` says, and the reader is kept.
     private func didLayout() {
+        syncHostFollows()
         guard !keeping, !laying else {
             passHold = nil
             return
@@ -1388,6 +1740,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 takePassReading()
             }
             sampleShift(from: "layout")
+        }
+        if hostFollows {
+            // The host owns the insets, the bottom edge and the newest end: only a reader away from it
+            // is kept (rows above that sized themselves, a layout that landed off the main thread).
+            guard places else { return }
+            keepReader()
+            return
         }
         if direction == .up {
             let insets = collectionView.adjustedContentInset
@@ -1443,12 +1802,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         querying -= 1
     }
 
+    /// The text size changed: every row and header sizes again from the new size's table (measured
+    /// once per size), and the reader stays put.
     private func textSizeChanged() {
-        heights.removeAll()
+        keep(textSize: collectionView.traitCollection.preferredContentSizeCategory)
         layout.invalidateLayout()
         collectionView.layoutIfNeeded()
         keepReader()
-        if followsNewest { scrollToNewest() }
+        if followsNewest, !hostFollows { scrollToNewest() }
     }
 
     // MARK: Measuring layout shift
@@ -1624,12 +1985,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     // MARK: Prefetching
 
     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
+        forward?.collectionView(collectionView, prefetchItemsAt: indexPaths)
         guard let prefetch else { return }
         let rows = rowItems(at: indexPaths)
         if !rows.isEmpty { prefetch(rows) }
     }
 
     func collectionView(_ collectionView: UICollectionView, cancelPrefetchingForItemsAt indexPaths: [IndexPath]) {
+        forward?.collectionView?(collectionView, cancelPrefetchingForItemsAt: indexPaths)
         guard let cancelPrefetch else { return }
         let rows = rowItems(at: indexPaths)
         if !rows.isEmpty { cancelPrefetch(rows) }
@@ -1647,6 +2010,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
                                    targetContentOffset: UnsafeMutablePointer<CGPoint>) {
         pullToRefresh?.willEndDragging(targetContentOffset: targetContentOffset)
+        forward?.scrollViewWillEndDragging?(scrollView, withVelocity: velocity, targetContentOffset: targetContentOffset)
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -1654,6 +2018,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         defer { scrollDepth -= 1 }
         let y = scrollView.contentOffset.y
         let delta = y - lastOffsetY
+        // The layout's own correction (paid from the ledger below): never a host's move.
+        var paid = false
         lastOffsetY = y
         let userMove = scrollView.isTracking || scrollView.isDecelerating || scrollingToTop
         let personMoves = (scrollView.isTracking || scrollView.isDecelerating) && corrections == 0 && ownMoves == 0
@@ -1674,6 +2040,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         } else if ledger.pays(delta) {
             // The layout's own correction for a row above that changed height (UIKit may apply
             // several rows' corrections one at a time or together).
+            paid = true
             note("p", delta)
         } else if userMove {
             explainedMoves += 1
@@ -1696,7 +2063,15 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         pullToRefresh?.scrolled()
         // Only the person's moves decide whether the list follows its newest row: the list's own
         // slide or a correction under a resting finger is not them leaving it.
-        if personMoves {
+        if hostFollows, !userMove, !paid, corrections == 0, ownMoves == 0, !updating, !keeping,
+           collectionView.laying == 0, collectionView.layingLayer == 0, querying == 0 {
+            // The host moved the rows on purpose (a jump, Find, the keyboard, its insets): the
+            // reader's place is kept from here, never put back where it was.
+            takePlace()
+        }
+        if personMoves, hostFollows {
+            if onReading != nil, let id = readingRowID() { report(id) }
+        } else if personMoves {
             let wasFollowing = followsNewest
             // At the end of the rows shown is the newest row only when the list holds it: a windowed
             // list's newer-edge spinner is not followed (its rows come from disk, not live).
@@ -1707,6 +2082,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         updateAway()
         readAheadIfNear()
+        forward?.scrollViewDidScroll?(scrollView)
+        // The host decides in its own scroll handling whether the reader left the newest row.
+        syncHostFollows()
     }
 
     /// The row being read, by a hit test at the reader's top edge (cheap enough for every scroll step):
@@ -1743,32 +2121,41 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// the keyboard): the refresh indicator follows it and the rows answer it as in a layout pass.
     func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
         pullToRefresh?.scrolled()
-        didLayout()
+        // A host sets the insets and places the rows for them itself (``hostMovedReader()``).
+        if !hostFollows { didLayout() }
+        forward?.scrollViewDidChangeAdjustedContentInset?(scrollView)
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-        // The person's finger wins over the list's own slide; rows held for it count as new.
+        // The person's finger wins over the list's own slide and a scroll the screen asked for; rows
+        // held for it count as new.
+        interruptSeek()
         spring.stop()
         if heldArrivals > 0 {
             newest.arrived += heldArrivals
             heldArrivals = 0
         }
         probe?.scrolling?(true)
+        forward?.scrollViewWillBeginDragging?(scrollView)
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         if !decelerate {
-            settleOnNewest()
+            rest()
+            if !hostFollows { settleOnNewest() }
             takePlace()
             probe?.scrolling?(false)
         }
+        forward?.scrollViewDidEndDragging?(scrollView, willDecelerate: decelerate)
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         pullToRefresh?.endedDecelerating()
-        settleOnNewest()
+        rest()
+        if !hostFollows { settleOnNewest() }
         takePlace()
         probe?.scrolling?(false)
+        forward?.scrollViewDidEndDecelerating?(scrollView)
     }
 
     /// A scroll that ends at the newest end, after rows arrived there under the finger (they landed
@@ -1786,6 +2173,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
 
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        if let should = forward?.scrollViewShouldScrollToTop?(scrollView), !should { return false }
+        interruptSeek()
         spring.stop()
         if heldArrivals > 0 {
             newest.arrived += heldArrivals
@@ -1798,13 +2187,462 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
         scrollingToTop = false
-        followsNewest = direction == .down
-        if followsNewest { newest.arrived = 0 }
+        if !hostFollows {
+            followsNewest = direction == .down
+            if followsNewest { newest.arrived = 0 }
+        }
+        takePlace()
+        forward?.scrollViewDidScrollToTop?(scrollView)
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         scrollingToTop = false
+        rest()
         takePlace()
+        forward?.scrollViewDidEndScrollingAnimation?(scrollView)
+    }
+
+    // MARK: A host's newest end (PagedListEngineList)
+
+    /// The host's following changed since the list last looked: back on the newest row the arrivals
+    /// are seen and no place is kept; away from it, the place is taken where the reader is.
+    func syncHostFollows() {
+        guard let hostFollowing else { return }
+        let follows = hostFollowing()
+        guard follows != sawHostFollow else { return }
+        sawHostFollow = follows
+        if follows {
+            let cleared = newest.arrived != 0
+            newest.arrived = 0
+            kept = nil
+            // Read after the host's own scroll handling (where it decided it follows again): it hears
+            // the cleared count here, not at the next step that may never come.
+            if cleared { onHostNewestChange?() }
+        } else if !collectionView.isTracking, !collectionView.isDecelerating {
+            takePlace()
+        }
+    }
+
+    /// The host moves the rows on purpose while set; cleared, the place is taken where they are.
+    func setHostHoldsPlace(_ holds: Bool) {
+        guard hostHoldsPlace != holds else { return }
+        hostHoldsPlace = holds
+        if holds { kept = nil } else { takePlace() }
+    }
+
+    /// The host moved the rows on purpose (a jump, the keyboard): its following is read again (a jump
+    /// to the newest row clears the arrivals even when it moved no offset, so no scroll step read it),
+    /// and the place is taken again here.
+    func hostMovedReader() {
+        syncHostFollows()
+        guard loaded, !collectionView.isTracking, !collectionView.isDecelerating else { return }
+        takePlace()
+    }
+
+    /// Where row `id` is in the list now.
+    func indexPath(of id: Item.ID) -> IndexPath? { dataSource.indexPath(for: .row(id)) }
+
+    // MARK: Forwarded to the screen
+
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        // A row that comes into view shows its delete control as ``canEdit`` says now.
+        if canEdit != nil || !editableIDs.isEmpty { refreshEditAccessory(cell, at: indexPath) }
+        forward?.collectionView?(collectionView, willDisplay: cell, forItemAt: indexPath)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        forward?.collectionView?(collectionView, didEndDisplaying: cell, forItemAt: indexPath)
+    }
+
+    // MARK: Text sizes
+
+    /// `size` is shown: its table stays, and past ``keptTextSizes`` the size shown longest ago is
+    /// dropped (rows and headers).
+    private func keep(textSize size: UIContentSizeCategory) {
+        if textSizes.last == size { return }
+        textSizes.removeAll { $0 == size }
+        textSizes.append(size)
+        guard textSizes.count > Self.keptTextSizes else { return }
+        let dropped = textSizes.removeFirst()
+        heights = heights.filter { $0.key.size != dropped }
+        headHeights = headHeights.filter { $0.key.textSize != dropped }
+    }
+
+    /// Drops the heights used longest ago at `size` once its table passes ``heightCap(rows:)``,
+    /// down to three quarters of it, so a sort runs once per many measures.
+    private func boundHeights(at key: HeightTable) {
+        let cap = Self.heightCap(rows: items.count)
+        guard let table = heights[key], table.count > cap else { return }
+        let keep = cap - cap / 4
+        let kept = table.sorted { $0.value.used > $1.value.used }.prefix(keep)
+        heights[key] = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+    }
+
+    /// Rows the list no longer holds keep their height (and the value it was measured for) up to
+    /// ``absentHeightCap(rows:)`` per text size, the ones used longest ago going first: a cleared
+    /// filter measures nothing again, and a windowed model's spilled values are not kept here past it.
+    private func boundAbsentHeights(at key: HeightTable) {
+        guard let table = heights[key], table.count > items.count else { return }
+        let cap = Self.absentHeightCap(rows: items.count)
+        let absent = table.filter { items[$0.key] == nil }
+        guard absent.count > cap else { return }
+        var kept = table
+        for (id, _) in absent.sorted(by: { $0.value.used < $1.value.used }).prefix(absent.count - (cap - cap / 4)) {
+            kept[id] = nil
+        }
+        heights[key] = kept
+    }
+    /// The most heights kept for rows the list no longer holds: as many as it holds, at least 250.
+    static func absentHeightCap(rows: Int) -> Int { max(rows, 250) }
+
+    // MARK: Holding updates
+
+    /// The list cells: the grouped look's, and a list that edits (their delete control).
+    private var usesListCells: Bool { appearance == .insetGrouped || canEdit != nil }
+
+    /// A finger on the list or a fling, outside a scroll's own end callbacks.
+    private var isMoving: Bool {
+        menuOpen || seek != nil || scrollingToTop || spring.isRunning
+            || (!endingScroll && (collectionView.isTracking || collectionView.isDecelerating))
+    }
+    /// A row's context menu is open (from `willDisplayContextMenu` until it closes): reorders wait.
+    private(set) var menuOpen = false
+
+    /// On screen, at rest, at the top of the list.
+    private var isAtRestAtTop: Bool {
+        collectionView.window != nil && !isMoving && seek == nil
+            && collectionView.contentOffset.y + collectionView.adjustedContentInset.top <= 0.5
+    }
+
+    /// `given` holds the rows shown, no more and no fewer, in another order or other sections (a row
+    /// into or out of Needs You, a pin): a reorder. A value-only change is not one.
+    private func isReorder(_ given: [PagedListSection<Item>]) -> Bool {
+        let ids = given.flatMap { $0.items.map(\.id) }
+        guard ids.count == order.count, Set(ids) == Set(order) else { return false }
+        if ids != order { return true }
+        let shown: [(String, Int)] = shape.compactMap { part in
+            if case .rows(let id, _, _) = part.key { (id, part.count) } else { nil }
+        }
+        let next = given.map { ($0.id, $0.items.count) }
+        return !shown.elementsEqual(next) { $0.0 == $1.0 && $0.1 == $1.1 }
+    }
+
+    /// The sections as shown, with `given`'s values for their rows and their headers: what a held
+    /// reorder draws until the list rests.
+    private func shownSections(withValuesOf given: [PagedListSection<Item>]) -> [PagedListSection<Item>] {
+        var values: [Item.ID: Item] = [:]
+        var givenHeads: [String: Head] = [:]
+        for section in given {
+            givenHeads[section.id] = Head(header: section.header, footer: section.footer, info: section.info)
+            for item in section.items { values[item.id] = item }
+        }
+        var sections: [PagedListSection<Item>] = []
+        var at = 0
+        for part in shape {
+            guard case .rows(let id, _, _) = part.key else { continue }
+            let ids = order[at ..< min(order.count, at + part.count)]
+            at += part.count
+            let head = givenHeads[id] ?? heads[id]
+            sections.append(PagedListSection(id, items: ids.compactMap { values[$0] ?? items[$0] },
+                                             header: head?.header, footer: head?.footer, info: head?.info))
+        }
+        return sections
+    }
+
+    /// The list rests (a scroll's end callback): a held reorder lands now.
+    private func rest() {
+        endingScroll = true
+        applyHeldReorder()
+        endingScroll = false
+    }
+
+    private func applyHeldReorder() {
+        guard let held = heldReorder, !isMoving else { return }
+        // Away: the rest check sleeps until the list comes back (``cameBack()`` applies it).
+        guard collectionView.window != nil else {
+            stopWatchingForRest()
+            return
+        }
+        heldReorder = nil
+        restedReorders += 1
+        update(sections: held.sections, edge: held.edge, newerEdge: held.newerEdge)
+    }
+
+    private func watchForRest() {
+        guard restTimer == nil else { return }
+        // A run-loop timer in the common modes, not the main queue: code that spins the run loop from
+        // inside a main-queue block (a test host, a modal) never drains that queue.
+        // The controller stops it once the reorder lands (``heldReorder``); a controller gone first
+        // leaves a timer that does nothing until the run loop drops it with the list.
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyHeldReorder() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        restTimer = timer
+    }
+
+    private func stopWatchingForRest() {
+        restTimer?.invalidate()
+        restTimer = nil
+    }
+
+    /// Back on screen: the update held while away applies before the first frame.
+    private func cameBack() {
+        guard let held = heldAway else {
+            // A reorder held under a fling when the screen was pushed lands before the first frame too.
+            if heldReorder != nil {
+                if isMoving { watchForRest() } else { applyHeldReorder() }
+            }
+            return
+        }
+        heldAway = nil
+        update(sections: held.sections, edge: held.edge, newerEdge: held.newerEdge)
+    }
+
+    // MARK: Scrolling from the screen
+
+    /// Lets `control` scroll this list and read it.
+    func attach(_ control: PagedListControl<Item.ID>?) {
+        guard control !== attachedControl else { return }
+        // A control another list has attached since is that list's now: leave it alone.
+        if let old = attachedControl, old.owner === self {
+            // A control the screen replaced or removed no longer moves or reads this list.
+            old.scroll = nil
+            old.bottom = nil
+            old.frame = nil
+        }
+        attachedControl = control
+        guard let control else { return }
+        control.owner = self
+        control.scroll = { [weak self] id, position, animated, completion in
+            guard let self else {
+                completion?(.notHeld)
+                return
+            }
+            self.scroll(to: id, at: position, animated: animated, completion: completion)
+        }
+        control.bottom = { [weak self] in self?.visibleBottom ?? .infinity }
+        control.frame = { [weak self] id in self?.frame(of: id) }
+    }
+
+    /// The control the screen attached (``attach(_:)``).
+    private weak var attachedControl: PagedListControl<Item.ID>?
+
+    /// Where the visible area ends, from the list's top edge.
+    var visibleBottom: CGFloat { collectionView.bounds.height - collectionView.adjustedContentInset.bottom }
+
+    /// Row `id`'s frame from the list's top edge (nil: not held).
+    func frame(of id: Item.ID) -> CGRect? {
+        guard let indexPath = dataSource.indexPath(for: .row(id)),
+              let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { return nil }
+        return frame.offsetBy(dx: 0, dy: -collectionView.contentOffset.y)
+    }
+
+    /// Scrolls row `id` to `position` (``PagedListControl/scrollTo(_:at:animated:completion:)``). The
+    /// move is the list's own (the shift measure explains it, ``moveOffset(to:)``); the reader isn't
+    /// put back while it runs, and the place it ends at is kept. Animated, it rides a spring whose
+    /// target is read each frame, so rows that land or size themselves on the way retarget it.
+    func scroll(to id: Item.ID, at position: PagedListScrollPosition, animated: Bool,
+                completion: ((PagedListScrollResult) -> Void)?) {
+        seekRequests += 1
+        let request = seekRequests
+        endSeek(.interrupted)
+        // The ended scroll's completion asked for another one (running, or already ended): that one
+        // wins, this one ends here.
+        if seekRequests != request {
+            completion?(.interrupted)
+            return
+        }
+        // The person's finger, the newest-rows slide, the status bar's scroll to top, or a path that
+        // just interrupted a scroll (its completion asking again): they own the offset now.
+        if interrupting || collectionView.isTracking || spring.isRunning || scrollingToTop {
+            completion?(.interrupted)
+            return
+        }
+        guard loaded, collectionView.window != nil, dataSource.indexPath(for: .row(id)) != nil else {
+            completion?(.notHeld)
+            return
+        }
+        collectionView.layoutIfNeeded()
+        let align: Seek.Align
+        switch position {
+        case .top: align = .top
+        case .center: align = .center
+        case .visible:
+            guard let frame = frame(of: id) else {
+                completion?(.notHeld)
+                return
+            }
+            let top = collectionView.adjustedContentInset.top
+            if frame.minY < top - 0.5 || frame.height > visibleBottom - top {
+                align = .top
+            } else if frame.maxY > visibleBottom + 0.5 {
+                align = .bottom
+            } else {
+                // It shows already: nothing moves.
+                completion?(.arrived)
+                return
+            }
+        }
+        // The screen moves the list: the newest-rows slide and a fling stop where they are.
+        spring.stop()
+        if heldArrivals > 0 {
+            newest.arrived += heldArrivals
+            heldArrivals = 0
+        }
+        // Not following before the fling stops: an end callback UIKit runs inside the stop must not
+        // start the newest-rows slide beside this scroll.
+        heldHeight = 0
+        followsNewest = false
+        kept = nil
+        if collectionView.isDecelerating { collectionView.setContentOffset(collectionView.contentOffset, animated: false) }
+        spring.stop()
+        seek = Seek(id: .row(id), align: align, completion: completion)
+        if animated, !UIAccessibility.isReduceMotionEnabled {
+            seekSpring.run(from: collectionView.contentOffset.y)
+            return
+        }
+        // A jump: rows on the way size themselves as they come into view, so the place is read again
+        // until it holds.
+        for _ in 0 ..< 4 {
+            guard let y = seekTarget(), abs(y - collectionView.contentOffset.y) > 0.25 else { break }
+            moveOffset(to: y)
+            collectionView.layoutIfNeeded()
+        }
+        let off = seekTarget().map { abs($0 - collectionView.contentOffset.y) > 0.5 } ?? false
+        endSeek(off ? .interrupted : .arrived)
+    }
+
+    /// Where the running scroll puts the offset now (nil: its row left the list).
+    private func seekTarget() -> CGFloat? {
+        guard let seek, let indexPath = dataSource.indexPath(for: seek.id),
+              let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { return nil }
+        let insets = collectionView.adjustedContentInset
+        let visible = collectionView.bounds.height - insets.top - insets.bottom
+        let y: CGFloat = switch seek.align {
+        case .top: frame.minY - insets.top
+        case .center: frame.midY - insets.top - visible / 2
+        case .bottom: frame.maxY - insets.top - visible
+        }
+        return min(max(y, -insets.top), maxOffsetY)
+    }
+
+    /// Ends the running scroll, once: the list follows its newest row if it ended there, keeps the
+    /// place it ended at, and tells the screen how it ended.
+    private func endSeek(_ result: PagedListScrollResult) {
+        guard let ended = seek else { return }
+        seek = nil
+        seekSpring.stop()
+        followsNewest = distanceToNewest <= 4 && newerEdge == .end
+        if followsNewest { newest.arrived = 0 }
+        updateAway()
+        takePlace()
+        readAheadIfNear()
+        let held = dataSource.indexPath(for: ended.id) != nil
+        ended.completion?(result == .arrived && !held ? .notHeld : result)
+        // A reorder held while the scroll ran lands now (unless the completion started another).
+        applyHeldReorder()
+    }
+
+    /// Ends the running scroll because the person or the list takes the offset: a scroll asked from
+    /// its completion is refused (``PagedListScrollResult/interrupted``).
+    private func interruptSeek() {
+        interrupting = true
+        defer { interrupting = false }
+        endSeek(.interrupted)
+    }
+
+    /// A scroll the screen asked for runs (tests).
+    var isSeeking: Bool { seek != nil }
+
+    // MARK: Context menu and editing
+
+    func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+                        point: CGPoint) -> UIContextMenuConfiguration? {
+        guard let contextMenu, indexPaths.count == 1, case .row(let id)? = dataSource.itemIdentifier(for: indexPaths[0]),
+              let item = items[id], let menu = contextMenu(item) else { return nil }
+        // Built once, as the press begins, from the row's value then. Reorders wait while it is open
+        // (``menuOpen``), so the row under the finger keeps its place; the row's id names the menu.
+        return UIContextMenuConfiguration(identifier: "\(id)" as NSString, previewProvider: nil) { _ in menu }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, willDisplayContextMenu configuration: UIContextMenuConfiguration,
+                        animator: (any UIContextMenuInteractionAnimating)?) {
+        menuOpened()
+    }
+
+    /// A list with no ``contextMenu`` answers none of the menu methods, so UICollectionView installs
+    /// no context-menu interaction of its own over rows that carry their own SwiftUI `.contextMenu`.
+    nonisolated override func responds(to selector: Selector!) -> Bool {
+        if !answersMenus, let selector, pagedListMenuSelectors.contains(selector) { return false }
+        return super.responds(to: selector)
+    }
+    /// Whether ``contextMenu`` is set, readable from ``responds(to:)`` (UIKit asks on the main thread).
+    nonisolated(unsafe) private var answersMenus = false
+
+    /// A row's menu opened: reorders wait until it closes.
+    func menuOpened() { menuOpen = true }
+
+    func collectionView(_ collectionView: UICollectionView, willEndContextMenuInteraction configuration: UIContextMenuConfiguration,
+                        animator: (any UIContextMenuInteractionAnimating)?) {
+        guard let animator else {
+            menuClosed()
+            return
+        }
+        animator.addCompletion { [weak self] in self?.menuClosed() }
+    }
+
+    /// The menu closed: a reorder held while it was open lands.
+    func menuClosed() {
+        menuOpen = false
+        applyHeldReorder()
+    }
+
+    /// The screen's EditButton: rows ``canEdit`` accepts show their delete control.
+    func setEditing(_ editing: Bool) {
+        refreshEditAccessories()
+        let editing = editing && canEdit != nil
+        guard collectionView.isEditing != editing else { return }
+        collectionView.isEditing = editing
+        // The delete control narrows a row's content: rows size again (from heights measured in the
+        // same mode), and the reader stays put.
+        guard loaded, !editableIDs.isEmpty else { return }
+        layout.invalidateLayout()
+        collectionView.layoutIfNeeded()
+        keepReader()
+    }
+
+    /// Whether row `id` shows its delete control now (edit mode, a row ``canEdit`` accepts).
+    private func showsDeleteControl(_ id: Item.ID) -> Bool {
+        collectionView.isEditing && editableIDs.contains(id)
+    }
+
+    /// `resizes`: a visible row whose control changed sizes again now (never from `willDisplay`, which
+    /// runs inside a layout pass: a cell about to show is sized by that pass).
+    private func refreshEditAccessory(_ cell: UICollectionViewCell, at indexPath: IndexPath, resizes: Bool = false) {
+        guard let listCell = cell as? UICollectionViewListCell, let id = rowID(at: indexPath), let item = items[id] else { return }
+        let editable = canEdit?(item) ?? false
+        if editable { editableIDs.insert(id) } else { editableIDs.remove(id) }
+        guard editable == listCell.accessories.isEmpty else { return }
+        listCell.accessories = editable ? [.delete(displayed: .whenEditing)] : []
+        // Its width changes in edit mode: it sizes again from the matching height table.
+        if resizes, collectionView.isEditing, loaded {
+            var snapshot = dataSource.snapshot()
+            if snapshot.indexOfItem(.row(id)) != nil {
+                snapshot.reconfigureItems([.row(id)])
+                dataSource.apply(snapshot, animatingDifferences: false)
+            }
+        }
+    }
+
+    /// A screen's `canEdit` that now answers differently for a row on screen (a permission revoked)
+    /// shows or hides that row's delete control at once, without a new value for the row.
+    private func refreshEditAccessories() {
+        guard canEdit != nil || !editableIDs.isEmpty else { return }
+        for cell in collectionView.visibleCells {
+            guard let indexPath = collectionView.indexPath(for: cell) else { continue }
+            refreshEditAccessory(cell, at: indexPath, resizes: true)
+        }
     }
 
     // MARK: Swipe actions
