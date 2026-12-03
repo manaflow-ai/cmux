@@ -131,6 +131,28 @@ impl Facts {
         }
     }
 
+    /// Whether a confirmed install grants `scope` when the app asks for it: never an elevated
+    /// scope (its own confirmation sheet) or one the tier may never hold. The consent card lists
+    /// only these (`apps.catalog.get` scope rows' `granted_on_install`), so the card and the
+    /// grants agree.
+    pub fn grants_on_install(&self, scope: &str) -> bool {
+        !is_elevated(scope) && self.tier_may_hold(scope)
+    }
+
+    /// What the consent card showed, as one value: the tier and both scope lists (the card's
+    /// rows and their `granted_on_install` follow from these). `apps.catalog.get` returns it, the
+    /// card sends it back with the install, and the install refuses a different one
+    /// ([`Reject::ScopesChanged`]): a local app's manifest may change between the card and
+    /// the click, and the person must not grant a scope they never saw.
+    pub fn scopes_digest(&self) -> String {
+        use sha2::{Digest as _, Sha256};
+        // JSON, so no two different lists encode alike (sets serialize sorted).
+        let shown = serde_json::json!({
+            "tier": self.tier, "scopes": self.requested, "optionalScopes": self.optional,
+        });
+        Sha256::digest(shown.to_string()).iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
     /// Grants and sandbox after a confirmed install: exactly what the
     /// consent card listed and the person confirmed (`AppsPageConfirmations`
     /// lists `scopes`, and `optionalScopes` too when the install asks for
@@ -146,7 +168,7 @@ impl Facts {
             .requested
             .iter()
             .chain(optional)
-            .filter(|s| !is_elevated(s) && self.tier_may_hold(s))
+            .filter(|s| self.grants_on_install(s))
             .cloned()
             .collect();
         let reaches_out = grants.iter().any(|s| cmux_app_manifest::scope_reaches_out(s));
@@ -284,6 +306,11 @@ pub struct SetOp {
     /// `optionalScopes`, so the install grants them too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub grant_optional: bool,
+    /// With `installed: true`: the [`Facts::scopes_digest`] of the consent card the person
+    /// confirmed. A different one refuses the install; a local app installed without one gets
+    /// the tier defaults (no card is behind the call).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scopes_digest: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -343,6 +370,8 @@ pub enum Reject {
     NotInstalled,
     /// The same key was used for a different op.
     KeyConflict,
+    /// The app's scopes changed after the consent card the install came from.
+    ScopesChanged,
     BadRequest(&'static str),
 }
 
@@ -357,6 +386,7 @@ impl Reject {
             Self::FirstPartyHideOnly => "apps.first_party_hide_only",
             Self::NotInstalled => "apps.notInstalled",
             Self::KeyConflict => "idempotency.conflict",
+            Self::ScopesChanged => "apps.scopes_changed",
             Self::BadRequest(_) => "bad-request",
         }
     }
@@ -377,6 +407,9 @@ impl Reject {
             }
             Self::NotInstalled => "the app is not installed".into(),
             Self::KeyConflict => "this idempotency key was used for a different change".into(),
+            Self::ScopesChanged => {
+                "the app's permissions changed since its card was shown: open it again".into()
+            }
             Self::BadRequest(message) => (*message).into(),
         }
     }
@@ -541,15 +574,26 @@ fn reduce_set(mirror: &Mirror, set: &SetOp, facts: Option<&Facts>) -> Result<Out
     let installing = set.installed == Some(true) && !before.installed;
     let uninstalling = set.installed == Some(false) && before.installed;
     let mut effects = Vec::new();
-    let mut record = if installing && facts.source == Source::Local {
-        // A local app is the person's own folder, added without a consent
-        // card: it starts with the tier's defaults (sandboxed, read scopes).
-        fresh(facts, Source::Local)
-    } else if installing {
+    let mut record = if installing {
         // Installing needs origin user: the person confirmed the consent
-        // card, so the app gets what the card listed.
-        let (grants, sandboxed) = facts.confirmed_install(set.grant_optional);
-        Record { grants, sandboxed, ..fresh(facts, Source::User) }
+        // card (a local app's too: `cmux ext dev` and `ext add` ask with it),
+        // so the app gets what the card listed, and only while the app still
+        // asks for what the card showed (`scopes_digest`). A local app stays
+        // local, so its folder's reloads keep reaching it. A local app
+        // installed with no card digest (an older client, a script;
+        // `local_reload::seed_customize` installs with no card too) keeps the
+        // tier defaults: its manifest is the maker's file, unreviewed.
+        if set.scopes_digest.as_ref().is_some_and(|shown| *shown != facts.scopes_digest()) {
+            return Err(Reject::ScopesChanged);
+        }
+        let local = facts.source == Source::Local;
+        let (grants, sandboxed) = if local && set.scopes_digest.is_none() {
+            facts.install_defaults()
+        } else {
+            facts.confirmed_install(set.grant_optional)
+        };
+        let source = if local { Source::Local } else { Source::User };
+        Record { grants, sandboxed, ..fresh(facts, source) }
     } else if uninstalling {
         effects.push(Effect::StopHost(set.app.clone()));
         effects.push(Effect::ClearStorage(set.app.clone()));
