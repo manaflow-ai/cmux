@@ -81,7 +81,9 @@ NIGHTLY_TREE_JOBS = ("publish", "publish-tree", "mark-tree-commits")
 # RFD 0021 route by need: the essential nightly controls take the same attempt-1 pin, so no essential nightly job
 # shares a label with PR lanes (no PR job may ask for it: tests/test_ci_nightly_labels_reserved.py).
 NIGHTLY_CONTROL_JOBS = ("reject-untrusted-pin-ref", "push-gate", "tree-preflight", "tree-owner-wait",
-                        "darwin-fallback-plan", "verify-publish", "adopt-commit-manifest", "verify-cdn-publication")
+                        "darwin-fallback-plan", "verify-publish", "adopt-commit-manifest", "verify-cdn-publication",
+                        # #72187: a compile red ends the Linux legs' wait, and a lost leg's retry plan, on the same pin.
+                        "stop-linux-legs-on-compile-red", "linux-retry-plan")
 NIGHTLY_PINNED_JOBS = NIGHTLY_TREE_JOBS + NIGHTLY_CONTROL_JOBS
 NIGHTLY_ARM = "github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || "
 # cmux_next_ daemon tests: a nightly rerun leaves the pool that failed it (#64136), and the push that saves the test
