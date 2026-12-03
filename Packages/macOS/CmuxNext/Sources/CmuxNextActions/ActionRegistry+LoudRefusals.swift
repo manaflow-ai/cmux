@@ -5,6 +5,10 @@
 // silent (`DisabledActionRunIsSilentTests`); the menus and palette show such rows disabled with the
 // reason, so they never run them, and a caller (palette, CLI, MCP) gets the reason as before.
 extension ActionRegistry {
+    /// The chat moves between machines (Move to Cloud, Bring Back Local, Move to Another Machine, Transfer
+    /// Local): the default ``loudRefusals``, the actions a sidebar drop and the move shortcuts run.
+    public static let chatMoves: Set<ActionID> = ["cloudMove", "cloudBringBack", "cloudMoveToMachine", "cloudTransferLocal"]
+
     /// Whether a refused run of `id` (disabled, its feature turned off, refused for its target) says why.
     public func refusesAloud(_ id: ActionID) -> Bool { loudRefusals.contains(canonicalID(for: id)) }
 

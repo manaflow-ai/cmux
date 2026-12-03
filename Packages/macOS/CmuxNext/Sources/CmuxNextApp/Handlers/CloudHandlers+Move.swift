@@ -46,8 +46,6 @@ extension CloudHandlers {
             return services.cloud.uploads.uploader(tab: tab, services: services) == nil && AgentPeerUploads.target(tab: tab, services: services) == nil
                 && services.agentTabs.gitLink?(tab)?.isLocal == true
         }
-        // A refused drop or shortcut of a move says why (``ActionRegistry/refusesAloud(_:)``), never a silent snap back.
-        registry.loudRefusals.formUnion([CloudMove.action, CloudBringBack.action, CloudBringBack.toMachine, CloudTransferLocal.action])
         bind(CloudMove.action, registry, reason: reason) { invocation in
             if CloudMoveAsks.isAgent(invocation) { return try services.cloud.moveAsks.ask(invocation, services: services) }
             try CloudMove(services: services).start(invocation, context: context)

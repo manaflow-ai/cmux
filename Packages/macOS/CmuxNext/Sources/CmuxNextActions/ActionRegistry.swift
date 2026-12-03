@@ -170,9 +170,7 @@ public final class ActionRegistry {
     /// Writes a Copy row's text (the App's `AppActionContext.copy`): to the general pasteboard; a test,
     /// whose host may reach no pasteboard, records it instead.
     @ObservationIgnored public var copyText: @MainActor (String) -> Void = { NSPasteboard.general.clearContents(); NSPasteboard.general.setString($0, forType: .string) }
-    /// Actions whose refused run says why (``refusesAloud(_:)``) where every other disabled action's run
-    /// is silent: a sidebar drop or shortcut that moves a chat between machines.
-    @ObservationIgnored public var loudRefusals: Set<ActionID> = []
+    @ObservationIgnored public var loudRefusals: Set<ActionID> = ActionRegistry.chatMoves // refused runs say why (``refusesAloud(_:)``)
     /// Sees every `refuse(_:quiet:)` reason and whether it is quiet (the App logs it; a loud one shows the HUD).
     @ObservationIgnored public var refusalObserver: (@MainActor (_ reason: String, _ quiet: Bool) -> Void)?
     /// Sees the remote half of an ``ActionEffect`` fail after its local change was rolled back, with

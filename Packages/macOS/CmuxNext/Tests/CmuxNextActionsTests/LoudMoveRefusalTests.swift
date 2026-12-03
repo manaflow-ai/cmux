@@ -12,7 +12,7 @@ struct LoudMoveRefusalTests {
 
     private static func registry(loud: Bool) -> (ActionRegistry, () -> [(String, Bool)]) {
         let registry = ActionRegistry.standard()
-        if loud { registry.loudRefusals.insert(id) }
+        registry.loudRefusals = loud ? [id] : []
         var refusals: [(String, Bool)] = []
         registry.refusalObserver = { refusals.append(($0, $1)) }
         return (registry, { refusals })
@@ -44,6 +44,11 @@ struct LoudMoveRefusalTests {
         registry.bind(Self.id, unavailable: { Self.reason }, invoke: { _ in })
         #expect(!registry.perform(Self.id, invocation: ActionInvocation(origin: .user)))
         #expect(refusals().isEmpty)
+    }
+
+    @Test func theChatMovesRefuseAloud() {
+        #expect(ActionRegistry.standard().loudRefusals == ["cloudMove", "cloudBringBack", "cloudMoveToMachine", "cloudTransferLocal"])
+        #expect(!ActionRegistry.standard().refusesAloud(Self.id))
     }
 
     /// The palette (a reporting caller) shows the reason on its row: the App's notice stays down.
