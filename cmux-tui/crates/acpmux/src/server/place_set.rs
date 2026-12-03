@@ -420,7 +420,7 @@ pub(super) async fn cancel(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
         let mode = hub.place_mode_of(&session);
         let running = cancels().lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned();
         let Some(running) = running else {
-            chats.push(chat(&id, State::Pinned, &mode, &[], Some(format!("this chat has no move to cancel (debug: registered {:?}, stand {:?}, pending {})", cancels().lock().unwrap_or_else(|e| e.into_inner()).keys().collect::<Vec<_>>(), stand_of(&id).is_some(), pending::exists(&id)))));
+            chats.push(chat(&id, State::Pinned, &mode, &[], Some("this chat has no move to cancel".into())));
             continue;
         };
         if session.moving().is_some() {

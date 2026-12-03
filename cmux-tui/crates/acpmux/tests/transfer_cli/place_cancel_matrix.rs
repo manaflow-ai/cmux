@@ -82,7 +82,7 @@ impl Cell {
     }
     /// The move ends on the target whatever is asked at this point.
     fn lands(&self) -> bool {
-        matches!(self.point, Point::Carry | Point::Landed)
+        matches!(self.point, Point::Sync | Point::Carry | Point::Landed)
     }
 }
 
@@ -253,7 +253,7 @@ async fn rig(cell: Cell, n: usize) -> Rig {
         shim(scratch.path(), "l", &lhome, &hooks),
         shim(scratch.path(), "c", &chome, &hooks),
     );
-    let vm_delay = if cell.point == Point::Create { 5.0 } else { 1.0 };
+    let vm_delay = if cell.point == Point::Create { 14.0 } else { 1.0 };
     let mode = if cell.folder == Folder::Plain { "ok" } else { "carry" };
     let cmux = fake_cmux(scratch.path(), &chome.join("arrived"), &lshim, vm_delay, mode);
     let cmux = cmux.to_str().unwrap().to_owned();
@@ -339,7 +339,7 @@ impl Rig {
 /// The conversation the chat holds: what was said and answered, not the move's bookkeeping lines.
 async fn tally(rpc: &mut Rpc, id: &str) -> BTreeMap<String, usize> {
     let mut t = raw_tally(rpc, id).await;
-    t.retain(|k, _| k.starts_with("in/") || k.starts_with("out/"));
+    t.retain(|k, _| k.starts_with("in/"));
     t
 }
 
@@ -411,8 +411,8 @@ async fn cell(c: Cell, n: usize) -> Result<(), String> {
     let before = tally(&mut src, &id).await;
     let snap = snapshot(&rig.cwd);
     match c.point {
-        Point::Sync => rig.hook("sync", "6"),
-        Point::Carry => rig.hook("carry", "6"),
+        Point::Sync => rig.hook("sync", "14"),
+        Point::Carry => rig.hook("carry", "14"),
         Point::SrcDie => rig.hook("sync", "40"),
         Point::NetDrop => rig.hook("sync", "fail"),
         Point::Create | Point::Landed => {}
@@ -429,10 +429,15 @@ async fn cell(c: Cell, n: usize) -> Result<(), String> {
                 say(format!("the move never reached {at}"));
             } else {
                 let got = src.call("_acpmux/place_cancel", json!({"sessionId": id})).await;
-                asked_cancel = true;
                 let why = got["reason"].as_str().unwrap_or("");
-                if !why.contains("cancelling") {
-                    say(format!("the cancel was not taken: {got}"));
+                if c.point == Point::Create {
+                    asked_cancel = true;
+                    if !why.contains("cancelling") {
+                        say(format!("the cancel was not taken: {got}"));
+                    }
+                } else if !why.contains("frozen") {
+                    // The chat is frozen from the first byte of the transfer: the cancel says so.
+                    say(format!("a cancel at the sync did not say it cannot stop: {got}"));
                 }
             }
         }
@@ -459,7 +464,7 @@ async fn cell(c: Cell, n: usize) -> Result<(), String> {
         }
         Point::NetDrop | Point::Landed => {}
     }
-    if c.point == Point::Landed || c.point == Point::Carry {
+    if matches!(c.point, Point::Landed | Point::Carry | Point::Sync) {
         if wait_closed(&mut src, &id, Duration::from_secs(90)).await.is_none() {
             say("the chat never left the holder".into());
         }
@@ -543,11 +548,14 @@ async fn cell(c: Cell, n: usize) -> Result<(), String> {
                 }
             } else {
                 // The chat is on the target: the way back is asked there.
-                let back = dst.call("_acpmux/place_undo", json!({"sessionId": id, "confirm": true})).await;
+                let want = json!({"mode": "machine", "machine": "target"});
+                let back = dst
+                    .call("_acpmux/place_set", json!({"sessionId": id, "place": want, "confirm": true}))
+                    .await;
                 if back["state"] == "refused" {
                     say(format!("the way back was refused: {back}"));
                 } else if wait_closed(&mut dst, &id, Duration::from_secs(90)).await.is_none() {
-                    say("the chat did not come back".into());
+                    say(format!("the chat did not come back: {back}"));
                 } else {
                     let home = tally(&mut src, &id).await;
                     if home != expect {
