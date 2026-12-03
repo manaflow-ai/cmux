@@ -98,6 +98,46 @@ import UIKit
         #expect(unconfigured.isEmpty, "rows \(unconfigured) were not configured for the new session (same cell object: \(reused))")
     }
 
+    /// Review r1 of #73143, findings 1 and 2: off screen (a screen pushed over the chat) PagedList
+    /// holds each update and applies the latest on return. The layout kept installing the new items
+    /// while the collection view still held the old rows (a layout pass then read rows that did not
+    /// exist), and only the last reload's redraws reached the apply, so a replaced session's rows
+    /// kept the old session's cells.
+    @Test func updatesWhileOffScreenWaitAndApplyTogetherOnReturn() throws {
+        let transcript = try transcript()
+        defer { transcript.window.isHidden = true }
+        let list = transcript.controller.transcriptList
+        let held = list.collectionView.numberOfItems(inSection: 0)
+        // A screen is pushed over the chat: its view leaves the window.
+        let cover = UIViewController()
+        transcript.window.rootViewController = cover
+        transcript.settle()
+        try #require(list.collectionView.window == nil)
+        // Turns stream in, then the session is replaced (a replay with the same turn ids), then a
+        // token lands: three reloads while away.
+        transcript.store.apply(.batch((60..<63).flatMap { SmoothChatTests.turn($0) }))
+        transcript.settle()
+        let replay = AgentChatStore(source: SmoothChatTests.Silent())
+        replay.nextFrame = nil
+        replay.apply(.batch((0..<63).flatMap { SmoothChatTests.turn($0) }))
+        list.show(store: replay)
+        transcript.settle()
+        replay.apply(.batch(SmoothChatTests.turn(63, finished: false)))
+        transcript.settle()
+        #expect(list.layout.items.count == list.collectionView.numberOfItems(inSection: 0),
+                "off screen the layout counts \(list.layout.items.count) rows, the collection view \(list.collectionView.numberOfItems(inSection: 0))")
+        #expect(list.collectionView.numberOfItems(inSection: 0) == held, "nothing applied off screen")
+        // Back on screen: the latest update applies, and every shown row is drawn for the new store.
+        transcript.window.rootViewController = transcript.controller
+        transcript.controller.view.layoutIfNeeded()
+        transcript.settle()
+        #expect(list.layout.items.count == list.collectionView.numberOfItems(inSection: 0))
+        #expect(list.collectionView.numberOfItems(inSection: 0) > held, "the turns that came while away show")
+        let unconfigured = list.visibleRowIDs.filter { list.lookup.shownPool[$0] == nil }
+        #expect(!list.visibleRowIDs.isEmpty)
+        #expect(unconfigured.isEmpty, "rows \(unconfigured) still show the old session's cells")
+    }
+
     @Test func anOlderPageAboveAReaderMovesNothingTheyRead() throws {
         let transcript = try transcript(turns: 30 ..< 90, earlier: true)
         defer { transcript.window.isHidden = true }

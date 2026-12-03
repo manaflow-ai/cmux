@@ -154,8 +154,17 @@ public final class PagedListEngineList<Item: Identifiable & Equatable> where Ite
     }
 
     /// Rows that arrived at the newest end while the reader was away (counted in each update), and
-    /// whether they are away (from each scroll step). The host reads it after both.
+    /// whether they are away (from each scroll step). The host reads it after both, and on
+    /// ``newestChanged``. Its `jump` does nothing here: the host jumps to the newest row itself and
+    /// calls ``readerMoved()``.
     public var newest: PagedListNewest { controller.newest.value }
+
+    /// Called when ``newest`` changed outside an update: the host's ``follows`` turned true (in its
+    /// own scroll handling, after which the list cleared the arrivals), so a pill reads it again.
+    public var newestChanged: (() -> Void)? {
+        get { controller.onHostNewestChange }
+        set { controller.onHostNewestChange = newValue }
+    }
 
     /// Collection view and scroll callbacks the list does not keep for itself (cells displayed, a
     /// prefetch, the scroll's steps), forwarded after the list's own handling.
