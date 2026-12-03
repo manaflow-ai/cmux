@@ -76,10 +76,13 @@ final class CEFInTreeHosting {
     weak var view: CEFHostView?
     /// The page container, made on the first request and kept for the host's life.
     private(set) var container: CEFInTreePageView?
-    /// The page's view as the fork returned it (its `WebContentsViewCocoa`); nil while not in tree.
-    private(set) var page: NSView?
+    /// The page's view as the fork returned it (its `WebContentsViewCocoa`); nil while not in tree, and then the container
+    /// covers nothing (``willPresent(browser:)``).
+    private(set) var page: NSView? {
+        didSet { if page == nil { container?.cover(nil) } }
+    }
     private(set) var browser: Int32?
-    private var calls: CEFInTreeCalls?
+    private(set) var calls: CEFInTreeCalls?
     private var retryArmed = false
     private var scheduled = false
     /// The fork refused this host's page twice: the page went back to its own window (layer hosting).
@@ -125,6 +128,8 @@ final class CEFInTreeHosting {
     /// A tab of the page window shows: an armed retry runs; a page whose content view left the container (a tab
     /// activation moved Chromium's contents view) is put back.
     func pageShown(browser: Int32) { // perf-hot: 10ms tab-switch (every Chromium tab show)
+        // First, before any return: the presented tab's page shows, so a cover of the page before it ends.
+        container?.cover(nil)
         guard let calls else { return }
         let shownBefore = self.browser
         self.browser = browser

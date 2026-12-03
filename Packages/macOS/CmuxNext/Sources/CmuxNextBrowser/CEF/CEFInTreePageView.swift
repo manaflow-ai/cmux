@@ -71,6 +71,7 @@ final class CEFInTreePageView: NSView, InTreePageContainer {
     override func addSubview(_ view: NSView, positioned place: NSWindow.OrderingMode, relativeTo otherView: NSView?) {
         let was = CATransaction.disableActions()
         CATransaction.setDisableActions(true)
+        uncover(for: view)
         super.addSubview(view, positioned: place, relativeTo: otherView)
         CATransaction.setDisableActions(was)
     }
@@ -78,6 +79,7 @@ final class CEFInTreePageView: NSView, InTreePageContainer {
     override func addSubview(_ view: NSView) {
         let was = CATransaction.disableActions()
         CATransaction.setDisableActions(true)
+        uncover(for: view)
         super.addSubview(view)
         CATransaction.setDisableActions(was)
     }
@@ -89,6 +91,31 @@ final class CEFInTreePageView: NSView, InTreePageContainer {
     override func didAddSubview(_ subview: NSView) {
         super.didAddSubview(subview)
         Self.quietPageLayers(of: subview)
+        // An insertion that skips the two `addSubview` forms (`replaceSubview`) ends a cover too.
+        uncover(for: subview)
+    }
+
+    // MARK: Hidden while it holds another tab's page
+
+    /// The page this container holds for a tab other than the one its pane presents (``cover(_:)``).
+    private weak var coveredPage: NSView?
+
+    /// Hides the container while it holds `page`, a page that is not the presented tab's
+    /// (``CEFInTreeHosting/willPresent(browser:)``); nil shows it again. A page that is not a subview covers nothing.
+    ///
+    /// Any other page that comes in ends the cover before it enters (``uncover(for:)``): Chromium's activation of the
+    /// presented tab takes the covered page out first (`-releaseInTreePage:`, `-keepInTreePage:`), then adds the
+    /// presented tab's, which so enters a shown container and turns visible once. A cover never hides the presented
+    /// tab's own page: its hosting ends it when that page shows (`pageShown`), when the presented tab owns the page
+    /// (`didPresent`) and when the page leaves the tree; a cover of a page that left keeps hiding an empty container.
+    func cover(_ page: NSView?) {
+        coveredPage = page?.superview === self ? page : nil
+        let hide = coveredPage != nil
+        if isHidden != hide { isHidden = hide }
+    }
+
+    private func uncover(for incoming: NSView) {
+        if incoming !== coveredPage { cover(nil) }
     }
 
     /// Gives the page's layers no implicit action for ``quietActionKeys``: the layer of every view under `view` (the
