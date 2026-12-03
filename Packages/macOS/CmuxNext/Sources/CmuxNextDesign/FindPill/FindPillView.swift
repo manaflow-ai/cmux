@@ -39,14 +39,15 @@ public final class FindPillView: NSView {
         return DesignCore.value("overlay.findForwardsArrow", request, as: Bool.self, else: false)
     }
 
-    /// Whether `responder` is the field editor currently editing this pill's query.
+    /// Whether `responder` is the field editor currently editing a find field: this pill's query, or another
+    /// ``FindFieldOwner``'s (the browser pane's Chrome find bar).
     public static func ownsFieldEditor(_ responder: NSResponder?) -> Bool {
         guard let editor = responder as? NSTextView, editor.isFieldEditor else { return false }
-        if editor.delegate is FindPillView { return true }
+        if editor.delegate is any FindFieldOwner { return true }
         guard let field = editor.delegate as? NSTextField else { return false }
         var view: NSView? = field
         while let current = view {
-            if current is FindPillView { return true }
+            if current is any FindFieldOwner { return true }
             view = current.superview
         }
         return false
@@ -368,6 +369,12 @@ public final class FindPillView: NSView {
         onQueryChange?(field.stringValue)
     }
 }
+
+/// A view that owns a find field whose arrows go to its field editor (``FindPillView/forwardArrowKeyDown(_:in:)``):
+/// the find pill, and the browser pane's Chrome find bar.
+public protocol FindFieldOwner: AnyObject {}
+
+extension FindPillView: FindFieldOwner {}
 
 extension FindPillView: NSTextFieldDelegate {
     public func controlTextDidChange(_ notification: Notification) {

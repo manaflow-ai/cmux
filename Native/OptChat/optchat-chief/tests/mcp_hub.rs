@@ -1211,3 +1211,60 @@ fn a_server_that_drops_mid_session_comes_back_or_settings_shows_why_and_retry_fi
     assert_eq!(row(&r, "fake")["state"], "connected");
     assert_eq!(echo("back").unwrap(), "back");
 }
+
+/// A store record an installer wrote by hand (chief-mesh's `install` does): no tool list, state
+/// `added`. Before the fix, `list` showed it as "0 tool(s)" for good, `search` never found its
+/// tools, and nothing said why.
+fn hand_saved(r: &Rig, name: &str, args: &[String]) {
+    let servers = r.shared.join("servers");
+    std::fs::create_dir_all(&servers).unwrap();
+    let entry = json!({
+        "name": name,
+        "transport": {"type": "stdio", "command": "python3", "args": args, "cwd": null},
+        "scope": "allChiefs", "publisher": "local", "verified": false,
+        "added_ms": 1, "added_by": "an installer", "state": "added",
+    });
+    std::fs::write(
+        servers.join(format!("{name}.json")),
+        serde_json::to_vec_pretty(&entry).unwrap(),
+    )
+    .unwrap();
+}
+
+fn list_line(list: &str, name: &str) -> String {
+    list.lines()
+        .find(|l| l.starts_with(&format!("- {name} (")))
+        .unwrap_or_else(|| panic!("no {name} line: {list}"))
+        .to_owned()
+}
+
+#[test]
+fn a_hand_saved_server_lists_its_real_tools_and_one_with_none_is_flagged() {
+    let r = rig();
+    hand_saved(&r, "mesh", &[fake()]);
+    hand_saved(&r, "hollow", &[fake(), "--no-tools".into()]);
+    let list = call(&r.hub, json!({"action": "list"}));
+    let mesh = list_line(&list, "mesh");
+    assert!(mesh.contains("connected"), "{mesh}");
+    assert!(!mesh.contains(": 0 tool(s)"), "{mesh}");
+    assert!(!mesh.contains("no tools"), "{mesh}");
+    let hollow = list_line(&list, "hollow");
+    assert!(hollow.contains(": 0 tool(s)"), "{hollow}");
+    assert!(
+        hollow.contains("WARNING: it answered tools/list with no tools"),
+        "{hollow}"
+    );
+    // Search finds the hand-saved server's tools without a describe first.
+    let s = call(&r.hub, json!({"action": "search", "query": "echo text"}));
+    assert!(s.contains("mcp.mesh.echo"), "{s}");
+    // The fresh list is kept: a new hub (the next Chief) lists it without connecting.
+    r.hub.stop();
+    let notes: Arc<Mutex<Vec<String>>> = Arc::default();
+    let again = hub_at(&r.root, &r.shared, &r.skills, &notes);
+    let list = call(&again, json!({"action": "list"}));
+    let mesh = list_line(&list, "mesh");
+    assert!(
+        !mesh.contains(": 0 tool(s)") && !mesh.contains("[live]"),
+        "{mesh}"
+    );
+}
