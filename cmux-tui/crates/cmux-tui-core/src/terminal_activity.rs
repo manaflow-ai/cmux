@@ -114,6 +114,18 @@ pub struct ShellActivitySnapshot {
     pub(crate) prompt_since_ms: Option<u64>,
 }
 
+impl ShellActivitySnapshot {
+    /// The OSC 133 phase this state shows: `Some(true)` at a prompt,
+    /// `Some(false)` while a command runs, `None` when no mark was seen.
+    pub(crate) fn at_prompt(&self) -> Option<bool> {
+        if self.busy_since_ms.is_some() {
+            Some(false)
+        } else {
+            self.prompt_since_ms.is_some().then_some(true)
+        }
+    }
+}
+
 /// The last command a shell finished (OSC 133 `C` .. `D`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LastCommand {

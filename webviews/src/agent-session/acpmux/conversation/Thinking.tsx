@@ -847,8 +847,8 @@ function ThinkingLine({
   useRollOutWidth(lineRef, roll.turns, moved);
   useCountGlide(lineRef, roll.turns, moved);
   // The question card already asks above the composer. Under a "Working for" header (`headed`, turns.ts) that already says what the chat waits on (WorkingFor.tsx), so the line omits it (Lucas,
-  // 2026-11-28). With no header the line keeps the words.
-  if (waiting === "question" || (waiting && headed)) return null;
+  // 2026-11-28). With no header the line keeps the words. "Reconnecting…" likewise: the header says it (WorkingFor.tsx), so the line under it stays out.
+  if (waiting === "question" || ((waiting || reconnecting) && headed)) return null;
   // The pane is not live-attached to the machine (kept mid-turn tail awaiting attach or a dropped
   // link): say "Reconnecting…" in the same box instead of ticking a fake "Waiting on the model"
   // timer. Waiting on the person still comes first.
