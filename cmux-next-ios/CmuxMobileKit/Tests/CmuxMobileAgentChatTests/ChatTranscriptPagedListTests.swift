@@ -307,7 +307,7 @@ import UIKit
         var worst: CGFloat = 0
         var heldAny = 0
         for page in 0 ..< 3 {
-            layouts.hold = { [weak list] id in list?.rows[id]?.turnID != "t90" }
+            layouts.hold = { [weak list] id in list?.lookup.rows[id]?.turnID != "t90" }
             let first = 30 - (page + 1) * 10
             transcript.store.apply(.earlierPage((first ..< first + 10).flatMap { SmoothChatTests.turn($0) }, hasEarlier: page < 2))
             await transcript.settle()
