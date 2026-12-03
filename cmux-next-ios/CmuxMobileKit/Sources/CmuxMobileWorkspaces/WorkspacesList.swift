@@ -759,6 +759,10 @@ public struct WorkspacesList: View {
         // last rows scroll clear of it (the old list's bottom inset).
         .pagedFooter { Color.clear.frame(height: bottomRoom).accessibilityHidden(true) }
         .pagedSectionSpacing(Self.sectionSpacing)
+        // At the top, a new row shows at the top in place, as the old list showed it: no frame that
+        // keeps the row being read under the bars, then a slide back to the new row (which also
+        // pulled the search drawer open). Base 393692ec vs head on video, report I7 2026-12-03.
+        .pagedAnimatesNewest(false)
         // Close and Rename, trailing only (a rightward swipe from the leading edge is the team
         // sidebar's); a full swipe does nothing, as before.
         .pagedSwipeActions(allowsFullSwipe: false) { entry in host.swipeActions(feed.item(entry)) }
