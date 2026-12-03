@@ -487,7 +487,7 @@ public final class MacHomeFeed {
     /// activity now, and an unpinned row moves to the top of the unpinned rows, as the owner orders them).
     public func stressLiveTick(_ tick: Int, changes: Int, chiefs live: Int = 25) {
         guard let rows, !rows.isEmpty else { return }
-        let chiefs = Array(rows.indices.lazy.filter { rows[$0].chief != nil }.prefix(max(1, live)))
+        let chiefs = Array(rows.indices.lazy.filter { rows[$0].chief != nil && !rows[$0].isPinned }.prefix(max(1, live)))
         guard !chiefs.isEmpty else { return }
         let pinnedCount = rows.prefix { $0.isPinned }.count
         var found: [MacHomeRows.Found] = []
