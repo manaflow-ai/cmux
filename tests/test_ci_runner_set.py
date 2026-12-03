@@ -182,6 +182,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'simulator-e2e'}),
     'nightly-sign.yml': ('nightly signing admission: an ephemeral label the signing rule checks literally',
      {'admit'}),
+    'cloud-vm-claude-pin.yml': ('holds GLAEDA_ROUTE_APP_KEY on an owned one-job secret JIT VM: an ephemeral label the secret-runner rule checks literally',
+     {'pin-pr'}),
 }
 
 
