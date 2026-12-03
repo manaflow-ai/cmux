@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import select
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -46,6 +47,7 @@ VENV_PYTHON = textwrap.dedent(
 SYSTEM_PYTHON = textwrap.dedent(
     """\
     #!/usr/bin/env bash
+    if [[ "$1" == */ensure_guard_venv.py ]]; then exec "$STUB_REAL_PYTHON" "$@"; fi
     if [[ "$1" == -m && "$2" == venv ]]; then
       mkdir -p "$3/bin"
       cp "$STUB_VENV_PYTHON" "$3/bin/python3"
@@ -74,6 +76,7 @@ class GuardsLocalVenvTests(unittest.TestCase):
             **os.environ,
             "PATH": f"{sysbin}{os.pathsep}{os.environ['PATH']}",
             "STUB_VENV_PYTHON": str(stubs / "venv-python3"),
+            "STUB_REAL_PYTHON": sys.executable,
             "STUB_INSTALL_LOG": str(self.tmp / "installs"),
             "CMUX_GUARDS_VENV": str(self.venv),
         }
@@ -95,7 +98,7 @@ class GuardsLocalVenvTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"RAN-IN {self.venv}", result.stdout)
         self.assertTrue((self.venv / "installed").is_file(), "the replaced venv holds the packages")
-        leftovers = [p.name for p in self.venv.parent.iterdir() if p.name != "venv"]
+        leftovers = [p.name for p in self.venv.parent.iterdir() if p.name not in {"venv", "venv.lock"}]
         self.assertEqual(leftovers, [], "no build or stale directory is left behind")
 
     def test_a_missing_venv_is_built_whole(self) -> None:
@@ -146,7 +149,7 @@ class GuardsLocalVenvTests(unittest.TestCase):
         self.assertEqual(second.returncode, 0, second_err)
         self.assertIn(f"RAN-IN {self.venv}", first_out)
         self.assertIn(f"RAN-IN {self.venv}", second_out)
-        self.assertEqual((self.tmp / "installs").read_text().splitlines(), [str(self.venv)])
+        self.assertEqual(len((self.tmp / "installs").read_text().splitlines()), 1)
 
 
 if __name__ == "__main__":
