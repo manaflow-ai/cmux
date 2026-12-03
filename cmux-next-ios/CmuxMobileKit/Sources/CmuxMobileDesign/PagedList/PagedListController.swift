@@ -175,10 +175,8 @@ public final class PagedListProbe {
     /// notification of the set it is part of, if any. So a port's probe that watches `contentOffset`
     /// adds each delta to the offset it last saw: then each notification's move from that offset is
     /// the scroll's alone (the finger, a fling, the list's deliberate moves), and those moves plus
-    /// these deltas are the offset's whole move (as the old table's `correcting {}` was). The list's own
-    /// corrections are written from Swift through the scroll view's override, which notifies no
-    /// `contentOffset` observer: this hook is the only report of them (I8-10: the reader's restore after
-    /// an apply mid-fling, +455 pt with no notification, read as the next deceleration step's).
+    /// these deltas are the offset's whole move (as the old table's `correcting {}` was). Every move the
+    /// list makes is also a `contentOffset` notification; this tells which of them are not the scroll.
     public var offsetCorrected: ((CGFloat) -> Void)?
 
     public init() {}
@@ -367,9 +365,16 @@ final class PagedListCollectionView: UICollectionView {
     private(set) var offsetRequest: (serial: Int, from: CGFloat, y: CGFloat)?
     private var requests = 0
 
-    override var contentOffset: CGPoint {
+    /// `dynamic`: a Swift write (the list's own `contentOffset.y = y`, `+= delta`) goes through Objective-C
+    /// dispatch like UIKit's, so the key-value observing setter runs and every `contentOffset` observer (a
+    /// port's probe, pull to refresh, accessibility) sees it. Without it Swift called this override directly
+    /// and no observer saw the list's moves (I8-10: the reader's put-back after an apply mid-fling, +455 pt).
+    @objc override dynamic var contentOffset: CGPoint {
         get { super.contentOffset }
         set {
+            #if DEBUG
+            offsetSets += 1
+            #endif
             // A move no set or bounds set showed (UIKit's own, below either) is told before this set's
             // notification, so a port's observer does not take it for this set's move.
             reconcileOffset()
@@ -483,6 +488,11 @@ final class PagedListCollectionView: UICollectionView {
         reconcileOffset()
         if layingLayer == 1 { didLayoutLayer?() }
     }
+
+    #if DEBUG
+    /// Runs of the offset's setter (tests: one per write).
+    private(set) var offsetSets = 0
+    #endif
 
     #if DEBUG
     /// A finger on the list in a unit test, which cannot touch the screen: the list reads as tracking,
