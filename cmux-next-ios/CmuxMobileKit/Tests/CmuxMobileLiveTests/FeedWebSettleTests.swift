@@ -135,9 +135,12 @@ extension FeedWebEngineBoundTests {
     /// end and never drawn over the next row. A reader's drag (bursts with pauses that end as soon as rows take web
     /// views, so their heights arrive while it moves again), recorded frame by frame, with a frame strip.
     /// `lines`: bodies of short math lines (a list), whose drawing is taller than its estimate; else two-line prose.
+    /// Five lines keep the text stand-in under the collapsed body's cap (224 pt, Show more past 252) on a 402 pt
+    /// phone: with seven, the stand-in (263 pt) and the drawing (308 pt) are both cut to the cap there, so the row's
+    /// height never changes while it waits and the case shows nothing.
     @Test(arguments: [false, true]) func aRowWaitingForItsHeightShowsItsBodyWhole(_ lines: Bool) async throws {
         let tag = UUID().uuidString.prefix(8)
-        let salt = lines ? " (\(tag))\n" + (1 ... 7).map { "- $x_{\($0)} = \($0)$" }.joined(separator: "\n") + "\n" : " (\(tag))"
+        let salt = lines ? " (\(tag))\n" + (1 ... 5).map { "- $x_{\($0)} = \($0)$" }.joined(separator: "\n") + "\n" : " (\(tag))"
         let name = lines ? "held-fit-lines" : "held-fit"
         await Self.withRig(rows: 60, name, salt: salt) { rig in
             let table = rig.table, list = rig.list
