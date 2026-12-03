@@ -76,6 +76,10 @@ struct CmuxMobileApp: App {
                 BrowserPlacementDemoRoot()
             } else if RecoveryGalleryRoot.isRequested {
                 RecoveryGalleryRoot()
+            } else if PagedScreensGalleryRoot.isRequested {
+                PagedScreensGalleryRoot()
+            } else if PagedListLabRoot.isRequested {
+                PagedListLabRoot()
             } else if ShellScreenSharingDemo.isRequested {
                 ShellScreenSharingDemo()
             } else if ShellScreenSharingLink.isRequested {
