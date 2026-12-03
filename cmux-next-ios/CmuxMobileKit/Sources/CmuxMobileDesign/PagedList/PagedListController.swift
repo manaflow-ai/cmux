@@ -2298,10 +2298,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             newest.arrived += heldArrivals
             heldArrivals = 0
         }
-        if collectionView.isDecelerating { collectionView.setContentOffset(collectionView.contentOffset, animated: false) }
+        // Not following before the fling stops: an end callback UIKit runs inside the stop must not
+        // start the newest-rows slide beside this scroll.
         heldHeight = 0
         followsNewest = false
         kept = nil
+        if collectionView.isDecelerating { collectionView.setContentOffset(collectionView.contentOffset, animated: false) }
+        spring.stop()
         seek = Seek(id: .row(id), align: align, completion: completion)
         if animated, !UIAccessibility.isReduceMotionEnabled {
             seekSpring.run(from: collectionView.contentOffset.y)
@@ -2379,7 +2382,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// A list with no ``contextMenu`` answers none of the menu methods, so UICollectionView installs
     /// no context-menu interaction of its own over rows that carry their own SwiftUI `.contextMenu`.
     nonisolated override func responds(to selector: Selector!) -> Bool {
-        if !answersMenus, pagedListMenuSelectors.contains(selector) { return false }
+        if !answersMenus, let selector, pagedListMenuSelectors.contains(selector) { return false }
         return super.responds(to: selector)
     }
     /// Whether ``contextMenu`` is set, readable from ``responds(to:)`` (UIKit asks on the main thread).
@@ -2427,12 +2430,22 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         collectionView.isEditing && editableIDs.contains(id)
     }
 
-    private func refreshEditAccessory(_ cell: UICollectionViewCell, at indexPath: IndexPath) {
+    /// `resizes`: a visible row whose control changed sizes again now (never from `willDisplay`, which
+    /// runs inside a layout pass: a cell about to show is sized by that pass).
+    private func refreshEditAccessory(_ cell: UICollectionViewCell, at indexPath: IndexPath, resizes: Bool = false) {
         guard let listCell = cell as? UICollectionViewListCell, let id = rowID(at: indexPath), let item = items[id] else { return }
         let editable = canEdit?(item) ?? false
         if editable { editableIDs.insert(id) } else { editableIDs.remove(id) }
         guard editable == listCell.accessories.isEmpty else { return }
         listCell.accessories = editable ? [.delete(displayed: .whenEditing)] : []
+        // Its width changes in edit mode: it sizes again from the matching height table.
+        if resizes, collectionView.isEditing, loaded {
+            var snapshot = dataSource.snapshot()
+            if snapshot.indexOfItem(.row(id)) != nil {
+                snapshot.reconfigureItems([.row(id)])
+                dataSource.apply(snapshot, animatingDifferences: false)
+            }
+        }
     }
 
     /// A screen's `canEdit` that now answers differently for a row on screen (a permission revoked)
@@ -2441,7 +2454,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         guard canEdit != nil || !editableIDs.isEmpty else { return }
         for cell in collectionView.visibleCells {
             guard let indexPath = collectionView.indexPath(for: cell) else { continue }
-            refreshEditAccessory(cell, at: indexPath)
+            refreshEditAccessory(cell, at: indexPath, resizes: true)
         }
     }
 
