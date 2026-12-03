@@ -475,7 +475,7 @@ jobs:
           team=""
           for file in team-signed/*; do
             [[ "$file" == *.json ]] && continue
-            /usr/bin/codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" \
+            ./scripts/codesign-retry.sh --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" \
               --entitlements cmux-helper.entitlements "$file"
             /usr/bin/codesign --verify --strict --verbose=2 "$file"
             got="$(/usr/bin/codesign -dv "$file" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
