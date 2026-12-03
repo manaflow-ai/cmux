@@ -135,10 +135,10 @@ public final class AndroidEmulatorPaneCoordinator {
                 // The launcher terminates its process itself if this task is cancelled.
                 let (process, emulator) = try await AndroidEmulatorLauncher(sdk: sdk).launch(avdID: avdID)
                 guard let self, self.generation == token, !Task.isCancelled else {
-                    // Nothing owns this launch any more: stop the launcher and the VM it
-                    // spawned, off the main actor because teardown consults discovery.
+                    // Nothing owns this launch any more: stop the VM it spawned. Awaited, so
+                    // a quit that tracks this task waits for the VM to go too.
                     let leftover = OwnedEmulator(process: process, emulator: emulator)
-                    Task.detached { Self.terminate(leftover) }
+                    await Self.beginShutdown(of: leftover, using: nil).value
                     return
                 }
                 self.owned = OwnedEmulator(process: process, emulator: emulator)
@@ -454,12 +454,12 @@ public final class AndroidEmulatorPaneCoordinator {
 
     /// Last-resort stop: the `emulator` launcher and the VM it spawned are separate processes,
     /// so signal both — the VM only while discovery still maps its pid to our AVD.
-    private nonisolated static func terminate(_ owned: OwnedEmulator) {
+    private nonisolated static func terminate(_ owned: OwnedEmulator, signal: Int32 = SIGTERM) {
         if owned.process.isRunning { owned.process.terminate() }
         let pid = owned.emulator.pid
         if kill(pid, 0) == 0,
            RunningEmulator.discover().contains(where: { $0.pid == pid && $0.avdID == owned.emulator.avdID }) {
-            kill(pid, SIGTERM)
+            kill(pid, signal)
         }
     }
 
@@ -511,14 +511,23 @@ public final class AndroidEmulatorPaneCoordinator {
     /// Quit-time entry point: begins the shutdown without blocking, so the app can await
     /// `pendingShutdownTasks` in its terminate-later phase.
     public func beginApplicationTerminationShutdown() {
+        // A launch still in flight owns no emulator yet. Cancelling it stops whatever it
+        // spawned, so quit tracks the launch task until that teardown is done.
+        if case .launching = status, let launch = connectTask {
+            Self.track(pid: nil) { await launch.value }
+        }
         shutDownOwnedEmulator()
         disconnect()
     }
 
     // MARK: Pending shutdowns
 
+    /// Upper bound for one shutdown: `adb emu kill`, the exit wait, then SIGKILL.
+    public static let shutdownBudget: Duration = .seconds(10)
+
     private struct PendingShutdown: Sendable {
-        let pid: Int32
+        /// Nil while the emulator's pid is not known yet (a launch being cancelled).
+        let pid: Int32?
         let task: Task<Void, Never>
     }
 
@@ -534,23 +543,50 @@ public final class AndroidEmulatorPaneCoordinator {
         pendingShutdowns.withLock { $0.values.contains { $0.pid == pid } }
     }
 
-    private nonisolated static func beginShutdown(of owned: OwnedEmulator, using bridge: AndroidDebugBridge?) {
-        let key = UUID()
-        // The task removes itself on completion; creating it under the lock guarantees the
-        // entry exists before that removal can run.
-        pendingShutdowns.withLock { pending in
-            pending[key] = PendingShutdown(pid: owned.emulator.pid, task: Task.detached {
-                if let bridge {
-                    if (try? await bridge.killEmulator(timeout: .seconds(5))) == nil { terminate(owned) }
-                } else {
-                    terminate(owned)
-                }
-                // Hold the "shutting down" mark until the process is gone, bounded.
-                for _ in 0..<30 where kill(owned.emulator.pid, 0) == 0 {
-                    try? await Task.sleep(for: .milliseconds(100))
-                }
-                pendingShutdowns.withLock { $0[key] = nil }
-            })
+    @discardableResult
+    private nonisolated static func beginShutdown(
+        of owned: OwnedEmulator,
+        using bridge: AndroidDebugBridge?
+    ) -> Task<Void, Never> {
+        track(pid: owned.emulator.pid) {
+            if let bridge {
+                if (try? await bridge.killEmulator(timeout: .seconds(5))) == nil { terminate(owned) }
+            } else {
+                terminate(owned)
+            }
+            // Hold the "shutting down" mark until the process is gone; a VM that ignores
+            // SIGTERM for three seconds is killed.
+            if await !waitForExit(of: owned.emulator.pid, for: .seconds(3)) {
+                terminate(owned, signal: SIGKILL)
+                _ = await waitForExit(of: owned.emulator.pid, for: .seconds(1))
+            }
         }
+    }
+
+    /// Runs `work` as a tracked shutdown. The task removes itself on completion; creating it
+    /// under the lock guarantees the entry exists before that removal can run.
+    @discardableResult
+    private nonisolated static func track(
+        pid: Int32?,
+        _ work: @escaping @Sendable () async -> Void
+    ) -> Task<Void, Never> {
+        let key = UUID()
+        return pendingShutdowns.withLock { pending in
+            let task = Task.detached {
+                await work()
+                pendingShutdowns.withLock { $0[key] = nil }
+            }
+            pending[key] = PendingShutdown(pid: pid, task: task)
+            return task
+        }
+    }
+
+    private nonisolated static func waitForExit(of pid: Int32, for duration: Duration) async -> Bool {
+        let deadline = ContinuousClock.now + duration
+        while kill(pid, 0) == 0 {
+            guard ContinuousClock.now < deadline else { return false }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return true
     }
 }

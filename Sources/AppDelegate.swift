@@ -2351,6 +2351,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if hasLocalTerminalSurfaces {
                 cleanupDeadline = max(cleanupDeadline, .seconds(5) + AgentQuitTerminationCoordinator().budget)
             }
+            if !androidCleanupTasks.isEmpty {
+                cleanupDeadline = max(cleanupDeadline, .seconds(5) + AndroidEmulatorPanel.applicationTerminationCleanupBudget)
+            }
             terminateCleanupWatchdogTask?.cancel()
             terminateCleanupWatchdogTask = Task { @MainActor in
                 try? await ContinuousClock().sleep(for: cleanupDeadline)

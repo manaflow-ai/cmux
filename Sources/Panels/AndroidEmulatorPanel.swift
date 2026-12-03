@@ -24,6 +24,9 @@ final class AndroidEmulatorPanel: Panel {
         return AndroidEmulatorPaneCoordinator.pendingShutdownTasks
     }
 
+    /// How long one of those tasks may take, for the quit watchdog's deadline.
+    static var applicationTerminationCleanupBudget: Duration { AndroidEmulatorPaneCoordinator.shutdownBudget }
+
     /// Blocking backstop for terminate paths that skipped the deferred phase.
     static func shutDownOwnedEmulatorsForApplicationTermination() {
         for panel in livePanels.allObjects {
