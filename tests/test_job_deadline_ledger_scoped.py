@@ -114,8 +114,9 @@ class LedgerScopedTest(unittest.TestCase):
         env = self.env("a runner job")
         own = job_deadline.ledger_dir(env)
         own.mkdir(parents=True)
-        (own / "deadline").write_text("1500")
-        self.assertEqual(job_deadline.end_epoch({**env, "JOB_END_EPOCH": "2000"}), 1500)
+        now = int(time.time())
+        (own / "deadline").write_text(str(now + 600))
+        self.assertEqual(job_deadline.end_epoch({**env, "JOB_END_EPOCH": str(now + 3600)}), now + 600)
 
     def test_install_writes_into_this_jobs_ledger(self) -> None:
         env = {**self.env("a runner job"), "GITHUB_PATH": f"{self.temp}/github_path",
