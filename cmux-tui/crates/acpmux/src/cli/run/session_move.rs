@@ -1302,46 +1302,7 @@ fn parse_about(stdout: &str) -> Result<RemoteDaemon> {
 const PLAIN_SCRIPT: &str = r#"read -r d || exit 2; mkdir -p -- "$d" && cd -- "$d" && pwd -P"#;
 /// What the folder scripts write on stderr for the person to read: shown even when they succeed.
 pub(crate) const FOLDER_NOTE: &str = "acpmux move: ";
-/// With a `ref` and `at` line (a snapshot of a shared branch), a detached checkout of the commit
-/// `at`, fetched from origin's `ref`; never a checkout of the branch itself.
-pub(crate) const WORKTREE_SCRIPT: &str = r#"read -r repo; read -r branch; read -r url; read -r sub
-read -r ref || true; read -r at || true
-PATH="$HOME/.local/bin:$PATH"
-dir=
-if [ -n "$at" ]; then
-  short=$(printf '%.12s' "$at")
-  if command -v wt >/dev/null 2>&1; then
-    out=$(wt new "$repo" --at "$at" --name "move-$short" 2>/dev/null) && dir=$(printf '%s\n' "$out" | tail -n 1)
-    if [ -z "$dir" ] || [ ! -d "$dir" ]; then
-      dir=
-      echo "acpmux move: wt new --at $short failed (wt's mirror has no commit that is on no branch); cloning $url and fetching $ref instead" >&2
-    fi
-  else
-    echo "acpmux move: no wt on PATH; cloning $url and fetching $ref instead" >&2
-  fi
-  if [ -z "$dir" ]; then
-    base="$HOME/Projects/checkouts/$(printf '%s' "$repo" | tr / -)"
-    mkdir -p -- "$base" || exit 1
-    dir=$(mktemp -d "$base/move-$(printf '%.12s' "$at").XXXXXX") || exit 1
-    git clone -q --no-checkout -- "$url" "$dir" || exit 1
-    git -C "$dir" fetch -q origin "$ref" || exit 1
-    git -C "$dir" -c advice.detachedHead=false checkout -q --detach "$at" || exit 1
-  fi
-elif command -v wt >/dev/null 2>&1; then
-  out=$(wt new "$repo" "$branch") || exit 1
-  dir=$(printf '%s\n' "$out" | tail -n 1)
-else
-  # A fresh clone of its own, never one another chat or lane may be writing in.
-  base="$HOME/Projects/checkouts/$(printf '%s' "$repo" | tr / -)"
-  mkdir -p -- "$base" || exit 1
-  dir=$(mktemp -d "$base/$(printf '%s' "$branch" | tr / -).XXXXXX") || exit 1
-  git clone -q --branch "$branch" -- "$url" "$dir" || exit 1
-fi
-# A sparse checkout may leave the chat's subfolder out: check it out too.
-if [ -n "$sub" ] && [ ! -d "$dir/$sub" ]; then
-  git -C "$dir" sparse-checkout add -- "$sub" >/dev/null 2>&1 || true
-fi
-cd -- "$dir/$sub" && pwd -P"#;
+pub(crate) use super::session_move_worktree::WORKTREE_SCRIPT;
 
 /// Makes `folder` on the ssh host `host` (this machine when empty) and returns its path there.
 /// `at`: a snapshot's ref and commit, checked out detached instead of the branch.
