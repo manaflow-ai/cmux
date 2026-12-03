@@ -46,7 +46,7 @@ import { groupVariants } from "./modelVariants";
 import { registerPicker, ChatViewParked, registerModelCommand } from "./pickerOpeners";
 import { OnNewTab } from "./newTabComposer";
 import { relevantModelSections } from "./relevantModels";
-import { type QuickFamily, type QuickModel, familyTabs, hostTabBrand, leadRoute } from "./quickModelMenuModel";
+import { type QuickFamily, type QuickModel, familyTabs, leadRoute } from "./quickModelMenuModel";
 import { QuickModelColumns } from "./QuickModelColumns";
 import { EffortPicker } from "./EffortPicker";
 import { PickerChoiceGroup } from "./PickerChoiceGroup";
@@ -145,12 +145,9 @@ function sectionsFor(
   const cached = choiceCache.get(entry);
   if (cached?.lang === lang) return cached.sections;
   const seen = new Set<string>();
-  // A route of another brand's tab (Antigravity in Gemini's) lists only that brand's models.
-  const hostBrand = hostTabBrand(entry.acpmuxHarness ?? entry.id);
   const choices = entry.models.flatMap((model): ModelChoice[] => {
     const defaultChoice = entry.family === "prime" && isDefaultChoice(model);
     if (isDefaultChoice(model) && !defaultChoice) return [];
-    if (hostBrand && agentBrand(model.id) !== hostBrand) return [];
     if (seen.has(model.id)) return [];
     seen.add(model.id);
     const rawName = readableShortName(model.shortName) || model.name || model.id;
