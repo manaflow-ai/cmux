@@ -52,7 +52,8 @@ class CloudChatProofTests(unittest.TestCase):
     def run_proof(self, *, backend_name="staging", backend=None, environment=None, wrong_bundle=False,
                   signed_in=True, reply="CLOUD_BROWSER_PROOF_OK title=Example Domain h1=Example Domain", cleanup_exit=0, app_exits=True,
                   from_folder=False, folder_reply=True, cut_off_chat=False, grant=False, login="", agent="claude",
-                  cache=False, secret_exit=0, cli_takes_login=True, shipped=False, codex_import=None):
+                  cache=False, secret_exit=0, cli_takes_login=True, shipped=False, codex_import=None,
+                  other_machines=(), resuming_kills=None):
         calls = []
         stored = {}
         codex = agent == "codex"
@@ -175,7 +176,7 @@ class CloudChatProofTests(unittest.TestCase):
                     value = {"loaded": signed_in, "account": {"signed_in": signed_in, "user_id": "stack-user-1", "team_id": "team-1"},
                              "machines": [
                         {"machine_id": "machine-proof", "title": "proof-test"},
-                        {"machine_id": "machine-other", "title": "another-run"}]}
+                        {"machine_id": "machine-other", "title": "another-run"}, *other_machines]}
                 elif words[:2] == ["cloud", "start-chat"]:
                     self.assertEqual(words[0:3], ["cloud", "start-chat", "--prompt"])
                     self.assertIn("https://example.com/?cmux_browser_proof=", words[3])
@@ -210,6 +211,16 @@ class CloudChatProofTests(unittest.TestCase):
                     update = {"sessionUpdate": "tool_call_update", "toolCallId": "browser-1",
                               "status": "completed", "content": [{"text": "Example Domain"}]}
                     value = {"exit_code": 0, "stdout": json.dumps(event) + "\n" + json.dumps(update) + "\n"}
+                elif words[:2] == ["cloud", "kill-machine"] and (resuming_kills or {}).get(words[3].split(":", 1)[1], 0):
+                    # Refused as resuming RESUMING_KILLS[id] times, then the kill goes through.
+                    resuming_kills[words[3].split(":", 1)[1]] -= 1
+                    return subprocess.CompletedProcess(command, 1, json.dumps({"error": {
+                        "code": "unavailable", "message": "This machine is resuming. Try again once it is running."}}), "")
+                elif words[:3] == ["cloud", "kill-machine", "--target"] and words[3] != "machine:machine-proof":
+                    # An earlier run's leaked machine.
+                    self.assertIn(words[3].split(":", 1)[1], {row["machine_id"] for row in other_machines},
+                                  "kills only listed machines")
+                    value = {"deleted": True}
                 elif words == ["cloud", "kill-machine", "--target", "machine:machine-proof",
                                "--confirm", "--json"]:
                     code = cleanup_exit
@@ -565,6 +576,50 @@ class CloudChatProofTests(unittest.TestCase):
         kills = [words for words in calls if words[:2] == ["cloud", "kill-machine"]]
         self.assertEqual(kills, [["cloud", "kill-machine", "--target", "machine:machine-proof", "--json", "--confirm"]])
         self.assertEqual(signal.getsignal(signal.SIGINT), signal.SIG_IGN, "a second signal does not cut the cleanup short")
+
+    def test_clears_only_earlier_proof_runs_stale_machines_before_making_one(self):
+        import time as real_time
+        old = real_time.time() - 3 * 3600
+        others = (
+            {"machine_id": "vm-stale-1", "title": "ccp-111", "createdAt": old},
+            {"machine_id": "vm-stale-2", "title": "ccp-222", "createdAt": old + 60, "status": "paused"},
+            {"machine_id": "vm-fresh", "title": "ccp-333", "createdAt": real_time.time() - 600},
+            {"machine_id": "vm-undated", "title": "ccp-444"},
+            {"machine_id": "vm-gone", "title": "ccp-555", "createdAt": old, "status": "deleting"},
+            {"machine_id": "vm-person", "title": "ccp-666-mine", "createdAt": old},
+            {"machine_id": "vm-matrix", "title": "cwm-777-prod", "createdAt": old},
+            {"machine_id": "vm-own-run", "title": "proof-test", "createdAt": old},
+        )
+        code, evidence, calls = self.run_proof(other_machines=others)
+        self.assertEqual(code, 0)
+        start = next(i for i, words in enumerate(calls) if words[:2] == ["cloud", "start-chat"])
+        before = [words[3] for words in calls[:start] if words[:2] == ["cloud", "kill-machine"]]
+        self.assertEqual(before, ["machine:vm-stale-1", "machine:vm-stale-2"], "only earlier runs' stale ccp- machines")
+        self.assertEqual(evidence["stale_proof_machines"], {"found": 2, "left": 0})
+        after = [words[3] for words in calls[start:] if words[:2] == ["cloud", "kill-machine"]]
+        self.assertEqual(after, ["machine:machine-proof", "machine:vm-own-run"], "this run's own, at its end")
+
+    def test_a_resuming_leak_is_asked_again_until_it_goes(self):
+        import time as real_time
+        others = ({"machine_id": "vm-stale-1", "title": "ccp-111", "createdAt": real_time.time() - 3 * 3600},)
+        code, evidence, calls = self.run_proof(other_machines=others, resuming_kills={"vm-stale-1": 4})
+        self.assertEqual(code, 0)
+        self.assertEqual(evidence["stale_proof_machines"], {"found": 1, "left": 0})
+        self.assertEqual(sum(words[3] == "machine:vm-stale-1" for words in calls if words[:2] == ["cloud", "kill-machine"]), 5)
+
+    def test_a_leak_still_resuming_past_the_bound_is_reported_not_fatal(self):
+        import time as real_time
+        others = ({"machine_id": "vm-stale-1", "title": "ccp-111", "createdAt": real_time.time() - 3 * 3600},)
+        code, evidence, _ = self.run_proof(other_machines=others, resuming_kills={"vm-stale-1": 10_000})
+        self.assertEqual(code, 0)
+        self.assertEqual(evidence["stale_proof_machines"], {"found": 1, "left": 1})
+
+    def test_the_runs_own_kill_waits_out_a_resuming_machine(self):
+        code, evidence, calls = self.run_proof(resuming_kills={"machine-proof": 6})
+        self.assertEqual(code, 0)
+        self.assertEqual(evidence["machine_cleanup"], "killed")
+        retry = next(step for step in evidence["steps"] if step["step"] == "cloud kill-machine retry")
+        self.assertEqual((retry["exit"], retry["attempts"]), (0, 6))
 
     def test_reply_does_not_pass_until_own_launch_helper_confirms_app_exit(self):
         code, evidence, _ = self.run_proof(app_exits=False)

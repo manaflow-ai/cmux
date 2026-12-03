@@ -370,6 +370,57 @@ fn a_vm_that_could_not_start_names_its_cause() {
         Some("offline")
     );
     assert_eq!(cause(VmError { status: Some(500), ..VmError::default() }), None);
+    // App-server CloudAppOpFailure codes (`cmux.cloud.*`).
+    assert_eq!(
+        cause(VmError { code: Some("cmux.cloud.auth_required".into()), ..VmError::default() }),
+        Some("signIn")
+    );
+    assert_eq!(
+        cause(VmError { code: Some("cmux.cloud.relay_unavailable".into()), ..VmError::default() }),
+        Some("offline")
+    );
+    assert_eq!(
+        cause(VmError { code: Some("cmux.cloud.rate_limited".into()), ..VmError::default() }),
+        Some("capacity")
+    );
+    assert_eq!(
+        cause(VmError {
+            code: Some("cmux.cloud.provider_unavailable".into()),
+            ..VmError::default()
+        }),
+        Some("capacity")
+    );
+    assert_eq!(
+        cause(VmError { code: Some("cmux.cloud.surge_capacity".into()), ..VmError::default() }),
+        Some("capacity")
+    );
+    assert_eq!(
+        cause(VmError { code: Some("cmux.cloud.vm_limit".into()), ..VmError::default() }),
+        Some("planLimit")
+    );
+    assert_eq!(
+        cause(VmError { code: Some("cmux.cloud.spend_cap_reached".into()), ..VmError::default() }),
+        Some("planLimit")
+    );
+    assert_eq!(
+        cause(VmError {
+            code: Some("cmux.cloud.member_budget_reached".into()),
+            ..VmError::default()
+        }),
+        Some("planLimit")
+    );
+    assert_eq!(
+        cause(VmError { code: Some("cmux.cloud.size_locked".into()), ..VmError::default() }),
+        Some("planLimit")
+    );
+    assert_eq!(
+        cause(VmError { code: Some("cmux.cloud.rules_unavailable".into()), ..VmError::default() }),
+        None
+    );
+    assert_eq!(
+        cause(VmError { code: Some("cmux.cloud.invalid_args".into()), ..VmError::default() }),
+        None
+    );
 }
 
 /// The events exactly as `CloudPlaceFlows.swift` sends them (camelCase fields, `atMs`): a

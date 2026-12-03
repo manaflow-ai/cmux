@@ -236,37 +236,63 @@ jobs:
             # TLS in 40 ms and then heard nothing for 15 s, every attempt. The app's own transport, unauthenticated:
             # a 401 at once means URLSession's upgrade works here; a timeout means it does not. The task's
             # metrics name the protocol it negotiated (h2 or http/1.1).
-            echo "== URLSessionWebSocketTask upgrade (unauthenticated: expect 401)"
+            echo "== URLSessionWebSocketTask upgrade, plain and shaped like the app (unauthenticated: expect 401)"
             cat > "$RUNNER_TEMP/rct-ws-probe.swift" <<'SWIFT'
           import Foundation
+          // The app's socket session (CmuxEgress.session) puts a URLProtocol subclass first in protocolClasses that
+          // declines listed hosts; the app's upgrade also carries X-Cmux-Build-Space and a bearer. Each variant here
+          // adds one of those, unauthenticated, so a 15 s silence names the one that stalls the upgrade.
+          final class PassThrough: URLProtocol {
+              override class func canInit(with request: URLRequest) -> Bool { false }
+              override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+              override func startLoading() {}
+              override func stopLoading() {}
+          }
           final class Metrics: NSObject, URLSessionTaskDelegate {
               func urlSession(_ s: URLSession, task: URLSessionTask, didFinishCollecting m: URLSessionTaskMetrics) {
                   for t in m.transactionMetrics {
-                      print("metrics: protocol=\(t.networkProtocolName ?? "-") reused=\(t.isReusedConnection) proxy=\(t.isProxyConnection) remote=\(t.remoteAddress ?? "-")")
+                      print("  metrics: protocol=\(t.networkProtocolName ?? "-") reused=\(t.isReusedConnection) proxy=\(t.isProxyConnection) remote=\(t.remoteAddress ?? "-")")
                   }
               }
           }
           let host = CommandLine.arguments[1]
-          let config = URLSessionConfiguration.ephemeral
-          config.timeoutIntervalForRequest = 120
-          let session = URLSession(configuration: config, delegate: Metrics(), delegateQueue: nil)
-          let task = session.webSocketTask(with: URL(string: "wss://\(host)/v1/user/ws")!)
-          let start = Date()
-          let done = DispatchSemaphore(value: 0)
-          task.resume()
-          task.sendPing { error in
-              let status = (task.response as? HTTPURLResponse)?.statusCode ?? -1
-              print(String(format: "ping answered after %.3f s: status=%d error=%@", Date().timeIntervalSince(start), status, String(describing: error)))
-              done.signal()
+          func probe(_ label: String, gated: Bool, headers: [String: String]) {
+              let config = URLSessionConfiguration.ephemeral
+              config.urlCache = nil
+              config.requestCachePolicy = .reloadIgnoringLocalCacheData
+              config.httpCookieStorage = nil
+              config.timeoutIntervalForRequest = 120
+              if gated { config.protocolClasses = [PassThrough.self] + (config.protocolClasses ?? []) }
+              let session = URLSession(configuration: config, delegate: Metrics(), delegateQueue: nil)
+              var request = URLRequest(url: URL(string: "wss://\(host)/v1/user/ws")!)
+              for (k, v) in headers { request.setValue(v, forHTTPHeaderField: k) }
+              let task = session.webSocketTask(with: request)
+              task.maximumMessageSize = 1 << 20
+              let start = Date()
+              let done = DispatchSemaphore(value: 0)
+              task.resume()
+              task.sendPing { error in
+                  let status = (task.response as? HTTPURLResponse)?.statusCode ?? -1
+                  print(String(format: "%@: ping answered after %.3f s: status=%d error=%@", label, Date().timeIntervalSince(start), status,
+                               error.map { ($0 as NSError).code.description } ?? "none"))
+                  done.signal()
+              }
+              if done.wait(timeout: .now() + 15) == .timedOut {
+                  let status = (task.response as? HTTPURLResponse)?.statusCode ?? -1
+                  print("\(label): ping NOT answered in 15 s: status=\(status) state=\(task.state.rawValue)")
+                  task.cancel(with: .goingAway, reason: nil)
+              }
+              Thread.sleep(forTimeInterval: 0.5)
+              session.invalidateAndCancel()
           }
-          if done.wait(timeout: .now() + 15) == .timedOut {
-              let status = (task.response as? HTTPURLResponse)?.statusCode ?? -1
-              print("ping NOT answered in 15 s: status=\(status) state=\(task.state.rawValue)")
-              task.cancel(with: .goingAway, reason: nil)
-          }
-          Thread.sleep(forTimeInterval: 1)
+          let space = ["X-Cmux-Build-Space": "dev:rct-probe"]
+          let bearer = ["Authorization": "Bearer probe-not-a-token"]
+          probe("plain", gated: false, headers: [:])
+          probe("gated", gated: true, headers: [:])
+          probe("space+bearer", gated: false, headers: space.merging(bearer) { a, _ in a })
+          probe("gated+space+bearer", gated: true, headers: space.merging(bearer) { a, _ in a })
           SWIFT
-            xcrun swift "$RUNNER_TEMP/rct-ws-probe.swift" "$hub" 2>&1 | tail -8 || echo "swift probe exit $?"
+            xcrun swift "$RUNNER_TEMP/rct-ws-probe.swift" "$hub" 2>&1 | tail -16 || echo "swift probe exit $?"
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY" | tee "$RUNNER_TEMP/rct-out-probe.txt"
           mkdir -p "$RUNNER_TEMP/rct-out" && cp "$RUNNER_TEMP/rct-out-probe.txt" "$RUNNER_TEMP/rct-out/hub-probe.txt"

@@ -160,7 +160,9 @@ jobs:
     # do not carry the glaeda-ios-sim capability (an iOS Simulator runtime).
     # Any other label is honored.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (contains(fromJSON('["","auto","cmux-mac"]'), inputs.runner) || startsWith(inputs.runner, 'depot-')) && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || needs.resolve-ref.outputs.trusted_ref != 'true' && fromJSON(vars.RUNNER_POOLS).macos_26 || (inputs.platform == 'macos' || vars.CI_BLACKSMITH_MACOS != 'on') && (vars.CI_OVERFLOW_MAC || 'cmux-mac') || fromJSON(vars.RUNNER_POOLS).macos_26) || inputs.runner }}
-    timeout-minutes: 60
+    # A Release build from cold caches outlasts an hour at the fleet's 2-core packing (acpmux 20 min, the other Rust
+    # 12, Xcode past 15 when the 60-minute limit cancelled run 46830825702 on 2026-12-02), so a release gets 150.
+    timeout-minutes: ${{ inputs.release && 150 || 60 }}
     env:
       # The ghostty CLI helper zig build is skipped; GhosttyKit comes prebuilt.
       CMUX_SKIP_ZIG_BUILD: "1"
@@ -206,12 +208,12 @@ jobs:
 
       - name: Start timer
         id: t0
-        # JOB_END_EPOCH: when the runner kills this job (timeout-minutes 60, counted from here less the
+        # JOB_END_EPOCH: when the runner kills this job (timeout-minutes 60, 150 for a release, counted from here less the
         # checkout's seconds), so a wait below stops before it instead of sleeping into the kill.
         run: |
           now="$(date +%s)"
           echo "epoch=$now" >> "$GITHUB_OUTPUT"
-          echo "JOB_END_EPOCH=$((now + 60 * 60 - 120))" >> "$GITHUB_ENV"
+          echo "JOB_END_EPOCH=$((now + ${{ inputs.release && 150 || 60 }} * 60 - 120))" >> "$GITHUB_ENV"
 
       - name: Select Xcode
         env:

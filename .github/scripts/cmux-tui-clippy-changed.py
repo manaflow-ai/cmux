@@ -66,6 +66,12 @@ Fresh). A dependent's test target that names a changed API is still checked post
 whole-workspace `--all-targets` run, whose verdict pull requests read. Job 142203384937 (2026-11-30) changed acpmux
 and checked 10 dependents' tests and benches too: cmux-tui alone (3 bins, 12 test targets) took 5.2 of its 15.5
 minutes. Leo: "de facto, im asking for 99% fewer minutes of ci time, period."
+The dependents' run names the touched members as well (their lib, bins and examples, Fresh from the first run):
+cargo enables a member's dev-dependency features only when that member is selected, so without them the second
+run resolved 7 workspace crates with fewer features (acpmux's test-support, testing, capture, sim, gate-rounds) and
+rechecked them and everything above them. Job 142964161331 (2026-12-01) changed acpmux: its dependents' run spent
+3m22s of 3m42s rechecking acpmux, cmux-server, cmux-host and others; `cargo tree -e features` for the two
+selections differed in 7 packages, and in 0 of 650 once the second named acpmux.
 
 --compare-base (with --panic-ratchet and a base): when HEAD is over the baseline, it lints
 the same packages at the base too, then judges HEAD with the ratchet's --base-clippy-json:
@@ -535,7 +541,9 @@ def split_targets(command: list[str], changed: set[str]) -> list[list[str]]:
     if not users:
         return [command]
     own = [name for name in names if name in changed]
-    dependents = [*head, *[arg for name in [*users, HACK] for arg in ("-p", name)],
+    # The dependents' run names the changed members too, so cargo turns on their dev-dependency features (test-support
+    # and the like) as the first run did and every shared unit stays Fresh (module docstring, job 142964161331).
+    dependents = [*head, *[arg for name in dict.fromkeys([*own, *users, HACK]) for arg in ("-p", name)],
                   *[arg for part in tail for arg in (DEPENDENT_TARGETS if part == "--all-targets" else [part])]]
     if not own:
         return [dependents]

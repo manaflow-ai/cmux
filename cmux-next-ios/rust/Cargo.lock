@@ -519,6 +519,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-cloud-start-core"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml",
+]
+
+[[package]]
 name = "cmux-egress"
 version = "1.0.0"
 dependencies = [
@@ -623,6 +634,7 @@ dependencies = [
 name = "cmux-mobile-link-ffi"
 version = "0.1.0"
 dependencies = [
+ "cmux-cloud-start-core",
  "cmux-mobile-host",
  "cmux-mobile-link",
  "cmux-rd-core",

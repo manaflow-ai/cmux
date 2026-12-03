@@ -1,0 +1,37 @@
+# Leo, 2026-11-29: "well ios terminal still doesnt look restored". The iOS terminal's golden behavior
+# (docs/ios-terminal-golden-behavior.md): the phone restores the Mac's terminal grid cell for cell and keeps following
+# it. A change to the terminal code that loses it fails here; land_gate runs it on a landing head of such a change, so
+# the landing fails, not Leo's phone.
+[step.ios-terminal-parity]
+job = "linux"
+tier = "push"
+pr_scope = false
+land_gate = true
+timeout = 1800
+title = "iOS terminal: phone restores the Mac's grid (golden behavior)"
+about = "the Mac terminal's snapshot restored as the phone restores it matches the Mac cell for cell, live after restore and through Mac resizes; the on-device leg's comparison passes its tests"
+needs = ["rust", "zig"]
+inputs = [
+  "ci/steps.d/ios-terminal-parity.toml",
+  "docs/ios-terminal-golden-behavior.md",
+  "scripts/ci/ios_grid_parity.py",
+  "tests/test_ios_grid_parity.py",
+  "ghostty-next",
+  "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
+  "cmux-tui/crates/ghostty-vt/**",
+  "cmux-tui/crates/ghostty-vt-sys/**",
+  "cmux-tui/crates/cmux-terminal-projection/**",
+  "cmux-tui/crates/cmux-terminal-sizing/**",
+  "cmux-tui/spec/render.md",
+  "cmux-tui/Cargo.lock",
+  "cmux-tui/rust-toolchain.toml",
+]
+run = '''
+python3 -I tests/test_ios_grid_parity.py
+cd cmux-tui
+channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+rustup toolchain install "$channel" --profile minimal
+export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_HTTP_MULTIPLEXING=false TMPDIR=/tmp CMUX_GHOSTTY_SRC=""
+export GHOSTTY_ZIG_SOURCE=ghostty-next CARGO_INCREMENTAL=0
+cargo test --locked -p ghostty-vt --test phone_mac_grid_parity
+'''

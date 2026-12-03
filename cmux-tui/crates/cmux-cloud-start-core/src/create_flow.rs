@@ -141,15 +141,19 @@ pub fn fallback_op(op: &str, code: &str, message: &str) -> Option<&'static str> 
         return None;
     }
     let unknown_code = matches!(code, "apps.op.unknown" | "cmux.cloud.unknown_op");
-    let unknown_text = [
-        "has no op cloud.machine.place",
-        "unknown mutation cloud.machine.place",
-        "unknown op cloud.machine.place",
-        "cloud.machine.place is not a Cloud op",
-        "cloud.machine.place has no handler",
-    ]
-    .iter()
-    .any(|text| message.contains(text));
+    // Each server words "no such op" its own way (the supervisor's catalog, the Cloud app server,
+    // cmux-api's connection route `unknown op X`, its mutation route `unknown mutation X`), so a
+    // refusal that names place and says it is unknown falls back, whatever the wording's order.
+    let unknown_text = message.contains(PLACE_OP)
+        && [
+            "has no op ",
+            "unknown op ",
+            "unknown mutation ",
+            " is not a Cloud op",
+            " has no handler",
+        ]
+        .iter()
+        .any(|said| message.contains(said));
     (unknown_code || unknown_text).then_some(CREATE_OP)
 }
 

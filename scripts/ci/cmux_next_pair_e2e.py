@@ -68,6 +68,7 @@ sys.path.insert(0, os.path.join(ROOT, "scripts/cmux-next"))
 from tag_teardown import TagTeardown  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cmux_next_cloud_pair_proof import allowlist_public_cloud_artifact, read_proof, run_cloud_leg  # noqa: E402
+import ios_grid_parity  # noqa: E402
 
 # Settings, whose `iphone` card (`cmux.settings.host.lists`) lists the Mac's device id, its phones and
 # their waiting requests (cmux-next-ios/scripts/review_mac.py status).
@@ -179,6 +180,26 @@ def mac_workspace(app, sock, home, session=None, rpc=None):
     if not ws:
         return f"NOT created (app newTab: {why}; CLI exit {done.returncode}: {redact((done.stderr or done.stdout).strip())[-200:]})"
     return f"created {str(ws)[:8]}, terminal {str(term)[:8] if term else 'none'} (CLI; app newTab: {why})"
+
+
+def grid_parity_zig():
+    """The Zig ghostty-vt-sys needs (0.17), as cmux-next-ios-sim.sh picks it for the Mac app: ZIG, else the fleet's."""
+    fleet = "/Users/Shared/cmux-build-fleet/tools/bin/zig"
+    return os.environ.get("ZIG") or (fleet if os.access(fleet, os.X_OK) else None)
+
+
+def grid_cli_env(sock):
+    """The app CLI's environment for the grid parity leg, as mac_workspace runs it: the app's TMPDIR."""
+    env = {"HOME": pwd.getpwuid(os.getuid()).pw_dir, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+           "CMUX_NEXT_SOCKET_PATH": sock, "CMUX_QUIET": "1"}
+    try:
+        temp = subprocess.run(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, timeout=10).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        temp = ""
+    if temp:
+        env["TMPDIR"] = temp
+    return env
 
 
 WEB_PANE = {
@@ -532,6 +553,10 @@ def main():
     ap.add_argument("--screens", action="store_true")
     # The web pane leg (cmux-next-ios-sim.sh pair-e2e's webpane word): only that leg after pairing.
     ap.add_argument("--web-pane", action="store_true")
+    # The grid parity leg (the commit's Pair-E2E-Grid-Parity: 1 trailer, since cmux-next-ios-sim.sh and the controller's
+    # word allowlist are reviewed-only; scripts/ci/ios_grid_parity.py): only that leg after pairing. The phone's
+    # terminal is the Mac's grid.
+    ap.add_argument("--grid-parity", action="store_true")
     # The always-on pair (scripts/ios-live pairs): pair, write STATE (JSON: the Mac app's pid, socket, tag and
     # device id, the phone's bundle and udid), then hold both up until the Mac app exits or SIGTERM. No leg runs.
     # The Mac is not signed out at the end: its session is the pair host's own, which the phone shares.
@@ -638,7 +663,10 @@ def main():
     def phone_launch():
         """cmux on iPhone on Settings > Devices, signed in to the dev account (DEBUG launch environment)."""
         subprocess.run(simctl + ["terminate", a.udid, a.bundle_id], capture_output=True)
-        subprocess.run(simctl + ["launch", a.udid, a.bundle_id, "-cmux-mobile-settings-page", "devices"],
+        # A held pair also marks setup done by the launch argument (it seeds the key, toggles.md): its phone outlives
+        # this launch and may be reinstalled by its supervisor, which drops the plist written below.
+        held = ["-cmuxMobile.setupComplete", "YES"] if a.hold else []
+        subprocess.run(simctl + ["launch", a.udid, a.bundle_id, *held, "-cmux-mobile-settings-page", "devices"],
                        env=phone_env, check=True, capture_output=True)
 
     def phone_shot(name):
@@ -699,6 +727,10 @@ def main():
         ask_ok = restart_ok = uploaded = live_ok = reconnect_ok = flaps_ok = True
         signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit(0)))
     screens_ok = not a.screens
+    # A held pair runs no leg (its grid is read on demand: ios_grid_parity.py --dump).
+    a.grid_parity = not a.hold and (a.grid_parity or commit_trailer("Pair-E2E-Grid-Parity") == "1")
+    grid_ok = not a.grid_parity
+    home_session = None
     keychain = RigKeychain(a.mac_app)
     try:
         note(f"- Keychain: {keychain.start()}")
@@ -827,6 +859,18 @@ def main():
             note(f"- phone Settings > Devices after pairing: {phone_shot('phone-devices-paired')}")
             if paired and a.hold:
                 hold_pair(a, app, sock, tag, mac_bundle, mac_id, paired.group(1), note)
+            elif paired and a.grid_parity:
+                # Only the grid parity leg: the theme, upload, attach and restart legs are the ordinary runs'.
+                uploaded, attach_ok, restart_ok, ask_ok = True, True, True, True
+                try:
+                    grid_ok = ios_grid_parity.leg(
+                        root=ROOT, rpc=rpc, simctl=simctl, udid=a.udid, bundle_id=a.bundle_id, phone_env=phone_env,
+                        mac_cli=os.path.join(a.mac_app, "Contents/Resources/bin/cmux"), app_sock=sock,
+                        session=home_session, tag=tag, mac_env=grid_cli_env(sock), out=a.out, screens=screens,
+                        note=note, zig=grid_parity_zig(), phone_log=phone_log)
+                except Exception as error:  # noqa: BLE001  the leg fails; teardown still runs
+                    grid_ok = False
+                    note(f"- grid parity: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
             elif paired and a.web_pane:
                 # Only the web pane leg: the theme, upload, attach and restart legs are the ordinary runs'.
                 uploaded, attach_ok, restart_ok = True, True, True
@@ -846,7 +890,7 @@ def main():
                     note(f"- theme-file repaint: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
             if paired and a.screens:
                 screens_ok = screens_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, phone_shot, note)
-            if paired and probe and not connect_runs and not a.web_pane:
+            if paired and probe and not connect_runs and not a.web_pane and not a.grid_parity:
                 # The phone lists this Mac by the rig's device name (CMUX_NEXT_MOBILE_DEVICE_NAME), not the
                 # page's MacName: the probe waits for a link to that name (since 2026-10-29 it never matched).
                 uploaded, line = upload_leg(simctl, a.udid, a.bundle_id, phone_env, upload_root, RIG_MAC_NAME,
@@ -855,7 +899,7 @@ def main():
                 note(f"- upload: {line}")
             # Connect-timeline runs measure only connection recovery. Keep the expensive 8 GiB
             # attachment leg out of those runs; ordinary pair-e2e runs still exercise it.
-            attach_ok = attach_ok if a.web_pane else run_attachment_leg(
+            attach_ok = attach_ok if a.web_pane or a.grid_parity else run_attachment_leg(
                 paired,
                 attach,
                 connect_runs,
@@ -889,7 +933,7 @@ def main():
                 except Exception as error:  # noqa: BLE001  the leg fails; the legs after it still run
                     live_ok = False
                     note(f"- open-live: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
-            if discovery and paired and not connect_runs and not a.web_pane:  # last: it quits and restarts the Mac
+            if discovery and paired and not connect_runs and not a.web_pane and not a.grid_parity:  # last: it quits and restarts the Mac
                 app, restart_ok = discovery_restart(app, exe, env, a.out, support, status, phone_log, streams,
                                                     phone_shot, note)
         if not a.hold:
@@ -940,6 +984,9 @@ def main():
     if open_live_runs:
         # open-live judges pairing and its own leg; the other legs are reported, not required.
         return 0 if paired and live_ok else 1
+    if a.grid_parity:
+        # grid parity judges pairing and its own leg; the other legs are not run.
+        return 0 if paired and grid_ok else 1
     return 0 if paired and uploaded and attach_ok and theme_ok and cloud_ok and ask_ok and restart_ok and reconnect_ok and screens_ok and flaps_ok else 1
 
 

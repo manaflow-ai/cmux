@@ -15,7 +15,7 @@ import { translate } from "./i18n";
 export type CloudStartOpenedView = {
   /// The chat the snapshot shows (undefined before the Cloud session's first frame).
   sessionId?: string;
-  rows: readonly { kind: string; at: number; text?: unknown }[];
+  rows: readonly { kind: string; at: number; text?: unknown; id?: string; continued?: boolean }[];
   /// The host's failure to hand the page acpmux, once the pane shows it (App.tsx `hostErrorShown`).
   hostError?: string;
 };
@@ -108,27 +108,67 @@ export function watchCloudChatShow(
 /// The start's clock, carried into the Cloud chat it opened. The card counts from Send across its stages ("Starting
 /// Cloud machine", then "Starting Claude"), but the chat's "Working for" counted from the pending prompt's send or
 /// the agent's own `turn_started` on the machine, so the line went back to 0s at the hand-off. The chat's first turn
-/// now counts from Send too, until it ends or the pane shows another chat. `startedAt` is this computer's clock
-/// (Date.now at Send).
-export type CloudStartClock = { sessionId: string; startedAt: number; worked?: boolean };
+/// now counts from Send too, and so does its finished "Worked for": the turn's summary counted from the prompt's
+/// record on the machine, which left out the machine start, the agent start and the model route (Austin,
+/// 2026-12-01: "the worked for 0s is misleading because it omits the time spent to start the machine and start
+/// claude and stuff and then get the token... it should not just go back to 0 for no reason"). `startedAt` is this
+/// computer's clock (Date.now at Send). `ended`: the first turn is over, so the live line is no longer this clock's.
+/// `summaryId`: that turn's summary row, the one row whose time counts from Send from then on, and `durationMs`
+/// that time, fixed when the turn ended (the clocks' offset is only known while the chat is connected).
+export type CloudStartClock = {
+  sessionId: string;
+  startedAt: number;
+  worked?: boolean;
+  ended?: boolean;
+  summaryId?: string;
+  durationMs?: number;
+};
+
+type SummaryRow = { kind: string; at: number; id?: string; continued?: boolean };
+
+/// The newest summary that ends a turn (diff.ts `endsTurn`), walking back from the tail: O(the last turn).
+function lastEndedSummary<R extends SummaryRow>(rows: readonly R[] | undefined): R | undefined {
+  if (!rows) return undefined;
+  for (let at = rows.length - 1; at >= 0; at -= 1) {
+    const row = rows[at]!;
+    if (row.kind === "turnSummary" && !row.continued) return row.id ? row : undefined;
+  }
+  return undefined;
+}
+
+/// `clock` with its first turn's summary named and timed from Send on the session's clock (`offsetMs` is this
+/// computer's clock minus the session's).
+function clockEndedAt(clock: CloudStartClock, summary: SummaryRow, offsetMs: number | undefined): CloudStartClock {
+  const durationMs = Math.max(0, summary.at - (clock.startedAt - (offsetMs ?? 0)));
+  return { ...clock, worked: true, ended: true, summaryId: summary.id, durationMs };
+}
 
 /// The clock to carry from start `start` as its card goes for the chat's first page (`cloudChatFirstPage`), if any.
 export function cloudStartClockFor(
   start: CloudStartProgress | undefined,
-  view: CloudStartOpenedView & { isWorking?: boolean },
+  view: CloudStartOpenedView & { isWorking?: boolean; clockOffsetMs?: number },
 ): CloudStartClock | undefined {
   if (!start?.opened || start.state !== "starting" || start.startedAt === undefined) return undefined;
   if (!view.sessionId || !cloudChatFirstPage(view)) return undefined;
-  // A first turn that already ended before the page drew needs no clock and must not leak onto the next turn.
-  if (!view.isWorking && view.rows.some((row) => row.kind === "turnSummary")) return undefined;
-  return {
-    sessionId: view.sessionId,
-    startedAt: start.startedAt,
-    ...(view.isWorking ? { worked: true } : {}),
-  };
+  const clock = { sessionId: view.sessionId, startedAt: start.startedAt };
+  if (view.isWorking) return { ...clock, worked: true };
+  const summaries = view.rows.filter((row) => row.kind === "turnSummary" && !row.continued);
+  if (summaries.length === 0) return clock;
+  // A quick first turn ended before the page drew: only its summary takes the clock, never the next turn's line.
+  // More than one ended turn is not a fresh start's first page: no clock.
+  const summary = summaries[0]!;
+  return summaries.length === 1 && summary.id ? clockEndedAt(clock, summary, view.clockOffsetMs) : undefined;
 }
 
-type ClockedRow = { kind: string; at: number; pending?: boolean; failed?: boolean };
+type ClockedRow = {
+  kind: string;
+  at: number;
+  id?: string;
+  pending?: boolean;
+  failed?: boolean;
+  continued?: boolean;
+  durationMs?: number;
+};
 export type ClockedSnapshot<R extends ClockedRow = ClockedRow> = {
   sessionId?: string;
   isWorking: boolean;
@@ -137,33 +177,76 @@ export type ClockedSnapshot<R extends ClockedRow = ClockedRow> = {
   rows?: readonly R[];
 };
 
-/// The carried clock as the chat stands now: dropped once its first turn ended or the pane shows another chat;
-/// marked `worked` once that turn runs. Returns `clock` itself when nothing changed.
+/// The carried clock as the chat stands now: dropped when the pane shows another chat; marked `worked` once its
+/// first turn runs, `ended` once that turn is over, and given that turn's summary (`summaryId`) when it is drawn. A
+/// turn that ended with no summary before the next one ran has nothing to time: dropped. Returns `clock` itself
+/// when nothing changed.
 export function cloudStartClockKept(
   clock: CloudStartClock | undefined,
-  view: Pick<ClockedSnapshot, "sessionId" | "isWorking">,
+  view: Pick<ClockedSnapshot, "sessionId" | "isWorking" | "rows" | "clockOffsetMs">,
 ): CloudStartClock | undefined {
   if (!clock) return clock;
   if (view.sessionId !== clock.sessionId) return undefined;
-  if (clock.worked && !view.isWorking) return undefined;
-  return view.isWorking && !clock.worked ? { ...clock, worked: true } : clock;
+  if (clock.summaryId) return clock;
+  if (!clock.worked) return view.isWorking ? { ...clock, worked: true } : clock;
+  if (view.isWorking) return clock.ended ? undefined : clock;
+  const summary = lastEndedSummary(view.rows);
+  if (summary) return clockEndedAt(clock, summary, view.clockOffsetMs);
+  return clock.ended ? clock : { ...clock, ended: true };
+}
+
+/// One patched summary per recorded row, so a snapshot that changes nothing of it hands back the same object.
+const clockedSummaries = new WeakMap<object, { durationMs: number; row: unknown }>();
+
+/// `rows` with the first turn's summary `summaryId` timed `durationMs`, or `rows` itself when the summary is not
+/// held or already covers it.
+function withSummaryTimed<R extends ClockedRow>(
+  rows: readonly R[],
+  summaryId: string,
+  durationMs: number,
+): readonly R[] {
+  const at = rows.findIndex((row) => row.id === summaryId);
+  const row = at < 0 ? undefined : rows[at];
+  if (!row || row.kind !== "turnSummary") return rows;
+  if ((row.durationMs ?? 0) >= durationMs) return rows;
+  let made = clockedSummaries.get(row);
+  if (made?.durationMs !== durationMs) {
+    made = { durationMs, row: { ...row, durationMs } };
+    clockedSummaries.set(row, made);
+  }
+  const next = rows.slice();
+  next[at] = made.row as R;
+  return next;
 }
 
 /// The snapshot with its first turn counted from Send: while running, the earlier of the turn's own start and Send
 /// moved onto the session's clock (`clockOffsetMs` is this computer's clock minus the session's); while the pending
 /// first prompt still waits for `turn_started`, its local `at` (which `sentHeader` reads for "Working for") is set to
-/// Send so the line never drops to 0s before the turn opens.
+/// Send so the line never drops to 0s before the turn opens; once the turn ended, its summary's time runs from Send
+/// too, so "Worked for" says what the person waited.
 export function withCloudStartClock<R extends ClockedRow, T extends ClockedSnapshot<R>>(
   snapshot: T,
   clock: CloudStartClock | undefined,
 ): T {
   if (!clock || snapshot.sessionId !== clock.sessionId) return snapshot;
+  const sent = clock.startedAt - (snapshot.clockOffsetMs ?? 0);
+  const over = clock.ended === true || clock.summaryId !== undefined;
+  if (over || (clock.worked && !snapshot.isWorking)) {
+    // A later turn runs on its own clock; only the first turn's summary is this start's.
+    // The turn's end and this render can be one snapshot: time its summary now, as `cloudStartClockKept` will.
+    const ended =
+      clock.summaryId !== undefined || snapshot.isWorking
+        ? clock
+        : clockEndedAt(clock, lastEndedSummary(snapshot.rows) ?? { kind: "", at: 0 }, snapshot.clockOffsetMs);
+    if (!ended.summaryId || ended.durationMs === undefined || !snapshot.rows) return snapshot;
+    const rows = withSummaryTimed(snapshot.rows, ended.summaryId, ended.durationMs);
+    return rows === snapshot.rows ? snapshot : { ...snapshot, rows };
+  }
   if (snapshot.isWorking) {
-    const sent = clock.startedAt - (snapshot.clockOffsetMs ?? 0);
     if (snapshot.turnStartedAtMs !== undefined && snapshot.turnStartedAtMs <= sent) return snapshot;
     return { ...snapshot, turnStartedAtMs: sent };
   }
-  if (clock.worked || !snapshot.rows || snapshot.rows.some((row) => row.kind === "turnSummary")) return snapshot;
+  if (!snapshot.rows || snapshot.rows.some((row) => row.kind === "turnSummary")) return snapshot;
   let changed = false;
   const rows = snapshot.rows.map((row) => {
     if (row.kind !== "user" || row.pending !== true || row.failed || row.at <= clock.startedAt) return row;
@@ -171,4 +254,56 @@ export function withCloudStartClock<R extends ClockedRow, T extends ClockedSnaps
     return { ...row, at: clock.startedAt };
   });
   return changed ? { ...snapshot, rows } : snapshot;
+}
+
+const CLOCKS_KEY = "cmux.acpmux.cloudStartClocks";
+/// The chats whose first turn's time is kept; the oldest goes first.
+const MAX_CLOCKS = 50;
+type ClockStore = Pick<Storage, "getItem" | "setItem">;
+
+function pageStore(): ClockStore | undefined {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+function readClocks(store: ClockStore | undefined): CloudStartClock[] {
+  try {
+    const kept: unknown = JSON.parse(store?.getItem(CLOCKS_KEY) ?? "[]");
+    if (!Array.isArray(kept)) return [];
+    return kept.filter(
+      (clock): clock is CloudStartClock =>
+        typeof clock?.sessionId === "string" &&
+        typeof clock.startedAt === "number" &&
+        Number.isFinite(clock.startedAt) &&
+        typeof clock.summaryId === "string" &&
+        typeof clock.durationMs === "number" &&
+        Number.isFinite(clock.durationMs),
+    );
+  } catch {
+    return [];
+  }
+}
+
+/// Keeps a clock whose first turn ended (`summaryId`), so a reloaded page still times that turn from Send. A
+/// missing or blocked store only means the summary's own time after a reload.
+export function keepCloudStartClock(clock: CloudStartClock | undefined, store = pageStore()): void {
+  if (!clock?.summaryId || clock.durationMs === undefined || !store) return;
+  try {
+    const kept = readClocks(store);
+    if (kept.some((other) => other.sessionId === clock.sessionId && other.summaryId === clock.summaryId)) return;
+    const next = [...kept.filter((other) => other.sessionId !== clock.sessionId), clock].slice(-MAX_CLOCKS);
+    store.setItem(CLOCKS_KEY, JSON.stringify(next));
+  } catch {
+    // Nothing kept: the summary shows its own time after a reload.
+  }
+}
+
+/// The kept clock of chat `sessionId`, if its first turn's time was kept (`keepCloudStartClock`).
+export function keptCloudStartClock(sessionId: string | undefined, store = pageStore()): CloudStartClock | undefined {
+  if (!sessionId) return undefined;
+  const clock = readClocks(store).find((other) => other.sessionId === sessionId);
+  return clock && { ...clock, worked: true, ended: true };
 }

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "unavailable.offline.diskFull.lastSeen" : {
+      "comment" : "Agent pane: under an offline chat's title when the machine's disk is full; {time} is a relative time such as 5 minutes ago, {subject} is the machine's name",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "آخر ظهور {time}. حرّر بعض المساحة على {subject}."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Posljednji put viđen {time}. Oslobodite malo prostora na {subject}."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sidst set {time}. Frigør noget plads på {subject}."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zuletzt gesehen {time}. Gib auf {subject} etwas Speicher frei."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last seen {time}. Free up some space on {subject}."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Visto por última vez {time}. Libera espacio en {subject}."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Vu pour la dernière fois {time}. Libérez de l’espace sur {subject}."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Visto l'ultima volta {time}. Libera un po’ di spazio su {subject}."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "最終確認: {time}。{subject} の空き容量を確保してください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ឃើញចុងក្រោយ {time}។ សូមបង្កើនទំហំទំនេរនៅលើ {subject}។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "마지막 확인: {time}. {subject}의 공간을 확보하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sist sett {time}. Frigjør litt plass på {subject}."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ostatnio widziany {time}. Zwolnij trochę miejsca na {subject}."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Visto por último {time}. Libere espaço em {subject}."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Был в сети {time}. Освободите место на {subject}."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เห็นล่าสุด {time} เพิ่มพื้นที่ว่างบน {subject}"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Son görülme {time}. {subject} üzerinde biraz yer açın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Востаннє в мережі {time}. Звільніть місце на {subject}."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Thấy lần cuối {time}. Hãy giải phóng dung lượng trên {subject}."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "上次在线：{time}。请释放 {subject} 上的一些空间。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "上次上線：{time}。請釋放 {subject} 上的一些空間。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

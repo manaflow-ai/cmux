@@ -479,3 +479,58 @@ async fn a_remote_origin_claude_at_the_vm_boundary_takes_the_joined_route_as_a_l
     hub.config.write().await.vm_host = Some(false);
     assert!(sandboxed(&boundary, hub.vm_boundary_unsandboxed(&boundary).await));
 }
+
+/// A Cloud Claude chat on its owner's delivered credential, on a machine with no team route (own
+/// mode): every reader of its launch env (`launch_env`: the usage pass, subagent transcripts; the
+/// forum, background-task and workflow envs) builds it as the spawn does, with the chat's held
+/// credential. Built without it, each refused `claude.cloud.no_route` while the chat itself ran
+/// (production, 2026-12-01).
+#[tokio::test]
+async fn a_chat_on_its_delivered_credential_builds_its_launch_env_with_it() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("etc/cmux")).unwrap();
+    std::fs::write(root.path().join("etc/cmux/vm-kind"), "owner\n").unwrap();
+    std::fs::write(root.path().join("etc/cmux/agent-auth.sh"), "# image\n").unwrap();
+    let home = root.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let hub = hub(&home);
+    hub.set_vm_marker_root(root.path().to_owned());
+    let profile = hub.config.read().await.profile("claude").unwrap().clone();
+    let mut meta: SessionMeta = serde_json::from_value(json!({
+        "schema": META_SCHEMA,
+        "id": "delivered-own",
+        "name": "delivered-own",
+        "harness": "claude",
+        "cwd": home,
+        "status": "idle",
+        "createdAt": 1,
+        "updatedAt": 1,
+    }))
+    .unwrap();
+    meta.owner_credential = true;
+
+    // No team route and no sign-in of its own: with nothing held, still no route.
+    let refused = hub.spawn_profile_for(&meta, &profile, &Default::default()).await.err().unwrap();
+    assert_eq!(refused.data.unwrap()["gate"], "claude.cloud.no_route");
+
+    let session = hub.make_session(meta.clone());
+    hub.sessions.lock().unwrap().insert(session.id.clone(), session.clone());
+    const TOKEN: &str = "sk-ant-oat-fixture-held-launch-credential";
+    let credential = crate::agent_credentials::AgentCredential::parse(
+        &json!({"env": {"ANTHROPIC_AUTH_TOKEN": TOKEN}}),
+    )
+    .unwrap();
+    *session.credential.lock().unwrap() = Some(credential);
+
+    let launch = hub
+        .spawn_profile_for(&session.meta(), &profile, &Default::default())
+        .await
+        .unwrap_or_else(|e| panic!("held credential: refused {e:?}"));
+    assert_eq!(launch.env.get("ANTHROPIC_AUTH_TOKEN").map(String::as_str), Some(TOKEN));
+    assert!(hub.launch_env(&session.meta()).await.is_some(), "the usage pass reads it");
+
+    // A withdrawn credential is never applied: the chat is back to no route.
+    session.meta.lock().unwrap().credential_withdrawn = true;
+    let refused = hub.spawn_profile_for(&session.meta(), &profile, &Default::default()).await;
+    assert!(refused.is_err(), "a withdrawn credential applied");
+}

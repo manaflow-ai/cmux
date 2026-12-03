@@ -63,3 +63,23 @@ fn an_unknown_model_or_effort_is_no_difference() {
     assert!(differences(&s(Some("opus")), &s(None)).is_empty());
     assert_eq!(differences(&s(Some("opus")), &s(Some("sonnet"))), vec!["model opus -> sonnet"]);
 }
+
+#[test]
+fn harness_from_and_shape_read_antigravity_thought_level_and_thinking_level() {
+    let thought = meta(json!([
+        {"id": "thought_level", "category": "thought_level", "currentValue": "high"}
+    ]));
+    assert_eq!(harness_copy(&thought).effort.as_deref(), Some("high"));
+    assert_eq!(shape(&thought, &Config::default()).effort.as_deref(), Some("high"));
+
+    let thinking = meta(json!([
+        {"id": "thinking_level", "category": "thought_level", "currentValue": "xhigh"}
+    ]));
+    assert_eq!(harness_copy(&thinking).effort.as_deref(), Some("xhigh"));
+    assert_eq!(shape(&thinking, &Config::default()).effort.as_deref(), Some("xhigh"));
+
+    let custom_category = meta(json!([
+        {"id": "depth", "category": "thought_level", "currentValue": "medium"}
+    ]));
+    assert_eq!(harness_copy(&custom_category).effort.as_deref(), Some("medium"));
+}

@@ -14,7 +14,7 @@ name: iOS base bisect
 # newest waiting one. vars.IOS_BASE_BISECT = 0 turns it off.
 on:
   workflow_run:
-    workflows: ["iOS simulator tests", "cmux-next-ios kit tests"]
+    workflows: ["iOS simulator tests", "cmux-next-ios kit tests", "cmux-next-ios flows (post-merge)"]
     types: [completed]
     branches: [feat-cmux-next]
 
@@ -26,6 +26,7 @@ env:
   SOURCE_WORKFLOW_PATHS: >-
     .github/workflows/test-ios.yml
     .github/workflows/cmux-next-ios-kit.yml
+    .github/workflows/cmux-next-ios-flows-postmerge.yml
 
 concurrency:
   group: ios-base-bisect

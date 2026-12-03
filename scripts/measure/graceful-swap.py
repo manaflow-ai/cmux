@@ -195,12 +195,24 @@ def analyze_region(movie: Path, name: str, rect, trigger: float, frames_dir: Pat
     samples, times, w, h = frames(movie, rect)
     if not samples:
         return {"error": "no frames"}
-    before_idx = [i for i, t in enumerate(times) if trigger - 0.6 <= t <= trigger - 0.1] or [0]
+    before_idx = (
+        [i for i, t in enumerate(times) if trigger - 0.6 <= t <= trigger - 0.1]
+        or [i for i, t in enumerate(times) if t <= trigger - 0.1]
+        or [0]
+    )
     before = samples[before_idx[-1]]
-    # The end picture: a few frames before the last (an encoder's final frame can differ).
-    end = max(0, len(samples) - 4)
+    post_idx = [i for i, t in enumerate(times) if t >= trigger]
+    # The end picture: a few frames before the last on dense CFR films (an encoder's final frame
+    # can differ), but on VFR captures that only emit 1-4 frames after the trigger never clip
+    # `end` back before the post-trigger frames.
+    if len(post_idx) > 4:
+        end = max(post_idx[0], len(samples) - 4)
+    elif post_idx:
+        end = post_idx[-1]
+    else:
+        end = max(0, len(samples) - 1)
     after = samples[end]
-    after_idx = [i for i, t in enumerate(times) if t >= trigger and i <= end]
+    after_idx = [i for i in post_idx if i <= end]
     base_spread = spread(before)
     transient, blank, changed = [], [], []
     for i in after_idx:

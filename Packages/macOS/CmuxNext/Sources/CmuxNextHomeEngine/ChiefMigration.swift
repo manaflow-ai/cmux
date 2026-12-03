@@ -1,5 +1,6 @@
 public import CmuxNextDaemon
 import Darwin
+import CmuxNextHomeModel
 public import Foundation
 import SQLite3
 
@@ -42,16 +43,6 @@ public nonisolated enum ChiefMigration {
         return nil
     }
 
-    private struct StepRequest: Encodable { let isolated, recordExists: Bool; let blocking: [String] }
-    private struct StepReply: Decodable { let step: String }
-
-    /// The rules' `migration::Old`.
-    private struct WireOld: Codable {
-        var tag: String
-        var muxHome: String
-        var store: String
-    }
-
     /// Every old per-tag Chief on this Mac: `~/.cmux/mux/tags/<tag>` and the
     /// tag daemon's conversation store, under `cmux-next/tags/<tag>` once that
     /// build moved its folder (StateFolderMove), else under classic's `cmux/tags/<tag>`.
@@ -59,8 +50,6 @@ public nonisolated enum ChiefMigration {
     /// this lists the tags and the moved stores that are there. Empty if the
     /// rules fail (`run` then throws at its first rules call, so no record is written).
     public static func oldChiefs(userHome: URL, applicationSupport: URL) -> [Old] {
-        struct Request: Encodable { let userHome, applicationSupport: String; let tags, existing: [String] }
-        struct Reply: Decodable { let olds: [WireOld] }
         let fm = FileManager.default
         let tags = (try? fm.contentsOfDirectory(atPath: userHome.appendingPathComponent(".cmux/mux/tags", isDirectory: true).path)) ?? []
         let moved = applicationSupport.standardizedFileURL.appendingPathComponent("cmux-next/tags", isDirectory: true)
@@ -69,7 +58,7 @@ public nonisolated enum ChiefMigration {
             return ((try? fm.contentsOfDirectory(atPath: tui.path)) ?? []).map { tui.appendingPathComponent("\($0)/conversations.sqlite3").path }
                 .filter { FileManager.checked.fileExists(atPath: $0) }
         }
-        let reply: Reply? = try? ChiefHomeRules().call("migration_old_chiefs", Request(
+        let reply: HomeRules.MigrationOldChiefsReply? = try? ChiefHomeRules().call("migration_old_chiefs", HomeRules.MigrationOldChiefsRequest(
             userHome: userHome.path, applicationSupport: applicationSupport.path, tags: tags, existing: existing))
         return (reply?.olds ?? []).map { old in
             Old(tag: old.tag, muxHome: URL(fileURLWithPath: old.muxHome, isDirectory: true), store: URL(fileURLWithPath: old.store))
@@ -81,7 +70,7 @@ public nonisolated enum ChiefMigration {
     @concurrent public static func run(home: ChiefHome, owner: some ChiefMigrationOwner, olds: [Old], tool: (any ChiefMemoryTool)? = nil) async throws -> Outcome {
         let record = home.root.appendingPathComponent(recordName)
         func step(_ blocking: [String]) throws -> String {
-            let reply: StepReply = try ChiefHomeRules().call("migration_run_step", StepRequest(
+            let reply: HomeRules.MigrationRunStepReply = try ChiefHomeRules().call("migration_run_step", HomeRules.MigrationRunStepRequest(
                 isolated: home.isolated, recordExists: FileManager.default.fileExists(atPath: record.path), blocking: blocking))
             return reply.step
         }
@@ -132,9 +121,7 @@ public nonisolated enum ChiefMigration {
         let fm = FileManager.default
         let optchat = home.root.appendingPathComponent("optchat", isDirectory: true)
         let chat = optchat.appendingPathComponent("chat", isDirectory: true)
-        struct HasMemoryRequest: Encodable { let databaseExists: Bool; let mainNames: [String] }
-        struct HasMemoryReply: Decodable { let hasMemory: Bool }
-        let hasMemory: HasMemoryReply = try ChiefHomeRules().call("migration_has_memory", HasMemoryRequest(
+        let hasMemory: HomeRules.MigrationHasMemoryReply = try ChiefHomeRules().call("migration_has_memory", HomeRules.MigrationHasMemoryRequest(
             databaseExists: fm.fileExists(atPath: optchat.appendingPathComponent("memory.sqlite3").path),
             mainNames: (try? fm.contentsOfDirectory(atPath: chat.appendingPathComponent("main").path)) ?? []))
         if hasMemory.hasMemory {
@@ -170,37 +157,24 @@ public nonisolated enum ChiefMigration {
         return lines.entries
     }
 
-    private struct MemoryLines: Decodable {
-        struct Append: Decodable {
-            let file: String
-            let line: String
-        }
-        var appends: [Append]
-        var entries: Int
-    }
-
     /// The memory's lines (cmux-home-rules `chief_home.migration_memory`): the
     /// interleaved old logs, then each unlogged human message as a `user` line
     /// dated in this Mac's time zone at that message's instant (daylight saving
     /// per date: one rules call per distinct offset).
-    private static func memoryLines(plan: ChiefMigrationPlan, sources: [ChiefMigrationSource]) throws -> MemoryLines {
-        struct Request: Encodable { let sources: [ChiefMigrationSource.Wire]; let utcOffsetSeconds: Int; let unloggedOffsets: [Int] }
-        struct TimeRequest: Encodable { let text: String }
-        struct TimeReply: Decodable { let seconds: Double }
+    private static func memoryLines(plan: ChiefMigrationPlan, sources: [ChiefMigrationSource]) throws -> HomeRules.MigrationMemoryLines {
         let offsets = try plan.unlogged.map { item in
-            let time: TimeReply = try ChiefHomeRules().call("migration_time", TimeRequest(text: item.message.createdAt))
+            let time: HomeRules.MigrationTimeReply = try ChiefHomeRules().call("migration_time", HomeRules.ChiefHomeTextRequest(text: item.message.createdAt))
             return TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: time.seconds))
         }
-        return try ChiefHomeRules().call("migration_memory", Request(
+        return try ChiefHomeRules().call("migration_memory", HomeRules.MigrationSourcesRequest(
             sources: sources.map(\.wire), utcOffsetSeconds: offsets.first ?? TimeZone.current.secondsFromGMT(),
             unloggedOffsets: offsets))
     }
 
     /// `host.json`: bound to the Chief conversation with every message logged.
     private static func writeHostState(optchat: URL, conversation: String, loggedSeq: UInt64) throws {
-        struct Request: Encodable { let conversation: String; let loggedSeq: UInt64 }
-        struct Reply: Decodable { let json: String }
-        let state: Reply = try ChiefHomeRules().call("migration_host_state", Request(conversation: conversation, loggedSeq: loggedSeq))
+        let state: HomeRules.MigrationJsonTextReply = try ChiefHomeRules().call(
+            "migration_host_state", HomeRules.MigrationHostStateRequest(conversation: conversation, loggedSeq: loggedSeq))
         let hostJSON = optchat.appendingPathComponent("host.json")
         try Data(state.json.utf8).write(to: hostJSON, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: hostJSON.path)
@@ -218,12 +192,10 @@ public nonisolated enum ChiefMigration {
     /// Copies files and directories (the git history too), skipping sockets
     /// and the lock and temporary files (`chief_home.migration_copy_skips`).
     private static func copyRegularFiles(from source: URL, to destination: URL) throws {
-        struct Request: Encodable { let name: String }
-        struct Reply: Decodable { let skip: Bool }
         let fm = FileManager.default
         try fm.createDirectory(at: destination, withIntermediateDirectories: true)
         for name in try fm.contentsOfDirectory(atPath: source.path) {
-            let skips: Reply = try ChiefHomeRules().call("migration_copy_skips", Request(name: name))
+            let skips: HomeRules.MigrationCopySkipsReply = try ChiefHomeRules().call("migration_copy_skips", HomeRules.ChiefHomeNameRequest(name: name))
             if skips.skip { continue }
             let from = source.appendingPathComponent(name)
             let values = try from.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
@@ -236,11 +208,9 @@ public nonisolated enum ChiefMigration {
     }
 
     private static func writeRecord(_ url: URL, olds: [Old], status: String) throws {
-        struct Request: Encodable { let status: String; let now: Double; let olds: [WireOld] }
-        struct Reply: Decodable { let json: String }
-        let record: Reply = try ChiefHomeRules().call("migration_record", Request(
+        let record: HomeRules.MigrationJsonTextReply = try ChiefHomeRules().call("migration_record", HomeRules.MigrationRecordRequest(
             status: status, now: Date().timeIntervalSince1970,
-            olds: olds.map { WireOld(tag: $0.tag, muxHome: $0.muxHome.path, store: $0.store.path) }))
+            olds: olds.map { HomeRules.MigrationOld(tag: $0.tag, muxHome: $0.muxHome.path, store: $0.store.path) }))
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(record.json.utf8).write(to: url, options: .atomic)
     }

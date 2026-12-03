@@ -200,7 +200,7 @@ test("awake: the card names the machine, its size and Awake, its load and memory
   const values = [...card()!.querySelectorAll(".acpmux-plan-usage-value")].map((value) => value.textContent);
   expect(values).toEqual([
     t("machineCard.loadValue", { load: "0.4", cores: "4" }),
-    t("machineCard.memoryFreeOf", { free: "12", total: "16" }),
+    t("machineCard.usedOf", { used: "4", total: "16" }),
   ]);
   const bars = [...card()!.querySelectorAll<HTMLProgressElement>("progress")].map((bar) => bar.getAttribute("value"));
   expect(bars).toEqual(["10", "25"]);
@@ -215,6 +215,21 @@ test("awake: the card names the machine, its size and Awake, its load and memory
   expect(moved).toEqual([]);
   await act(async () => rows()[0]!.click());
   expect(moved).toEqual(["local"]);
+});
+
+test("disk usage: shows Disk as used of total when host reports diskFreeGB", async () => {
+  await mount({ stage: "ready", connected: true, resources: { ...READING, diskFreeGB: 51.5 } });
+  await open();
+  const names = [...card()!.querySelectorAll(".acpmux-plan-usage-name")].map((name) => name.textContent);
+  const values = [...card()!.querySelectorAll(".acpmux-plan-usage-value")].map((value) => value.textContent);
+  expect(names).toEqual([t("machineCard.load"), t("machineCard.memory"), t("machineCard.disk")]);
+  expect(values).toEqual([
+    t("machineCard.loadValue", { load: "0.4", cores: "4" }),
+    t("machineCard.usedOf", { used: "4", total: "16" }),
+    t("machineCard.usedOf", { used: "16", total: "64" }),
+  ]);
+  const bars = [...card()!.querySelectorAll<HTMLProgressElement>("progress")].map((bar) => bar.getAttribute("value"));
+  expect(bars).toEqual(["10", "25", "25"]);
 });
 
 test("asleep: Asleep with a grey dot, no usage, and Wake machine runs the app's Resume", async () => {
@@ -240,12 +255,14 @@ test("asleep: Asleep with a grey dot, no usage, and Wake machine runs the app's 
   expect(rows().map(label)).toEqual([t("composer.thisMac"), "other-box"]);
 });
 
-test("waking: the spinner in the dot's place, Waking, no usage and no Wake machine", async () => {
+test("waking: one steady yellow dot (the chip's busy dot, no spinner), Waking, no usage and no Wake machine", async () => {
   await mount({ stage: "booting", connected: false });
   expect(chipDot()?.getAttribute("data-sleep")).toBe("resuming");
   await open();
   expect(text(".acpmux-machine-card-status")).toBe(t("machineCard.waking"));
-  expect(card()?.querySelector(".acpmux-machine-card-spinner")).not.toBeNull();
+  expect(card()?.querySelector(".acpmux-machine-card-status")?.getAttribute("data-dot")).toBe("busy");
+  expect(card()?.querySelector(".acpmux-machine-card-dot")).not.toBeNull();
+  expect(card()?.querySelector(".acpmux-machine-card-spinner")).toBeNull();
   expect(card()?.querySelector(".acpmux-plan-usage-rows")).toBeNull();
   expect(rows().map(label)).toEqual([t("composer.thisMac"), "other-box"]);
 });

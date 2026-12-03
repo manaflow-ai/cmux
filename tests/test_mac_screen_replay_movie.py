@@ -75,6 +75,44 @@ class NoFfmpegMovieTest(unittest.TestCase):
         self.assertEqual(calls[0][0], "/usr/bin/ffmpeg")
 
 
+class TabOpenTest(unittest.TestCase):
+    def missing_context(self, **fields) -> subprocess.CompletedProcess:
+        data = {"action": "macScreen.open", "not_run": True, "state": "rejected",
+                "reason": "Click a tab first, then try again.", **fields}
+        return subprocess.CompletedProcess([], 1, "", json.dumps({"code": "unavailable", "data": data}))
+
+    def test_open_with_a_ready_tab_needs_no_new_window(self) -> None:
+        opened = subprocess.CompletedProcess([], 0, '{"tab":"t-1"}', "")
+        cli_run = mock.Mock(return_value=opened)
+        self.assertEqual(replay.open_screen_tab(cli_run), (opened, False))
+        cli_run.assert_called_once_with("tab", "new-mac-screen", "--json")
+
+    def test_missing_context_opens_a_window_and_retries_once(self) -> None:
+        opened = subprocess.CompletedProcess([], 0, '{"tab":"t-1"}', "")
+        cli_run = mock.Mock(side_effect=[self.missing_context(), subprocess.CompletedProcess([], 0, "{}", ""), opened])
+        self.assertEqual(replay.open_screen_tab(cli_run), (opened, True))
+        self.assertEqual(cli_run.call_args_list, [
+            mock.call("tab", "new-mac-screen", "--json"),
+            mock.call("app", "new-window", "--json"),
+            mock.call("tab", "new-mac-screen", "--json"),
+        ])
+
+    def test_unrelated_or_in_progress_failure_is_not_retried(self) -> None:
+        for failed in (self.missing_context(not_run=False), self.missing_context(reason="other failure"),
+                       subprocess.CompletedProcess([], 1, "", "connection closed")):
+            with self.subTest(error=failed.stderr):
+                cli_run = mock.Mock(return_value=failed)
+                with self.assertRaisesRegex(RuntimeError, "tab new-mac-screen exited 1"):
+                    replay.open_screen_tab(cli_run)
+                cli_run.assert_called_once_with("tab", "new-mac-screen", "--json")
+
+    def test_new_window_failure_is_reported_without_another_open(self) -> None:
+        cli_run = mock.Mock(side_effect=[self.missing_context(), subprocess.CompletedProcess([], 1, "", "window failed")])
+        with self.assertRaisesRegex(RuntimeError, "app new-window exited 1 .*window failed"):
+            replay.open_screen_tab(cli_run)
+        self.assertEqual(cli_run.call_count, 2)
+
+
 class TabReadTest(unittest.TestCase):
     """A Screen Sharing open that names no tab still replays, into the tab the app picks."""
 

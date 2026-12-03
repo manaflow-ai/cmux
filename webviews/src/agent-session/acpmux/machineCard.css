@@ -54,7 +54,8 @@
   white-space: nowrap;
 }
 
-/* One dot-sized box for the dot and the spinner, so Asleep, Waking and Awake swap in place. */
+/* The machine chip's dot (machineCardText.ts machineStatusDot): none while Awake, steady yellow while Waking
+   (no spinner, no pulse), grey while Asleep, red on a failure. */
 .acpmux-machine-card-mark {
   position: relative;
   flex: none;
@@ -67,18 +68,11 @@
   border-radius: 50%;
   background: var(--agent-muted);
 }
-.acpmux-machine-card-status[data-status="awake"] .acpmux-machine-card-dot {
-  background: var(--agent-success, var(--acpmux-add, currentColor));
+.acpmux-machine-card-status[data-dot="busy"] .acpmux-machine-card-dot {
+  background: var(--agent-warning, currentColor);
 }
-.acpmux-machine-card-status[data-status="failed"] .acpmux-machine-card-dot {
+.acpmux-machine-card-status[data-dot="error"] .acpmux-machine-card-dot {
   background: var(--agent-danger, currentColor);
-}
-.acpmux-machine-card-spinner {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  translate: -50% -50%;
-  color: var(--agent-muted);
 }
 
 /* The usage rows: a hairline over them, as the reference cards divide the head from the meters. */

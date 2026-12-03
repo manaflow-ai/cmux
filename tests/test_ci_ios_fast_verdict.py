@@ -539,6 +539,12 @@ class ReuseTest(unittest.TestCase):
 class RouterStatusTest(unittest.TestCase):
     """pr_router.ios_status: the `cmux/ios-fast` state the route posts."""
 
+    # The simulator gate's verdict (vars.CI_IOS_GATE=sim); the dev-build gate is test_ci_ios_dev_build_gate.py's.
+    def setUp(self) -> None:
+        env = mock.patch.dict(os.environ, {"CI_IOS_GATE": "sim"})
+        env.start()
+        self.addCleanup(env.stop)
+
     @classmethod
     def setUpClass(cls) -> None:
         import pr_router
@@ -594,6 +600,12 @@ class LandAffectedRouteTest(unittest.TestCase):
     """pr_router.route on a landing head the hourly full tier rule keeps on the affected tier: an iOS-affecting one
     starts pr-pipeline.yml for the ios fast verdict alone, so nothing iOS merges uncompiled (Leo, 2026-11-27: "like
     idk if he just kept getting bottled on random stuff that we can juts fix fundamentally")."""
+
+    # The simulator gate's verdict (vars.CI_IOS_GATE=sim); the dev-build gate is test_ci_ios_dev_build_gate.py's.
+    def setUp(self) -> None:
+        env = mock.patch.dict(os.environ, {"CI_IOS_GATE": "sim"})
+        env.start()
+        self.addCleanup(env.stop)
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -715,7 +727,7 @@ class WorkflowTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.jobs = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())["jobs"]
 
-    def test_the_default_on_switch_normalizes_an_unset_variable(self) -> None:
+    def test_the_picker_excludes_pull_requests_and_normalizes_the_default_on_switch(self) -> None:
         # GitHub coerces null and '0' to numeric zero. String normalization keeps an
         # unset switch enabled and still lets an explicit '0' disable the verdict.
         # The hosted control probe is recorded in the 2026-11-27-ios-fast-unset-switch workflow note.

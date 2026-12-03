@@ -144,6 +144,8 @@ const TYPED: readonly [RegExp, FailureKind][] = [
   // acpmux's account kinds (recovery.rs `usage.limit`, `account.disabled`; cmux#55066).
   [/^usage\.limit$/i, "usage-limit"],
   [/^account\.disabled$/i, "account-disabled"],
+  // No cmux inference gateway answers the chat's model calls (recovery.rs `gateway.offline`).
+  [/^gateway\.offline$/i, "unreachable"],
   // The router's own codes, when they reach the turn typed.
   [/inference\.plan_required|credits\.insufficient/i, "needs-credits"],
   [/insufficient[_.-]?quota|billing|credit/i, "no-credit"],

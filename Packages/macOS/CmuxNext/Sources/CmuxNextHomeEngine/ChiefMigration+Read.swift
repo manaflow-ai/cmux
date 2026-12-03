@@ -1,4 +1,5 @@
 import CmuxNextDaemon
+import CmuxNextHomeModel
 import Foundation
 import SQLite3
 
@@ -22,9 +23,9 @@ extension ChiefMigration {
             textDir = exported
             let state = Dictionary((readStoreRows(database, "SELECT key, value FROM state WHERE key LIKE 'host/%'") ?? [])
                 .compactMap { row in row.count == 2 ? (row[0], row[1]) : nil }, uniquingKeysWith: { first, _ in first })
-            (hostConversation, loggedSeq) = cursor(CursorRequest(state: state, hostJson: nil))
+            (hostConversation, loggedSeq) = cursor(HomeRules.MigrationCursorRequest(state: state))
         } else if let data = try? Data(contentsOf: optchat.appendingPathComponent("host.json")) { // concurrency-allow: only ChiefMigration.run (@concurrent) reads sources, off the main actor
-            (hostConversation, loggedSeq) = cursor(CursorRequest(state: nil, hostJson: String(decoding: data, as: UTF8.self)))
+            (hostConversation, loggedSeq) = cursor(HomeRules.MigrationCursorRequest(hostJson: String(decoding: data, as: UTF8.self)))
         }
         let log = readLog(textDir.appendingPathComponent("main", isDirectory: true))
         let store = readStore(old.store)
@@ -34,27 +35,19 @@ extension ChiefMigration {
                                     hostConversation: hostConversation)
     }
 
-    nonisolated private struct CursorRequest: Encodable {
-        let state: [String: String]?
-        let hostJson: String?
-    }
-
     /// The old host's cursor (`chief_home.migration_cursor`); none if the rules fail.
-    nonisolated private static func cursor(_ request: CursorRequest) -> (String?, UInt64) {
-        struct Reply: Decodable { let hostConversation: String?; let loggedSeq: UInt64 }
-        guard let reply: Reply = try? ChiefHomeRules().call("migration_cursor", request) else { return (nil, 0) }
+    nonisolated private static func cursor(_ request: HomeRules.MigrationCursorRequest) -> (String?, UInt64) {
+        guard let reply: HomeRules.MigrationCursor = try? ChiefHomeRules().call("migration_cursor", request) else { return (nil, 0) }
         return (reply.hostConversation, reply.loggedSeq)
     }
 
     /// The memory's lines of every `.jsonl` file in `main`, by `i`
     /// (`chief_home.migration_read_log`); empty if the rules fail.
     nonisolated static func readLog(_ main: URL) -> [ChiefMigrationSource.LogEntry] {
-        struct Request: Encodable { let files: [String] }
-        struct Reply: Decodable { let entries: [ChiefMigrationSource.LogEntry] }
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: main.path)) ?? []).filter { $0.hasSuffix(".jsonl") }
         // concurrency-allow: only ChiefMigration.run (@concurrent) and tests read old logs, off the main actor
         let files = names.compactMap { try? String(contentsOf: main.appendingPathComponent($0), encoding: .utf8) }
-        let reply: Reply? = try? ChiefHomeRules().call("migration_read_log", Request(files: files))
+        let reply: HomeRules.MigrationReadLogReply? = try? ChiefHomeRules().call("migration_read_log", HomeRules.MigrationFilesRequest(files: files))
         return reply?.entries ?? []
     }
 
@@ -94,13 +87,11 @@ extension ChiefMigration {
     }
 
     nonisolated private static func readChief(_ db: OpaquePointer) -> StoredChief? {
-        struct Conversation: Codable { let id, participantsJson, createdAt: String }
-        struct Request: Encodable { let conversations: [Conversation] }
-        struct Reply: Decodable { let chief: Conversation? }
         let conversations = rows(db, "SELECT id, participants_json, created_at FROM conversation")
-            .filter { $0.count == 3 }.map { Conversation(id: $0[0], participantsJson: $0[1], createdAt: $0[2]) }
+            .filter { $0.count == 3 }.map { HomeRules.MigrationConversation(id: $0[0], participantsJson: $0[1], createdAt: $0[2]) }
         // The oldest conversation with agent_mux (chief_home.migration_pick_chief).
-        let reply: Reply? = try? ChiefHomeRules().call("migration_pick_chief", Request(conversations: conversations))
+        let reply: HomeRules.MigrationPickChiefReply? = try? ChiefHomeRules().call(
+            "migration_pick_chief", HomeRules.MigrationConversationsRequest(conversations: conversations))
         guard let chief = reply?.chief else { return nil }
         let messages = rows(db, "SELECT message_json FROM message WHERE conversation = ?1 ORDER BY seq", bind: [chief.id]).compactMap { row in
             message(fromJSON: row[0])
@@ -110,9 +101,7 @@ extension ChiefMigration {
 
     /// A stored `message_json` row (`chief_home.migration_message`); nil if the rules fail.
     nonisolated static func message(fromJSON json: String) -> ChiefMigrationSource.Message? {
-        struct Request: Encodable { let text: String }
-        struct Reply: Decodable { let message: ChiefMigrationSource.Message? }
-        let reply: Reply? = try? ChiefHomeRules().call("migration_message", Request(text: json))
+        let reply: HomeRules.MigrationMessageReply? = try? ChiefHomeRules().call("migration_message", HomeRules.ChiefHomeTextRequest(text: json))
         return reply?.message
     }
 

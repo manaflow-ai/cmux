@@ -417,6 +417,14 @@ if not hub_ok:
                 if re.search(r"(?i)device.?hub|socket|keychain|SecItem|egress|websocket|handshake|auth/stack|pong", ln)]
         (OUT / "app-hub.log").write_text("\n".join(keep[-400:]) + "\n")
         hub_seen["log_lines"] = len(keep)
+        # Run 46730551317's log: TLS to the hub finished in 40 ms on every attempt, then nothing for 15 s, while a
+        # plain URLSessionWebSocketTask on the same VM got its 401 in 0.08 s (run 46753563267). CFNetwork's own
+        # task lines (sent request, received response with its status, the task summary) say whether the upgrade
+        # was answered (101, 401) or never was. Not the TLS state machine, which only repeats.
+        net = [ln for ln in app_log.splitlines()
+               if "com.apple.CFNetwork" in ln or ("com.apple.network:connection" in ln and "debussy" in ln)]
+        (OUT / "app-cfnetwork.log").write_text("\n".join(net[-600:]) + "\n")
+        hub_seen["cfnetwork_lines"] = len(net)
     step("hub lists target", False, why=f"{why}: the app's device hub {'never connected' if why == 'hub.not_connected' else 'does not list ' + str(RESULTS.get('hub_device'))} in 300 s", hub=hub_seen)
     finish(3)
 step("hub lists target", True, connection=hub_seen["connection"])

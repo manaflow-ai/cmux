@@ -151,12 +151,19 @@ export function ChatUnavailableState({
     // 2026-11-28: "surface concrete failure reasons instead of a blank screen"); the words are the
     // status dot's own (composer_status.rs `machine_link_item`), so the two never disagree.
     title = offlineTitle(t, unavailable.why, unavailable.machine);
-    detail =
-      unavailable.lastSeen !== undefined
-        ? t("unavailable.offline.lastSeen", {
-            time: relativeTime(unavailable.lastSeen, now, currentLanguage()),
-          })
-        : t("unavailable.offline.detail");
+    const time =
+      unavailable.lastSeen !== undefined ? relativeTime(unavailable.lastSeen, now, currentLanguage()) : undefined;
+    // A full disk says what to do about it, not only that the chat waits (lifecycle audit part 9):
+    // the chat comes back by itself once the machine has room again.
+    if (unavailable.why === "diskFull" && unavailable.machine) {
+      const subject = unavailable.machine;
+      detail =
+        time !== undefined
+          ? t("unavailable.offline.diskFull.lastSeen", { time, subject })
+          : t("unavailable.offline.diskFull.detail", { subject });
+    } else {
+      detail = time !== undefined ? t("unavailable.offline.lastSeen", { time }) : t("unavailable.offline.detail");
+    }
   }
   // Remove from Sidebar closes a deleted chat's tab; every other case keeps MissingChat's Close Tab.
   const closes = onClose !== undefined && unavailable.reason !== "deleted";

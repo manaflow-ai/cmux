@@ -9,6 +9,9 @@ public import Foundation
 /// for that id. Text, SF Symbol names and ids only: the App interprets none of it.
 public nonisolated struct AgentPaneSessionInfoModel: Codable, Equatable, Sendable {
     public enum Tone: String, Codable, Sendable { case running, waiting, failed, done, muted, accent }
+    /// The machine chip's dot (webviews machineChipModel.ts `MachineChipDot`, Rust `machine_chip`): one steady yellow dot
+    /// while busy (no pulse, no spinner), grey asleep or leaving, red failed. A row at rest sends none.
+    public enum Dot: String, Codable, Sendable { case busy, idle, error }
 
     public struct Button: Codable, Equatable, Sendable {
         public var label: String
@@ -60,6 +63,10 @@ public nonisolated struct AgentPaneSessionInfoModel: Codable, Equatable, Sendabl
         public var buttons: [Button]?
         public var menu: [Button]?
         public var menuLabel: String?
+        /// The page's action run as the row's menu opens (the machine row reads its status again).
+        public var menuOpen: String?
+        /// The chip's status dot, drawn before the trailing word.
+        public var dot: Dot?
         public var segments: [Segment]?
         public var hover: Hover?
         public var help: String?

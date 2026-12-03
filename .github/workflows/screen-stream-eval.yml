@@ -45,6 +45,9 @@ on:
       budget:
         description: "budget overrides for this run, STAGE=MS separated by spaces (proving the gate; the daily run passes none)"
         default: ""
+      vdisplay:
+        description: "measure on a virtual main display at this refresh rate in Hz (120: the Screen stage at 120 Hz on a 60 Hz Mac); empty: the Mac's own display"
+        default: ""
 
 permissions:
   contents: read
@@ -139,6 +142,7 @@ jobs:
           REPEATS: ${{ inputs.repeats || '3' }}
           WORKER: ${{ inputs.worker || vars.SCREEN_STREAM_EVAL_WORKER || '' }}
           BUDGET: ${{ inputs.budget || '' }}
+          VDISPLAY: ${{ inputs.vdisplay || '' }}
           # Seconds the step may wait in the fleet queue (see timeout-minutes above).
           QUEUE_TIMEOUT: "34800"
         run: |
@@ -259,7 +263,7 @@ jobs:
           "$client" run --class exclusive --measurement --label measure --label gui-session-v1 ${target[@]+"${target[@]}"} \
             --script scripts/measure/screen-stream-eval.sh --ref "$sha" --timeout 7200 \
             --artifact artifacts/screen-stream-eval/results.json \
-            --arg="targets=$TARGETS" --arg="samples=$SAMPLES" --arg="repeats=$REPEATS" 2>&1 | tee -a "$log" || status=${PIPESTATUS[0]}
+            --arg="targets=$TARGETS" --arg="samples=$SAMPLES" --arg="repeats=$REPEATS" ${VDISPLAY:+--arg="vdisplay=$VDISPLAY"} 2>&1 | tee -a "$log" || status=${PIPESTATUS[0]}
           if [[ -n "$follower" ]]; then
             # One last read of the log, then the follower ends; bounded so it never holds the step.
             touch "$RUNNER_TEMP/gate.stop"

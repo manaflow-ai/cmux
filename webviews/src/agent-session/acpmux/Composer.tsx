@@ -3702,8 +3702,14 @@ function ComposerFrame({
                   name={chipMachine.name}
                   localName={localName}
                   ramFreeGB={chipReading?.ramFreeGB}
+                  ramTotalGB={chipReading?.ramTotalGB}
+                  diskFreeGB={chipReading?.diskFreeGB}
+                  diskTotalGB={chipReading?.diskTotalGB}
                   load1={chipReading?.load1}
                   cores={chipReading?.cores}
+                  connected={chipPeer ? snapshot.peerConnected?.[chipPeer] : undefined}
+                  summaryKnown={Boolean(snapshot.summary || route.origin === "remote" || route.origin === "peer")}
+                  onRefresh={onRefreshMachines}
                   offloads={offloads}
                   offloadReasons={offloadReasons}
                   onOffload={onOffload}

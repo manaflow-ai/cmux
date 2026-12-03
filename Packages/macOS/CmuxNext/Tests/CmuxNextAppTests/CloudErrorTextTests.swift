@@ -58,6 +58,15 @@ struct CloudErrorTextTests {
         #expect(CloudStrings.errorText(CloudAPIError.transport("connection refused")) == CloudStrings.apiUnreachable)
     }
 
+    /// A CLI or probe caller reads why a Cloud call never connected; a person still reads only the plain sentence.
+    @Test func aCallerReadsTheTransportCause() {
+        let error = CloudAPIError.transport("the cmux API did not answer: error sending request: dns error")
+        #expect(CloudStrings.errorText(error) == CloudStrings.apiUnreachable)
+        #expect(error.callerCause == "the cmux API did not answer: error sending request: dns error")
+        #expect(CloudAPIError.timedOut("cloud.x").callerCause == nil)
+        #expect(CloudAPIError.transport("").callerCause == nil)
+    }
+
     /// The app server's refusal at the team's machine count limit says so, not "Something went wrong": a person
     /// who reads it can delete a machine and start the chat (cmux#40159, the dev team at 18 of 18).
     @Test func aCreateAtTheMachineLimitSaysSo() {

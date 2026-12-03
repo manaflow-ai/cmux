@@ -2563,6 +2563,11 @@ button.file-header-open:focus-visible {
   align-items: center;
   justify-content: center;
   margin-left: -2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: default;
   /* Every button's corner, as the Viewed eye beside it. */
   border-radius: var(--ds-radius-control);
   color: var(--cmux-diff-text-muted);
@@ -2573,9 +2578,9 @@ button.file-header-open:focus-visible {
   background: var(--cmux-diff-hover-bg);
   color: var(--cmux-diff-fg);
 }
-.file-header:focus-visible {
+.file-header-caret:focus-visible {
   outline: 2px solid var(--cmux-diff-accent);
-  outline-offset: -2px;
+  outline-offset: 1px;
 }
 .file-header-caret svg {
   width: 12px;

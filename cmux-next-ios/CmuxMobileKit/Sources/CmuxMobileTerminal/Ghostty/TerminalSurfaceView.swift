@@ -947,6 +947,57 @@ private struct Retained: @unchecked Sendable {
     init(_ object: AnyObject) { self.object = object }
 }
 
+#if DEBUG
+/// The grid probe's reads (`TerminalGridProbe`, DEBUG `-cmux-mobile-grid-probe`): what this surface holds, for
+/// the iOS grid parity check against the Mac's own grid.
+extension TerminalSurfaceView {
+    /// A GHOSTSNP READY snapshot of this surface's terminal (its grid, screens, styles and the program's color
+    /// overrides), encoded on the output queue after the output fed so far, then handed to `done` on main.
+    func encodeProbeSnapshot(_ done: @escaping @MainActor (Data?) -> Void) {
+        guard let surface else { done(nil); return }
+        let ref = SurfaceRef(surface)
+        let reply = ProbeSnapshotReply(done)
+        outputQueue.async {
+            let sink = ProbeSnapshotSink()
+            let ok = withExtendedLifetime(sink) {
+                ghostty_surface_encode_snapshot(ref.surface, { userdata, bytes, length in
+                    guard let userdata else { return }
+                    Unmanaged<ProbeSnapshotSink>.fromOpaque(userdata).takeUnretainedValue().data.append(bytes, count: length)
+                }, Unmanaged.passUnretained(sink).toOpaque(), GHOSTTY_SURFACE_SNAPSHOT_READY)
+            }
+            let data = ok ? sink.data : nil
+            DispatchQueue.main.async { MainActor.assumeIsolated { reply.body(data) } }
+        }
+    }
+
+    /// The viewport (what Ghostty draws now, scrolled back or not), one string per row.
+    func probeViewportRows() -> [String]? {
+        guard let surface, grid.rows > 0 else { return nil }
+        let columns = max(1, grid.columns)
+        let selection = ghostty_selection_s(
+            top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_EXACT, x: 0, y: 0),
+            bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_EXACT,
+                                          x: UInt32(columns - 1), y: UInt32(grid.rows - 1)),
+            rectangle: true
+        )
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_text(surface, selection, &text) else { return nil }
+        defer { ghostty_surface_free_text(surface, &text) }
+        guard let pointer = text.text, text.text_len > 0 else { return [] }
+        return String(decoding: UnsafeRawBufferPointer(start: pointer, count: Int(text.text_len)), as: UTF8.self)
+            .components(separatedBy: "\n")
+    }
+}
+
+/// The snapshot bytes Ghostty writes, on the output queue only.
+private final class ProbeSnapshotSink: @unchecked Sendable { var data = Data() }
+
+private struct ProbeSnapshotReply: @unchecked Sendable {
+    let body: @MainActor (Data?) -> Void
+    init(_ body: @escaping @MainActor (Data?) -> Void) { self.body = body }
+}
+#endif
+
 /// One row per read, in the numbering its type names (round 8: an absolute
 /// row given as a screen y read a clamped, unrelated row).
 extension TerminalSurfaceView: TerminalRowTextSource {

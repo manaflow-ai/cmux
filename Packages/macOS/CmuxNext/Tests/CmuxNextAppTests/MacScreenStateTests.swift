@@ -1,3 +1,5 @@
+import CmuxNextActions
+import CmuxNextControl
 @testable import CmuxNextMacScreen
 import CmuxNextDevices
 import CmuxNextRemoteView
@@ -156,6 +158,21 @@ struct MacScreenStateControlTests {
     private func makePages() -> MacScreenPages {
         let file = FileManager.default.temporaryDirectory.appending(path: "mac-screen-\(UUID().uuidString)/mac-screen.json")
         return MacScreenPages(store: MacScreenStore(file: file), work: BackgroundWork())
+    }
+
+    @Test func replayCanLoadAMovieWithinTheCLIReadTimeout() throws {
+        let pages = makePages()
+        let router = ControlRouter(identity: ControlIdentity(version: "test", build: "1", bundleID: nil, tag: nil, processID: 0),
+                                   executor: RegistryControlBridge(registry: ActionRegistry()))
+        pages.registerState(on: router)
+
+        let replay = try #require(router.method(named: "mac_screen.replay"))
+        guard case let .fixed(deadline) = replay.deadline else {
+            Issue.record("Movie loading needs a dedicated control deadline")
+            return
+        }
+        #expect(deadline > .seconds(2))
+        #expect(deadline < .seconds(60))
     }
 
     private func rows(_ pages: MacScreenPages, tab: String? = nil) throws -> [[String: CmuxNextSettings.JSONValue]] {

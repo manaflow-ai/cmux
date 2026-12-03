@@ -689,6 +689,15 @@ pub trait Desktop: Send + Sync {
     fn launches_by_identity(&self) -> bool {
         false
     }
+    /// Where an agent's own app copy is made and run ([`crate::app_copy`],
+    /// `launch_app` with `own_copy`); `None` where the desktop has none.
+    /// `state_dir`: the worker's state folder.
+    fn app_copy_host(
+        &self,
+        _state_dir: Option<&std::path::Path>,
+    ) -> Option<std::sync::Arc<dyn crate::app_copy::CopyHost>> {
+        None
+    }
     /// Asks the OS for a missing grant (shows the OS prompt or settings pane).
     fn request_permission(&self, _which: &str) -> DResult<()> {
         Err(DesktopError::Unsupported("this desktop has no permission prompt".into()))

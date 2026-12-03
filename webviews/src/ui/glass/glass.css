@@ -170,9 +170,16 @@
   --host-glass-fill: transparent;
 }
 /* A look's menu fill (--menu-fill, ui/README.md "Menu tokens a look sets"): a menu's and popover's
-   tint, on the page's glass and on the App's. Unset: the level's own, above. */
+   tint, on the page's glass and on the App's. Unset: the level's own, above. On the page's glass the fill
+   keeps under the glass rule's 90% cap (glass is never opaque: a blur under an alpha-1 fill shows nothing and
+   costs a backdrop pass): the Claude desktop fragment's fill is rgba(43, 43, 43, 1) (MenuLook.webVariables).
+   --menu-glass-tint is invalid while --menu-fill is unset, so the level's own tint is used. */
 .ui-popup.ui-glass {
-  --glass-tint: var(--menu-fill, color-mix(in srgb, var(--glass-surface) var(--ds-transient-web-tint), transparent));
+  --menu-glass-tint: rgb(from var(--menu-fill) r g b / min(alpha, 0.9));
+  --glass-tint: var(
+    --menu-glass-tint,
+    color-mix(in srgb, var(--glass-surface) var(--ds-transient-web-tint), transparent)
+  );
   --host-glass-fill: var(--menu-fill, transparent);
 }
 /* A MENU'S OWN GLASS FOLLOWS THE THEME'S VEIL (design/glass-system.md, rule 5). A native menu raises its veil
@@ -189,7 +196,7 @@
 :root:not([data-glass="lens"], [data-glass="spectrum"], [data-reduce-transparency], [data-glass="off"])
   .ui-popup.ui-glass[data-host-glass="menu"] {
   --glass-tint: var(
-    --menu-fill,
+    --menu-glass-tint,
     color-mix(
       in srgb,
       var(--glass-surface) calc(100% - (100% - var(--ds-transient-web-tint)) * var(--glass-menu-clear)),
@@ -225,7 +232,9 @@
   --glass-contrast-edge: 0 0 transparent;
 }
 :is(.ui-popup, .ui-card, .ui-dialog, .ui-tooltip, .ui-title-tooltip, .ui-hint, .ui-glass-transient, .cu-tooltip).ui-glass,
-.ui-glass:is([data-glass-level="popover"], [data-glass-level="menu"], [data-glass-level="chip"]) {
+.ui-glass:is([data-glass-level="popover"], [data-glass-level="menu"], [data-glass-level="chip"]),
+/* A floating glass that is not a .ui-popup but opens as a popover (the Summary card, Session Info). */
+.ui-glass.ui-glass-floats[data-placement="popover"] {
   --glass-contrast-edge:
     0 0 0 var(--cmux-hairline, 0.5px) var(--glass-contrast-ring),
     0 4px 14px -4px var(--glass-contrast-lift);

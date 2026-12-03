@@ -3,7 +3,7 @@
 
 use super::{acpmux, adoption, directory, hosted, hosted_copy, migration, records};
 use crate::ops::{OpError, parse, reply};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -322,6 +322,62 @@ struct ConversationsRequest {
     conversations: Vec<migration::Conversation>,
 }
 
+/// `chief_home.migration_old_chiefs`'s reply.
+#[derive(Serialize)]
+struct OldChiefsReply {
+    olds: Vec<migration::Old>,
+}
+
+/// `chief_home.migration_run_step`'s reply.
+#[derive(Serialize)]
+struct RunStepReply {
+    step: &'static str,
+    blocked: Vec<String>,
+}
+
+/// `chief_home.migration_has_memory`'s reply.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HasMemoryReply {
+    has_memory: bool,
+}
+
+/// `chief_home.migration_host_state` and `migration_record`'s reply: the file's text.
+#[derive(Serialize)]
+struct JsonTextReply {
+    json: String,
+}
+
+/// `chief_home.migration_time`'s reply: seconds since 1970.
+#[derive(Serialize)]
+struct TimeReply {
+    seconds: f64,
+}
+
+/// `chief_home.migration_message`'s reply.
+#[derive(Serialize)]
+struct MessageReply {
+    message: Option<migration::Message>,
+}
+
+/// `chief_home.migration_read_log`'s reply.
+#[derive(Serialize)]
+struct ReadLogReply {
+    entries: Vec<migration::LogEntry>,
+}
+
+/// `chief_home.migration_pick_chief`'s reply.
+#[derive(Serialize)]
+struct PickChiefReply {
+    chief: Option<migration::Conversation>,
+}
+
+/// `chief_home.migration_copy_skips`'s reply.
+#[derive(Serialize)]
+struct CopySkipsReply {
+    skip: bool,
+}
+
 #[derive(Deserialize)]
 struct NameRequest {
     #[serde(default)]
@@ -500,15 +556,14 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "migration_old_chiefs" => {
             let r: OldChiefsRequest = parse(request)?;
-            Ok(
-                json!({ "olds": migration::old_chiefs(&r.user_home, &r.application_support, &r.tags, &r.existing) }),
-            )
+            let olds =
+                migration::old_chiefs(&r.user_home, &r.application_support, &r.tags, &r.existing);
+            reply(&OldChiefsReply { olds })
         }
         "migration_run_step" => {
             let r: RunStepRequest = parse(request)?;
-            Ok(
-                json!({ "step": migration::run_step(r.isolated, r.record_exists, &r.blocking), "blocked": r.blocking }),
-            )
+            let step = migration::run_step(r.isolated, r.record_exists, &r.blocking);
+            reply(&RunStepReply { step, blocked: r.blocking })
         }
         "migration_plan" => {
             let request: SourcesRequest = parse(request)?;
@@ -530,17 +585,20 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "migration_has_memory" => {
             let request: HasMemoryRequest = parse(request)?;
-            Ok(
-                json!({ "hasMemory": migration::has_memory(request.database_exists, &request.main_names) }),
-            )
+            let has_memory = migration::has_memory(request.database_exists, &request.main_names);
+            reply(&HasMemoryReply { has_memory })
         }
         "migration_host_state" => {
             let request: HostStateRequest = parse(request)?;
-            Ok(json!({ "json": migration::host_state(&request.conversation, request.logged_seq) }))
+            reply(&JsonTextReply {
+                json: migration::host_state(&request.conversation, request.logged_seq),
+            })
         }
         "migration_record" => {
             let request: MigrationRecordRequest = parse(request)?;
-            Ok(json!({ "json": migration::record(&request.status, request.now, &request.olds) }))
+            reply(&JsonTextReply {
+                json: migration::record(&request.status, request.now, &request.olds),
+            })
         }
         "migration_log_line" => {
             let r: LogLineRequest = parse(request)?;
@@ -552,15 +610,15 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "migration_time" => {
             let request: TextRequest = parse(request)?;
-            Ok(json!({ "seconds": super::time::time(&request.text) }))
+            reply(&TimeReply { seconds: super::time::time(&request.text) })
         }
         "migration_message" => {
             let request: TextRequest = parse(request)?;
-            Ok(json!({ "message": migration::message_from_json(&request.text) }))
+            reply(&MessageReply { message: migration::message_from_json(&request.text) })
         }
         "migration_read_log" => {
             let request: FilesRequest = parse(request)?;
-            Ok(json!({ "entries": migration::read_log(&request.files) }))
+            reply(&ReadLogReply { entries: migration::read_log(&request.files) })
         }
         "migration_cursor" => {
             let request: CursorRequest = parse(request)?;
@@ -573,11 +631,11 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "migration_pick_chief" => {
             let request: ConversationsRequest = parse(request)?;
-            Ok(json!({ "chief": migration::pick_chief(&request.conversations) }))
+            reply(&PickChiefReply { chief: migration::pick_chief(&request.conversations).cloned() })
         }
         "migration_copy_skips" => {
             let request: NameRequest = parse(request)?;
-            Ok(json!({ "skip": migration::copy_skips(&request.name) }))
+            reply(&CopySkipsReply { skip: migration::copy_skips(&request.name) })
         }
         "owner_brains_value" => {
             let request: BrainsRequest = parse(request)?;

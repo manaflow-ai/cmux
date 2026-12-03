@@ -1092,6 +1092,7 @@ main() {
   [[ -n "$WORKSPACE" ]] || WORKSPACE="$(gh pr view --json url --jq .url 2>/dev/null || true)"
   [[ -n "$WORKSPACE" ]] || WORKSPACE="cmux-next-ios-review/$SLUG"
   [[ -z "$(git status --porcelain --ignore-submodules=untracked)" ]] || die "commit every change first: the fleet builds the pushed HEAD"
+  review_sync_base
   local pushed_rc=0
   head_pushed || pushed_rc=$?
   case "$pushed_rc" in
@@ -1108,6 +1109,37 @@ main() {
   STATE="$TAG_STATE/$SHA"
   review_start_stack
   review_run
+}
+
+# The dev build is the union of the PR and the latest feat-cmux-next (Aziz, 2026-11-30: "all dev builds produced for
+# anyone in our team should be a union of latest merge target and current branch"): when the branch's pull request
+# into feat-cmux-next lacks the base tip, GitHub merges it in (ios_dev_build_gate.py sync-base, update-branch pinned
+# to the head) and this checkout fast-forwards to the merged head before anything builds. A conflict stops here with
+# what to do. CNX_REVIEW_SYNC_BASE=0 builds the head as it is.
+review_sync_base() {
+  [[ "${CNX_REVIEW_SYNC_BASE:-1}" != 0 ]] || return 0
+  local pr new
+  pr="$(gh pr view --json number,baseRefName,headRefOid --jq 'select(.baseRefName=="feat-cmux-next" and .headRefOid=="'"$SHA"'") | .number' 2>/dev/null || true)"
+  [[ -n "$pr" ]] || return 0
+  new="$(python3 -I "$REPO_ROOT/scripts/ci/ios_dev_build_gate.py" sync-base --pr "$pr")" || die "merge feat-cmux-next into #$pr first (see above), push, then rerun"
+  [[ "$new" != "$SHA" ]] || return 0
+  echo "==> #$pr took in feat-cmux-next: building the merged head ${new:0:12}"
+  git fetch -q origin "$(git rev-parse --abbrev-ref HEAD)" && git merge -q --ff-only "$new" || die "could not fast-forward to the merged head $new; pull, then rerun"
+  SHA="$new"
+}
+
+# The iOS dev-build gate (scripts/ci/ios_dev_build_gate.py): a pull request's iOS check passes on a dev build of its
+# exact head. Once the iPhone build of SHA is ready, post `cmux/ios-dev-build` there (and ask the gate to judge it),
+# when the branch has a pull request into feat-cmux-next. Never fails the hand-off: a post that cannot go up is a
+# warning, and the next dev build or PR event posts again. CNX_REVIEW_RECORD_DEV_BUILD=0 turns it off.
+record_ios_dev_build() {
+  [[ "${CNX_REVIEW_RECORD_DEV_BUILD:-1}" != 0 ]] || return 0
+  local pr builder
+  pr="$(gh pr view --json number,baseRefName,headRefOid --jq 'select(.baseRefName=="feat-cmux-next" and .headRefOid=="'"$SHA"'") | .number' 2>/dev/null || true)"
+  [[ -n "$pr" ]] || return 0
+  builder="$(gh api user --jq .login 2>/dev/null || echo "${USER:-dev}")"
+  python3 -I "$REPO_ROOT/scripts/ci/ios_dev_build_gate.py" record --sha "$SHA" --builder "$builder" --tag "$SLUG" \
+    >&2 || echo "review.sh: warning: cmux/ios-dev-build not posted on #$pr; ios_dev_build_gate.py record --sha $SHA retries" >&2
 }
 
 # Everything after the preflight (main): phones, fleet, Mac, each phone, the Mac relaunch, the report.
@@ -1132,6 +1164,7 @@ review_run() {
   { fleet_submit_mac && fleet_finish_mac; } || mac_ok=0
   [[ $sim_reused -eq 1 ]] || fleet_finish_sim || ios_ok=0
   [[ $ios_ok -eq 0 ]] || read_ios_artifact || ios_ok=0
+  [[ $ios_ok -eq 0 ]] || record_ios_dev_build
   review_await_backend
   if [[ $NO_PHONE -eq 1 ]]; then
     finish || exit 1

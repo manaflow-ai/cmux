@@ -665,7 +665,13 @@ function sendHoldPx(
   before: { readonly held: number; readonly lift: number },
   placedRows: readonly { readonly kind: string; readonly id: string }[],
   rows: readonly { readonly kind: string; readonly id: string }[],
-  pass: { unheldLift: number; rowsGrew: number; following: boolean; sessionSwitched: boolean; sendWindow: boolean },
+  pass: {
+    unheldLift: number;
+    rowsGrew: number;
+    following: boolean;
+    sessionSwitched: boolean;
+    sendWindow: boolean;
+  },
 ): number {
   const { unheldLift, rowsGrew, following, sessionSwitched, sendWindow } = pass;
   let promptCame = false;
@@ -3420,6 +3426,7 @@ function TranscriptView({
   }, [noteQueue, startFlow, endFlow]);
   const previousLayout = useRef<PlacedLayout | null>(null);
   const previousRows = useRef<readonly AcpmuxRow[]>(rows);
+  const previousCanLoadNewer = useRef(canLoadNewer);
   /// Rows of the latest pass when it brought a sent prompt: a send whose prompt landed before its
   /// own effect ran (one commit, loaded host) has nothing left to hold for.
   const promptLandedRows = useRef<readonly AcpmuxRow[] | undefined>(undefined);
@@ -3971,7 +3978,13 @@ function TranscriptView({
   }, [sessionId, rows, scaledRowWidth, chatLook, attachmentView]);
   // Chats offered ahead (`layoutAhead`) are measured here, one per idle slot, with the current look, so a
   // first show measures none of the unchanged rows (settled-page bench, chat_switch: the estimate measured every row's text).
-  const aheadWith = useRef({ sessionId, chatLook, attachmentView, registry, width: scaledRowWidth });
+  const aheadWith = useRef({
+    sessionId,
+    chatLook,
+    attachmentView,
+    registry,
+    width: scaledRowWidth,
+  });
   aheadWith.current = { sessionId, chatLook, attachmentView, registry, width: scaledRowWidth };
   useEffect(() => {
     let idle: number | undefined;
@@ -4137,16 +4150,22 @@ function TranscriptView({
       last && last.sessionId === sessionId && last.width === rowWidth
         ? heightLeftAbove(last.rows, last.layout.geometry, rows)
         : 0;
-    // A rail jump made another page the held window (direct.ts `jumpWindow`): no row is the last pass's, so the
-    // room above is re-estimated for the new rows.
+    // A rail jump made another page the held window (direct.ts `jumpWindow`, `jumpNewer`, or `returnToLatest`):
+    // no row is the last pass's, so the room above is re-estimated for the new rows even when `canLoadNewer`
+    // flips false at the chat's end. Leaving the prior window's room (or an exhausted 0 from visiting turn 1)
+    // collapsed scrollHeight or stranded scrollTop in empty reserve.
+    const windowReplaced = Boolean(last && last.sessionId === sessionId && rowsReplaced(last.rows, rows));
     let nextOlderRoom = olderRoom.current;
-    if (last && last.sessionId === sessionId && canLoadNewer && rowsReplaced(last.rows, rows))
-      nextOlderRoom = undefined;
+    if (windowReplaced) nextOlderRoom = undefined;
     else if (leftAbove > 0 && nextOlderRoom)
       nextOlderRoom = roomWithLeftAbove(nextOlderRoom, leftAbove, placed.totalHeight - placedOrigin);
     // Gone until a page lands above the first row (a new first row), then re-estimated from that page's rows.
     const gone =
-      canLoadOlder && roomGone && roomGone.sessionId === sessionId && rows[0]?.id === roomGone.firstId
+      !windowReplaced &&
+      canLoadOlder &&
+      roomGone &&
+      roomGone.sessionId === sessionId &&
+      rows[0]?.id === roomGone.firstId
         ? roomGone
         : undefined;
     // What is left once the room went: rows drawing shorter than they were then (`giveRoomNearTop`) give the
@@ -4205,6 +4224,7 @@ function TranscriptView({
       olderRoom: reserved.state,
       footRoom: nextFootRoom,
       rowsHeight,
+      windowReplaced,
       ms: acpmuxPerf.enabled ? performance.now() - layoutStart : 0,
     };
   }, [
@@ -4223,7 +4243,6 @@ function TranscriptView({
     promptCount,
     roomGone,
     roomRose,
-    canLoadNewer,
     draggedHeight,
   ]);
   // Decide whether a short cut chat waits out of sight for its fill read before painting (transcript/openHold.ts).
@@ -4260,6 +4279,10 @@ function TranscriptView({
     lastPlaced.current = measured.placement;
     olderRoom.current = measured.olderRoom;
     footRoom.current = measured.footRoom;
+    if (measured.windowReplaced) {
+      olderPaintedFor.current = undefined;
+      windowReplaceHold.current = true;
+    }
     // Keep corrections skipped by an urgent commit: React can reuse an eagerly computed updater result later
     // without rerunning its dirty-ID write.
     if (drawnCommitted)
@@ -5032,6 +5055,16 @@ function TranscriptView({
       return;
     }
     acpmuxPerf.render("transcript:anchor-pass");
+    // Where this commit placed the rows, for the glide and the pin (`placedRows` below), built once so the glide's
+    // reads taken before the chase writes (`tailGlide.read`) match the pass that places.
+    const placedGeometry = layout.geometry;
+    const passPlaced: PlacedRows = {
+      idAt: (index) => rows[index]?.id,
+      indexOf: (id) => mountedIndexOf(rows, mountedRanges, id),
+      topAt: (index) => THREAD_TOP + placedGeometry.topAt(index),
+      heightAt: (index) => placedGeometry.heightAt(index),
+      mounted: mountedRanges,
+    };
     // What the pinned live line is drawn held back by, before this pass's chase moves the thread.
     notePinPass(thread.current);
     // A send whose prompt's rows came in their own commit (a loaded host draws the composer's collapse and
@@ -5072,6 +5105,7 @@ function TranscriptView({
       previousLayout.current = null;
       layoutBuffers.hold(null);
       previousRows.current = rows;
+      previousCanLoadNewer.current = canLoadNewer;
       scrolledTo.current = { top: 0, atLatest: false };
       seenAnchor.current = undefined;
       heldPlace.current = undefined;
@@ -5084,6 +5118,7 @@ function TranscriptView({
     }
     const old = switched ? null : previousLayout.current;
     const oldRows = previousRows.current;
+    const wasCanLoadNewer = previousCanLoadNewer.current;
     const node = ref.current;
     // The scroller's offset and height as this pass last read or wrote them, so it never reads back after
     // writing: each such read relaid the page out, per streamed token. Undefined where a branch moved the
@@ -5543,6 +5578,10 @@ function TranscriptView({
             tailAnchor = chaseAnchor.current?.id;
             // A send's own rows rise on the send motion, one clock with the bubble's entrance; later rows use the arrival step.
             const sentClock = sentRows && (sends !== seenSends.current || now < sendClockUntil.current);
+            // The glide's reads first, with the chase's own (`chaseFollow` reads, then writes the thread's translate):
+            // after that write each was a forced style recalc and layout of its own (`tailGlide.read`). Flowing rows read the page in `place`.
+            if (!thread.current?.classList.contains(FLOW_CLASS))
+              tailGlide.current?.read(thread.current, passPlaced, followingRef.current);
             chaseFollow(node, layout, rows, below, atOnce, held, arrived, sentClock && !steered);
             // In a send's window the steady arm's live line moves with the rows it chases: its own glide under a newly arrived reply segment drew it above that row for two frames
             // (turn-transition-jumps.test.ts, steer-tools).
@@ -5599,11 +5638,16 @@ function TranscriptView({
               anchorTop: logicalTop,
             });
         // If the rows went from the top and none the reader saw remain (a reconnect's shorter tail, a rebuild's empty frame), hold the reader's place (`heldPlace`), not the offset clamped to the end. A row renamed in place keeps the first row.
-        // Not for a rail jump that made the target's page the held window (canLoadNewer): the reader asked to leave.
+        // Not for a rail jump that made the target's page the held window (`canLoadNewer`) or left a window
+        // back to the chat's end (`wasCanLoadNewer`: `jumpNewer` reaching the tail, `returnToLatest`): the
+        // reader asked to leave, so holding the old window's anchor would yank scrollTop back to `layout.origin`
+        // and page backwards through the whole chat.
+        if (wasCanLoadNewer && !canLoadNewer && rowsReplaced(oldRows, rows)) heldPlace.current = undefined;
         if (
           kept === undefined &&
           !heldPlace.current &&
           !canLoadNewer &&
+          !wasCanLoadNewer &&
           oldRows.length > 0 &&
           rows[0]?.id !== oldRows[0]?.id
         )
@@ -5710,19 +5754,10 @@ function TranscriptView({
       // left the line unpinned, and it jumped 30 px down and crept back (send-motion contract,
       // chromium latest message).
       !(sends !== seenSends.current || performance.now() < sendClockUntil.current);
-    const carry = pinLiveLine(thread.current, pinLive, !followingRef.current);
-    // The glide reads where rows lie from this placement (each frame's `top` derives from it), not every mounted row's box. Flowing rows (live resize) lie where the page puts them: read.
-    const placedGeometry = layout.geometry;
-    const placedRows: PlacedRows | undefined = thread.current?.classList.contains(FLOW_CLASS)
-      ? undefined
-      : {
-          idAt: (index) => rows[index]?.id,
-          indexOf: (id) => mountedIndexOf(rows, mountedRanges, id),
-          topAt: (index) => THREAD_TOP + placedGeometry.topAt(index),
-          heightAt: (index) => placedGeometry.heightAt(index),
-          mounted: mountedRanges,
-        };
-    tailGlide.current?.place(
+    // The glide and the pin read where rows lie from this placement (each frame's `top` derives from it), not every mounted row's box. Flowing rows (live resize) lie where the page puts them: read.
+    const placedRows: PlacedRows | undefined = thread.current?.classList.contains(FLOW_CLASS) ? undefined : passPlaced;
+    const carry = pinLiveLine(thread.current, pinLive, !followingRef.current, placedRows);
+    const glidesChanged = tailGlide.current?.place(
       thread.current,
       tailGlides && chasing,
       tailAnchor,
@@ -5734,7 +5769,8 @@ function TranscriptView({
       // The scroller's box: a row moving out of view is drawn at its place, unseen.
       () => ref.current?.getBoundingClientRect(),
     );
-    refreshPinned(thread.current);
+    // Glides unchanged, a pin the chase already drew this pass at this offset is drawn as it is.
+    refreshPinned(thread.current, false, glidesChanged === false);
     finishCarry(thread.current, carry, (px) => {
       const style = thread.current ? getComputedStyle(thread.current) : undefined;
       const floor = cssTimeMs(style?.getPropertyValue("--agent-motion-arrive") ?? "") ?? MOTION_MS.quick;
@@ -5755,6 +5791,7 @@ function TranscriptView({
     // Next passes read this placement, so no estimate before them writes its arrays.
     layoutBuffers.hold(layout);
     previousRows.current = rows;
+    previousCanLoadNewer.current = canLoadNewer;
     previousViewport.current = { height, width, dockSpace, dockCard };
     passedWith.current = { first: range.first, room, lift, followResume };
     // With the composer's growth, which is room once the view stops following.
@@ -7058,7 +7095,11 @@ function TranscriptView({
     const declareFold = (line: Element | null | undefined) => {
       const rowId = line?.closest<HTMLElement>("[data-row-id]")?.dataset.rowId;
       if (!rowId) return;
-      transition(motionList, { cause: "disclosure", anchorRow: rowId, ms: FOLD_HOLD_MIN_MS + FOLD_SETTLE_MS });
+      transition(motionList, {
+        cause: "disclosure",
+        anchorRow: rowId,
+        ms: FOLD_HOLD_MIN_MS + FOLD_SETTLE_MS,
+      });
       // The click's own setter runs in this task (`runDisclosure`): it plays in this transition.
       declaredFold.current = rowId;
       setTimeout(() => {
@@ -7542,6 +7583,9 @@ function TranscriptView({
   const olderRecheck = useRef<ReturnType<typeof setTimeout>>(undefined);
   /// Session whose rows have painted once; only then does it read older history ahead (`checkOlder`).
   const olderPaintedFor = useRef<string | undefined>(undefined);
+  /// Defer older/newer paging checks for one animation frame after a disjoint window jump (`rowsReplaced`)
+  /// so ThreadMinimap moves `scrollTop` to the target prompt before `checkOlder`/`checkNewer` read it.
+  const windowReplaceHold = useRef(false);
   /// The latest ask: only its settling re-arms the check, so a late answer to an earlier ask (a chat
   /// switched away from) cannot cancel the recheck of the later one.
   const olderAsk = useRef(0);
@@ -7607,7 +7651,10 @@ function TranscriptView({
     // one ~150 ms commit, and asked from the first commit it landed before the newest message's frame in 4 of 7
     // opens (goal chat-attach-p95: god p50 352 ms vs small chat's 222). Rows not reaching the view's top still
     // ask at once, so no band above is left blank.
-    if (!openIsHeld && olderPaintedFor.current !== sessionKey && node.scrollHeight - (layout.origin ?? 0) > view.height)
+    if (
+      olderPaintedFor.current !== sessionKey &&
+      (windowReplaceHold.current || (!openIsHeld && node.scrollHeight - (layout.origin ?? 0) > view.height))
+    )
       return;
     // Measured from the loaded rows' top, under the room held for history above them.
     const ahead = olderAhead.ahead(view.height * OLDER_AHEAD_VIEWPORTS, view.height, performance.now());
@@ -7657,7 +7704,11 @@ function TranscriptView({
   });
   useLayoutEffect(() => {
     olderScrollTarget.current = undefined;
+    windowReplaceHold.current = false;
   }, [sessionId]);
+  useLayoutEffect(() => {
+    if (measured.windowReplaced) olderScrollTarget.current = undefined;
+  }, [measured.windowReplaced, olderLoadKey]);
   useLayoutEffect(() => {
     const node = ref.current;
     const target = olderScrollTarget.current;
@@ -7675,14 +7726,17 @@ function TranscriptView({
     const frame = requestAnimationFrame(() => {
       task = setTimeout(() => {
         olderPaintedFor.current = sessionKey;
+        const heldJump = windowReplaceHold.current;
+        windowReplaceHold.current = false;
         checkOlderNow.current();
+        if (heldJump) checkNewerNow.current();
       }, 0);
     });
     return () => {
       cancelAnimationFrame(frame);
       clearTimeout(task);
     };
-  }, [hasRows, sessionKey]);
+  }, [hasRows, sessionKey, olderLoadKey]);
   useEffect(() => () => clearTimeout(olderRecheck.current), []);
   // Newer history a far-up reader let go of (canLoadNewer) pages back in near the rows' end, mirroring older
   // history: within OLDER_AHEAD_VIEWPORTS, once per page (`newerLoadKey`), retried after an ask that brought nothing.
@@ -7703,6 +7757,7 @@ function TranscriptView({
       setNewerRequested(undefined);
       return;
     }
+    if (windowReplaceHold.current && olderPaintedFor.current !== sessionKey) return;
     // The rows' end, under the room newer history left (conversation/newerReserve.ts).
     const rowsEnd = measured.layout.totalHeight + THREAD_TOP + topInset;
     if (rowsEnd - (layoutScrollTop(node) + node.clientHeight) >= node.clientHeight * OLDER_AHEAD_VIEWPORTS) {

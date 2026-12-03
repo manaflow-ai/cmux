@@ -5,9 +5,11 @@
 // (cmux-cloud-start-core `moves`, `computer_status`); this only picks the words and which rows draw.
 //
 // Leo, 2026-12-01: "that area is where we can have our machine sort of drop down thing".
+import type { HeaderMoveTarget } from "../header/headerState";
 import type { StringKey, Translate } from "../i18n";
 import { MOVE_STEPS, type MoveView, type PlaceState } from "../place/placeModel";
 import { isRawMachineId } from "../machineCardText";
+import type { MachineResources } from "../machineResources";
 
 /// The chip's state word and dot. `ready` draws no word: the name says it.
 export type MachineChipState =
@@ -21,7 +23,7 @@ export type MachineChipState =
   | "failed"
   /// The destination refused the move (Rust `ChipState::NotMoved`): the chat never left.
   | "notMoved"
-  | "paused"
+  | "asleep"
   | "reconnecting"
   // From the account's record of the Cloud machine, when no move and no app status says more
   // (machineChipStateWith): on its way up, failed, or being deleted (grey, no word).
@@ -29,8 +31,9 @@ export type MachineChipState =
   | "machineFailed"
   | "leaving";
 
-/// The dot's tint: green, busy (pulses), grey, red.
-export type MachineChipDot = "live" | "busy" | "idle" | "error";
+/// The dot, as Rust's `machine_chip::MachineChipDot`: none at rest (the machine's icon says it is there), one
+/// steady yellow dot for every busy state (no pulse), grey while asleep or leaving, red on a failure.
+export type MachineChipDot = "none" | "busy" | "idle" | "error";
 
 export type MachineChipWhere = {
   kind: "local" | "cloud" | "ssh";
@@ -69,7 +72,7 @@ export function machineChipState(place: PlaceState | undefined): MachineChipStat
     case "sleeping":
     case "paused_spend_cap":
     case "paused_pool_spent":
-      return "paused";
+      return "asleep";
     default:
       return "ready";
   }
@@ -84,7 +87,7 @@ const WAKING = new Set(["requesting", "creating", "booting", "connecting", "resu
 /// dot over a card that reads Asleep.
 export function machineChipStateWith(state: MachineChipState, stage: string | undefined): MachineChipState {
   if (state !== "ready" || !stage) return state;
-  if (stage === "paused" || stage === "pausing") return "paused";
+  if (stage === "paused" || stage === "pausing") return "asleep";
   if (WAKING.has(stage)) return "waking";
   if (stage === "failed") return "machineFailed";
   if (stage === "deleting") return "leaving";
@@ -92,10 +95,34 @@ export function machineChipStateWith(state: MachineChipState, stage: string | un
 }
 
 export function machineChipDot(state: MachineChipState): MachineChipDot {
-  if (state === "ready") return "live";
-  if (state === "paused" || state === "leaving") return "idle";
+  if (state === "ready") return "none";
+  if (state === "asleep" || state === "leaving") return "idle";
   if (state === "failed" || state === "partial" || state === "notMoved" || state === "machineFailed") return "error";
   return "busy";
+}
+
+/// The chip's whole status, the one answer the composer's chip (MachineChip.tsx) and Session Info's machine row
+/// (session-info/native/environment.ts) both draw: Rust's `machine_chip` (cmux-cloud-start-core), whose table
+/// (`machine_chip_cases.json`) this model's test runs too. A move first, then the app's status, then the machine's
+/// own stage (the account's record, cloudMachines.ts).
+export type MachineChipStatus = { state: MachineChipState; dot: MachineChipDot; word?: StringKey };
+
+export function machineChipStatus(place: PlaceState | undefined, stage: string | undefined): MachineChipStatus {
+  const state = machineChipStateWith(machineChipState(place), stage);
+  const word = STATE_WORDS[state];
+  return { state, dot: machineChipDot(state), ...(word ? { word } : {}) };
+}
+
+/// What the machine card may show for `state`: an asleep, leaving or failed machine is never Awake and shows no
+/// reading from before it stopped (those meters are stale); else the peer's link and last reading as they are.
+export function machineCardReadings<R>(
+  state: MachineChipState,
+  connected: boolean | undefined,
+  resources: R | undefined,
+): { connected?: boolean; resources?: R } {
+  if (state === "asleep" || state === "leaving" || state === "machineFailed") return { connected: false };
+  const link = connected !== undefined ? connected : resources ? true : undefined;
+  return { ...(link !== undefined ? { connected: link } : {}), ...(resources ? { resources } : {}) };
 }
 
 /// The state's word; none for `ready` (the name says it) and `leaving` (a grey dot, no claim).
@@ -108,7 +135,7 @@ export const STATE_WORDS: Readonly<Partial<Record<MachineChipState, StringKey>>>
   partial: "machineChip.state.partial",
   failed: "machineChip.state.failed",
   notMoved: "machineChip.state.notMoved",
-  paused: "machineChip.state.paused",
+  asleep: "machineCard.asleep",
   reconnecting: "machineChip.state.reconnecting",
   waking: "machineCard.waking",
   machineFailed: "machineCard.failed",
@@ -148,22 +175,28 @@ export type MachineMenuRows = {
 export function machineMenuRows({
   onCloud,
   move,
+  status,
   canMoveToCloud,
   canBringBack,
   devices,
 }: {
   onCloud: boolean;
-  move: Pick<MoveView, "state" | "canCancel" | "canRetry"> | undefined;
+  move: (Pick<MoveView, "state" | "canCancel" | "canRetry"> & { finishing?: boolean }) | undefined;
+  status?: PlaceState["status"];
   canMoveToCloud: boolean;
   canBringBack: boolean;
   devices: number;
 }): MachineMenuRows {
-  const moving = move?.state === "moving";
-  const failed = move?.state === "failed";
-  const retry = failed && move.canRetry;
+  const moving = move?.state === "moving" || status?.phase === "moving";
+  const failed = move?.state === "failed" || (!moving && status?.phase === "move_failed");
+  const cancel =
+    move?.state === "moving"
+      ? move.canCancel && !move.finishing
+      : status?.phase === "moving" && status.move?.cancellable === true;
+  const retry = move?.state === "failed" ? move.canRetry : !moving && status?.phase === "move_failed";
   const hasDevice = canBringBack || devices > 0;
   return {
-    cancel: moving && move.canCancel,
+    cancel,
     // Retry stands in for Move to Cloud after a failed move: never two rows that start the same move.
     toCloud: !moving && !retry && !onCloud && canMoveToCloud,
     devices: !moving && onCloud && hasDevice,
@@ -171,6 +204,26 @@ export function machineMenuRows({
     failed,
     retry,
   };
+}
+
+/// The other devices this chat can move to: non-local targets excluding the machine the chat already
+/// runs on (matched case-insensitively by id or label, as the app matches peers to Cloud machines).
+export function otherMoveTargets(
+  targets: readonly HeaderMoveTarget[],
+  where: MachineChipWhere,
+  shownName?: string,
+): HeaderMoveTarget[] {
+  const current = new Set(
+    [where.name, shownName]
+      .filter((value): value is string => Boolean(value?.trim()))
+      .map((value) => value.trim().toLowerCase()),
+  );
+  return targets.filter((target) => {
+    if (target.kind === "local") return false;
+    if (current.has(target.id.trim().toLowerCase())) return false;
+    if (current.has(target.label.trim().toLowerCase())) return false;
+    return true;
+  });
 }
 
 /// Whether any row follows the head: the separator under it draws only then.
@@ -183,6 +236,13 @@ export function machineWhere(place: PlaceState | undefined, machine: MachineChip
   if (!place) return machine;
   if (place.at === "cloud") return { kind: "cloud", ...(place.cloudName ? { name: place.cloudName } : {}) };
   return machine.kind === "cloud" ? { kind: "local" } : machine;
+}
+
+/// A peer's last reading as the machine card reads it (the composer chip's MachineChipMount and Session Info): with no
+/// one-minute load the load meter is left out (`cores: 0`) instead of a made-up "0 of N cores busy".
+export function machineCardResources(reading: MachineResources | undefined): MachineResources | undefined {
+  if (!reading) return undefined;
+  return reading.load1 !== undefined ? reading : { ...reading, cores: 0, coresBusy: 0 };
 }
 
 /// The menu's lines for a failed move: a headline that says what happened and, when there is more

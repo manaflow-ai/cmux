@@ -32,6 +32,15 @@ public enum CloudAPIError: Error, Sendable, Equatable, Codable, CustomStringConv
     /// past the app keeps only the codes it knows.
     public var code: String { words(trace: "(trace %@)")?.code ?? "bad_response" }
 
+    /// The system's own text a capturing caller (the CLI, MCP, a probe) reads after the person's sentence, for a failure
+    /// that sent no cause of its own (`transport`: DNS, a refused connection, the bundled `cmux` never answering). A person
+    /// never reads it. Before, every "Couldn't reach cmux Cloud" a probe's exec or file call answered hid it (prod runs
+    /// 46433528388, 46709010919: 95 reads over 300 s, the cause in no row).
+    public var callerCause: String? {
+        if case let .transport(detail) = self, !detail.isEmpty { return detail }
+        return nil
+    }
+
     /// The machine's exec or file route refused because the machine does not run (`vm_not_running`, the Cloud API's
     /// `MachineGuest` refusal): it is paused, pausing or still starting, and a start or resume lets the call go again.
     public var isMachineNotRunning: Bool {

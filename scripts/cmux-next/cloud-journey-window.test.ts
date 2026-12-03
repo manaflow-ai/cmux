@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CHAT_START_SIZE, COLD_CREATE_SIZE, COLD_CREATE_STEP, createWithRoom, DEFAULT_SIZE_STEP, defaultSizeProblem, defaultSizeVerdict, sizeReadingProblem, JOURNEY_ONLY_STEPS, publicError, publicMachineFacts, spareFields, spareNotice, createServerMs, createServerLine, probeRow } from "./cloud-journey";
+import { CHAT_START_SIZE, COLD_CREATE_SIZE, COLD_CREATE_STEP, createWithRoom, refusalRetryAfterMs, DEFAULT_SIZE_STEP, defaultSizeProblem, defaultSizeVerdict, sizeReadingProblem, JOURNEY_ONLY_STEPS, publicError, publicMachineFacts, spareFields, spareNotice, createServerMs, createServerLine, probeRow } from "./cloud-journey";
 import { runJourney } from "./cloud-journey-fake";
 
 const journeyOnly = (name: string) => (JOURNEY_ONLY_STEPS as readonly string[]).includes(name);
@@ -208,6 +208,27 @@ describe("the cold create cell reads a person's own create at its asked size (cm
     await expect(createWithRoom(async () => { calls++; throw new Error("cloud.machine.create: HTTP 503 cloud.provider.unavailable"); }, 240_000, pause, now)).rejects.toThrow("cloud.provider.unavailable");
     expect(calls).toBe(1);
     expect(await createWithRoom(async () => 1, 240_000, pause, now)).toEqual({ value: 1, waitedMs: 0, refusals: 0 });
+  });
+
+  test("a create refused at the team's hourly create count waits its retry_after_ms, and throws at once when that is past the budget", async () => {
+    // Run 46519407901 (11-30 21:41Z): subscription-haiku's create, refused like this, failed its row at once.
+    const limited = (ms: number) => `cloud.machine.create: HTTP 200 {"code":"cloud.rate_limited","message":"too many machine creates for this team in the last hour; retry later","details":{"retry_after_ms":${ms},"limit":20,"used":20,"window_ms":3600000}}`;
+    let clock = 0;
+    const waits: number[] = [];
+    const pause = async (ms: number) => { waits.push(ms); clock += ms; };
+    const now = () => clock;
+    const ok = await createWithRoom(async (n) => { if (n === 0) throw new Error(limited(28_051)); return "vm"; }, 240_000, pause, now);
+    expect(ok).toEqual({ value: "vm", waitedMs: 29_051, refusals: 1 });
+    expect(waits).toEqual([29_051]);
+    clock = 0;
+    waits.length = 0;
+    await createWithRoom(async (n) => { if (n === 0) throw new Error(limited(2_000)); return "vm"; }, 240_000, pause, now);
+    expect(waits).toEqual([15_000]);
+    clock = 0;
+    let calls = 0;
+    await expect(createWithRoom(async () => { calls++; throw new Error(limited(1_800_000)); }, 240_000, pause, now)).rejects.toThrow(/cloud\.rate_limited.*retry after 1800 s is past the 240 s room wait/);
+    expect(calls).toBe(1);
+    expect(refusalRetryAfterMs("cloud.quota.exceeded")).toBeNull();
   });
 
   test("a cold machine at the image's size fails the cell, and the checks after it still run", () => {

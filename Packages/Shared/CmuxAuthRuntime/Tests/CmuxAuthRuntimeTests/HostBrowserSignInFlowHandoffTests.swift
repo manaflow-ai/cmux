@@ -46,8 +46,10 @@ import Testing
         harness.flow.beginSignIn()
         await Task.yield()
 
+        // A second Sign In reuses the parked attempt (no new session) and opens its
+        // page again in the default browser (#68064).
         #expect(harness.factory.sessions.count == 1)
-        #expect(harness.openedURLs.count == 1)
+        #expect(harness.openedURLs.count == 2)
 
         let callbackResult = await harness.flow.handleCallbackURL(harness.callbackURL(state: callbackState))
 

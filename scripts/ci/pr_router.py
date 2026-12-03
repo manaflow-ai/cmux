@@ -100,8 +100,25 @@ FULL_CI_ONLY_JOBS = ("web-browser",)
 
 
 def full_ci_only_jobs() -> tuple[str, ...]:
-    """FULL_CI_ONLY_JOBS, or none when $CI_PR_BROWSER_FULL_CI_ONLY is 0."""
-    return () if os.environ.get("CI_PR_BROWSER_FULL_CI_ONLY", "1").strip() == "0" else FULL_CI_ONLY_JOBS
+    """FULL_CI_ONLY_JOBS, or none when $CI_PR_BROWSER_FULL_CI_ONLY is 0; plus the `ios` job (its simulator kit and
+    phone-cell steps) while the dev-build gate is on (ios_gate_dev_build): `full-ci` still runs it."""
+    held = () if os.environ.get("CI_PR_BROWSER_FULL_CI_ONLY", "1").strip() == "0" else FULL_CI_ONLY_JOBS
+    return (*held, "ios") if ios_gate_dev_build() else held
+
+
+# The iOS dev-build gate (scripts/ci/ios_dev_build_gate.py). Aziz, 2026-11-30: "id like us to stop iOS PR checks. all i
+# care about is that it builds, then we can move all checks to our CI which produces cmux INTERNAL". An iOS-affecting
+# head's `cmux/ios-fast` waits for a dev build of that exact head, made after it took in a recent feat-cmux-next, and no
+# simulator step runs for the PR: not the ios fast verdict, not the `ios` job's kit and phone-cell steps (held as
+# full-ci-only above), not `cmux ios verify (auto)`. The simulator suites run after merge
+# (cmux-next-ios-postmerge-verify.yml). vars.CI_IOS_GATE=sim (pr-router.yml passes it) restores the simulator gate.
+IOS_GATE_VAR = "CI_IOS_GATE"
+IOS_DEV_BUILD_PENDING = ("Waiting for a dev build of this exact head, merged with a recent feat-cmux-next "
+                         "(cmux/ios-dev-build)")
+
+
+def ios_gate_dev_build() -> bool:
+    return os.environ.get(IOS_GATE_VAR, "").strip().lower() != "sim"
 
 
 # A land_handoff_only callee (the machine channel PR head build) skips the label handoff itself and builds only
@@ -655,6 +672,8 @@ def ios_touched(files: list[str] | None) -> bool:
 def ios_fast_skip(files: list[str] | None, event: dict | None = None) -> tuple[bool, str]:
     """(whether pr-pipeline.yml's ios fast verdict runner skips at this head, why). EVENT: the pull_request event, for
     IOS_AT_LAND_VAR (a later push of a ready-to-land pull request skips; its status waits for the land's label)."""
+    if ios_gate_dev_build():
+        return True, f"the dev-build gate is on ({IOS_GATE_VAR} unset): a dev build of the head is the iOS verdict"
     if event is not None and ios_fast_at_land(event):
         return True, (f"{IOS_AT_LAND_VAR}=1: a later push of a {head_tier.LAND_LABEL} pull request; the verdict runs "
                       f"on the {head_tier.LAND_LABEL} event land adds at the head it lands")
@@ -891,6 +910,9 @@ def ios_status(event: dict, files: list[str] | None, start: list[str], land: str
         return "success", "iOS fast verdict is off (vars.CI_IOS_FAST_VERDICT=0): the ios job's kit tests still run"
     if not ios_touched(files):
         return "success", "Touches nothing iOS builds (cmux-next-ios, the packages it links, the FFI's Rust crates)"
+    if ios_gate_dev_build():
+        # pr-router.yml's status step hands this pending to ios_dev_build_gate.py, which reads the head's dev build.
+        return "pending", IOS_DEV_BUILD_PENDING
     if ios_fast_deferred(event, start, decided):
         # Never a carried success: this head is one the verdict would have built, so it waits for land's label.
         return "pending", IOS_AT_LAND_PENDING

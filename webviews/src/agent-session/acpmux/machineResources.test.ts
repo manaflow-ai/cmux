@@ -45,6 +45,21 @@ describe("cached machine load warnings", () => {
     expect(machineLoadWarning(read(health(14)), false)).toBeUndefined();
     expect(machineLoadWarning(read(health(3, 1.2e9, ["available RAM 7% < 10%"])), false)).toBeUndefined();
   });
+  test("parses optional ram.totalBytes and disk free/total bytes when present", () => {
+    const withDisk = read({
+      ...health(1, 12e9),
+      ram: { freeBytes: 12e9, totalBytes: 16e9 },
+      disk: { freeBytes: 56e9, totalBytes: 64e9 },
+    });
+    expect(withDisk?.ramTotalGB).toBe(16);
+    expect(withDisk?.diskFreeGB).toBe(56);
+    expect(withDisk?.diskTotalGB).toBe(64);
+    // Omitted when absent.
+    const withoutDisk = read(health(1, 12e9));
+    expect(withoutDisk?.ramTotalGB).toBeUndefined();
+    expect(withoutDisk?.diskFreeGB).toBeUndefined();
+    expect(withoutDisk?.diskTotalGB).toBeUndefined();
+  });
 });
 
 /// Leo 2026-11-25: "would it make sense to enroll remote machines aka stuff like [one of our Macs] capable into

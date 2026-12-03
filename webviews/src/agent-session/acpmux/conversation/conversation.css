@@ -254,6 +254,42 @@
   color: var(--cv-text-muted);
   font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
 }
+/* Machine / Cloud handoff divider (MovedDivider.tsx). */
+.cv-moved {
+  --cv-moved-label-gap: 6px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 20px;
+  font-family: var(--cv-font);
+  font-size: var(--cv-font-size);
+  line-height: 20px;
+  letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, 0px));
+  color: var(--cv-text-muted);
+  user-select: none;
+}
+.cv-moved__rule {
+  flex: 1 1 0;
+  border-top: 1px solid var(--cv-rule);
+}
+.cv-moved__label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cv-moved-label-gap);
+  flex-shrink: 0;
+  max-width: 100%;
+  min-width: 0;
+}
+.cv-moved__text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cv-moved__icon {
+  flex-shrink: 0;
+  display: block;
+  color: var(--cv-text-muted);
+}
 .cv-user {
   flex: 1;
   min-width: 0;
@@ -7833,7 +7869,7 @@ a.cv-sha:focus-visible {
   box-sizing: border-box;
   padding: 4px 4px 4px var(--ds-space-3);
   border-radius: calc(var(--ds-radius-control) + 4px);
-  box-shadow: var(--ui-popup-shadow, 0 4px 16px rgb(0 0 0 / 25%));
+  box-shadow: var(--ui-popup-shadow, var(--elevation-2));
 }
 .acpmux-image-lightbox .acpmux-image-viewer-title {
   flex: 0 1 auto;
