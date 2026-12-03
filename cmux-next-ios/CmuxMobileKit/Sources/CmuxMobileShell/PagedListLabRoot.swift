@@ -169,6 +169,7 @@ public struct PagedListLabRoot: View {
             probe.shiftDetail = { [hud] shift, detail in hud.shifted(shift, detail) }
             probe.slid = { [hud] frames in hud.slid(frames) }
             probe.held = { [hud] rows in hud.hold(rows) }
+            probe.applied = { [hud] timing in hud.applied(timing) }
             await model.loadFirst()
         }
         .task { await model.listen() }
@@ -176,7 +177,11 @@ public struct PagedListLabRoot: View {
             // The memory the model holds, twice a second (the bench reads it from the HUD).
             while !Task.isCancelled {
                 hud.inMemory = model.valuesInMemory
+                hud.maxInMemory = max(hud.maxInMemory, model.valuesInMemory)
                 hud.total = model.total
+                hud.windowMoves = model.windowMoves
+                hud.windowWorkMs = model.windowWorkMs
+                hud.windowWorkMaxMs = model.windowWorkMaxMs
                 model.spillStats { [hud] onDisk, _, bytes in
                     hud.onDisk = onDisk
                     hud.diskBytes = bytes
@@ -471,7 +476,22 @@ final class PagedLabHUD {
     var heldRows = 0
     /// Row values in memory, rows known, rows on disk and the disk file's size.
     var inMemory = 0
+    /// The most row values in memory at any HUD refresh (the window's cap holds through moves).
+    var maxInMemory = 0
     var total = 0
+    /// The window's moves and the model's own main-thread time for them (ms, in all and at most).
+    var windowMoves = 0
+    var windowWorkMs: Double = 0
+    var windowWorkMaxMs: Double = 0
+    /// Updates that changed the rows shown, their main-thread time (ms) in all and at most, the
+    /// worst of each part (diff, UIKit's snapshot apply, the layout pass, the reader's restore), and
+    /// how many took longer than a frame (16.7 ms).
+    var applies = 0
+    var applyMs: Double = 0
+    var applyMaxMs: Double = 0
+    var slowApplies = 0
+    var worstApply = ""
+    @ObservationIgnored private var applyParts = [Double](repeating: 0, count: 4)
     var onDisk = 0
     var diskBytes = 0
     var frames = 0
@@ -494,6 +514,19 @@ final class PagedLabHUD {
         worstMs = max(worstMs, stats.maxMs)
         hitchMs += stats.hitchMsPerSecond * stats.durationSeconds
         seconds += stats.durationSeconds
+    }
+
+    func applied(_ timing: PagedListApplyTiming) {
+        guard timing.rowsChanged else { return }
+        applies += 1
+        applyMs += timing.total
+        if timing.total > 16.7 { slowApplies += 1 }
+        let parts = [timing.diff, timing.snapshot, timing.layout, timing.restore]
+        for i in parts.indices { applyParts[i] += parts[i] }
+        if timing.total > applyMaxMs {
+            applyMaxMs = timing.total
+            worstApply = parts.map { String(format: "%.1f", $0) }.joined(separator: "/")
+        }
     }
 
     func sampled(_ shift: CGFloat) {
@@ -538,7 +571,8 @@ final class PagedLabHUD {
 
     func json(edge: String, newer: String = "end", changes: Int = 0, flushes: Int = 0) -> String {
         let ratio = seconds > 0 ? hitchMs / seconds : 0
-        return #"{"edge":"\#(edge)","newer":"\#(newer)","rows":\#(rows),"landings":\#(landings),"maxShift":\#(maxShift),"frameShift":\#(frameShift),"samples":\#(samples),"shiftedFrames":\#(shiftedFrames),"frames":\#(frames),"hitches":\#(hitches),"dropped":\#(dropped),"worstMs":\#(worstMs),"hitchMsPerS":\#(ratio),"changes":\#(changes),"flushes":\#(flushes),"inMemory":\#(inMemory),"total":\#(total),"onDisk":\#(onDisk),"diskBytes":\#(diskBytes),"slides":\#(slides),"slideFrames":\#(slideFrames),"held":\#(heldRows),"worstShift":"\#(worstShift)","worstLanding":"\#(worstLanding)"}"#
+        let partsText = applyParts.map { String(format: "%.0f", $0) }.joined(separator: "/")
+        return #"{"edge":"\#(edge)","newer":"\#(newer)","rows":\#(rows),"landings":\#(landings),"maxShift":\#(maxShift),"frameShift":\#(frameShift),"samples":\#(samples),"shiftedFrames":\#(shiftedFrames),"frames":\#(frames),"hitches":\#(hitches),"dropped":\#(dropped),"worstMs":\#(worstMs),"hitchMsPerS":\#(ratio),"changes":\#(changes),"flushes":\#(flushes),"inMemory":\#(inMemory),"total":\#(total),"onDisk":\#(onDisk),"diskBytes":\#(diskBytes),"slides":\#(slides),"slideFrames":\#(slideFrames),"held":\#(heldRows),"worstShift":"\#(worstShift)","worstLanding":"\#(worstLanding)","maxInMemory":\#(maxInMemory),"windowMoves":\#(windowMoves),"windowWorkMs":\#(windowWorkMs),"windowWorkMaxMs":\#(windowWorkMaxMs),"applies":\#(applies),"applyMs":\#(applyMs),"applyMaxMs":\#(applyMaxMs),"slowApplies":\#(slowApplies),"worstApply":"\#(worstApply)","applyPartsMs":"\#(partsText)"}"#
     }
 }
 
