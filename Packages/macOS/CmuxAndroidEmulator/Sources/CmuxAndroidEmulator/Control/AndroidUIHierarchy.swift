@@ -33,7 +33,8 @@ public struct AndroidUIElement: Sendable, Equatable {
 
     public func compactLine() -> String {
         var parts: [String] = []
-        if !label.isEmpty { parts.append("\"\(label.replacingOccurrences(of: "\n", with: " "))\"") }
+        // Any line break (\n, \r, \r\n, U+2028…) would split or overwrite the element's line.
+        if !label.isEmpty { parts.append("\"\(label.split(whereSeparator: \.isNewline).joined(separator: " "))\"") }
         let kind = className.split(separator: ".").last.map(String.init) ?? className
         parts.append(kind)
         if !resourceID.isEmpty { parts.append("id=\(shortResourceID)") }

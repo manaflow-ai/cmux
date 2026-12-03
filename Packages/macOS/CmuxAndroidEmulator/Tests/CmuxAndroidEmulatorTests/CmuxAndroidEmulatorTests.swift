@@ -362,6 +362,16 @@ actor FrameCounter {
     </node></hierarchy>
     """
 
+    @Test func compactLineKeepsMultilineLabelsOnOneLine() throws {
+        let tree = try AndroidUIHierarchy(xml: """
+        <hierarchy rotation="0"><node index="0" text="Line one&#13;Line two&#10;three" resource-id="" class="android.widget.TextView" package="p" content-desc="" clickable="true" enabled="true" focused="false" scrollable="false" bounds="[0,0][10,10]" /></hierarchy>
+        """)
+        let line = tree.compactDescription()
+        #expect(line.split(whereSeparator: { $0.isNewline }).count == 1)
+        #expect(line.contains("\"Line one Line two three\""))
+        #expect(tree.elements.first?.text == "Line one\rLine two\nthree")
+    }
+
     @Test func parsesBoundsDepthAndFlags() throws {
         let tree = try AndroidUIHierarchy(xml: xml)
         #expect(tree.elements.count == 7)
