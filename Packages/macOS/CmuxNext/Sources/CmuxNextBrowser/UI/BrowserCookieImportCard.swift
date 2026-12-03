@@ -66,9 +66,11 @@ final class BrowserCookieImportCard: NSView {
         // chrome popup/toast is there too...with yet another kind of \"glass\""). A toast style or Debug Settings
         // pick that draws glass reaches the card too; the blur (macOS 14 and 15) samples the page behind the overlay
         // window, and Reduce Transparency keeps the opaque surface.
-        let glass = Glass.makeSurface(toastOf: toastCenter, cornerRadius: Self.cornerRadius, reduceTransparency: reduceTransparency)
+        let glass = Glass.makeSurface(toastOf: toastCenter, cornerRadius: Self.outerRadius, reduceTransparency: reduceTransparency)
         addSubview(glass)
         self.glass = glass
+        // The padding follows the density, and the corner follows the padding.
+        density.update { [weak glass] in glass?.cornerRadius = Self.outerRadius }
         castShadow()
         let content = buildContent()
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -99,8 +101,9 @@ final class BrowserCookieImportCard: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// The toast surface's radius.
-    static var cornerRadius: CGFloat { SurfaceRole.toast.cornerRadius }
+    /// The card's corner, concentric with its answer buttons: their corner plus the card's padding (Lawrence
+    /// 2026-11-15: "all dialogs needs concentric padding with buttons inside").
+    static var outerRadius: CGFloat { Metrics.buttonContainer(padding: padding).outerRadius }
     /// Room for the line and the answers in English: wider than the browser's prompts
     /// (`BrowserMetrics.promptMaxWidth`), whose text wraps.
     static var maxWidth: CGFloat { Metrics.paletteWidth * 7 / 8 }
@@ -219,7 +222,7 @@ final class BrowserCookieImportCard: NSView {
         if laidOutHeight > 0, bounds.height != laidOutHeight { RunLoop.main.perform { [weak self] in self?.onResize?() } }
         laidOutHeight = bounds.height
         // CoreGraphics refuses a corner wider than half the rect.
-        let radius = min(Self.cornerRadius, min(bounds.width, bounds.height) / 2)
+        let radius = min(Self.outerRadius, min(bounds.width, bounds.height) / 2)
         layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
     }
 
