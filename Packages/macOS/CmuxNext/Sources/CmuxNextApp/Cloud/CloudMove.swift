@@ -209,11 +209,7 @@ struct CloudMove {
               let folder = CloudMoveFolder(chat: chat) else { throw Failure(message: CloudMoveStrings.noFolder) }
         guard !folder.isTooBroad else { throw Failure(message: CloudMoveStrings.homeFolder) }
         progress.enter(.folder) // the toast names a step from here on, not just its headline
-        // The copy's estimate and decision (whole, first pass, seed; cmux-tui sync_cli/estimate.rs) runs beside the machine's
-        // reach, not before it: its answer never refuses and picks nothing here, and the copy reads the decision it kept, so it
-        // only has to be done before `sync` (Leo, 2026-12-01: "it should be able to go faster end to end").
-        let root = folder.root
-        async let preflight: Void = { _ = await cli.startChatPreflight(local: root) }()
+        async let preflight: Void = { [root = folder.root] in _ = await cli.startChatPreflight(local: root) }() // the copy's estimate and decision (cmux-tui sync_cli/estimate.rs) beside the machine's reach: it never refuses or picks, so `sync` awaits it
         try place.advance(session, "machine")
         let machine = try await self.machine(invocation, progress: progress) { await CloudChatPick(work: services.work).read(folder: chat, tab: tab) }
         services.cloud.chatMoves.reach(tab: tab.id, machine: machine.machineID) // its sidebar row goes there now
@@ -238,8 +234,7 @@ struct CloudMove {
                 toast("cloud-move-" + tab.id, CloudMoveStrings.moving, duration: Self.working, working: true)
             }
         }
-        await preflight
-        try place.advance(session, "sync")
+        await preflight; try place.advance(session, "sync")
         progress.enter(.copy, name: name)
         let carry = (CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings), services.cloud.machineAPI, machine.machineID, CloudNewWorkspaceSetting.useMyGitHubLoginPolicyOff(services.settings)); async let carryGitHub: Void = { _ = await carry.1.carryGitHubLogin(carry.2, if: carry.0, policyOff: carry.3) }()
         let remote = try await sync(folder, to: machineSocket, machine: name, cli: cli, retry: again, progress: progress, session: session)
@@ -329,10 +324,7 @@ struct CloudMove {
               suffix: String = "", progress: CloudMoveProgress? = nil, session: String? = nil) async throws -> (folder: String, chat: String) {
         let pushed: (remote: (folder: String, chat: String)?, last: CloudMoveCLI.Answer)
         do {
-            pushed = try await folder.push(with: cli, roots: services.cloud.move.workRoots, socket: socket, suffix: suffix) {
-                progress?.copied($0)
-                services.cloud.place.bridge(session, "sync", $0) // the card's bridging steps under `sync`
-            }
+            pushed = try await folder.push(with: cli, roots: services.cloud.move.workRoots, socket: socket, suffix: suffix) { progress?.copied($0); services.cloud.place.bridge(session, "sync", $0) }
         } catch { // Nothing moved yet, so Retry runs the move again on this machine.
             throw Failure(message: CloudMoveStrings.syncFailed(machine, CloudStrings.errorText(error)), retry: retry)
         }

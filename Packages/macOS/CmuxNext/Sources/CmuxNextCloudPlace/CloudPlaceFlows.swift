@@ -235,15 +235,6 @@ public final class CloudPlaceFlows {
         _ = report(session, ["event": "phases", "step": step, "phases": phases])
     }
 
-    /// A progress line of the work that carries the chat across (the folder copy's, `cmux link seed push`), inside the running
-    /// `step`: the card draws it as that step's bridging steps (Rust's `place::bridge`). The reader hands on at most four a second.
-    public func bridge(_ session: String?, _ step: String, _ progress: SeedProgress) {
-        guard let session, let encoded = try? JSONEncoder().encode(progress),
-              // main-actor-ok: one progress line, a dozen scalars, at most four a second.
-              let line = try? JSONSerialization.jsonObject(with: encoded) else { return }
-        _ = report(session, ["event": "bridge", "step": step, "progress": line, "atMs": nowMs])
-    }
-
     /// The machine got its name.
     @discardableResult
     public func target(_ session: String?, to name: String) -> Next { session.map { report($0, ["event": "target", "to": name]) } ?? .go }
@@ -348,7 +339,7 @@ public final class CloudPlaceFlows {
         parsedViews[session] = nil
     }
 
-    private func report(_ session: String, _ event: [String: Any]) -> Next {
+    func report(_ session: String, _ event: [String: Any]) -> Next { // internal: CloudPlaceFlows+Bridge.swift reports too
         var request: [String: Any] = ["event": event]
         // main-actor-ok: one chat's move reducer state, a fixed-shape object of a few hundred bytes.
         if let flow = flows[session], let object = try? JSONSerialization.jsonObject(with: flow) { request["flow"] = object }

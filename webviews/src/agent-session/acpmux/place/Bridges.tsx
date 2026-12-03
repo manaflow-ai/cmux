@@ -30,7 +30,12 @@ export function bytesText(bytes: number, perSecond = false): string {
 function secondsText(ms: number): string {
   const value = Math.max(0, ms) / 1000;
   return intl
-    .NumberFormat(undefined, { style: "unit", unit: "second", unitDisplay: "narrow", maximumFractionDigits: value < 10 ? 1 : 0 })
+    .NumberFormat(undefined, {
+      style: "unit",
+      unit: "second",
+      unitDisplay: "narrow",
+      maximumFractionDigits: value < 10 ? 1 : 0,
+    })
     .format(value);
 }
 
@@ -40,8 +45,7 @@ export function bridgeCount(bridge: MoveBridge, t: Translate): string | undefine
   const done = bridge.done ?? 0;
   if (bridge.unit === "bytes") return t("place.bridge.of", { done: bytesText(done), total: bytesText(bridge.total) });
   const n = intl.NumberFormat();
-  if (bridge.unit === "files")
-    return t("place.bridge.files", { done: n.format(done), total: n.format(bridge.total) });
+  if (bridge.unit === "files") return t("place.bridge.files", { done: n.format(done), total: n.format(bridge.total) });
   return t("place.bridge.of", { done: n.format(done), total: n.format(bridge.total) });
 }
 

@@ -461,11 +461,15 @@ fn the_folder_copy_shows_as_the_syncs_bridging_steps() {
     assert_eq!(next, Next::Ignore);
     let (flow, _) = step(flow, Step::Sync, 2_000);
     let (flow, _) = bridge(flow, Step::Sync, line("upload", None, Some((0, 4_000_000))), 2_000);
-    let (flow, _) = bridge(flow, Step::Sync, line("upload", None, Some((2_000_000, 4_000_000))), 3_000);
+    let (flow, _) =
+        bridge(flow, Step::Sync, line("upload", None, Some((2_000_000, 4_000_000))), 3_000);
     let shown = view(&flow, 3_000);
     assert_eq!(shown.bridges.len(), 1, "the same phase replaces its counts");
     let upload = &shown.bridges[0];
-    assert_eq!((upload.state, upload.unit, upload.done, upload.total), ("running", Some("bytes"), Some(2_000_000), Some(4_000_000)));
+    assert_eq!(
+        (upload.state, upload.unit, upload.done, upload.total),
+        ("running", Some("bytes"), Some(2_000_000), Some(4_000_000))
+    );
     assert_eq!(upload.rate, Some(2_000_000));
     // A new phase closes the last one with its time; files are counted before bytes.
     let (flow, _) = bridge(flow, Step::Sync, line("checkout", Some((10, 40)), Some((5, 9))), 3_500);
@@ -473,7 +477,10 @@ fn the_folder_copy_shows_as_the_syncs_bridging_steps() {
     assert_eq!(shown.bridges.len(), 2);
     assert_eq!((shown.bridges[0].state, shown.bridges[0].ms), ("done", 1_500));
     let checkout = &shown.bridges[1];
-    assert_eq!((checkout.state, checkout.ms, checkout.unit, checkout.done, checkout.total), ("running", 500, Some("files"), Some(10), Some(40)));
+    assert_eq!(
+        (checkout.state, checkout.ms, checkout.unit, checkout.done, checkout.total),
+        ("running", 500, Some("files"), Some(10), Some(40))
+    );
     // The next step closes the running bridge; a late line of the step left is dropped.
     let (flow, _) = step(flow, Step::Freeze, 5_000);
     let (flow, next) = bridge(flow, Step::Sync, line("checkout", Some((40, 40)), None), 5_100);
