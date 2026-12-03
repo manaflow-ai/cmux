@@ -38,7 +38,7 @@ public nonisolated enum TerminalResyncReason: Sendable, Equatable {
 ///
 /// - Equal digests: nothing to do; a repair in progress has converged.
 /// - Different digests: one repair (a `digest_mismatch` snapshot request) per ``repairInterval`` per terminal.
-/// - Still different at the first digest after a repair's READY restored: the repair did not converge (or the
+/// - Still different at the first digest after a READY that followed a repair: the repair did not converge (or the
 ///   probe is wrong), so it gives up for the rest of the session. A false positive can never loop.
 public nonisolated struct TerminalScreenDigestCheck: Sendable {
     /// At most one repair request per terminal in this interval.
@@ -78,7 +78,7 @@ public nonisolated struct TerminalScreenDigestCheck: Sendable {
     private var lastRepair: ContinuousClock.Instant?
     /// A repair went out and no equal digest followed yet.
     private var repairPending = false
-    /// A READY restored since that repair went out.
+    /// A READY reached the surface since that repair went out (restored or not).
     private var repairRestored = false
 
     public init() {}
@@ -102,7 +102,7 @@ public nonisolated struct TerminalScreenDigestCheck: Sendable {
         return differs ? mismatch : nil
     }
 
-    /// A READY snapshot restored on the mirror (any READY: a repair's, a resize's, a reattach's).
+    /// A READY snapshot reached the mirror (any READY: a repair's, a resize's, a reattach's), restored or not.
     public mutating func readyRestored() {
         if repairPending { repairRestored = true }
     }

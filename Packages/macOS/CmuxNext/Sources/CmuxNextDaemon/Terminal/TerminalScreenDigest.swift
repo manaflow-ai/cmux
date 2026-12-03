@@ -45,6 +45,19 @@ extension TerminalScreenDigest {
         var offset: UInt64
         var screen: Screen?
 
+        enum CodingKeys: String, CodingKey {
+            case surface, generation, offset, screen
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            surface = try container.decodeIfPresent(SurfaceID.self, forKey: .surface)
+            generation = try container.decode(UInt64.self, forKey: .generation)
+            offset = try container.decode(UInt64.self, forKey: .offset)
+            // A `screen` of another shape (a later host's format) is no digest to compare, not a broken line.
+            screen = try? container.decodeIfPresent(Screen.self, forKey: .screen)
+        }
+
         struct Screen: Decodable {
             var version: UInt32
             var alt: Bool
@@ -68,12 +81,20 @@ extension TerminalScreenDigest {
             var hashes: [UInt64] = []
             hashes.reserveCapacity(screen.rowHashes.count)
             for text in screen.rowHashes {
-                guard text.utf8.count == 16, let hash = UInt64(text, radix: 16) else { return nil }
+                guard text.utf8.count == 16, text.utf8.allSatisfy(\.isHexDigit), let hash = UInt64(text, radix: 16)
+                else { return nil }
                 hashes.append(hash)
             }
             return TerminalScreenDigest(generation: generation, offset: offset, version: screen.version,
                                         alternate: screen.alt, cols: screen.cols, rows: screen.rows,
                                         cursorX: screen.cursor[0], cursorY: screen.cursor[1], rowHashes: hashes)
         }
+    }
+}
+
+private extension UInt8 {
+    /// An ASCII hex digit (`0-9`, `a-f`, `A-F`): no sign, unlike `UInt64(_:radix:)`.
+    var isHexDigit: Bool {
+        (0x30...0x39).contains(self) || (0x41...0x46).contains(self) || (0x61...0x66).contains(self)
     }
 }

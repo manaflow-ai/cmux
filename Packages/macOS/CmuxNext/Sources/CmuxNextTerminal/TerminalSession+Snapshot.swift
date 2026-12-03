@@ -79,7 +79,9 @@ extension TerminalSession {
             // GhosttyNextKit 68ac618db), keeping the program's overrides.
             lane.restoreSnapshot(data, phase: GHOSTTY_SURFACE_SNAPSHOT_READY)
             await lane.drained()
-            if lane.lastReadyRestored { digestRepair.readyRestored() }
+            // Restored or not: a repair's READY that fails to restore must also end in one give-up, not a repair
+            // every 5 s for the session.
+            digestRepair.readyRestored()
             return lane.lastReadyRestored
         case .history:
             await lane.waitForCapacity()
@@ -100,7 +102,7 @@ extension TerminalSession {
         surfaceView.applyAnnouncedGrid(TerminalGridSize(columns: local.columns, rows: local.rows), restored: true)
         await lane.drained()
         let result = lane.lastLocalHistoryResult
-        if result != Int32(GHOSTTY_SURFACE_LOCAL_HISTORY_ERROR.rawValue) { digestRepair.readyRestored() }
+        digestRepair.readyRestored()
         guard result == Int32(GHOSTTY_SURFACE_LOCAL_HISTORY_RESTORED.rawValue) else {
             noteLocalHistoryMismatch()
             return result == Int32(GHOSTTY_SURFACE_LOCAL_HISTORY_MISMATCH.rawValue)

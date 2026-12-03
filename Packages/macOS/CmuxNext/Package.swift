@@ -2682,7 +2682,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextCopyMode",
                 "CmuxNextDesign",
-                // VariantSwitch.terminalDigestRepair (TerminalSession+DigestRepair).
+                // VariantSwitch.terminalDigestRepair (TerminalDigestRepair).
                 "CmuxNextDesignTokens",
                 "CmuxNextDictation",
                 "CmuxNextHibernation",

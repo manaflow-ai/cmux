@@ -13,7 +13,7 @@ nonisolated extension VariantSwitch {
         help: "What a Chromium tab does when its protected audio or video cannot play (Spotify, The Roku Channel).")
 
     /// Whether a terminal mirror checks the daemon's idle screen digest and asks for a snapshot when it drifted
-    /// (TerminalSession+DigestRepair, TerminalScreenDigestCheck).
+    /// (TerminalDigestRepair, TerminalScreenDigestCheck).
     public static let terminalDigestRepair = VariantSwitch("terminal.digestRepair", default: "on",
         ("on", "Mac mirror checks the daemon's idle screen digest and resyncs on drift (lane T7)"),
         ("off", "Before: the idle digest is ignored"),

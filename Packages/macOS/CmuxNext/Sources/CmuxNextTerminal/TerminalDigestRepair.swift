@@ -42,7 +42,8 @@ final class TerminalDigestRepair {
         lastGridChange = .now
     }
 
-    /// A READY restored on the session's surface (any: a repair's, a resize's, an attach's).
+    /// A READY reached the session's surface (any: a repair's, a resize's, an attach's), restored or not: a
+    /// repair whose READY fails to restore also ends in one give-up.
     func readyRestored() {
         lastReadyRestore = .now
         rule.readyRestored()

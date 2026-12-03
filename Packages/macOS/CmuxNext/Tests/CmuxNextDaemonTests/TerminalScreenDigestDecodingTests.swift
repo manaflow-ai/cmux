@@ -33,7 +33,11 @@ import Testing
         // Malformed: fewer hashes than rows, a short hash, a cursor that is not a pair.
         for bad in [#"{"version":1,"alt":false,"cols":80,"rows":2,"cursor":[0,0],"row_hashes":["0000000000000001"]}"#,
                     #"{"version":1,"alt":false,"cols":80,"rows":1,"cursor":[0,0],"row_hashes":["01"]}"#,
-                    #"{"version":1,"alt":false,"cols":80,"rows":1,"cursor":[0],"row_hashes":["0000000000000001"]}"#] {
+                    #"{"version":1,"alt":false,"cols":80,"rows":1,"cursor":[0],"row_hashes":["0000000000000001"]}"#,
+                    // A sign is not a hex digit, although `UInt64(_:radix:)` takes one.
+                    #"{"version":1,"alt":false,"cols":80,"rows":1,"cursor":[0,0],"row_hashes":["+000000000000001"]}"#,
+                    // A later host's shape: no digest to compare, and not a line that fails to decode.
+                    #"{"version":2,"alt":false,"cols":80,"rows":1,"cursor":{"x":0,"y":0},"row_hashes":["0000000000000001"]}"#] {
             #expect(TerminalAttachment.decodeAttachLine(name: "digest", line: line(screen: bad), surface: surface) == nil)
         }
         // Another surface's digest.
