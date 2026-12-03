@@ -77,7 +77,6 @@
 			membershipExceptions = (
 				Info.plist,
 				InfoPlist.xcstrings,
-				ScreenSharingHelper/InfoPlist.xcstrings,
 				bin,
 				cmux-cli-path,
 				cmux-cli-path/zsh/.zshenv,
