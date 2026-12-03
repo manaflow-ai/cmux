@@ -581,7 +581,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// The layout pass's hook for the host (the chat's dock, the subagent host).
     var didLayout: (() -> Void)?
     /// The rows by id and their environment, for the cells.
-    private let lookup: ChatRowLookup
+    let lookup: ChatRowLookup
     private var rows: [String: ChatRow] {
         get { lookup.rows }
         set { lookup.rows = newValue }
@@ -590,7 +590,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         get { lookup.revisions }
         set { lookup.revisions = newValue }
     }
-    private var shownIDs: [String] = []
+    private(set) var shownIDs: [String] = []
     /// The app's kept row heights (`ChatRowHeightMemory`), and each row's content fingerprint for it.
     private let heightMemory = ChatRowHeightMemory.shared
     private var contentKeys: [String: UInt64] = [:]
