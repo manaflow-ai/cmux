@@ -1428,6 +1428,9 @@ fn the_bulk_copy_runs_unless_turned_off_and_its_log_line_says_why_it_ended() {
     report.complete = false;
     report.full = true;
     assert!(bulk_copy_line(&report, took).starts_with("stopped: the rest does not fit"));
+    report.capped = true;
+    assert!(bulk_copy_line(&report, took).starts_with("stopped: the copy's share of the disk"));
+    report.capped = false;
     report.full = false;
     report.away = true;
     assert!(bulk_copy_line(&report, took).starts_with("stopped: the Mac went away"));
