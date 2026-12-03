@@ -1089,6 +1089,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 return height?(item, width)
             }
             sizing.measured = { [weak self] _, _, _ in self?.rowMeasures += 1 }
+            // A new value for the row draws again in place, as a hosted row does: its content and its
+            // height are the new value's (the value-only update redraws the cells that hold an old one,
+            // and one whose height changed sizes inside the update that keeps the reader).
+            sizing.isCurrent = { [weak self] in self?.items[id] == item }
+            sizing.redraw = { [weak self, weak cell] in
+                guard let self, let cell else { return }
+                self.configure(cell, id)
+            }
             setEditAccessory(cell, item, id)
             cell.sizing = sizing
             return
