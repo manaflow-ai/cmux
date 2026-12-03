@@ -731,6 +731,10 @@ import UIKit
         await host.settle()
         await host.place(Self.math, above: 20)
         await host.settleWebBody(Self.math)
+        // Placed again once drawn: a body measured ahead keeps room for its stand-in until its web view draws, and
+        // that room going back (above the row being read) moved the row off the place the case starts from.
+        await host.place(Self.math, above: 20)
+        await host.settleWebBody(Self.math)
         let shown = host.layout(Self.math)?.body.frame.height ?? 0
         let holds: Holds = host.top(host.next(Self.math)) < host.visibleHeight - 0.5 ? .nextRowTop : .rowTop
         await Self.check(host, Self.math, "the web body is measured taller", holds: holds) { host.list.rowWebHeight(Self.math, shown + 120) }

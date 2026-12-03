@@ -899,6 +899,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             layouts.prune(keeping: present)
             items = items.filter { present.contains($0.key) }
             states = states.filter { present.contains($0.key) }
+            drawnMarkdown = drawnMarkdown.filter { present.contains($0.key) }
             replyChats = replyChats.filter { present.contains($0.key) }
             shownHeights = shownHeights.filter { present.contains($0.key) }
             previousRead = previousRead.filter { present.contains($0.key) }
@@ -1309,6 +1310,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             states[id]?.webAhead = false
         }
         heldHeights.removeAll()
+        drawnMarkdown = drawnMarkdown.filter { mounted.contains($0.key) }
         pending = pending ?? shownOrder.compactMap { items[$0] }
         relayingOut = !shownOrder.isEmpty
         // Off the layout pass (this runs from layoutSubviews and trait changes).
@@ -1324,6 +1326,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// The width and text size heights are measured for, numbered: a measure that comes back after they changed
     /// is dropped (``measuredAhead``).
     private(set) var webGeometry = 0
+    /// The body each row's own web view drew at this geometry: a measure made ahead never replaces it
+    /// (``measuredAhead``), whether its height is in the row, held, or in a batch being built.
+    private var drawnMarkdown: [String: String] = [:]
 
     // MARK: Row state
 
@@ -2027,6 +2032,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // Measured for a width or text size the Feed no longer has (it rotated, the text size changed while the
         // measure ran): the row is measured again at the new one when it is next laid out ahead.
         guard geometry == webGeometry else { return }
+        // The row's own web view drew this body already (its height may still be held, or in a batch being built):
+        // the drawing wins over a measure made off screen.
+        guard drawnMarkdown[id] != markdown else { return }
         guard let item = items[id], item.markdown == markdown, states[id]?.webHeight == nil else { return }
         guard shownHeights[id] == nil else {
             heldHeights[id] = (markdown, height, true)
@@ -2138,6 +2146,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// A row's web body drew at `height`. Still: the row takes it now. Moving: it is held for the settle batch.
     func rowWebHeight(_ id: String, _ height: CGFloat) {
         guard let item = items[id] else { return }
+        drawnMarkdown[id] = item.markdown
         let current = states[id]?.webHeight.map { CGFloat($0) } ?? shownKeys[id].flatMap { layouts.cached($0) }?.body.fullHeight
         #if DEBUG
         heightReports = Array((heightReports + ["\(id):\(Int(height.rounded()))<-\(current.map { String(Int($0.rounded())) } ?? "nil")"]).suffix(10))

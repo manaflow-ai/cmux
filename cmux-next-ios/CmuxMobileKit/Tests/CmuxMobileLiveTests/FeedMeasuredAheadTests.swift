@@ -107,6 +107,20 @@ import UIKit
         #expect(rig.list.webHeightState(item.id).height != 41, "a row off screen kept the height drawn at the old width")
     }
 
+    /// The row's own web view drew its body, and a measure made ahead lands while that height is still on its way
+    /// (held, or in the batch being built): the drawing wins, and the row does not keep room for a stand-in it no
+    /// longer shows (#73159's review).
+    @Test func aLateMeasureNeverReplacesTheDrawing() async throws {
+        let rig = await Self.rig()
+        defer { rig.window.isHidden = true }
+        let item = try #require(rig.items.last)
+        rig.list.rowWebHeight(item.id, 41)
+        rig.list.measuredAhead(item.id, markdown: item.markdown, height: 33, geometry: rig.list.webGeometry)
+        await FeedReaderStaysTests.Rig.endUpdates(rig.window)
+        let state = rig.list.webHeightState(item.id)
+        #expect(state.height == 41 && !state.ahead, "a measure made ahead replaced the row's drawn height (\(state))")
+    }
+
     /// A row's own web view draws the height it was measured at: the row gives back the room it kept for the stand-in.
     @Test func theDrawingTakesBackTheStandInsRoom() async throws {
         let rig = await Self.rig()
