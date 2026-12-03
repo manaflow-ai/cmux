@@ -585,15 +585,21 @@ fn located() -> App {
 }
 
 impl Ask {
-    /// A page's location session: kind and source `location`, one tab (`browser`).
+    /// A page's location session: kind and source `location`, the person's Allow in one tab
+    /// (`browser`) of `https://maps.example`.
     fn location(id: u64, browser: i64) -> Self {
+        Self::location_at(id, browser, "https://maps.example")
+    }
+
+    /// The same for a page of `origin`.
+    fn location_at(id: u64, browser: i64, origin: &'static str) -> Self {
         Self {
             id,
             kind: "location",
             source: "location",
             grant: grant(),
             browser,
-            origin: "https://maps.example",
+            origin,
             not_after_ms: now_ms() + 60_000,
         }
     }
@@ -606,12 +612,22 @@ impl Ask {
     }
 }
 
-/// Opens `browser`'s session with the app's own token; the worker's answer.
+/// Opens `https://maps.example`'s session for the person's Allow in `browser`, with the app's own
+/// token; the worker's answer.
 fn open_location(app: &mut App, id: u64, browser: i64) -> Value {
-    let ask = Ask::location(id, browser);
+    open_location_at(app, id, browser, "https://maps.example")
+}
+
+/// The same for `origin`.
+fn open_location_at(app: &mut App, id: u64, browser: i64, origin: &'static str) -> Value {
+    let ask = Ask::location_at(id, browser, origin);
     let token = ask.token(&app.key);
     app.send(&ask.open_line(&token));
     app.answer()
+}
+
+fn close_location(app: &mut App, origin: &str) {
+    app.send(&json!({ "location_close": { "origin": origin } }));
 }
 
 fn refused(line: &Value) -> u64 {
@@ -651,7 +667,10 @@ fn browser_location_opens_only_with_the_apps_consent_for_that_page() {
     let token = tab.token(&key);
     tab.browser = 8;
     app.send(&tab.open_line(&token));
-    assert_eq!(refused(&app.answer()), 4);
+    let refusal = app.answer();
+    assert_eq!(refused(&refusal), 4);
+    // The refusal names the tab the open was for: the app tells that page, not another one waiting.
+    assert_eq!(refusal["location_refused"]["browser"], 8, "{refusal}");
 
     // Expired.
     let mut expired = Ask::location(5, 7);
@@ -685,22 +704,53 @@ fn browser_location_reaches_pages_only_while_one_the_person_allowed_is_open() {
     app.send(&json!({ "request_permission": { "kind": "location" } }));
     assert!(app.answer()["location_refused"].is_object(), "no prompt without a page's grant");
 
-    // Two tabs allowed it.
+    // The person allowed two sites.
     assert_eq!(open_location(&mut app, 1, 7)["location"]["status"], 2);
-    assert_eq!(open_location(&mut app, 2, 8)["location"]["status"], 2);
+    assert_eq!(open_location_at(&mut app, 2, 8, "https://news.example")["location"]["status"], 2);
     let fix = watch(&mut app, true);
     assert_eq!(fix["position"]["latitude"], 59.3293, "{fix}");
     assert_eq!(fix["position"]["accuracy"], 5.0, "a high-accuracy watch: {fix}");
     assert_eq!(watch(&mut app, false)["position"]["accuracy"], 100.0);
 
-    // One closes: the other still gets positions. The last closes: denial again.
-    app.send(&json!({ "location_close": { "browser": 7 } }));
-    assert!(watch(&mut app, false)["position"].is_object(), "tab 8 still holds its grant");
-    app.send(&json!({ "location_close": { "browser": 8 } }));
+    // One site's session ends: the other still gets positions. The last ends: denial again.
+    close_location(&mut app, "https://maps.example");
+    assert!(watch(&mut app, false)["position"].is_object(), "news.example still holds its grant");
+    close_location(&mut app, "https://news.example");
     assert_eq!(watch(&mut app, false)["location_error"]["code"], 1);
 
     // A session open when the app's channel ends: the worker ends cleanly.
     assert_eq!(open_location(&mut app, 3, 9)["location"]["status"], 2);
     app.control.shutdown(std::net::Shutdown::Both).unwrap();
     assert_eq!(app.exit_code(), Some(0));
+}
+
+/// Chromium's Allow of location is a one-time grant for the page's origin: it lasts while any tab
+/// shows the origin. So the worker keeps one session per origin, which the app ends when the
+/// origin's last tab closes or navigates away, not with the tab that asked.
+#[test]
+fn browser_location_keeps_one_session_per_origin_the_person_allowed() {
+    let mut app = located();
+    app.hello();
+
+    // Tab 7 asked; tab 8 of the same site asked too (its own Allow, its own consent): one session.
+    assert_eq!(open_location(&mut app, 1, 7)["location"]["status"], 2);
+    assert_eq!(
+        open_location(&mut app, 2, 8)["location"]["status"],
+        2,
+        "an open site answers its status"
+    );
+    assert!(watch(&mut app, true)["position"].is_object());
+
+    // A close names the site: closing another site's session leaves this one.
+    close_location(&mut app, "https://news.example");
+    assert!(watch(&mut app, true)["position"].is_object(), "maps.example still holds its grant");
+
+    // The site's one close ends it, however many tabs asked.
+    close_location(&mut app, "https://maps.example");
+    assert_eq!(watch(&mut app, true)["location_error"]["code"], 1, "one session per site");
+
+    // A close with no site is refused, and opens nothing.
+    app.send(&json!({ "location_close": { "browser": 7 } }));
+    assert!(app.answer()["location_refused"].is_object(), "a close names its site");
+    assert_eq!(watch(&mut app, true)["location_error"]["code"], 1);
 }
