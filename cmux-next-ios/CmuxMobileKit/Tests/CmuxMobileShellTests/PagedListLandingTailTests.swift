@@ -213,6 +213,7 @@ import UIKit
         host.rows[62].text = "streamed"
         host.rows[62].estimate = 100
         host.engine.truth[1062] = 100 + 1.0 / 3
+        let fromLayout = host.list.controller.anchorsFromLayout
         host.rows = (0 ..< 40).map { Row(id: 500 + $0) } + host.rows
         host.show()
         let afterUpdate = try #require(host.top(of: 1060))
@@ -222,6 +223,7 @@ import UIKit
         let afterPass = try #require(host.top(of: 1060))
         host.settle()
         let settled = try #require(host.top(of: 1060))
+        #expect(host.list.controller.anchorsFromLayout > fromLayout, "the update took its place from the old viewport's cells, not the rows in view")
         #expect(armed, "the restore never moved the offset past the old viewport: the test changes nothing")
         #expect(abs((host.engine.column.measured[1059] ?? 0) - (60 + 10.0 / 3)) < 0.01,
                 "row 59 never sized itself off its height: the test changes nothing")

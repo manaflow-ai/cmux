@@ -764,6 +764,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var previousInterval = ""
     /// The trail of the interval open now, as the probe's detail prints it (tests).
     var probeTrail: String { trail.joined }
+    /// Anchors an update read from the layout's rows in view, its visible cells not covering the viewport
+    /// (``itemsInView()``; tests and the probe's `@v`).
+    private(set) var anchorsFromLayout = 0
     /// Depth of the controller's own reads of the layout outside a pass (an anchor, the measure):
     /// UIKit may apply layout work it deferred inside one.
     private var querying = 0
@@ -1445,6 +1448,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// there (I10-4).
     private func itemsInView() -> [IndexPath] {
         let visible = collectionView.indexPathsForVisibleItems
+        // Only inside an update (its anchor, and the place it keeps after its restore): a pass's own
+        // place is taken after the pass made the cells in view, and a scroll takes none.
+        guard updating || placing else { return visible.sorted() }
         let viewport = collectionView.bounds
         var top = CGFloat.infinity, bottom = -CGFloat.infinity
         for indexPath in visible {
@@ -1456,6 +1462,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let from = max(viewport.minY, 0), to = min(viewport.maxY, collectionView.contentSize.height)
         guard top > from + 0.5 || bottom < to - 0.5,
               let inView = collectionView.collectionViewLayout.layoutAttributesForElements(in: viewport) else { return visible.sorted() }
+        anchorsFromLayout += 1
+        note("@v", 0)
         return inView.filter { $0.representedElementCategory == .cell }.map(\.indexPath).sorted()
     }
 
