@@ -8,8 +8,8 @@ import Testing
 
 /// Pane stacks next to pane stacks never touch (Aziz, 2026-12-02: "all 4 adjacent tab panes 2+
 /// tab panes" — he suspected the stacks' containers overlap). Every pane holds two or more tabs,
-/// so every card in the grid is a stack; on every iPhone size, portrait and landscape, and two,
-/// three and four columns, no stack's glass (rows, bridges and rim) or count badge may come
+/// so every card in the grid is a stack; on every iPhone size, portrait and landscape (the grid's
+/// two columns), no stack's glass (rows, bridges and rim) or count badge may come
 /// within `minimum` of another stack's: folded, with one or two open, at every sampled moment of
 /// a stack opening or folding (`StackMorph`), and through the zoom between a page and the grid.
 /// Each case prints a `CLEARANCE` line with its smallest gap for the report.
@@ -22,20 +22,16 @@ struct StackClearanceTests {
         var size: CGSize
         var safeTop: CGFloat
         var safeBottom: CGFloat
-        var columns: Int
         var description: String { name }
     }
 
     static let screens: [Screen] = [
-        Screen(name: "SE 375x667", size: CGSize(width: 375, height: 667), safeTop: 20, safeBottom: 0, columns: 2),
-        Screen(name: "17 Pro 402x874", size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34, columns: 2),
-        Screen(name: "17 Pro Max 440x956", size: CGSize(width: 440, height: 956), safeTop: 62, safeBottom: 34, columns: 2),
-        Screen(name: "SE landscape 667x375", size: CGSize(width: 667, height: 375), safeTop: 0, safeBottom: 0, columns: 2),
-        Screen(name: "17 Pro landscape 874x402", size: CGSize(width: 874, height: 402), safeTop: 0, safeBottom: 21, columns: 2),
-        Screen(name: "17 Pro Max landscape 956x440", size: CGSize(width: 956, height: 440), safeTop: 0, safeBottom: 21, columns: 2),
-        Screen(name: "3 columns 667", size: CGSize(width: 667, height: 375), safeTop: 0, safeBottom: 0, columns: 3),
-        Screen(name: "4 columns 874", size: CGSize(width: 874, height: 402), safeTop: 0, safeBottom: 21, columns: 4),
-        Screen(name: "4 columns 956", size: CGSize(width: 956, height: 440), safeTop: 0, safeBottom: 21, columns: 4),
+        Screen(name: "SE 375x667", size: CGSize(width: 375, height: 667), safeTop: 20, safeBottom: 0),
+        Screen(name: "17 Pro 402x874", size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34),
+        Screen(name: "17 Pro Max 440x956", size: CGSize(width: 440, height: 956), safeTop: 62, safeBottom: 34),
+        Screen(name: "SE landscape 667x375", size: CGSize(width: 667, height: 375), safeTop: 0, safeBottom: 0),
+        Screen(name: "17 Pro landscape 874x402", size: CGSize(width: 874, height: 402), safeTop: 0, safeBottom: 21),
+        Screen(name: "17 Pro Max landscape 956x440", size: CGSize(width: 956, height: 440), safeTop: 0, safeBottom: 21),
     ]
 
     /// Tabs per pane, every pane a stack.
@@ -74,7 +70,7 @@ struct StackClearanceTests {
     }
 
     static func layout(_ s: Screen, _ plan: TabStackPlan) -> OverviewLayout {
-        OverviewLayout(size: s.size, safeTop: s.safeTop, safeBottom: s.safeBottom, count: plan.visible.count, columns: s.columns)
+        OverviewLayout(size: s.size, safeTop: s.safeTop, safeBottom: s.safeBottom, count: plan.visible.count)
     }
 
     static func atRest(_ s: Screen, _ plan: TabStackPlan) -> [StackMorph.Container] {
@@ -155,7 +151,7 @@ struct StackClearanceTests {
     /// narrowest card any of these screens has.
     @Test func theBadgeFitsBesideTheCloseButton() {
         for s in Self.screens {
-            let card = OverviewLayout(size: s.size, safeTop: s.safeTop, safeBottom: s.safeBottom, count: 4, columns: s.columns).card(0)
+            let card = OverviewLayout(size: s.size, safeTop: s.safeTop, safeBottom: s.safeBottom, count: 4).card(0)
             for count in [2, 9, 10, 99, 100, 120, 999, 12_000] {
                 let badge = StackBadgeMetrics.rect(onCard: card, count: count)
                 let close = StackBadgeMetrics.closeRect(onCard: card)
