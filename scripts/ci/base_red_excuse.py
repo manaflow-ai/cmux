@@ -127,9 +127,9 @@ try:  # a failed job's log as this host's glaeda-gh kept it (no API call); absen
 except OSError:
     glaeda_log = None
 
-_infra_spec = importlib.util.spec_from_file_location("infra_failure", Path(__file__).with_name("infra_failure.py"))
-infra_failure = importlib.util.module_from_spec(_infra_spec)
-_infra_spec.loader.exec_module(infra_failure)
+# infra_failure.py's dataclass needs its module in sys.modules: imported by name (this directory is on sys.path above),
+# as ci_steps.py does, never exec'd from a spec.
+import infra_failure  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("main_fix_evidence", Path(__file__).with_name("main_fix_evidence.py"))
 _evidence = importlib.util.module_from_spec(_spec)
