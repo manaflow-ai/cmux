@@ -784,7 +784,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // `.more` while items wait on disk, whether or not they can be read back now (the window is
         // held only once the reader leaves the newest end, and no reload follows that): a live
         // `canLoad` in `loadOlder()` decides each ask.
-        if let earlier = source.earlier { return earlier.waits() ? .more : .end }
+        if let earlier = source.earlier { return earlier.edge() == .end ? .end : .more }
         guard source.pagesHistory, store.hasEarlierHistory else { return .end }
         return .more
     }

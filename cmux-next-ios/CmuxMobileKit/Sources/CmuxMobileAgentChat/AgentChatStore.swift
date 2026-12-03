@@ -1388,14 +1388,19 @@ public final class AgentChatStore {
     /// away from its end holds the window. A reader on the end reads nothing older: a page brought
     /// back under them would go to disk again at once (a transcript shorter than the read-ahead
     /// would bring a page back and trim it on every pass).
-    /// Older items of subagent `id` wait on disk (one on its way back or not, its window held or not).
-    func subagentHasEarlier(_ id: String) -> Bool {
-        (subagentSpills[id]?.items ?? 0) > 0
-    }
-
     func subagentCanLoadEarlier(_ id: String) -> Bool {
         guard let window = subagentSpills[id], window.items > 0, !window.loading else { return false }
         return subagentWindowHeld(id)
+    }
+
+    /// Subagent `id`'s older edge as a paged list draws it (``PagedListEdge``): `.more` while older
+    /// items wait on disk, `.loading` while a page of them is on its way back, `.end` once its first
+    /// item is in memory. The seam a ``PagedList`` `.up` transcript reads with
+    /// ``loadEarlierSubagentItems(_:)`` as its `loadMore`. Reading the spill never fails (a page it
+    /// cannot give back ends the edge), so there is no `.failed`.
+    func subagentOlderEdge(_ id: String) -> PagedListEdge {
+        guard let window = subagentSpills[id], window.items > 0 else { return .end }
+        return window.loading ? .loading : .more
     }
 
     private func subagentWindowHeld(_ id: String) -> Bool {
