@@ -107,14 +107,12 @@ export function SettingsApp() {
   // The results show while the field holds a search: the deferred text names them, and the field's
   // own text ends them at once (a revealed row's category shows in the same frame as its route).
   const searching = shownQuery.trim() !== "" && query.trim() !== "";
-  // The results stay mounted once a search has drawn them, and the category page while a search
-  // shows: a search's first key and the key that empties the field swap them, instead of drawing
-  // every result slot or the whole category again. The one not shown is a hidden Activity: no box,
-  // and none of its effects run (no document listeners, observers or open popovers), so a hidden
-  // page answers no key; and inert, so focus, Up/Down (keyboard.ts) and assistive tech skip its
-  // rows. Hidden, the results keep their last search and filter nothing.
-  const [heldQuery, setHeldQuery] = useState<string | null>(searching ? shownQuery : null);
-  if (searching && heldQuery !== shownQuery) setHeldQuery(shownQuery);
+  // The category page stays mounted while a search shows: the key that empties the field shows it
+  // again instead of drawing the whole category. Hidden, it is a hidden Activity: no box, and none
+  // of its effects run (no document listeners, observers or open popovers), so it answers no key;
+  // and inert, so focus, Up/Down (keyboard.ts) and assistive tech skip its rows. The results draw
+  // only while a search shows: kept hidden after one, they cost the next first letter more than
+  // drawing them anew (real app, 2026-12-03: its p50 19 ms kept, 12 ms anew).
 
   // A section link or a revealed row ends the search: the field empties with the URL.
   const clearField = useCallback(() => {
@@ -183,6 +181,11 @@ export function SettingsApp() {
   if (!pageShown && section !== openedOn) setOpenedOn(section);
   const [switched, setSwitched] = useState(false);
   if (pageShown && !switched && section !== openedOn) setSwitched(true);
+  // The category a search hid: shown again, it draws still. Its hidden Activity took its box, and a
+  // box that comes back starts its CSS animations again, so the page faded in after every search
+  // (layout.css). Another category picked later is a new page, and enters as one.
+  const [searchedOver, setSearchedOver] = useState<string | null>(null);
+  if (searching && searchedOver !== section) setSearchedOver(section);
   // Reset scroll to the top when switching categories (unless landing on a focused row/card),
   // and also when clicking the active category again.
   const content = useRef<HTMLElement>(null);
@@ -234,6 +237,9 @@ export function SettingsApp() {
       className="settings"
       ref={keyboardRef}
       data-section-switched={switched ? "" : undefined}
+      // From the key that starts a search until the results of the key that ends it are gone: the
+      // sidebar link of the page shown loses and takes back its mark with no transition (look.css).
+      data-searching={query !== "" || shownQuery !== "" ? "" : undefined}
       data-page-shown={pageShown ? "" : undefined}
       data-glass-controls={glassControlsOn(state) ? "" : undefined}
     >
@@ -257,18 +263,18 @@ export function SettingsApp() {
               <DoctorNoticeSlot place="banner" />
             </Suspense>
           )}
-          <div className="search-swap" data-category-page="" data-shown={searching ? undefined : ""} inert={searching}>
+          <div
+            className="search-swap"
+            data-category-page=""
+            data-shown={searching ? undefined : ""}
+            data-searched-over={searchedOver === section ? "" : undefined}
+            inert={searching}
+          >
             <Activity mode={searching ? "hidden" : "visible"}>
               <Outlet />
             </Activity>
           </div>
-          {heldQuery !== null && (
-            <div className="search-swap" data-shown={searching ? "" : undefined} inert={!searching}>
-              <Activity mode={searching ? "visible" : "hidden"}>
-                <SearchResults query={heldQuery} paused={!searching} />
-              </Activity>
-            </div>
-          )}
+          {searching && <SearchResults query={shownQuery} />}
         </div>
       </main>
     </div>

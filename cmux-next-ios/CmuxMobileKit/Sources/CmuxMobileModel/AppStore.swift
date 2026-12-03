@@ -427,9 +427,32 @@ public final class AppStore {
         tabMemory.save(lastTabByWorkspace)
     }
 
+    /// The workspace `id`. One id can be listed under two of the team's Macs: a Mac that
+    /// registered again (a new device id, the same machine) leaves its old registration in the
+    /// list, offline, with the rows the phone saved for it. The copy on the Mac answering now
+    /// wins, then one on an online Mac, then the first: the stale copy named the old Mac and its
+    /// old surfaces, so its terminal pages never attached (2026-12-02).
     public func workspace(id: String) -> Workspace? {
         let id = resolvedWorkspaceID(id)
-        return workspaces.first { $0.id == id }
+        var best: Workspace?
+        var bestRank = -1
+        for workspace in workspaces where workspace.id == id {
+            let rank = workspaceRank(macID: workspace.macID)
+            if rank > bestRank {
+                best = workspace
+                bestRank = rank
+            }
+            if rank == 2 { break }
+        }
+        return best
+    }
+
+    /// Among the active team's Macs only (a team switch keeps the other team's rows a while):
+    /// 2: its list is live and its link connected now; 1: presence says it is online; 0: neither.
+    private func workspaceRank(macID: String) -> Int {
+        guard let mac = activeTeam?.macs.first(where: { $0.id == macID }) else { return 0 }
+        if macData[macID]?.source == .live, macConnection[macID] == .connected { return 2 }
+        return mac.isOnline ? 1 : 0
     }
 
     /// Follows a created placeholder to its real workspace id.
