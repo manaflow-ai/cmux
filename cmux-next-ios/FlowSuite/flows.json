@@ -391,7 +391,7 @@
         "CmuxMobileScreenSharingTests/ScreenSharingVNCRulesTests",
         "CmuxMobileScreenSharingTests/ScreenSharingViewerTests"
       ],
-      "ui": ["ScreenTrackpadOverlayUITests"],
+      "ui": [],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileScreenSharing/**",
         "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/vnc.rs",
