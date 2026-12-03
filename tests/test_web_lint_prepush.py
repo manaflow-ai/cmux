@@ -2908,26 +2908,26 @@ class InstalledBunTests(unittest.TestCase):
 
     def test_the_installers_bun_is_put_on_path_when_none_is_there(self):
         bun = self.install(self.home / ".bun")
-        environ = {"PATH": str(self.empty)}
+        environ = git_fixture_env.fixture_env({"PATH": str(self.empty)})
         self.assertTrue(self.lint.add_installed_bun_to_path(environ, home=self.home))
         self.assertEqual(environ["PATH"], os.pathsep.join([str(bun.parent), str(self.empty)]))
         self.assertEqual(shutil.which("bun", path=environ["PATH"]), str(bun))
 
     def test_bun_install_names_the_directory(self):
         bun = self.install(self.home / "custom")
-        environ = {"PATH": str(self.empty), "BUN_INSTALL": str(self.home / "custom")}
+        environ = git_fixture_env.fixture_env({"PATH": str(self.empty), "BUN_INSTALL": str(self.home / "custom")})
         self.assertTrue(self.lint.add_installed_bun_to_path(environ, home=self.home))
         self.assertTrue(environ["PATH"].startswith(str(bun.parent)))
 
     def test_a_bun_already_on_path_wins_and_path_is_left_alone(self):
         self.install(self.home / ".bun")
         on_path = self.install(self.home / "first")
-        environ = {"PATH": str(on_path.parent)}
+        environ = git_fixture_env.fixture_env({"PATH": str(on_path.parent)})
         self.assertFalse(self.lint.add_installed_bun_to_path(environ, home=self.home))
         self.assertEqual(environ["PATH"], str(on_path.parent))
 
     def test_no_bun_anywhere_leaves_path_alone(self):
-        environ = {"PATH": str(self.empty)}
+        environ = git_fixture_env.fixture_env({"PATH": str(self.empty)})
         self.assertFalse(self.lint.add_installed_bun_to_path(environ, home=self.home))
         self.assertEqual(environ["PATH"], str(self.empty))
 

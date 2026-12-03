@@ -3673,7 +3673,8 @@ def _run_pin_step(script: str, pin: str, value: str | None) -> dict[str, str]:
                 Path(tree, name).write_text((value if name == pin else "0.0.1") + "\n", encoding="utf-8")
         out = Path(tree, "github-output")
         out.write_text("", encoding="utf-8")
-        subprocess.run(["bash", "-c", script], cwd=tree, env={"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(out)},
+        subprocess.run(["bash", "-c", script], cwd=tree,
+                       env=git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(out)}),
                        capture_output=True, timeout=20)
         return dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines() if "=" in line)
 
