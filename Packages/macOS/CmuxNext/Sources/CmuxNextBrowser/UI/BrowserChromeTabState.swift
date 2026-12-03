@@ -103,8 +103,8 @@ public final class BrowserChromeTabState: Sendable {
     public var noticeText: String? { chrome?.noticeText ?? pendingNotice?.text }
     /// The omnibar as the tab left it: its address, or the text typed and left there, with its selection.
     var omnibar: OmnibarState?
-    /// The find bar showed, with this query.
-    var find: String?
+    /// The find pill showed, with this query and match-case setting.
+    var find: (query: String, matchCase: Bool)?
     var isOmnibarHidden = false
     var wakingAddress: BrowserTabState?
     /// Whether this tab has the keyboard in its window: its page, address bar, find bar or docked DevTools.
@@ -203,13 +203,14 @@ struct BrowserChromeTabSwitch {
         if bar.controller.state.hasFocus { bar.controller.send(.focusLost) }
         state.omnibar = bar.controller.state
         if let shown = chrome.shownFindBar {
-            state.find = shown.query
+            state.find = (shown.pill.query, shown.pill.matchCase)
             shown.isHidden = true
         } else {
             state.find = nil
         }
         if let notice = chrome.currentNotice, !notice.isDismissing {
             state.pendingNotice = (notice.text, notice.action)
+            notice.stopTimer()  // its full time starts over when its tab shows again
             chrome.pageOverlays.remove(notice)
         }
         // The cookie import offer waits, hidden, for its tab (it shows once per launch).
@@ -233,11 +234,12 @@ struct BrowserChromeTabSwitch {
         chrome.loads = state.loads
     }
 
-    /// The tab's find bar, as it left it: shown with its query, not focused (the page keeps the keyboard).
+    /// The tab's find pill, as it left it: shown with its query, not focused (the page keeps the keyboard).
     private func restoreFind(_ state: BrowserChromeTabState) {
         guard let find = state.find else { return }
         let bar = chrome.findBar
-        bar.query = find
+        bar.pill.query = find.query
+        bar.pill.matchCase = find.matchCase
         bar.alphaValue = 1
         bar.isHidden = false
         chrome.needsLayout = true
