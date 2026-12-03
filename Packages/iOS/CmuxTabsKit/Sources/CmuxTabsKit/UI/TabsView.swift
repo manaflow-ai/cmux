@@ -42,6 +42,15 @@ public struct TabsView<Source: TabsDataSource>: View {
 }
 
 struct TabsScreen<Source: TabsDataSource>: View {
+    /// Where page history lives (`TabsKitHistoryStyle`): the shipped dock, or a DEBUG pick.
+    @AppStorage(TabsKitHistoryStyle.defaultsKey) private var historyStyleName = ""
+    private var historyStyle: TabsKitHistoryStyle {
+        #if DEBUG
+        TabsKitHistoryStyle.named(historyStyleName)
+        #else
+        TabsKitHistoryStyle.shipped
+        #endif
+    }
     let source: Source
     let isShowingOverview: Binding<Bool>?
     let size: CGSize
@@ -227,6 +236,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
                         onHistoryItem: { item in if let id = activeID { source.goToHistoryItem(item, in: id) } },
                         onBack: { if let id = activeID { source.goBack(id) } },
                         onForward: { if let id = activeID { source.goForward(id) } },
+                        historyStyle: historyStyle,
+                        onLeave: { if let id = activeID { source.leave(id) } },
+                        onPageBack: { if let id = activeID { source.goBackInPage(id) } },
                         onReload: { if let id = activeID { source.reloadOrStop(id) } },
                         onMenu: openMenu, onTabs: openOverview, onBeginEditing: beginEditing,
                         onEndEditing: { endEditing() }, onGo: go,
@@ -914,6 +926,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if !chrome.swiping { chrome.swiping = true }
         let atFirst = (activeIndex ?? 0) == 0
         chrome.swipeOffset = dx > 0 && atFirst ? dx * 0.25 : dx
+        // The tab the swipe heads to starts its content now, once per direction.
+        if case .tab(let tab)? = swipeNeighborTab(for: dx), chrome.swipeWarmed != tab.id {
+            chrome.swipeWarmed = tab.id
+            source.warmAhead(tab.id)
+        }
     }
 
     private func swipeEnded(_ dx: CGFloat, _ predicted: CGFloat) {
@@ -944,6 +961,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 chrome.swipeOffset = 0
                 chrome.swiping = false
             }
+            chrome.swipeWarmed = nil
         }
     }
 }
