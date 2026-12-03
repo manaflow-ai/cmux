@@ -126,9 +126,11 @@ class Replay73303(unittest.TestCase):
         for call in fleet.calls:
             self.assertEqual(call[call.index("--ref") + 1], MERGE)
             self.assertNotIn(HEAD, call)
-        app = [c for c in fleet.calls if "--app" in c]
-        self.assertEqual(len(app), 1)
-        self.assertIn("--release", app[0])
+        # one job: the Debug app (warm on the pool) with the cmux-tui crates (recipe 2), and the test targets
+        self.assertEqual(len(fleet.calls), 1)
+        self.assertIn("--app", fleet.calls[0])
+        self.assertNotIn("--release", fleet.calls[0])
+        self.assertEqual(fleet.calls[0][fleet.calls[0].index("--recipe-version") + 1], "2")
 
     def test_swift_changes_compile_the_test_targets_too(self):
         # cmux#72870 broke only a test target; CloudSizeMatrixTests.swift is one of #73303's files
@@ -246,7 +248,7 @@ class Stale(unittest.TestCase):
                               compares={f"{TIP}...{LATER_TIP}": {"status": "ahead", "files": many}})
         verdict = check(gh(), FakeFleet({MERGE: (0, FLEET_PASS)}), merger=Local())
         self.assertEqual(verdict["verdict"], "pass")
-        self.assertEqual(verdict["compiled"], {"--app --release": "pass", "--package CmuxNext": "pass"})
+        self.assertEqual(verdict["compiled"], {"--app --package CmuxNext": "pass"})
         self.assertEqual(check(gh(), FakeFleet({MERGE: (0, FLEET_PASS)}))["verdict"], "stale")  # no clone: the cap
 
     def test_a_tip_that_rewrites_history_during_the_compile_is_stale(self):

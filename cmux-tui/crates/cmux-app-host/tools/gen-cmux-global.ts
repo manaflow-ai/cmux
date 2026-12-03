@@ -27,6 +27,8 @@ type TypeIR = { kind: string; [k: string]: unknown }
 interface Field { required: boolean; type: TypeIR; description?: string }
 interface Op {
   class: string; risk?: string; params?: { selectors?: Record<string, string>; fields?: Record<string, Field> }; result?: TypeIR; docs?: string
+  /** A `stream_open` op's items and end. */
+  stream?: { item?: TypeIR; end?: TypeIR }
   source: "local" | "cloud" | "app"
   /** Backend ops: who may call it; an op without "install" is for a signed-in person only. */
   principals?: string[]
@@ -222,6 +224,21 @@ function objectType(fields: Record<string, Field> | undefined, depth: number): s
   const entries = Object.entries(fields ?? {})
   if (!entries.length) return "Record<string, never>"
   return `{ ${entries.map(([k, f]) => `${ident(k)}${f.required ? "" : "?"}: ${tsType(f.type, depth + 1)}`).join("; ")} }`
+}
+
+/** An app's stream op (`cmux.terminal.attach(params, onItem)`): the runtime mints `stream_id` when it is absent. */
+function streamParamsType(op: Op): string {
+  const fields = op.params?.fields ?? {}
+  const stream = fields.stream_id
+  return paramsType(stream ? { ...op, params: { ...op.params, fields: { ...fields, stream_id: { ...stream, required: false } } } } : op)
+}
+
+/** A stream's item type: a union of object types (`TerminalAttachItem`) as the union of its variants. */
+function streamItemType(t: TypeIR | undefined, types: Record<string, unknown>): string {
+  const named = t?.kind === "ref" ? (types[t.name as string] as TypeIR | undefined) : t
+  if (named?.kind !== "union") return tsType(t)
+  const variants = (named.variants as TypeIR[]) ?? []
+  return variants.length ? variants.map((v) => tsType(v)).join(" | ") : "unknown"
 }
 
 function paramsType(op: Op): string {
@@ -423,7 +440,11 @@ export function generate(): Record<string, string> {
     const owner = op.source === "app" && op.owner ? `, owner \`${op.owner}\`` : ""
     const doc = `/** \`${name}\` (${op.class}, scope \`${scopes[name]!.scope}\`${owner})${op.docs ? `: ${op.docs}` : ""} */`
     const result = op.source === "app" ? (op.output ? schemaType(op.output) : "unknown") : tsType(op.result)
-    node.ops.push([parts.at(-1)!, `${doc}\n${ident(parts.at(-1)!)}: CmuxOp<${paramsType(op)}, ${result}>`])
+    // A stream op reads its items through a callback (js/ABI.md, Streams).
+    const signature = op.class === "stream_open" && op.source !== "app"
+      ? `CmuxStreamOp<${streamParamsType(op)}, ${streamItemType(op.stream?.item, types)}>`
+      : `CmuxOp<${paramsType(op)}, ${result}>`
+    node.ops.push([parts.at(-1)!, `${doc}\n${ident(parts.at(-1)!)}: ${signature}`])
   }
   // `cmux.<name>` answers the runtime's own member first (js/src/cmux.ts createCmux), so a catalog
   // family with a member's name (`theme.scheme.*`, `integrations.*`) is unreachable as
@@ -458,6 +479,12 @@ ${typeDecls.join("\n")}
 interface CmuxAbortSignal { readonly aborted: boolean; readonly reason: unknown; onabort: ((ev: { type: "abort" }) => void) | null; addEventListener(type: "abort", fn: () => void): void; removeEventListener(type: "abort", fn: () => void): void; throwIfAborted(): void }
 interface CmuxCallOptions { idempotencyKey?: string; expectedRevision?: string; gesture?: string; /** Rejects the call with \`aborted\` when the signal fires. */ signal?: CmuxAbortSignal }
 type CmuxOp<P, R> = ((params?: P, options?: CmuxCallOptions) => Promise<R>) & { readonly opName: string }
+/** How a stream ended (\`StreamEnd\`): \`canceled\` after \`close()\`; \`error\` carries the error. */
+interface CmuxStreamEnd { reason: "completed" | "canceled" | "closed" | "gap" | "error" | (string & {}); error?: { code: string; message: string; details?: unknown; retryable?: boolean } }
+/** An open stream: the open's answer, its end (settles once), and close (also when the mount or effect that opened it ends). */
+interface CmuxStream<T = { stream_id: string }> { readonly value: T; readonly ended: Promise<CmuxStreamEnd>; close(): void }
+/** A stream op (\`stream_open\`): resolves once open, then \`onItem\` gets each item in order, at the pace the app handles them (a render stream skips to its newest frame). */
+type CmuxStreamOp<P, I> = ((params: P, onItem: (item: I) => void, options?: CmuxCallOptions) => Promise<CmuxStream>) & { readonly opName: string }
 type CmuxSignal<T> = () => T
 interface CmuxLive<T> { (): T | undefined; error(): CmuxError | null; loading(): boolean; refresh(): void }
 declare class CmuxError extends Error { readonly code: string; readonly details?: unknown; readonly retryable: boolean }
@@ -495,6 +522,8 @@ interface CmuxEffectShown { shown: boolean; reason?: "reduce_motion" | "rate_lim
 interface CmuxGlobal {
 ${render(root, "  ")}
   call<T = unknown>(name: string, params?: unknown, options?: CmuxCallOptions): Promise<T>
+  /** Opens a stream op by name: \`cmux.stream("terminal.attach", {terminal}, onItem)\` is \`cmux.terminal.attach({terminal}, onItem)\`. */
+  stream<I = unknown>(name: string, params: unknown, onItem: (item: I) => void, options?: CmuxCallOptions): Promise<CmuxStream>
   live<T = unknown>(op: string | { opName: string }, params?: unknown, options?: { events?: string[]; select?: (v: unknown) => T }): CmuxLive<T>
   /** A live, cached read of a signal source (schema/v2/signals.json): one upstream read per (name, params) however many sections watch it, pushed re-reads, polling only at the source's floor, stale-while-revalidate. See CmuxSignalMap for the sources. */
   watch: CmuxWatchFn

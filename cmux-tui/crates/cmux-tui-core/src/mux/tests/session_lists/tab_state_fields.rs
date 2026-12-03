@@ -31,8 +31,7 @@ pub(super) fn file_session_of(name: &str, workspaces: usize) -> (Arc<Mux>, std::
 }
 
 pub(super) fn close_file_session(mux: Arc<Mux>, root: std::path::PathBuf) {
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(root);
 }
 
