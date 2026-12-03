@@ -691,13 +691,16 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// The reader is at the newest end: the top of a `.down` list, the bottom of an `.up` one.
     /// An `.up` list that follows stays at the bottom through every layout pass.
     var followsNewest: Bool {
-        get { hostFollowing?() ?? ownFollows }
+        // A host that never answers (no ``PagedListEngineList/follows``) is away from its newest row:
+        // the list keeps the reader and counts arrivals, rather than silently doing neither.
+        get { hostFollowing?() ?? (hostFollows ? false : ownFollows) }
         set { ownFollows = newValue }
     }
     private var ownFollows = true
     /// A host's own answer (``PagedListEngineList/follows``): it follows the newest row.
     var hostFollowing: (() -> Bool)?
-    /// The host is told when ``newest`` changed outside an update (``PagedListEngineList/newestChanged``).
+    /// The host is told when the list cleared ``newest``'s arrivals on the host's own turn to following
+    /// (``PagedListEngineList/newestChanged``).
     var onHostNewestChange: (() -> Void)?
     /// The host's answer as the list last saw it (a change is handled once, ``syncHostFollows()``).
     private var sawHostFollow = true
@@ -1294,6 +1297,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // PagedListCutRowAnchorTests: restore `r'+22`, then keepReader `r'-22`, the rows under a cut
         // row that grew moved 22 pt). The stack's 450e7e4f, same rule.
         placing = anchor != nil
+        // A host's own pass work (its insets, a clamp to the end) runs after the restore below: from
+        // here, so passes inside the snapshot apply or a header's redraw wait too.
+        collectionView.defersOnLayout = hostFollows && anchor != nil
         // The engine's layout takes the new rows now, after the place was taken from the old ones.
         engine?.willApply()
         // A reorder at rest at the top slides on the collection view's own move animation (the place
@@ -1310,8 +1316,6 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             layout.invalidateLayout()
         }
         if !changedHeads.isEmpty { redrawHeads(Set(changedHeads)) }
-        // A host's own pass work (its insets, a clamp to the end) runs after the restore below.
-        collectionView.defersOnLayout = hostFollows && anchor != nil
         collectionView.layoutIfNeeded()
         arriving = false
         // Rows that came or went: put the reader back now, also mid-fling (an `.up` list's older page
@@ -2014,6 +2018,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         defer { scrollDepth -= 1 }
         let y = scrollView.contentOffset.y
         let delta = y - lastOffsetY
+        // The layout's own correction (paid from the ledger below): never a host's move.
+        var paid = false
         lastOffsetY = y
         let userMove = scrollView.isTracking || scrollView.isDecelerating || scrollingToTop
         let personMoves = (scrollView.isTracking || scrollView.isDecelerating) && corrections == 0 && ownMoves == 0
@@ -2034,6 +2040,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         } else if ledger.pays(delta) {
             // The layout's own correction for a row above that changed height (UIKit may apply
             // several rows' corrections one at a time or together).
+            paid = true
             note("p", delta)
         } else if userMove {
             explainedMoves += 1
@@ -2056,7 +2063,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         pullToRefresh?.scrolled()
         // Only the person's moves decide whether the list follows its newest row: the list's own
         // slide or a correction under a resting finger is not them leaving it.
-        if hostFollows, !userMove, corrections == 0, ownMoves == 0, !updating, !keeping,
+        if hostFollows, !userMove, !paid, corrections == 0, ownMoves == 0, !updating, !keeping,
            collectionView.laying == 0, collectionView.layingLayer == 0, querying == 0 {
             // The host moved the rows on purpose (a jump, Find, the keyboard, its insets): the
             // reader's place is kept from here, never put back where it was.

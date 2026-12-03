@@ -426,6 +426,44 @@ import UIKit
         #expect(abs(collectionView.contentOffset.y - end()) <= 0.5, "the offset is \(collectionView.contentOffset.y - end()) pt past the end")
     }
 
+    /// Re-review of #73142, finding 1: the same clamp when the update also removes a row, so the rows
+    /// go in by a snapshot apply (its own layout pass) rather than an in-place redraw.
+    @Test func aHostThatClampsToTheEndInsideASnapshotUpdateIsNotUndone() {
+        let host = Host()
+        defer { host.close() }
+        let collectionView = host.collectionView
+        func end() -> CGFloat { max(0, collectionView.contentSize.height - collectionView.bounds.height) }
+        host.following = false
+        collectionView.contentOffset.y = end()
+        host.list.readerMoved()
+        host.settle()
+        collectionView.onLayout = { [unowned host] in
+            guard collectionView.contentOffset.y > end() + 0.5 else { return }
+            collectionView.contentOffset.y = end()
+            host.list.readerMoved()
+        }
+        let applies = host.list.snapshotApplies
+        host.rows[58].height = 20
+        host.rows.removeLast()
+        host.show()
+        host.settle()
+        #expect(host.list.snapshotApplies == applies + 1, "the update applied no snapshot: the test missed its path")
+        #expect(abs(collectionView.contentOffset.y - end()) <= 0.5, "the offset is \(collectionView.contentOffset.y - end()) pt past the end")
+    }
+
+    /// Re-review of #73142, finding 3: a host that never sets `follows` is away from the newest row,
+    /// so arrivals count instead of the list silently treating it as following.
+    @Test func aHostWithNoFollowsCountsArrivals() {
+        let host = Host()
+        defer { host.close() }
+        host.read(10)
+        host.list.follows = nil
+        host.rows += (0 ..< 2).map { Row(id: 7000 + $0) }
+        host.show()
+        host.settle()
+        #expect(host.list.newest.unseen == 2)
+    }
+
     /// A host that holds the place while a fold closes: the update keeps nothing, the host's glide stays.
     @Test func anUpdateWhileTheHostHoldsThePlaceKeepsNothing() {
         let host = Host()
