@@ -6,7 +6,7 @@ import UIKit
 
 /// The newest-rows indicator counts rows, not arrivals (verify/paged-list.md, "New rows at the newest
 /// end"; lib request I9-3): a row that re-sorts to the top again while the reader is away counts once.
-/// Home's busy Mac showed "256 new" for 25 conversations (fleet step f2090f9e).
+/// Home's busy Mac showed "256 new" for 25 conversations.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(1))) struct PagedListNewestCountTests {
     struct Row: Identifiable, Equatable {
@@ -112,15 +112,41 @@ import UIKit
     @Test func rowsHeldUnderAFingerCountOnce() throws {
         let host = Host()
         defer { host.window.isHidden = true }
+        let probe = PagedListProbe()
+        var held = 0
+        probe.held = { held += $0 }
+        host.controller.probe = probe
         // A finger rests on the list at its newest end.
         host.list.tracksInTests = true
         try host.post(50)
         try host.post(60)
         try host.post(50)
         #expect(host.unseen == 0, "rows held for the finger are not counted yet")
+        // The hold and the slide still go by every arrival, not by distinct rows.
+        #expect(held == 3, "the list held \(held) arrivals")
         // The finger drags instead of lifting: the held rows count.
         host.controller.scrollViewWillBeginDragging(host.list)
         #expect(host.unseen == 2, "held rows 50 and 60 counted \(host.unseen)")
+        host.list.tracksInTests = false
+        host.settle()
+    }
+
+    /// Rows held under a resting finger count when the status bar scrolls the list to its top, and
+    /// that scroll ends at the newest end, so the count is 0 again and the held rows are not counted
+    /// a second time by a drag that starts later.
+    @Test func rowsHeldWhenTheStatusBarScrollsCountOnce() throws {
+        let host = Host()
+        defer { host.window.isHidden = true }
+        host.list.tracksInTests = true
+        try host.post(50)
+        try host.post(60)
+        #expect(host.unseen == 0)
+        #expect(host.controller.scrollViewShouldScrollToTop(host.list))
+        #expect(host.unseen == 2, "held rows 50 and 60 counted \(host.unseen)")
+        host.controller.scrollViewDidScrollToTop(host.list)
+        #expect(host.unseen == 0, "back at the newest end the count is \(host.unseen)")
+        host.controller.scrollViewWillBeginDragging(host.list)
+        #expect(host.unseen == 0, "the held rows counted again: \(host.unseen)")
         host.list.tracksInTests = false
         host.settle()
     }

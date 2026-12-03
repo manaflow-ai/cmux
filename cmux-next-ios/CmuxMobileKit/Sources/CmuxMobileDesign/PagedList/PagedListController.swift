@@ -635,6 +635,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// The viewport's top edge (under the bars, a search drawer, a refresh slot) in window coordinates
     /// after the last layout pass.
     private var lastTopEdge: CGFloat?
+    /// The top inset after the last layout pass: the newest end moves with it even when the edge in
+    /// the window does not (the frame and the inset moving by opposite amounts).
+    private var lastTopInset: CGFloat?
     private var bottomGap: CGFloat = 0
     private var readAheadQueued = false
     /// Where the reader is, from the end of the last layout pass: what the next pass puts back.
@@ -1634,16 +1637,19 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             guard let edgeNow, let lastBottomEdge, abs(width - lastBoundsWidth) < 0.5, abs(edgeNow - lastBottomEdge) > 0.5 else { return nil }
             return edgeNow - lastBottomEdge
         }()
-        let topNow = collectionView.window == nil ? nil : topEdge
-        let topMove: CGFloat? = {
-            guard let topNow, let lastTopEdge, abs(width - lastBoundsWidth) < 0.5, abs(topNow - lastTopEdge) > 0.5 else { return nil }
-            return topNow - lastTopEdge
+        // Only a `.down` list rides its top edge.
+        let topNow = direction == .down && collectionView.window != nil ? topEdge : nil
+        let insetNow = collectionView.adjustedContentInset.top
+        let topMoved: Bool = {
+            guard let topNow, let lastTopEdge, let lastTopInset, abs(width - lastBoundsWidth) < 0.5 else { return false }
+            return abs(topNow - lastTopEdge) > 0.5 || abs(insetNow - lastTopInset) > 0.5
         }()
         defer {
             if places {
                 lastBoundsWidth = width
                 lastBottomEdge = edgeNow
                 lastTopEdge = topNow
+                lastTopInset = insetNow
                 takePassReading()
             }
             sampleShift(from: "layout")
@@ -1670,7 +1676,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         } else if direction == .down, followsNewest {
             // At rest the list puts its newest rows right under the moved edge; a running slide
             // retargets to the new top itself. (The measure judges the rows against the edge.)
-            if topMove != nil, !collectionView.isDecelerating, !spring.isRunning, seek == nil, !scrollingToTop { rideTopEdge() }
+            if topMoved, !collectionView.isDecelerating, !spring.isRunning, seek == nil, !scrollingToTop { rideTopEdge() }
             kept = nil
         } else if let edgeMove, pinning == .ridesBottomEdge, !followsNewest, let kept, !keeping {
             // The bottom edge moved (the keyboard, a composer that grew): what the reader sees goes
@@ -1781,11 +1787,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 ledger.explain(-frameMove)
                 note("eF", frameMove)
             }
-            // Its top inset moved (a drawer over a list under the bars, the refresh slot): the rows go
-            // with it when the list or UIKit moves the offset to the new top at rest or mid-slide. Under
-            // a finger or a fling UIKit's paired offset move already counts as the scroll's.
+            // Its top inset moved (a drawer over a list under the bars, the refresh slot): the rows went
+            // with it only when the offset did, the list at its top before and after (the list's ride
+            // or UIKit's own move at rest). Mid-slide the spring's moves are already the list's own, and
+            // under a finger or a fling UIKit's paired offset move counts as the scroll's.
             let insetMove = insetTop - last.insetTop
-            if ridesTop, abs(insetMove) > 0.01, !collectionView.isTracking, !collectionView.isDecelerating {
+            if ridesTop, abs(insetMove) > 0.01, !collectionView.isTracking, !collectionView.isDecelerating,
+               abs(last.offsetY + last.insetTop) < 0.5, abs(offsetY + insetTop) < 0.5 {
                 ledger.explain(-insetMove)
                 note("eI", insetMove)
             }

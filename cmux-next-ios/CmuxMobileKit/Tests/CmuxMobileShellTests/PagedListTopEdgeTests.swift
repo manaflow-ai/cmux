@@ -5,8 +5,8 @@ import Testing
 import UIKit
 
 /// The top of a `.down` list read at its newest end (verify/paged-list.md, "The top edge"; lib request
-/// I9-3). Home on PagedList measured a 120 pt unexplained shift at its top (fleet step f2090f9e,
-/// `trail=n+60.0`, `insetTop=0.0`): the list sat inside the safe area, so the navigation bar's search
+/// I9-3). Home on PagedList measured a 120 pt unexplained shift at its top
+/// (`trail=n+60.0`, `insetTop=0.0`): the list sat inside the safe area, so the navigation bar's search
 /// drawer collapsing moved the list's frame up 60 pt while the search's tuck scrolled it another 60.
 /// These pin the rule that keeps that top still: at its newest end the list rides its top edge (a
 /// drawer, a banner, the refresh slot), and the measure explains exactly the edge's move, by value.
@@ -74,6 +74,35 @@ import UIKit
 
         /// How far the list is from its newest end (0: the newest rows are right under its top edge).
         var fromTop: CGFloat { list.contentOffset.y + list.adjustedContentInset.top }
+
+        /// A row arrives at the top, as a conversation that posts does on Home.
+        func arrive(_ id: Int) {
+            rows.insert(Row(id: id), at: 0)
+            controller.update(items: rows, edge: .end)
+        }
+    }
+
+    /// The top inset moves while the list slides to rows that arrived at its newest end: the slide's
+    /// moves are the list's own and the inset moved no row, so nothing reads as a shift (the inset's
+    /// move is explained only when the offset went with it), and the slide ends at the new top.
+    @Test func anInsetMovingMidSlideIsNoShift() {
+        let host = Host()
+        defer { host.window.isHidden = true }
+        host.controller.animatesNewest = true
+        host.measure()
+        host.arrive(1000)
+        host.arrive(1001)
+        // One frame into the slide.
+        host.list.layoutIfNeeded()
+        CATransaction.flush()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        host.list.contentInset.top += 54
+        for _ in 0 ..< 40 {
+            host.settle()
+            if abs(host.fromTop) < 0.5 { break }
+        }
+        #expect(abs(host.fromTop) < 0.5, "the slide ended \(host.fromTop) pt from the new top")
+        #expect(abs(host.worst) <= 0.5, "a row being read moved \(host.worst) pt as the inset moved mid-slide: \(host.worstDetail)")
     }
 
     /// A drawer or a banner that opens over the top of a list read at its newest end (the top inset
@@ -103,7 +132,7 @@ import UIKit
         #expect(host.controller.followsNewest)
     }
 
-    /// Home's case as it happened (fleet step f2090f9e, `trail=n+60.0 insetTop=0.0`): the list keeps
+    /// Home's case as it happened (`trail=n+60.0 insetTop=0.0`): the list keeps
     /// the screen's safe area, so the navigation bar's search drawer collapsing moves the list's frame
     /// up (and makes it taller) while the search's tuck scrolls it by the drawer's height in the same
     /// turn. The newest rows ride the frame's top edge: they end right under it, and no frame moves them
@@ -111,14 +140,13 @@ import UIKit
     @Test func theNewestRowsRideAFrameThatMoves() {
         let host = Host()
         defer { host.window.isHidden = true }
-        let holder = host.list
-        holder.frame = CGRect(x: 0, y: 116 + 60, width: 402, height: 874 - 116 - 60)
+        host.list.frame = CGRect(x: 0, y: 116 + 60, width: 402, height: 874 - 116 - 60)
         host.settle()
         #expect(abs(host.fromTop) < 0.5)
         host.measure()
         // The tuck and the drawer's collapse, in one turn.
         host.list.contentOffset.y += 60
-        holder.frame = CGRect(x: 0, y: 116, width: 402, height: 874 - 116)
+        host.list.frame = CGRect(x: 0, y: 116, width: 402, height: 874 - 116)
         host.settle()
         #expect(abs(host.fromTop) < 0.5, "the newest rows are \(host.fromTop) pt from the top edge after the drawer collapsed")
         #expect(abs(host.worst) <= 0.5, "a row being read moved \(host.worst) pt as the drawer collapsed: \(host.worstDetail)")
@@ -209,13 +237,20 @@ import UIKit
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
+        // Until the list has drawn, the bars and the banner reached its inset, and its first row
+        // stands still for two frames.
         var found: PagedListCollectionView?
-        for _ in 0 ..< 60 {
+        var lastTop: CGFloat?
+        for _ in 0 ..< 120 {
             try? await Task.sleep(for: .milliseconds(16))
             window.layoutIfNeeded()
             CATransaction.flush()
             found = Self.list(in: host.view)
-            if let found, found.numberOfSections > 0 { break }
+            guard let found, found.numberOfSections > 0, found.adjustedContentInset.top > 0,
+                  let first = found.layoutAttributesForItem(at: IndexPath(item: 0, section: 0)) else { continue }
+            let top = found.convert(first.frame.origin, to: nil).y
+            if let lastTop, abs(top - lastTop) < 0.01 { break }
+            lastTop = top
         }
         let collection = try #require(found, "the PagedList draws its collection view")
         let navigationBar = try #require(Self.navigationBar(in: window), "the screen has a navigation bar")

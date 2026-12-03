@@ -35,7 +35,7 @@ and footer the list layout's supplementaries: they scroll with the rows (PagedLi
 |---|---|
 | `.pagedAppearance(.insetGrouped, minRowHeight:)` | The system's grouped rows, as a SwiftUI `Form` or a Settings page: list cells (rounded groups, system separators, the grouped cell background and its tap highlight), the system's row margins and a 44 pt minimum height, grouped header and footer text. The screen draws `bgGrouped` behind the list. `.plain` (the default) keeps the app's own rows: edge to edge, separators drawn by the row |
 | `.pagedSectionHeader { head in }` / `.pagedSectionFooter { head in }` | The screen's own views for headers and footers (default: the system's text for the list's look). A header is drawn again when its text or `info` changes; its height is kept like a row's |
-| `.pagedHeader { }` / `.pagedFooter { }` | A view above every section (Home's pinned tiles, an intro) or below them. Drawn again on each update; a height change above the reader moves nothing they read. A header off screen keeps its old height until it comes into view again (it sizes then, above the reader, with the reader kept) |
+| `.pagedHeader { }` / `.pagedFooter { }` | A view above every section (Home's pinned tiles, an intro) or below them. Drawn again on each update; a height change above the reader moves nothing they read |
 | `.pagedSectionSpacing(pt)` | The gap above each section but the first (Workspaces: 4 pt) |
 | `.pagedOnSelect(selectable:) { item in }` | A tap selects a row (system highlight, then the action). `selectable` leaves out rows holding their own control (a Toggle, a Menu, a Picker). Rows get no environment from the screen, so a `NavigationLink` inside one doesn't push: push from the action with `navigationDestination(item:)` or a path |
 | `.pagedSwipeActions(allowsFullSwipe:) { item in [...] }` | Trailing swipe in any section; `[]` for a row with none. `PagedListAction(isEnabled: false)` shows grey and does nothing; a disabled first action is never the full swipe's. Never a leading swipe (the team sidebar's) |
@@ -136,21 +136,21 @@ there (lib request I9-3: Home measured a 120 pt shift at its top, `trail=n+60.0 
   in the window: the list's frame plus its top inset. A navigation bar's search drawer, a banner or
   the refresh slot moves that edge, by the frame (the safe area changes) or by the inset. A `.down`
   list at its newest end keeps its newest rows right under the edge, as an `.up` list rides its
-  bottom edge: at rest the list puts the offset at the new top (a correction), and a running slide
-  retargets to it on its own. Home's 120 pt: `PullDownSearch`'s tuck scrolls the list by the
+  bottom edge: at rest the list puts the offset at the new top (a correction) when the edge or the
+  top inset moved, and a running slide retargets to it on its own. Home's 120 pt: `PullDownSearch`'s tuck scrolls the list by the
   drawer's height (`n+60`) and the drawer then collapses, moving the list's frame up as far; nothing
   put the rows back under the edge, so they went up twice the drawer's height. A reader away from
   the newest end is kept where they are instead (the anchor).
 
-A header that changes height at the newest end is not covered here: the list's newest slide meeting a
-navigation bar's search drawer is an open question (see "newest slide at the top"), held with the
-down-follow fix (`lib/pagedlist-down-follow-at-top`).
+A header that changes height at the newest end, and the newest slide meeting a navigation bar's
+search drawer, are not covered here: both are still open.
 
 The measure judges a `.down` list at its newest end against its top edge. It explains exactly the
 distance the edge moved in that interval, matched by value, and nothing on top of it: `eF` in the trail
-is the frame's move (also under a finger, where the rows go with the view), `eI` the inset's (only at
-rest or mid-slide, where UIKit or the list moves the offset with it; under a finger UIKit's paired offset
-move already counts as the scroll's). Any other move in the same interval still reads as a shift: a
+is the frame's move (also under a finger, where the rows go with the view), `eI` the inset's (only when the
+offset went with it, the list at its top before and after, as the list's ride or UIKit's own move at rest
+does; mid-slide the spring's moves are the list's own, and under a finger UIKit's paired offset move
+counts as the scroll's). Any other move in the same interval still reads as a shift: a
 frame move under a finger with a 20 pt offset jump the finger did not make reads 20 pt
 (`aFrameMoveExplainsOnlyItsOwnDistance`), and a frame move alone reads 0
 (`aFrameMoveUnderAFingerIsNoShift`).
