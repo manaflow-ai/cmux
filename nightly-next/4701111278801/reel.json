@@ -1,0 +1,191 @@
+{
+  "version": 1,
+  "build": "4701111278801",
+  "notes": "notes/4701111278801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": null,
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 73200,
+      "title": "base red: send-path cap allowlist and attachment cap exemption follow moved and new bounds (from #69720, #71708, #70506, #71548 and others)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73151,
+      "title": "hooks: a refreshed checks copy is judged again; tests for the refresh's trust boundary",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73180,
+      "title": "base red: acpmux clippy -D warnings passes on base again (carries #72869; from #70243, #71869, #70733, #69170, #69452, #69776, #71783)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73192,
+      "title": "Computer Use preview: stream only the window, not its child windows",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72530,
+      "title": "cmux NEXT: in-tree Chromium pages on by default",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73129,
+      "title": "ci(fast-checks): drop the concurrency group GitHub refuses over 400 characters",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73172,
+      "title": "base red: backend.yml's push-only build sources are declared (from #71268)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73186,
+      "title": "base red: cloud-ops-served-by-platform.yml meets the workflow guards (from #71316, #71918)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73161,
+      "title": "base red: MacHomeKeptTests' known-empty Mac expects the kept-rows mark #66923 restored",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73093,
+      "title": "cmux NEXT: the live-resize step log writes off the main thread",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73162,
+      "title": "base red: panic ratchet indexing_slicing in cmux-layout-reducer and cmux-action-catalog back under their rows",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73127,
+      "title": "iOS chats: Subagents list memory window, new-rows pill survives a call becoming an edit (#72315 fix-forward)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73179,
+      "title": "base red: register cmux-next-ios-try-ahead.yml with a push on its own path (from #72443)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73131,
+      "title": "base red: the re-export lint judges a name by every binding, as rustc does (from #71533)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73022,
+      "title": "ci(cmux-next): run every CloudBringBack case with this tree's cmux-tui; all skipped is no verdict",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73188,
+      "title": "base red: quote ios-reliability-matrix.yml's `action=\"test\"` for shellcheck (from #68522)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73157,
+      "title": "notices: local-lock sections link at a permanent source tag (cmux-notices-src-*)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72505,
+      "title": "Computer Use preview: a done card hides itself; a close hides one run, not the chat",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73176,
+      "title": "base red: acpmux panic ratchet indexing_slicing back under its row (from #71908, #70994, #72148, #71883)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73173,
+      "title": "base red: cmux-tui-lib panic ratchet indexing_slicing back under its row (from #68133, #33226, #68195, #71856, #71794, #71284, #70190, #67156)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73170,
+      "title": "base red: runner tests pin labels #70563 and #70818 moved on purpose (from #70563, #70818)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73171,
+      "title": "base red: cas-replay.yml reads main's seed runs; name that main-only workflow (from #70986)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73167,
+      "title": "base red: macOS jobs select the pinned Xcode before they use it (from #70435, #72260, #69728)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73166,
+      "title": "base red: every workflow and script git fetch skips submodule pins (from #70686, #70055, #71507, #69217)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73049,
+      "title": "head-compile: CI runs its test, a 5xx is no verdict, and a Linux red needs a source error or a stale lock",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73165,
+      "title": "base red: the INTERNAL archive test follows a mirror miss and the build's own path list (from #69216, #67207)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73163,
+      "title": "base red: the slot's compile-verdict read is one bounded read on purpose (from #71443)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73164,
+      "title": "base red: the scheme fleet `if` test drops the Mac job's dev_daily term (from #67751)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73158,
+      "title": "base red: two guard tests read a secrets-only environment mapping as a string (from #67951)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73124,
+      "title": "acpmux: a live model probe dies with its daemon (97 orphaned claude probes, 12 GB)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    }
+  ]
+}
