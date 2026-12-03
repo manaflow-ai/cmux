@@ -182,14 +182,7 @@ final class ListReaderWatchProbe: NSObject {
     private var lastTranslation: CGFloat = 0
     private var lastPanState: UIGestureRecognizer.State = .possible
     private var lastInBounds = false
-    private var lastOffset: CGFloat = 0
     private var lastInset: UIEdgeInsets?
-    /// The list was at its top (its newest rows) with no finger since: rows that arrive there keep
-    /// the reader's place for a frame, then the list slides to them (PagedList's newest slide, its
-    /// spring), as the old list showed them at once. That slide is the list following its newest
-    /// rows, not a shift; it ends with a finger, or once the offset rests away from the top.
-    private var followingNewest = false
-    private var restingFrames = 0
 
     init(find: @escaping () -> UIScrollView?) {
         self.find = find
@@ -231,22 +224,8 @@ final class ListReaderWatchProbe: NSObject {
         let top = -inset.top
         let bottom = max(top, list.contentSize.height - list.bounds.height + inset.bottom)
         let inBounds = offset >= top - 0.5 && offset <= bottom + 0.5
-        let fingerDown = state == .began || state == .changed
-        if fingerDown {
-            followingNewest = false
-        } else if offset <= top + 0.5 {
-            followingNewest = true
-            restingFrames = 0
-        } else if followingNewest {
-            restingFrames = abs(offset - lastOffset) < 0.01 ? restingFrames + 1 : 0
-            if restingFrames > ListReaderWatch.quietFrames { followingNewest = false }
-        }
-        lastOffset = offset
         let motion: ListReaderWatch.Motion
-        if followingNewest && !fingerDown {
-            // The newest slide at the top (see `followingNewest`).
-            motion = .moving
-        } else if insetChanged || list.isDecelerating || !inBounds || !lastInBounds {
+        if insetChanged || list.isDecelerating || !inBounds || !lastInBounds {
             // UIKit's own moves: a coast, a bounce or rubber band, the bars or the search drawer.
             motion = .moving
         } else if state == .changed, lastPanState == .changed {
