@@ -295,7 +295,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         let rows = items(list, chiefs: chiefs, stamp: stamp)
         let model = rowsList.model(for: HomeRowsList.Key(macID: homeMacID, query: searching ? trimmedQuery : "", macListIn: feed.rows != nil), items: rows)
         let footer = footerContent(searching: searching, hasTiles: !tiles.isEmpty, hasRows: !rows.isEmpty)
-        homeList(model, tiles: tiles, searching: searching, footer: footer, rowsShown: !rows.isEmpty)
+        homeList(model, tiles: tiles, searching: searching, footer: footer,
+                 macRowsShown: rows.contains { $0.kind == .row })
         // Each change of the rows is told to the list (in place, a slide in at the top, or the pill).
         .onChange(of: rowItems.revision) { rowsList.publish(rows) }
         .background(theme.colors.bg.color.ignoresSafeArea())
@@ -417,7 +418,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// Hidden and the empty state below them (the list's footer). A row whose value changed is redrawn
     /// in place; nothing animates the whole list (HOME-8, HOME-10).
     private func homeList(_ model: PagedListModel<HomeListItem>, tiles: [HomeTile], searching: Bool,
-                          footer: [HomeFooterPart], rowsShown: Bool) -> some View {
+                          footer: [HomeFooterPart], macRowsShown: Bool) -> some View {
         var list = PagedList(model) { item in
             homeRow(item)
         } empty: {
@@ -447,7 +448,9 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
             }
         }
         // R1/R2: rows this phone kept, until the Mac's own rows replace them.
-        return list.firstContentMark("home", hasContent: rowsShown || !tiles.isEmpty, cached: feed.isShowingKeptRows)
+        // The Mac's own rows or pins, as the List marked them: not the Mac Chief stand-in or the
+        // Cloud Chiefs, which show before the Mac answers.
+        return list.firstContentMark("home", hasContent: macRowsShown || !tiles.isEmpty, cached: feed.isShowingKeptRows)
             // Under the navigation bar, as the SwiftUI List was: the search drawer then collapses
             // over the rows by the list's top inset. Below the bar, the drawer's collapse moved the
             // whole list up as well as the scroll did, so the first 60 pt from the top moved the
@@ -1010,10 +1013,6 @@ struct CallChiefItem: View {
     }
 }
 
-/// One tile of Messages' pinned grid, as the Mac's Home draws it: a large
-/// avatar, the name (the unread dot before it, the muted bell after it),
-/// where a Chief runs, and a typing or preview bubble above the avatar. A
-/// button of its own: a tap opens this tile only.
 /// A row's context menu, or none: an empty `.contextMenu` still lifts the row on a long press.
 struct HomeRowContextMenu<Menu: View>: ViewModifier {
     let enabled: Bool
@@ -1024,6 +1023,10 @@ struct HomeRowContextMenu<Menu: View>: ViewModifier {
     }
 }
 
+/// One tile of Messages' pinned grid, as the Mac's Home draws it: a large
+/// avatar, the name (the unread dot before it, the muted bell after it),
+/// where a Chief runs, and a typing or preview bubble above the avatar. A
+/// button of its own: a tap opens this tile only.
 struct HomeTile: View, Identifiable {
     let id: String
     let avatar: String
