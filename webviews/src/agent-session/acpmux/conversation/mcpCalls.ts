@@ -31,7 +31,11 @@ export type McpCall = {
 };
 
 /// Claude Code's MCP tool name: `mcp__<server>__<tool>`.
-const CLAUDE_NAME = /^mcp__(.+?)__(.+)$/;
+const CLAUDE_NAME = /^(?:Run\s+)?mcp__(.+?)__(.+)$/;
+/// Antigravity / Gemini single-underscore MCP names for known cmux/acpmux servers
+/// (`Run mcp_cmux_cmux_exec`, `mcp_cmux_cu_click`, `mcp_cmux_computer_use_screenshot`).
+const ANTIGRAVITY_NAME =
+  /^(?:Run\s+)?mcp_(cmux[-_]computer[-_]use|cmux[-_]subsessions|cmux[-_]forum|cmux[-_]cloud[-_]repos|cmux[-_]sessions|cmux(?:[-_](?:next|app|dev))?|acpmux)_(.+)$/i;
 
 /// The MCP server and tool a call ran, or nil for any other call. Claude Code names the call
 /// `mcp__<server>__<tool>` with the arguments as its input; Codex nests them under
@@ -63,7 +67,8 @@ type KeptCall = Pick<Tool, "title" | "inputSummary" | "command" | "description" 
 const mcpCalls = new WeakMap<Tool, KeptCall>();
 
 function readMcpCall(tool: Tool): McpCall | undefined {
-  const name = CLAUDE_NAME.exec(tool.title.trim());
+  const title = tool.title.trim();
+  const name = CLAUDE_NAME.exec(title) ?? ANTIGRAVITY_NAME.exec(title);
   if (name)
     return { server: name[1]!, tool: name[2]!, args: parseJSON(tool.inputSummary), description: tool.description };
   const input = parseJSON(tool.inputSummary);
@@ -272,7 +277,7 @@ export function mcpTarget(call: McpCall, names: McpNames): string | undefined {
 /// `<server>.<tool>`. Rows keep it in their opened details.
 export function mcpRawName(tool: Tool, call: McpCall): string {
   const title = tool.title.trim();
-  return CLAUDE_NAME.test(title) ? title : `${call.server}.${call.tool}`;
+  return CLAUDE_NAME.test(title) || ANTIGRAVITY_NAME.test(title) ? title : `${call.server}.${call.tool}`;
 }
 
 /// An MCP server's name in plain words: `codex_apps` reads "codex apps".

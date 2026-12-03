@@ -399,7 +399,7 @@ public final class DaemonService {
         guard runTask == nil, !policyBlock.isBlocked else { return }
         if let handshake { startupDeadline = max(startupDeadline, handshake) }
         let streamEndpoint = stream ?? endpoint
-        remoteEndpoint = { DaemonEndpoint(socketPath: try await streamEndpoint()) }
+        remoteEndpoint = { DaemonEndpoint(socketPath: try await streamEndpoint(), isRemote: true) }
         let store = store
         if let onEnd { store.onDisconnected = onEnd }
         let machineID = machineID
@@ -439,7 +439,7 @@ public final class DaemonService {
                     DaemonConnection(configuration: configuration) {
                         // Each attempt, first or reconnect, consumes the explicit reconnects made before it.
                         requests.consume()
-                        return DaemonEndpoint(socketPath: try await endpoint(), bridge: bridge)
+                        return DaemonEndpoint(socketPath: try await endpoint(), bridge: bridge, isRemote: true)
                     }
                 } onFailure: { error in
                     logger.error("\(machineID, privacy: .public): daemon unavailable: \(error.description, privacy: .public)")

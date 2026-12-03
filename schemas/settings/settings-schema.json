@@ -2222,6 +2222,7 @@
         "id" : "accounts",
         "lead" : [
           "accounts",
+          "billing",
           "machines"
         ],
         "symbol" : "person.crop.circle",
@@ -2230,7 +2231,7 @@
           "text" : "Accounts"
         },
         "trail" : [
-
+          "accountDelete"
         ]
       },
       {
@@ -33960,7 +33961,7 @@
       "default" : null,
       "default_label" : {
         "key" : "settings.source.ghostty",
-        "text" : "Ghostty"
+        "text" : "Ghostty config"
       },
       "group" : {
         "key" : "settings.group.appTheme",
@@ -44056,7 +44057,7 @@
       "default" : null,
       "default_label" : {
         "key" : "settings.source.ghostty",
-        "text" : "Ghostty"
+        "text" : "Ghostty config"
       },
       "group" : {
         "key" : "settings.group.windowBackground",
@@ -44236,7 +44237,7 @@
       "default" : null,
       "default_label" : {
         "key" : "settings.source.ghostty",
-        "text" : "Ghostty"
+        "text" : "Ghostty config"
       },
       "group" : {
         "key" : "settings.group.windowBackground",
@@ -80530,7 +80531,7 @@
       "default" : null,
       "default_label" : {
         "key" : "settings.source.ghostty",
-        "text" : "Ghostty"
+        "text" : "Ghostty config"
       },
       "group" : {
         "key" : "settings.group.terminalFont",
@@ -80669,7 +80670,7 @@
       "default" : null,
       "default_label" : {
         "key" : "settings.source.ghostty",
-        "text" : "Ghostty"
+        "text" : "Ghostty config"
       },
       "group" : {
         "key" : "settings.group.terminalFont",
@@ -80843,7 +80844,7 @@
       "default" : null,
       "default_label" : {
         "key" : "settings.default.ghosttyConfig",
-        "text" : "Ghostty Config"
+        "text" : "Ghostty config"
       },
       "group" : {
         "key" : "settings.group.terminalCursor",
@@ -80997,7 +80998,7 @@
       "default" : null,
       "default_label" : {
         "key" : "settings.default.ghosttyConfig",
-        "text" : "Ghostty Config"
+        "text" : "Ghostty config"
       },
       "group" : {
         "key" : "settings.group.terminalCursor",
@@ -118823,7 +118824,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : "linkPlacement",
+      "default" : "backgroundTab",
       "default_label" : null,
       "group" : {
         "key" : "settings.group.links",
