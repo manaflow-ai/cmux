@@ -435,6 +435,7 @@ on:
       - scripts/ghostty-zig-version.sh
       - scripts/cmux-next/cef-license/LICENSE.txt
       - scripts/ci/macho_minos.py
+      - scripts/ci/macos-floor/swift-exports-15.bin
       - scripts/ci/cmux_tui_tree_key.py
       - scripts/ci/lib/signing-runtime-guard.sh
       - scripts/ci/swift_incremental_diagnostics.py
@@ -817,6 +818,10 @@ on:
         required: false
         default: false
         type: boolean
+      tip_priority_suites:
+        description: "With tip_swift_suite: suites to run first, comma-separated (test files changed since the last tip verdict)"
+        required: false
+        default: ""
       # Why: note-419
       tip_daemon_suite:
         description: "Run only the live-daemon suites (daemon-test) on the feat-cmux-next tip"
@@ -1120,6 +1125,7 @@ jobs:
           DEV_DAILY: ${{ inputs.dev_daily || false }}
           DEV_DAILY_SHA: ${{ inputs.dev_daily_sha }}
           TIP_SWIFT_SUITE: ${{ inputs.tip_swift_suite || false }}
+          TIP_PRIORITY_SUITES: ${{ inputs.tip_priority_suites }}
           TIP_DAEMON_SUITE: ${{ inputs.tip_daemon_suite || false }}
           BASE_TIER: ${{ inputs.base_tier || false }}
           # Why: note-95
@@ -1339,6 +1345,9 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
+      - name: Record the job's deadline for rate-limit waits
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 65 * 60 ))" >> "$GITHUB_ENV"'
       - name: Give the deferred same-tree tiers a run that fills them
         env:
           GH_TOKEN: ${{ github.token }}
