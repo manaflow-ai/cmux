@@ -860,9 +860,10 @@ final class SessionIndexStore: ObservableObject {
         /// user/assistant lines seen in the head window. Only an exact
         /// message count when the head window covered the whole file.
         var headMessageLines: Int = 0
-        /// The first-prompt label, kept apart from `title` so a later
-        /// `custom-title` record can either replace it or clear back to it.
-        var promptTitle: String = ""
+        /// The label for a session without a name: Claude Code's latest
+        /// `ai-title`, else the first prompt. Kept apart from `title` so a
+        /// later `custom-title` record can either replace it or clear back to it.
+        var unnamedTitle: String = ""
         /// Whether the tail window held a `custom-title` line. When it did
         /// not and the head was capped, a newer name may sit between the
         /// two windows.
@@ -965,6 +966,7 @@ final class SessionIndexStore: ObservableObject {
         var out = ClaudeParsed()
         out.cwd = decodeClaudeProjectDir(projectDir)
         var latestCustomTitle: String?
+        var latestAITitle: String?
 
         for line in head.split(separator: "\n", omittingEmptySubsequences: true) {
             guard let data = line.data(using: .utf8),
@@ -972,6 +974,9 @@ final class SessionIndexStore: ObservableObject {
             let isMeta = (obj["isMeta"] as? Bool) ?? false
             if let name = claudeCustomTitle(from: obj) {
                 latestCustomTitle = name
+            }
+            if let aiTitle = claudeAITitle(from: obj) {
+                latestAITitle = aiTitle
             }
             if let lineType = obj["type"] as? String,
                lineType == "user" || lineType == "assistant" {
@@ -1019,6 +1024,9 @@ final class SessionIndexStore: ObservableObject {
                 latestCustomTitle = name
                 out.tailSawCustomTitle = true
             }
+            if let aiTitle = claudeAITitle(from: obj) {
+                latestAITitle = aiTitle
+            }
             if type == "pr-link", let number = obj["prNumber"] as? Int,
                let url = obj["prUrl"] as? String {
                 out.pr = PullRequestLink(
@@ -1043,7 +1051,12 @@ final class SessionIndexStore: ObservableObject {
         // again on every rename, so the last one seen is the current name. A
         // name outranks the first prompt, which is all `/login` or a
         // continuation preamble would otherwise show. An empty name clears it.
-        out.promptTitle = out.title
+        // Without a name, Claude Code's own title for the session (an
+        // `ai-title` line, rewritten as the chat moves on) beats the first prompt.
+        if let latestAITitle {
+            out.title = latestAITitle
+        }
+        out.unnamedTitle = out.title
         if let latestCustomTitle, !latestCustomTitle.isEmpty {
             out.title = latestCustomTitle
         }
@@ -1102,6 +1115,16 @@ final class SessionIndexStore: ObservableObject {
         guard (object["type"] as? String) == "custom-title",
               let title = object["customTitle"] as? String else { return nil }
         return title.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The title Claude Code generated for the session from an `ai-title`
+    /// transcript line (`{"type":"ai-title","aiTitle":"…","sessionId":"…"}`),
+    /// trimmed. Nil for any other line or an empty title.
+    nonisolated private static func claudeAITitle(from object: [String: Any]) -> String? {
+        guard (object["type"] as? String) == "ai-title",
+              let title = object["aiTitle"] as? String else { return nil }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     /// Returns a usable user-prompt string from a Codex `user_message` /
@@ -1880,7 +1903,7 @@ final class SessionIndexStore: ObservableObject {
                     // or, when empty, clears it back to the first prompt.
                     if !parsed.tailSawCustomTitle, head.utf8.count >= headByteCap,
                        let name = lastClaudeCustomTitle(url: candidate.url) {
-                        parsed.title = name.isEmpty ? parsed.promptTitle : name
+                        parsed.title = name.isEmpty ? parsed.unnamedTitle : name
                     }
                     let sid = candidate.url.deletingPathExtension().lastPathComponent
                     // The head window is the whole file only when it came back
