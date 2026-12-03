@@ -376,76 +376,63 @@ final class PagedListCollectionView: UICollectionView {
                 offsetRequest = (requests, super.contentOffset.y, newValue.y)
             }
             // A set inside another set is UIKit's own (a row above that sized as the outer set brought it
-            // into view), never the scroll's.
-            let correcting = !outer || (isCorrecting?() ?? false)
+            // into view) unless the list makes it on purpose; the list says which.
+            let correcting = isCorrecting?(!outer) ?? !outer
             let before = super.contentOffset.y
-            let seenBefore = offsetSeen
-            let boundsBefore = boundsMoves
+            let toldBefore = told
+            let scrolledBefore = scrolledNested
             settingOffset += 1
-            if correcting { correctingSets += 1 }
             super.contentOffset = newValue
             settingOffset -= 1
-            if correcting { correctingSets -= 1 }
             let after = super.contentOffset.y
-            // What this set moved that no bounds set inside it showed (UIKit may move bounds below
-            // `setBounds:`): a correction's all of it, the scroll's only what it moved beyond its ask.
-            let unseen = (after - before) - (offsetSeen - seenBefore)
-            if correcting {
-                tellCorrected(unseen)
-            } else if boundsMoves == boundsBefore {
-                tellCorrected(after - newValue.y)
-            }
-            offsetSeen += unseen
-            accountedOffset = after
+            // Told at the set's end, before its notification: a correction's whole move, the scroll's
+            // only what it moved beyond its ask, less what sets nested in it told already.
+            let nested = (told - toldBefore) + (scrolledNested - scrolledBefore)
+            tellCorrected((correcting ? after - before : after - newValue.y) - nested)
+            // A deliberate move nested in another set is the scroll's: the outer set leaves it to the notification.
+            if !outer, !correcting { scrolledNested += newValue.y - before }
+            accountedOffset = super.contentOffset.y
             if outer { offsetRequest = nil }
         }
     }
 
     /// The offset's bounds: a move here outside any `contentOffset` set is one no `contentOffset`
-    /// observer sees (``PagedListProbe/offsetCorrected``).
+    /// observer sees (``PagedListProbe/offsetCorrected``). Inside a set, the set tells it at its end.
     override var bounds: CGRect {
         get { super.bounds }
         set {
             let before = super.bounds.origin.y
-            let seenBefore = offsetSeen
+            let toldBefore = told
             settingBounds += 1
             super.bounds = newValue
             settingBounds -= 1
             let after = super.bounds.origin.y
-            // Its own move, less the moves of sets nested in it (already counted).
-            let own = (after - before) - (offsetSeen - seenBefore)
-            guard abs(own) > 0.0001 else { return }
-            offsetSeen += own
-            boundsMoves += 1
-            accountedOffset = after
-            if settingOffset == 0 || correctingSets > 0 {
-                // No set: no notification will show it. Or inside a correction: all of it is one.
-                tellCorrected(own)
-            } else if let request = offsetRequest, abs(after - request.y) > 0.01 {
-                // Inside the scroll's set, a move that does not land where the set asked: UIKit's.
-                tellCorrected(own)
-            }
+            guard settingOffset == 0, abs(after - before) > 0.0001 else { return }
+            // Its own move, less what sets or bounds sets nested in it told already.
+            tellCorrected((after - before) - (told - toldBefore))
+            if settingBounds == 0 { accountedOffset = super.contentOffset.y }
         }
     }
 
     /// Told every move of the offset that is not the scroll's (``PagedListProbe/offsetCorrected``).
+    /// It must not move the offset itself.
     var offsetCorrected: ((CGFloat) -> Void)?
-    /// Whether the list is correcting the offset now (its own correction, an update, a layout pass),
-    /// not scrolling it: a set now is a correction.
-    var isCorrecting: (() -> Bool)?
-    /// Depth of `contentOffset` and `bounds` sets running, and of the corrections among the former.
+    /// Whether a set now is a correction, not the scroll (true: one nested in another set): the list's
+    /// own correction, an update, a layout pass; never the list's deliberate move.
+    var isCorrecting: ((_ nested: Bool) -> Bool)?
+    /// Depth of `contentOffset` and `bounds` sets running.
     private var settingOffset = 0
     private var settingBounds = 0
-    private var correctingSets = 0
-    /// Every offset move counted so far (bounds sets, and what sets moved that no bounds set showed),
-    /// and the bounds moves among them: a set or bounds set takes its nested ones out of its own.
-    private var offsetSeen: CGFloat = 0
-    private var boundsMoves = 0
+    /// Every delta told so far: a set or bounds set takes what its nested ones told out of its own.
+    private var told: CGFloat = 0
+    /// What deliberate sets nested in another set moved (the scroll's, not told).
+    private var scrolledNested: CGFloat = 0
     /// The offset as last accounted for (a set, a bounds set, or a reconcile).
     private var accountedOffset: CGFloat?
 
     private func tellCorrected(_ delta: CGFloat) {
         guard abs(delta) > 0.0001 else { return }
+        told += delta
         offsetCorrected?(delta)
     }
 
@@ -454,9 +441,10 @@ final class PagedListCollectionView: UICollectionView {
     func reconcileOffset() {
         guard settingOffset == 0, settingBounds == 0 else { return }
         let now = super.contentOffset.y
-        defer { accountedOffset = now }
-        guard let was = accountedOffset, abs(now - was) > 0.0001 else { return }
-        offsetSeen += now - was
+        let was = accountedOffset
+        // Accounted before it is told: what the callback reads is already the offset now.
+        accountedOffset = now
+        guard let was, abs(now - was) > 0.0001 else { return }
         tellCorrected(now - was)
     }
     /// VoiceOver's three-finger scroll down at the top refreshes, as it does with `UIRefreshControl`.
@@ -779,9 +767,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         collectionView.didLayoutLayer = { [weak self] in self?.didLayoutLayer() }
         // A set now is a correction, not the scroll: the list's own correction, an update (UIKit's moves
         // inside it), a pass that keeps the reader, or any layout pass; never the list's deliberate move.
-        collectionView.isCorrecting = { [weak self] in
-            guard let self else { return false }
-            return self.ownMoves == 0 && (self.corrections > 0 || self.updating || self.keeping
+        collectionView.isCorrecting = { [weak self] nested in
+            guard let self else { return nested }
+            return self.ownMoves == 0 && (nested || self.corrections > 0 || self.updating || self.keeping
                 || self.collectionView.laying > 0 || self.collectionView.layingLayer > 0)
         }
         collectionView.offsetCorrected = { [weak self] delta in self?.probe?.offsetCorrected?(delta) }
