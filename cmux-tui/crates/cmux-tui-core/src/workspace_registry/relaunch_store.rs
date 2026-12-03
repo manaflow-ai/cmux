@@ -47,7 +47,7 @@ use cmux_json::JsonSet as _;
 mod agent_launch;
 pub(crate) use agent_launch::{
     AGENT_JOB_ENV_KEYS, AgentLaunch, account_env_key, agent_launch_from_job,
-    job_is_non_interactive, kept_agent_args, kept_wrapper, resumable_harness,
+    job_is_non_interactive, harness_program, kept_agent_args, kept_wrapper, resumable_harness,
 };
 
 /// The environment keys a relaunch record keeps, by exact name.
