@@ -477,7 +477,7 @@ count saves it there: the nightly-next shelf on ovh-2-el-w11 (job 143853692974, 
 `cmux-gcp-nightly-x64` is served by the GCE pool (25 GiB slots), the one-job 16 vCPU `cmux-gha-runner-ng-` VMs,
 gcp-agent-lane-1 and the 24 GiB ovh-2-N/hetzner-2-N runners, never an elastic slot. This departs from RFD 0021,
 which keeps that label for the essential jobs' first attempts (the test_nightly_owned_minis_only.NIGHTLY_PINNED_JOBS
-route), for this advisory job only and on every attempt, since a rerun on `cmux-linux` dies the same way
+route), for this advisory job only and on every attempt, since a rerun on `cmux-linux` can land on an elastic slot and die
 (test_nightly_owned_minis_only.RESERVED_MEMORY_JOBS). app-store-shelf.yml keeps `cmux-linux`. Undo it once elastic
 slots get 16 GiB or more.
 

@@ -970,6 +970,7 @@ class LightJobsOnCmuxLinux(unittest.TestCase):
         ids = {step.get('id') for step in build['steps']}
         self.assertFalse(ids & {'light-route-token', 'place-light-start', 'place-light'})
         self.assertFalse(any('light_mini' in runs_on_text(job, name) for name, job in DOC['jobs'].items()))
+        self.assertFalse((ROOT / 'scripts/ci/nightly-steps/light-placement.sh').exists())
 
 
 class MemoryHeavyJobsOffElasticSlots(unittest.TestCase):
@@ -978,7 +979,8 @@ class MemoryHeavyJobsOffElasticSlots(unittest.TestCase):
     Its cold build's acpmux rustc peaks at 12.9 GiB (cmux run 47004098296, CARGO_BUILD_JOBS=1), over the 8 GiB
     memory.max of a cmux-linux elastic slot (ovh-N-el-wK, hetzner-N-el-wK): job 143853692974 on ovh-2-el-w11 died
     there with rustc "signal: 9, SIGKILL". So it takes the reserved nightly label, which no elastic slot serves, on a
-    rerun and a loop retry too; a fork takes hosted Ubuntu (docs/ci/nightly-workflow-notes.md#note-52)."""
+    rerun and a loop retry too, since cmux-linux can hand any attempt an elastic slot; a fork takes hosted Ubuntu
+    (docs/ci/nightly-workflow-notes.md#note-52)."""
 
     def runs_on(self, job, **changes):
         context = {'github.repository_owner': 'manaflow-ai', 'github.run_attempt': 1, 'github.event_name': 'push',
@@ -1008,7 +1010,6 @@ class MemoryHeavyJobsOffElasticSlots(unittest.TestCase):
                 self.assertNotIn('environment', DOC['jobs'][job])
                 self.assertEqual(workflow_jobs.secret_names(DOC['jobs'][job]), set())
                 self.assertNotIn('id-token', DOC['jobs'][job].get('permissions', {}))
-        self.assertFalse((ROOT / 'scripts/ci/nightly-steps/light-placement.sh').exists())
 
 
 class CmuxTuiClientPrefetch(unittest.TestCase):

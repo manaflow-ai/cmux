@@ -11,7 +11,8 @@ legacy-identity copies) on Linux.
    outputs, names a glaeda label (or a variable that holds one). Lawrence, 2026-11-04: "Never move a
    nightly job to Blacksmith, a GitHub-hosted runner or another mini". HOSTED_TAIL_JOBS are the only
    exceptions, each with its reason, and this list may only shrink. CMUX_LINUX_JOBS, the secret-free Linux
-   controls, take our own persistent Linux pool (cmux-linux) instead. Each HOSTED_TAIL_JOBS job holds a release secret
+   controls, take our own persistent Linux pool (cmux-linux) instead, and RESERVED_MEMORY_JOBS, whose rustc outgrows an
+   elastic cmux-linux slot, the reserved nightly Linux label. Each HOSTED_TAIL_JOBS job holds a release secret
    (so never the nightly mini's shared light runners) and runs only in the tail (run_tail: on nightly-next
    the dispatched run outside the push group), so a JIT VM's start never holds the push group or the
    feed. On every attempt each takes the owned one-job JIT label cmux-gcp-nightly-jit-x64 (an ephemeral
@@ -141,7 +142,7 @@ NIGHTLY_PINNED_JOBS = ("resolve-nightly-cmux-tui-client", "prepare-nightly-varia
 NIGHTLY_PINNED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-gcp-nightly-x64' || 'cmux-linux' }}"
 # Secret-free advisory controls whose cold build has one rustc bigger than a cmux-linux elastic slot's 8 GiB
 # memory.max (acpmux's lib peaks at 12.9 GiB, cmux run 47004098296): the reserved nightly Linux label on every
-# attempt, which no elastic slot serves, as a rerun on cmux-linux dies the same way. A departure from RFD 0021 for
+# attempt, which no elastic slot serves, as a rerun on cmux-linux can land on an elastic slot and die. A departure from RFD 0021 for
 # these advisory jobs only (docs/ci/nightly-workflow-notes.md#note-52).
 RESERVED_MEMORY_JOBS = ("check-nightly-app-store-shelf",)
 RESERVED_MEMORY_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-x64' }}"
