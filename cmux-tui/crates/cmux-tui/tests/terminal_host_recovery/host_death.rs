@@ -438,6 +438,9 @@ mod dead_host_restart;
 #[path = "terminal_respawn.rs"]
 mod terminal_respawn;
 
+#[path = "program_resume.rs"]
+mod program_resume;
+
 #[path = "output_store.rs"]
 mod output_store;
 
@@ -446,6 +449,9 @@ mod lazy_start;
 
 #[path = "kill_all_restore.rs"]
 mod kill_all_restore;
+
+#[path = "reboot_scrollback.rs"]
+mod reboot_scrollback;
 
 #[path = "archive_on_close.rs"]
 mod archive_on_close;

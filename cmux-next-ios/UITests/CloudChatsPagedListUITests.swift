@@ -68,24 +68,26 @@ final class CloudChatsPagedListUITests: XCTestCase {
 
     // MARK: States
 
-    /// A machine that has not answered draws nothing: no spinner, no "Connecting to…" line.
+    /// A machine that has not answered shows the wait (which machine, through which Mac), no list.
     @MainActor func testCloudChatsConnecting() {
         let app = launch("cloudchats:connecting")
         XCTAssertTrue(app.navigationBars["Build Box"].waitForExistence(timeout: 10), "the screen did not open")
-        XCTAssertFalse(list(app).waitForExistence(timeout: 3), "a list drew before the machine answered")
+        XCTAssertTrue(app.descendants(matching: .any)["cloudChats.connecting"].waitForExistence(timeout: 5), "no wait state")
+        XCTAssertFalse(list(app).exists, "a list drew before the machine answered")
         XCTAssertFalse(app.descendants(matching: .any)["cloudChats.connectFailed"].exists, "a failure before the machine answered")
-        XCTAssertFalse(app.activityIndicators.firstMatch.exists, "a spinner while connecting")
         attach(app, "cloudchats-connecting")
     }
 
-    /// A failed connect says why, then connects again on its own (no Retry to tap).
-    @MainActor func testCloudChatsConnectFailureRetriesOnItsOwn() {
+    /// A failed connect says why, with Retry, which connects again.
+    @MainActor func testCloudChatsConnectFailureThenRetry() {
         let app = launch("cloudchats:connectfail")
         let failed = app.descendants(matching: .any)["cloudChats.connectFailed"]
         XCTAssertTrue(failed.waitForExistence(timeout: 10), "no connect failure state")
-        XCTAssertFalse(app.buttons["Retry"].exists, "the failure offers a Retry to tap")
+        let retry = app.buttons["Retry"]
+        XCTAssertTrue(retry.exists, "the failure offers no Retry")
         attach(app, "cloudchats-connect-failed")
-        XCTAssertTrue(row(app, 0).waitForExistence(timeout: 20), "the connect was not made again on its own")
+        retry.tap()
+        XCTAssertTrue(row(app, 0).waitForExistence(timeout: 20), "Retry did not connect again")
         attach(app, "cloudchats-connect-recovered")
     }
 

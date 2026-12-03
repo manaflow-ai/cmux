@@ -14,12 +14,13 @@ import Testing
         return tab
     }
 
-    static func shown(_ chrome: BrowserChromeView) -> NSWindow {
+    /// A window showing `content`: a chrome, or a pane's content host that holds one.
+    static func shown(_ content: NSView) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        chrome.frame = window.contentLayoutRect
-        window.contentView = chrome
-        chrome.layoutSubtreeIfNeeded()
+        content.frame = window.contentLayoutRect
+        window.contentView = content
+        content.layoutSubtreeIfNeeded()
         return window
     }
 
@@ -71,5 +72,42 @@ import Testing
         chrome.bind(a, state: stateA)
         #expect(chrome.noticeText == nil && chrome.accessoryView == nil, "tab A shows none of B's")
         #expect(stateB.noticeText == "for b", "B's notice waits for B")
+    }
+
+    /// Field log, 2026-12-02: a copy whose Chromium could not start showed its notice on one restored Chromium pane
+    /// only. Idle hibernation tore the others' panes down (`PaneController.teardown` drops the pane's chrome); the
+    /// rebuilt panes bound the same waiting tabs with no notice, so they stayed blank with no word why. The tab keeps
+    /// its notice: each chrome that binds it shows it, until the person closes it.
+    @Test func aTabsNoticeOutlivesItsPanesChromeUntilThePersonClosesIt() throws {
+        let page = Self.tab("x.example")
+        let state = BrowserChromeTabState()
+        state.showNotice("waits", untilResolved: true)
+        // The pane's content host holds the chrome, as `PaneController` does; the pane holds the only `BrowserPaneChrome`.
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        let window = Self.shown(host)
+        defer {
+            window.close()
+            page.close()
+        }
+        weak var dropped: BrowserChromeView?
+        autoreleasepool {
+            let first = BrowserPaneChrome()
+            let chrome = first.bind(page, state: state)
+            host.addSubview(chrome)
+            #expect(chrome.noticeText == "waits")
+            dropped = chrome
+            first.drop()  // the workspace hibernates: `PaneController.teardown` drops the pane's chrome
+        }
+        #expect(dropped == nil && state.chrome == nil, "the torn-down pane's chrome is gone, as in the app")
+        let rebuilt = BrowserPaneChrome()
+        let chrome = rebuilt.bind(page, state: state)
+        host.addSubview(chrome)
+        #expect(chrome.noticeText == "waits", "the rebuilt pane says why its page waits")
+        try #require(chrome.currentNotice).onClose?()  // the person closes it
+        rebuilt.drop()
+        let again = BrowserPaneChrome().bind(page, state: state)
+        host.addSubview(again)
+        #expect(again.noticeText == nil, "a notice the person closed stays closed")
+        #expect(state.noticeText == nil)
     }
 }
