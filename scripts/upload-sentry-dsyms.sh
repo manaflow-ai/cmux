@@ -22,7 +22,7 @@ if [ -z "$cli" ] && ! cli="$("$(dirname "$0")/ensure-sentry-cli.sh")"; then
   exit 0
 fi
 
-read -r -a delays <<< "${SENTRY_UPLOAD_RETRY_DELAYS:-30 90}"
+read -r -a delays < <(printf '%s\n' "${SENTRY_UPLOAD_RETRY_DELAYS:-30 90}")
 attempts=$(( ${#delays[@]} + 1 ))
 for (( attempt = 1; attempt <= attempts; attempt++ )); do
   if "$cli" debug-files upload --include-sources "$@"; then

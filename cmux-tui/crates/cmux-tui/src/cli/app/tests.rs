@@ -289,14 +289,12 @@ fn focus_asks_the_app_to_move_the_view() {
 
 #[test]
 fn action_flags_name_camel_case_arguments_and_bare_flags_are_true() {
-    let (_, params) = call(
-        parse(&args(&["app", "quit", "--keep-sessions", "--browser-profile", "work"]))
-            .unwrap()
-            .unwrap(),
-    );
+    let (_, params) = call(parse(&args(&["app", "quit", "--keep-sessions"])).unwrap().unwrap());
     assert_eq!(params["action"], "app quit");
-    assert_eq!(params["args"], json!({ "keepSessions": true, "browserProfile": "work" }));
+    assert_eq!(params["args"], json!({ "keepSessions": true }));
     assert!(parse(&args(&["action", "run", "quit", "--target"])).is_err());
+    // A flag the action does not take is refused, never sent (cmux-power-mode FEEDBACK.md 2).
+    assert!(parse(&args(&["app", "quit", "--browser-profile", "work"])).is_err());
 }
 
 #[test]
@@ -2068,25 +2066,37 @@ fn open_as_text_sends_as_text_with_the_files() {
 /// `ping` gets `PONG`, `slow.get` answers after `slow`, any other method at once (its result
 /// names the method). Returns the socket and a guard that keeps it.
 fn concurrent_fake_app(slow: Duration) -> (PathBuf, cmux_unix_socket::TestDir) {
+    hooked_fake_app(move || std::thread::sleep(slow), || {})
+}
+
+/// [`concurrent_fake_app`] with hooks: `hold_slow` runs before `slow.get` answers (it answers when
+/// the hook returns), `pinged` on each `ping` before its `PONG`.
+fn hooked_fake_app(
+    hold_slow: impl Fn() + Send + Sync + 'static,
+    pinged: impl Fn() + Send + Sync + 'static,
+) -> (PathBuf, cmux_unix_socket::TestDir) {
     use std::os::unix::net::UnixListener;
     let dir = cmux_unix_socket::short_test_dir("cmux-app-busy");
     let socket = dir.path().join("app.sock");
     let listener = UnixListener::bind(&socket).unwrap();
+    let hooks = std::sync::Arc::new((hold_slow, pinged));
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { return };
+            let hooks = hooks.clone();
             std::thread::spawn(move || {
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut writer = stream;
                 let mut line = String::new();
                 while reader.read_line(&mut line).unwrap_or(0) > 0 {
                     if line.trim() == "ping" {
+                        (hooks.1)();
                         let _ = writeln!(writer, "PONG");
                     } else {
                         let request: Value = serde_json::from_str(&line).unwrap();
                         let method = request["method"].as_str().unwrap_or_default().to_owned();
                         if method == "slow.get" {
-                            std::thread::sleep(slow);
+                            (hooks.0)();
                         }
                         let reply = json!({ "id": 1, "ok": true, "result": { "method": method } });
                         let _ = writeln!(writer, "{reply}");
@@ -2101,34 +2111,46 @@ fn concurrent_fake_app(slow: Duration) -> (PathBuf, cmux_unix_socket::TestDir) {
 
 /// #32724: a request the app answers after several read windows still gets its answer while
 /// the app is alive (it answers `ping`), and `identify` and the dialog list (`feed.list`) sent
-/// meanwhile complete at once instead of failing or waiting behind it.
+/// meanwhile complete instead of failing or waiting behind it. Each step waits for the event it
+/// needs (the app saw two pings; the test let `slow.get` answer), never for a time to pass: under
+/// load a 150 ms budget for `identify` failed ("did not answer within 0 s", rbx, 2026-12-03).
 #[test]
 fn a_slow_request_waits_for_a_live_app_while_identify_and_dialog_list_complete() {
-    const WINDOW: Duration = Duration::from_millis(150);
-    const SLOW: Duration = Duration::from_millis(1500);
-    let (socket, _dir) = concurrent_fake_app(SLOW);
+    // The slow request's read window, the product's liveness check: past each window with no
+    // answer it pings the app and reads on while the app answers.
+    const WINDOW: Duration = Duration::from_secs(1);
+    // Only how long a broken build may take to fail, never what a pass waits for.
+    const FAIL_AFTER: Duration = Duration::from_secs(60);
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let (pinged, pings) = std::sync::mpsc::channel::<()>();
+    let (released, pinged) = (std::sync::Mutex::new(released), std::sync::Mutex::new(pinged));
+    let (socket, _dir) = hooked_fake_app(
+        move || {
+            let _ = released.lock().unwrap().recv();
+        },
+        move || {
+            let _ = pinged.lock().unwrap().send(());
+        },
+    );
     let slow_socket = socket.clone();
-    let (done, finished) = std::sync::mpsc::channel();
     let slow = std::thread::spawn(move || {
         let mut stream = connect(&slow_socket).unwrap();
-        let answer = request(&mut stream, "slow.get", json!({}), WINDOW);
-        done.send("slow").unwrap();
-        answer
+        request(&mut stream, "slow.get", json!({}), WINDOW)
     });
-    // The slow request is on the wire before the quick ones.
-    std::thread::sleep(WINDOW);
+    // Two pings: the slow request read past two windows and found the app alive each time.
+    for ping in 1..=2 {
+        assert!(pings.recv_timeout(FAIL_AFTER).is_ok(), "no ping {ping}: the slow request stopped");
+    }
+    // `slow.get` answers only when released below, so these cannot be waiting behind it.
+    let bound = Some(Instant::now() + FAIL_AFTER);
     for method in ["system.identify", "feed.list"] {
         let mut stream = connect(&socket).unwrap();
-        let answer = request(&mut stream, method, json!({}), WINDOW).unwrap().unwrap();
-        assert_eq!(answer["method"], method);
-        done_before(&finished, method);
+        let answer = request_by(&mut stream, method, json!({}), READ_TIMEOUT, bound);
+        assert_eq!(answer.unwrap().unwrap()["method"], method);
     }
+    release.send(()).unwrap();
     let answer = slow.join().unwrap();
     assert_eq!(answer.unwrap().unwrap()["method"], "slow.get", "a live app's slow request failed");
-}
-
-fn done_before(finished: &std::sync::mpsc::Receiver<&str>, method: &str) {
-    assert!(finished.try_recv().is_err(), "{method} waited for the slow request");
 }
 
 /// #32724, under artificial CPU starvation (four spinning threads per core): a request whose
