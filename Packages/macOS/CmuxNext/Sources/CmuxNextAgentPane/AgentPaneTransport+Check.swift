@@ -222,11 +222,18 @@ extension AgentPaneTransport {
 
     /// A refused frame: answered when it is a request, the socket closed when it was the first.
     /// `detail`: acpmux's own reason, for the page to show; `reason`: why, as a code the page words.
+    /// `folder`: the folder a path refusal names (outside the roots, or gone), logged so a probe's app log says which
+    /// folder a restored pane refused (connection-reconnect-chat: post-relaunch `path_outside_roots` with no folder,
+    /// run 47016715256).
     nonisolated static func refuse(_ decision: AcpmuxPaneMethods.Decision, socket: AcpmuxPaneSocket, detail: String? = nil,
-                                   reason: String? = nil) -> Step {
+                                   reason: String? = nil, folder: String? = nil) -> Step {
         guard case .refuse(let error, let method, let requestID, let rule) = decision else { return .stop(.invalidFrame) }
         if error == .requestIdInFlight { return refuseInFlight() }
-        Self.logger.error("agent pane transport refused frame error=\(error.rawValue, privacy: .public) method=\(method ?? "-", privacy: .public)")
+        if let folder {
+            Self.logger.error("agent pane transport refused frame error=\(error.rawValue, privacy: .public) method=\(method ?? "-", privacy: .public) folder=\(folder, privacy: .public)")
+        } else {
+            Self.logger.error("agent pane transport refused frame error=\(error.rawValue, privacy: .public) method=\(method ?? "-", privacy: .public)")
+        }
         if error == .firstFrameNotInitialize {
             socket.close(code: 1008, reason: "first frame", error: error)
             return .stop(error)
