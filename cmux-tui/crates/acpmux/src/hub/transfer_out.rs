@@ -1115,7 +1115,7 @@ impl Hub {
             {
                 matched = true;
             }
-            Ok(())
+            !matched
         });
         matched
     }
