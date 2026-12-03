@@ -1,0 +1,303 @@
+use super::*;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+fn words(s: &str) -> Vec<String> {
+    s.split_whitespace().map(str::to_owned).collect()
+}
+
+fn git_repo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let ok = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(dir.path())
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    dir
+}
+
+#[test]
+fn the_switch_beats_the_setting() {
+    let on = json!({"agents": {"collate": {"enabled": true}}});
+    assert!(enabled_with(Some(&on), None));
+    assert!(!enabled_with(Some(&on), Some("0")));
+    assert!(enabled_with(None, Some("1")));
+    assert!(!enabled_with(None, None), "off by default");
+}
+
+#[test]
+fn a_fetch_is_keyed_by_its_repository_and_words_not_its_noise() {
+    let repo = git_repo();
+    let a = classify("git", &words("fetch -q origin main"), repo.path(), "git");
+    let b = classify("git", &words("fetch origin main --progress"), repo.path(), "git");
+    let c = classify("git", &words("fetch origin other"), repo.path(), "git");
+    let (
+        Intent::Fetch { key: ka, common, .. },
+        Intent::Fetch { key: kb, .. },
+        Intent::Fetch { key: kc, .. },
+    ) = (a, b, c)
+    else {
+        panic!("fetches")
+    };
+    assert_eq!(ka, kb);
+    assert_ne!(ka, kc);
+    assert!(common.ends_with(".git"), "{common:?}");
+}
+
+#[test]
+fn a_worktree_shares_its_main_checkouts_fetches() {
+    let repo = git_repo();
+    let run = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(repo.path())
+                .status()
+                .unwrap()
+                .success()
+        )
+    };
+    run(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]);
+    let wt = repo.path().join("wt");
+    run(&["worktree", "add", "-q", wt.to_str().unwrap()]);
+    let Intent::Fetch { key: main, .. } =
+        classify("git", &words("fetch origin"), repo.path(), "git")
+    else {
+        panic!()
+    };
+    let Intent::Fetch { key: other, git_dir, .. } =
+        classify("git", &words("fetch origin"), &wt, "git")
+    else {
+        panic!()
+    };
+    assert_eq!(main, other, "one repository, one key");
+    assert!(git_dir.to_string_lossy().contains("worktrees"), "own FETCH_HEAD: {git_dir:?}");
+}
+
+#[test]
+fn a_fetch_that_changes_the_clone_or_reads_stdin_runs_as_asked() {
+    let repo = git_repo();
+    for w in [
+        "fetch --stdin origin",
+        "fetch --depth 1 origin",
+        "fetch --unshallow",
+        "fetch --refetch origin",
+    ] {
+        assert_eq!(classify("git", &words(w), repo.path(), "git"), Intent::Pass, "{w}");
+    }
+    assert_eq!(classify("git", &words("status"), repo.path(), "git"), Intent::Pass);
+    assert_eq!(classify("git", &words("--bogus fetch"), repo.path(), "git"), Intent::Pass);
+}
+
+#[test]
+fn ls_remote_of_a_url_is_shared_from_any_folder() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let url = "ls-remote https://github.com/o/r refs/heads/main";
+    let (Intent::LsRemote { key: ka }, Intent::LsRemote { key: kb }) = (
+        classify("git", &words(url), a.path(), "git"),
+        classify("git", &words(url), b.path(), "git"),
+    ) else {
+        panic!()
+    };
+    assert_eq!(ka, kb);
+}
+
+#[test]
+fn history_scans_are_walks_of_history_without_a_small_limit() {
+    for w in [
+        "--all -- a.rs",
+        "-S needle",
+        "-Gfoo",
+        "--follow -- a.rs",
+        "--all --oneline",
+        "main -- path",
+    ] {
+        assert!(history_scan("log", &words(w)), "{w}");
+    }
+    for w in [
+        "-1",
+        "-n 5 --all",
+        "--oneline -20 -- a.rs",
+        "--max-count=3 -S x",
+        "HEAD",
+        "origin/main..HEAD",
+    ] {
+        assert!(!history_scan("log", &words(w)), "{w}");
+    }
+    assert!(history_scan("rev-list", &words("--all")));
+}
+
+#[test]
+fn a_search_of_a_checkouts_top_is_a_scan_and_of_a_folder_in_it_is_not() {
+    let repo = git_repo();
+    std::fs::create_dir(repo.path().join("src")).unwrap();
+    let top = repo.path();
+    // No path: the tree, unless stdin is a pipe or file (it is under the test runner).
+    assert_eq!(search_walks_tree("rg", &words("needle"), top), !stdin_is_data());
+    assert!(search_walks_tree("rg", &words("needle ."), top));
+    assert!(search_walks_tree("rg", &words("-n needle --max-depth 9 ."), top));
+    assert!(!search_walks_tree("rg", &words("needle src"), top));
+    assert!(!search_walks_tree("rg", &words("needle --max-depth 2"), top));
+    assert!(!search_walks_tree("rg", &words("-e needle src"), top));
+    assert!(search_walks_tree("rg", &words("--files ."), top));
+    // ugrep reads only the files it names unless it recurses.
+    assert!(!search_walks_tree("ugrep", &words("needle"), top));
+    assert!(search_walks_tree("ugrep", &words("-rn needle ."), top));
+    assert!(!search_walks_tree("ugrep", &words("-r -d2 needle ."), top));
+}
+
+#[test]
+fn find_from_a_checkouts_top_is_a_scan_unless_shallow() {
+    let repo = git_repo();
+    std::fs::create_dir(repo.path().join("src")).unwrap();
+    let top = repo.path();
+    assert!(find_walks_tree(&words(". -name x"), top));
+    assert!(find_walks_tree(&words("-name x"), top), "find reads no stdin");
+    assert!(!find_walks_tree(&words(". -maxdepth 2 -name x"), top));
+    assert!(!find_walks_tree(&words("src -name x"), top));
+}
+
+#[test]
+fn a_kept_result_answers_only_its_key_and_when_fresh() {
+    let kept = Kept {
+        key: "k".into(),
+        start_ms: 1_000,
+        end_ms: 2_000,
+        exit: 0,
+        stdout: String::new(),
+        stderr: String::new(),
+        fetch_head: None,
+    };
+    assert!(reusable(&kept, "k", 900, 2_100, 0), "began after the ask");
+    assert!(reusable(&kept, "k", 1_500, 2_500, 30_000), "fresh success");
+    assert!(!reusable(&kept, "k", 1_500, 40_000, 30_000), "stale");
+    assert!(!reusable(&kept, "other", 900, 2_100, 30_000));
+    let failed = Kept { exit: 1, ..kept };
+    assert!(reusable(&failed, "k", 900, 2_100, 30_000), "a failure seen after the ask is shared");
+    assert!(!reusable(&failed, "k", 1_500, 2_500, 30_000), "an older failure is not");
+}
+
+#[test]
+fn ten_concurrent_reads_of_one_key_run_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let runs = Arc::new(AtomicUsize::new(0));
+    let dir_path = dir.path().to_path_buf();
+    let handles: Vec<_> = (0..10)
+        .map(|_| {
+            let runs = runs.clone();
+            let d = dir_path.clone();
+            std::thread::spawn(move || {
+                let run = || {
+                    runs.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(300));
+                    (0, b"refs\n".to_vec(), Vec::new())
+                };
+                let (kept, _) = single_read(
+                    &d,
+                    "ls-remote",
+                    &d.join("k.lock"),
+                    &d.join("k.json"),
+                    "key",
+                    30_000,
+                    &run,
+                    &|| None,
+                );
+                kept.stdout
+            })
+        })
+        .collect();
+    for h in handles {
+        assert_eq!(h.join().unwrap(), "refs\n");
+    }
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+    let rows: Vec<Value> = std::fs::read_to_string(dir.path().join("ledger.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let stats = stats_of(&rows, 0);
+    assert_eq!(stats["ls-remote"]["requested"], 10);
+    assert_eq!(stats["ls-remote"]["executed"], 1);
+}
+
+#[test]
+fn a_ttl_of_zero_shares_only_a_run_in_flight() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let runs = AtomicUsize::new(0);
+    let run = || {
+        runs.fetch_add(1, Ordering::SeqCst);
+        (0, Vec::new(), Vec::new())
+    };
+    for _ in 0..3 {
+        single_read(d, "fetch", &d.join("l"), &d.join("k"), "key", 0, &run, &|| None);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(runs.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn the_scan_budget_holds_its_slots() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, _) = take_slot(dir.path(), 2, Duration::from_millis(10));
+    let (b, _) = take_slot(dir.path(), 2, Duration::from_millis(10));
+    let (c, waited) = take_slot(dir.path(), 2, Duration::from_millis(100));
+    assert!(a.is_some() && b.is_some());
+    assert!(c.is_none(), "a third waits while two hold");
+    assert!(waited >= Duration::from_millis(100));
+    drop(a);
+    let (d, _) = take_slot(dir.path(), 2, Duration::from_millis(500));
+    assert!(d.is_some(), "a freed slot is taken");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_git_shim_starts_acpmux_only_for_its_subcommands() {
+    let dir = tempfile::tempdir().unwrap();
+    let shims = dir.path().join("shims");
+    let bin_dir = dir.path().join("bin");
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    // A fake acpmux and a fake git that each say who they are.
+    let fake = |name: &str, body: &str| {
+        let p = bin_dir.join(name);
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    };
+    let acpmux = fake("acpmux", "echo acpmux \"$@\"");
+    fake("git", "echo git \"$@\"");
+    install(&shims, &acpmux).unwrap();
+    let run = |args: &[&str], env: &[(&str, &str)]| {
+        let out = std::process::Command::new(shims.join("git"))
+            .args(args)
+            .env("PATH", format!("{}:{}:/usr/bin:/bin", shims.display(), bin_dir.display()))
+            .env_remove(DONE_ENV)
+            .env_remove(KILL_ENV)
+            .envs(env.iter().copied())
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(run(&["status"], &[]), "git status\n");
+    assert_eq!(
+        run(&["fetch", "origin"], &[]),
+        "acpmux run-vm --shim collate-git -- fetch origin\n"
+    );
+    assert_eq!(
+        run(&["-C", "x", "ls-remote"], &[]),
+        "acpmux run-vm --shim collate-git -- -C x ls-remote\n"
+    );
+    assert_eq!(run(&["fetch", "origin"], &[(KILL_ENV, "0")]), "git fetch origin\n");
+    assert_eq!(run(&["fetch", "origin"], &[(DONE_ENV, "1")]), "git fetch origin\n");
+}
+
+#[test]
+fn every_shimmed_git_word_is_one_classify_reads() {
+    for w in GIT_WORDS {
+        assert!(matches!(*w, "fetch" | "ls-remote" | "log" | "rev-list" | "whatchanged"), "{w}");
+    }
+}
