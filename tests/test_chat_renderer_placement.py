@@ -119,11 +119,63 @@ class PlacementExitTests(unittest.TestCase):
                     patch.object(PROBE, "run", side_effect=lambda _fleet, receipt: receipt.update(phases)), \
                     patch("sys.stdout", new_callable=io.StringIO) as stdout:
                 loader.return_value.fleet_refusal.return_value = None
-                self.assertEqual(PROBE.main(), int(bool(error)))
+                self.assertEqual(PROBE.main([]), int(bool(error)))
                 receipt = json.loads(stdout.getvalue())
+                self.assertEqual(receipt["policy"], "stock")
                 for phase, diagnostic in phases.items():
                     self.assertEqual(receipt[phase], diagnostic)
                 self.assertEqual(receipt.get("error"), error)
+
+
+class ReservationTests(unittest.TestCase):
+    def test_same_browser_must_report_a_new_loaded_document(self):
+        old = {"browser": 7, "document": 12}
+        new = {**old, "document": 13}
+        unavailable = PROBE.RPCError(PROBE.RESERVATION_METHOD, {"code": "unavailable"})
+        evidence = {}
+        with patch.object(PROBE, "rpc", side_effect=[old, {**old, "accepted": True}, unavailable, old, new]) as rpc, \
+                patch.object(PROBE.time, "sleep"), patch.object(PROBE, "wait_for_renderer", return_value=7):
+            PROBE.reserve_renderer("/scratch/socket", "long", "tab-id", "session-id", 7, evidence)
+        self.assertEqual(evidence, {"browser": 7, "before_document": 12, "after_document": 13})
+        self.assertEqual(rpc.call_args_list[1].args[2], {"action": "isolate", "tab": "tab-id", "session": "session-id", **old})
+
+    def test_does_not_treat_an_unchanged_document_as_a_reload(self):
+        with patch.object(PROBE, "rpc", return_value={"browser": 7, "document": 12}), \
+                patch.object(PROBE.time, "monotonic", side_effect=iter(range(20))), patch.object(PROBE.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "did not report a new loaded document"):
+                PROBE.wait_for_document("/scratch/socket", "long", {}, 7, previous=12, timeout=3)
+
+    def test_refuses_a_replacement_browser_or_document_regression(self):
+        for state, reason in (({"browser": 8, "document": 13}, "browser changed"),
+                              ({"browser": 7, "document": 11}, "invalid document")):
+            with self.subTest(state=state), patch.object(PROBE, "rpc", return_value=state):
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    PROBE.wait_for_document("/scratch/socket", "long", {}, 7, previous=12)
+
+    def test_refuses_mismatched_reload_acknowledgement(self):
+        with patch.object(PROBE, "wait_for_document", return_value=12) as document, \
+                patch.object(PROBE, "rpc", return_value={"browser": 8, "document": 12, "accepted": True}):
+            with self.assertRaisesRegex(RuntimeError, "not accepted for the loaded document"):
+                PROBE.reserve_renderer("/scratch/socket", "long", "tab-id", "session-id", 7, {})
+        document.assert_called_once()
+
+    def test_fixture_is_disabled_if_a_reservation_fails(self):
+        chats = {role: {"session": role} for role in PROBE.ROLES}
+        gate = []
+
+        def rpc(_path, method, args, **_kwargs):
+            if method == "action.run":
+                return args["args"]["session"]
+            self.assertEqual(method, "perf.probes.enable")
+            gate.append(args["on"])
+            return {"enabled": args["on"]}
+
+        with patch.object(PROBE, "rpc", side_effect=rpc), patch.object(PROBE, "wait_for_renderer", return_value=7), \
+                patch.object(PROBE, "reserve_renderer", side_effect=RuntimeError("reservation refused")):
+            with self.assertRaisesRegex(RuntimeError, "reservation refused"):
+                PROBE.read_tabs("/scratch/socket", SimpleNamespace(find_tab=lambda result: result), chats,
+                                {"policy": "reserve-measured"}, Mock(), Mock())
+        self.assertEqual(gate, [True, False])
 
 
 class StreamingTests(unittest.TestCase):

@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Read renderer placement in a scratch, stock Nightly, not CPU or memory.
+"""Read renderer placement in a scratch, signed Nightly, not CPU or memory.
 
 Run through cmux-ci on a Mac with Nightly installed. Stage the measured chats
 unfocused, then focus the composer and start four synthetic peer streams, as
 the sampler does. The peers stream through both placement reads.
-Prints one JSON receipt with no renderer overrides. Exits nonzero unless both
-phases prove isolation under streaming load; never writes a performance sample.
+By default makes no renderer overrides. The explicit reservation canary asks
+the scratch app to reload the two synthetic chats through its gated fixture.
+Exits nonzero unless both phases prove isolation under streaming load; never
+writes a performance sample.
 """
 
+import argparse
 import importlib.util
 import json
 import os
@@ -26,6 +29,7 @@ PEERS = {f"peer{n}": 51 + n for n in range(1, 5)}
 ROLES = {"long": 100_000, "short": 50, "composer": 51, **PEERS}
 NIGHTLY_ID = "com.cmuxterm.app.nightly"
 NIGHTLY_TEAM = "7WLXT3NR37"
+RESERVATION_METHOD = "perf.drive.chat_renderer"
 NIGHTLY_REQUIREMENT = (
     f'anchor apple generic and identifier "{NIGHTLY_ID}" '
     'and certificate 1[field.1.2.840.113635.100.6.2.6] exists '
@@ -62,6 +66,12 @@ def verify_copy(copy_app, source, root, signature):
     return app
 
 
+class RPCError(RuntimeError):
+    def __init__(self, method, error):
+        super().__init__(f"{method}: {error or 'no result'}")
+        self.code = error.get("code") if isinstance(error, dict) else None
+
+
 def rpc(path, method, params, timeout=20):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(timeout)
@@ -71,7 +81,7 @@ def rpc(path, method, params, timeout=20):
         with conn.makefile("rb") as replies:
             reply = json.loads(replies.readline(1 << 20))
     if reply.get("error") is not None or not isinstance(reply.get("result"), dict):
-        raise RuntimeError(f"{method}: {reply.get('error') or 'no result'}")
+        raise RPCError(method, reply.get("error"))
     return reply["result"]
 
 
@@ -178,9 +188,43 @@ def wait_for_renderer(path, role, tab, timeout=20):
     raise RuntimeError(f"{role} tab never reported a live renderer after focus")
 
 
+def wait_for_document(path, role, params, browser, previous=None, timeout=20):
+    """A reload acknowledgement is not a new loaded document."""
+    deadline = time.monotonic() + timeout
+    while (left := deadline - time.monotonic()) > 0:
+        try:
+            state = rpc(path, RESERVATION_METHOD, {**params, "action": "state"}, timeout=min(5, left))
+        except RPCError as exc:
+            if exc.code != "unavailable":
+                raise
+        else:
+            if type(state.get("browser")) is not int or state["browser"] != browser:
+                raise RuntimeError(f"{role} browser changed during reservation")
+            document = state.get("document")
+            if type(document) is not int or document <= 0 or (previous is not None and document < previous):
+                raise RuntimeError(f"{role} reported an invalid document during reservation")
+            if previous is None or document > previous:
+                return document
+        time.sleep(max(0, min(0.25, deadline - time.monotonic())))
+    raise RuntimeError(f"{role} did not report a {'new ' if previous is not None else ''}loaded document")
+
+
+def reserve_renderer(path, role, tab, session, browser, evidence):
+    params = {"tab": tab, "session": session}
+    document = wait_for_document(path, role, params, browser)
+    evidence.update(browser=browser, before_document=document)
+    accepted = rpc(path, RESERVATION_METHOD, {**params, "action": "isolate", "browser": browser, "document": document})
+    if accepted.get("accepted") is not True or accepted.get("browser") != browser or accepted.get("document") != document:
+        raise RuntimeError(f"{role} isolated reload was not accepted for the loaded document")
+    evidence["after_document"] = wait_for_document(path, role, params, browser, previous=document)
+    if wait_for_renderer(path, role, tab) != browser:
+        raise RuntimeError(f"{role} renderer changed browsers after reservation")
+
+
 def read_tabs(path, fleet, chats, receipt, start_load, read_peers):
     tabs = {}
     focused = receipt.setdefault("focused_browsers", {})
+    reserved = receipt.setdefault("reservations", {}) if receipt.get("policy") == "reserve-measured" else None
 
     def open_role(role, *, focus=False):
         open_result = rpc(path, "action.run", {"action": "agent.openSessionTab", "origin": "script", "focus": focus,
@@ -205,6 +249,10 @@ def read_tabs(path, fleet, chats, receipt, start_load, read_peers):
         after = read_peers()
         phase.update(peers_before=before, peers_after=after, streams_advanced=streams_advanced(before, after))
         receipt[key] = phase
+        if reserved is not None:
+            for role, evidence in reserved.items():
+                if phase["tabs"].get(role, {}).get("browser") != evidence["browser"]:
+                    raise RuntimeError(f"{role} is no longer in the reserved browser at {key}")
 
     pair_roles = ("long", "short", "composer")
     for role in pair_roles:
@@ -212,6 +260,25 @@ def read_tabs(path, fleet, chats, receipt, start_load, read_peers):
     for role in pair_roles:
         hydrate(role)
     start_load()
+    if reserved is not None:
+        try:
+            enabled = rpc(path, "perf.probes.enable", {"on": True, "ttl_s": 180})
+            if enabled.get("enabled") is not True:
+                raise RuntimeError("scratch Nightly did not enable the reservation fixture")
+            for role in ("long", "short"):
+                hydrate(role)
+                reserve_renderer(path, role, tabs[role], chats[role]["session"], focused[role], reserved.setdefault(role, {}))
+        finally:
+            active_error = sys.exc_info()[0] is not None
+            try:
+                disabled = rpc(path, "perf.probes.enable", {"on": False})
+                if disabled.get("enabled") is not False:
+                    raise RuntimeError("scratch Nightly did not disable the reservation fixture")
+            except (OSError, RuntimeError, ValueError) as exc:
+                receipt["fixture_cleanup_error"] = str(exc)
+                if not active_error:
+                    raise
+        hydrate("composer")
     snapshot("pair")
     for role in PEERS:
         open_role(role)
@@ -281,11 +348,15 @@ def run(fleet, receipt):
         raise RuntimeError("scratch Nightly did not complete the placement read")
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reserve-measured", action="store_true", help="try the reservation fixture only on the scratch copy")
+    args = parser.parse_args(argv)
     spec = importlib.util.spec_from_file_location("chats_felt_fleet", HERE / "chats-felt-fleet.py")
     fleet = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fleet)
-    receipt = {"schema": "chat-renderer-placement/v3", "kind": "placement-only"}
+    receipt = {"schema": "chat-renderer-placement/v3", "kind": "placement-only",
+               "policy": "reserve-measured" if args.reserve_measured else "stock"}
     try:
         refusal = fleet.fleet_refusal() if sys.platform == "darwin" else "requires a macOS fleet worker"
         if refusal:
