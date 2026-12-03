@@ -70,7 +70,7 @@ public final class AgentSessionDirectory {
     /// Which kept chats were used most recently: past ``RecentChatCap/limit`` (pinned and on-screen
     /// chats aside) the least recently used is let go, its source with it, so a link up re-reads a
     /// few dozen chats, not every chat touched this launch. Its row stays; opening it loads it again.
-    @ObservationIgnored public private(set) var recency = RecentChatCap()
+    @ObservationIgnored private(set) var recency = RecentChatCap()
     /// Chats pinned on the Mac (the workspace or the tab): kept whatever their recency.
     @ObservationIgnored private var pinnedKeys: Set<String> = []
 

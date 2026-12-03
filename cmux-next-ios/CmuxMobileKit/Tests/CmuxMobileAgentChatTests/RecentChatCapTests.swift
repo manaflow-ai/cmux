@@ -65,15 +65,22 @@ import Testing
     /// One pass over `count` chats shaped like Leo's (``LeoChatShape``): each touched in his
     /// recency order (oldest first, so the newest is used last), each filled with its own size.
     /// Returns the chats kept and the bytes they hold.
-    static func simulate(count: Int) -> (kept: Int, liveSources: Int, bytes: Int, directory: AgentSessionDirectory) {
+    /// A chat's turns in memory are bounded already (the open's byte cap, the off-screen window),
+    /// so each is filled with at most `turnsHeld` turns of at most 2 KB, in its own proportions.
+    static let turnsHeld = 120
+
+    static func simulate(count: Int, limit: Int = RecentChatCap.defaultLimit) -> (kept: Int, liveSources: Int, bytes: Int, directory: AgentSessionDirectory) {
         CountedSource.live = 0
         let directory = AgentSessionDirectory()
+        directory.setKeptLimit(limit)
         directory.makeSource = { CountedSource(summary: $0) }
         let shape = LeoChatShape.rows(count: count)
-        for (index, row) in shape.enumerated().reversed() {
+        // Oldest first, so the chat he used last is the last one touched.
+        for (index, row) in shape.enumerated().sorted(by: { $0.element.ageSec > $1.element.ageSec }) {
             let store = directory.store(for: summary(index), pinned: row.pinned)
             if store.turns.isEmpty {
-                AgentChatSpillTests.fill(store, count: max(1, row.turns), replyBytes: max(64, row.bytes / max(1, row.turns)))
+                let turns = min(max(1, row.turns), turnsHeld)
+                AgentChatSpillTests.fill(store, count: turns, replyBytes: min(2048, max(64, row.bytes / max(1, row.turns))))
             }
         }
         let stores = directory.loadedStores
@@ -89,6 +96,13 @@ import Testing
             rows.append((count, run.kept, run.liveSources, run.bytes))
             print("recent-chat-cap: chats \(count) kept \(run.kept) live sources \(run.liveSources) held bytes \(run.bytes)")
             withExtendedLifetime(run.directory) {}
+        }
+        // Before: no cap (every chat touched stays loaded and attaches on every link up).
+        for count in [LeoChatShape.count, 500] {
+            let before = Self.simulate(count: count, limit: 1_000_000)
+            print("recent-chat-cap: before, chats \(count) kept \(before.kept) live sources \(before.liveSources) held bytes \(before.bytes)")
+            #expect(before.kept == count)
+            withExtendedLifetime(before.directory) {}
         }
         let pinned = LeoChatShape.pinnedCount
         for row in rows {
