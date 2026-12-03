@@ -1,0 +1,958 @@
+{
+  "version": 1,
+  "build": "4708194299001",
+  "notes": "notes/4708194299001.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 73653,
+      "title": "iPhone: the Workspaces list binds again when its channel is lost, back on the 11-22 code (replay link 3: #66704, #71073, #70784, #71359)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73650,
+      "title": "iPhone: Screen Sharing lists Macs only again (#46135 undone); the locked/asleep notice stays (#45530)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73648,
+      "title": "iPhone: undo Leo's chat UI again on the 11-22 code (#44740, #45282, #48894)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73647,
+      "title": "iPhone: undo Leo's terminal and panes UI again on the 11-22 code (#45446, #47475, #45363)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73618,
+      "title": "iPhone: pairing without a QR code and one device per build, back on the 11-22 code (replay link 1)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/73618/hv-79c8e30b3b92-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 73480,
+      "title": "test(acpmux): the start-cap test retries a lookup that races the killed daemon's exit",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73364,
+      "title": "Browser: protected media that fails in Chromium moves the tab to WebKit in place, and the site is learned",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73612,
+      "title": "fix(next): a split's new pane shows its outline as soon as it has room (from #73085)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/73612/hv-01652309c6c3-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 73625,
+      "title": "iPhone: Safari-style tab zoom back on the 11-22 code (replay R3: #50797, #47297, #55420, #53825)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73262,
+      "title": "fix(browser): in-tree pictures follow-up: gate on owned pages, drop a stale picture on navigation",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/73262/hv-64d7416f81de-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 73382,
+      "title": "base red: the Screen Sharing helper's InfoPlist.xcstrings stays out of the app target (from #73132)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73621,
+      "title": "iPhone: the welcome's animated cmux wordmark and glass sign-in buttons back on the 11-22 code (replay app 2: #46812, #55179, #72542)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73617,
+      "title": "ci: the iOS kit steps name cmux-egress, which the link FFI compiles",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73193,
+      "title": "Guard DEV second copies; every waiting Chromium tab says why",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/73193/hv-fc625dfece64-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 73609,
+      "title": "iPhone Workspaces order matches the Mac (replay 2: #68879, #73210)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73417,
+      "title": "base red: an unzoom clip test reads the padding as Self.padding (from #73085)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73421,
+      "title": "iPhone: egress gate and quiet connection notices back on the 11-22 code (replay 1)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/73421/hv-e8dc2d3ed675-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 73385,
+      "title": "cmux-next browser: a page's window.close() follows Chrome's rule",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/73385/hv-6cc9ccd3d856-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 73562,
+      "title": "cmux next: the new tab page shows the browser's own address bar",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73278,
+      "title": "CmuxNext: variant switches, one DEV build runs competing implementations (Debug Settings > Variants, cmux debug variants)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73453,
+      "title": "reload.sh: another account's /tmp/cmux-<tag> link never fails a built reload",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73191,
+      "title": "base red: a fronted Cloud chat reconnects and the Chief's plan is read again on their own (AutoRetry)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73175,
+      "title": "In-tree pages: no visible flap of the previous tab's page during a pane's tab swap",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73104,
+      "title": "perf(next): warm ahead on key steps, held modifiers, sidebar tab rows and attention; footprint, heat and accuracy brakes",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/73104/hv-ac8f1e86ac0e-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 73085,
+      "title": "fix(next): a moving pane's content lines up with its rounded outline (split, zoom, unzoom)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/73085/hv-7d3ebd6e5c74-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 73406,
+      "title": "base red: the approval resend waits with backoff until its deadline, not two immediate tries (from #66535)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73389,
+      "title": "In-tree pages: the host view tells the fork it holds the page window",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/73389/hv-e83552e3cdec-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 72176,
+      "title": "cmux NEXT & acpmux: bound hidden-tab render panels (LRU + idle suspend) and stop pushing list updates to hidden pages",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73400,
+      "title": "tests: the early base bundle plan fixture keeps RUNNER_TEMP out of its checkout",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73394,
+      "title": "tests: git fixtures in 46 tests go through tests/git_fixture_env.py (determinism gate)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73341,
+      "title": "ci: shadow-mode affected Vitest selection (CMUX-1163)",
+      "author": "cmux-app[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73318,
+      "title": "Machine chip: a refused move says Not moved and why in plain words, wrapped, with no Retry that can't help",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73325,
+      "title": "base red: the relay wake site gets its egress_seeded row (from #71209)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73338,
+      "title": "ci: three GITHUB_TOKEN polling rows say what their loop does (follow-up to #73287)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73321,
+      "title": "base red: the own-run REST ratchet lists the three readers it never saw; the INTERNAL builder names gh's refusal (from #69558, #63638)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72916,
+      "title": "Browser chrome: keep OmnibarMetrics.current until an input changes, and read toolbar sizes once per layout",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/72916/hv-1bc14d450884-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 73396,
+      "title": "base red: macOS fork routes take hosted macos-26, the side lane reads its label array, fork routing guards follow (from #68244, #70115, #67653)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73276,
+      "title": "base red: the web lint overlap test waits for the two kinds to meet, not for a sleep to line up (tt-web-lint-prepush)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73398,
+      "title": "base red: iPhone copy says offline again and privacy.md drops the rows the 11-22 iPhone app no longer names (from #73277)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73048,
+      "title": "feat(sidebar): pin and unpin slide the row to its new place",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73388,
+      "title": "base red: hoist two nested #require macros (from #47326, #72678)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73375,
+      "title": "base red: the test registry's fragments are placed and sorted, and ci-guards runs four unwired workflow guards (from #71196, #71854, #71369, #61447)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73383,
+      "title": "base red: the shallow-fetch scan reads the submodule fetch guard's ALLOWED key as a fetch (from #73166)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73384,
+      "title": "base red: the SwiftPM lockfile policy knows the relay TLS probe's own lock (from #60065)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73277,
+      "title": "iOS: put the iPhone app and its Mac host back to 2026-11-22 (bfc6831e)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73379,
+      "title": "base red: the egress allowlist lists openclaw.ai, the OpenClaw installer's host (from #71873)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73372,
+      "title": "base red: the focused-filter guard runs the cargo test step with GITHUB_WORKSPACE (from #66625)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73374,
+      "title": "base red: gh-merge-green's checkout update test expects the fetch without submodules (from #62625)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73373,
+      "title": "base red: the egress gate's delta test counts list growth (from #66960)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73365,
+      "title": "listperf/energy: 10,000-workspace cases for the Workspaces list's memory cap",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73309,
+      "title": "iPhone: terminals attach after the Mac re-registers",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73332,
+      "title": "iPhone: a big Mac's whole workspace list arrives in pages, so every workspace shows",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73362,
+      "title": "base red: privacy.md lists the vault-pinned secret hosts and the tab-history gallery's pages; drops the vm-pool rows (from #72025, #65981, #71337)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73361,
+      "title": "base red: the team directory's older-version reason says cmux, not acpmux (from #61156)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73360,
+      "title": "base red: iPhone Workspaces says Macs are offline, never asleep (from #66923)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73355,
+      "title": "base red: the app compiles again: CloudMachineRequest's picked size has its own parameter name (from #73303)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72893,
+      "title": "Composer: adding or removing an attachment moves the box over frames, never a one-frame jump",
+      "author": "quota-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/72893/hv-f698788af9b6-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 73221,
+      "title": "cmux NEXT iOS: the onboarding intro keeps its top inset on the last page; its browser picture is cmux.com",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73349,
+      "title": "base red: the release-notary guards size their workers to the slot, 256 MiB a worker (from #45685)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73169,
+      "title": "base red: mark the Mac app's kept retry prompts and lower stale retry-prompt rows",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72508,
+      "title": "cmux-git-cache: skip ionice when absent so macOS fills and repacks succeed",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/72508/hv-9a3b6d1e26ea-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 73328,
+      "title": "base red: drop the Swift bind of home.sendSelectionToChief now the pin has no such action (step B of 5085b3e00590; from #72937)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73292,
+      "title": "Revert the Chrome 156 omnibar, find bar and zoom bubble (step B, Swift and web)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73333,
+      "title": "base red: Release compiles again: AgentPaneLoadingView.isLeaving outside the DEBUG block (from f5d775c831e7)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73183,
+      "title": "base red: Rust retry prompts: a blip is asked again, vacuous tails dropped, kept prompts say why",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73032,
+      "title": "New Tab spare: one warm per arm, so a replaced fire cannot read the memory pressure level",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73330,
+      "title": "iOS: the Workspaces list binds on a slow link, so New Workspace enables",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73316,
+      "title": "Unify model picker harnesses, auth card, and Ultracode across Agent Chat and New Tab",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/73316/hv-19a683209c72-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 73303,
+      "title": "Cloud chats: a picked machine size is the machine; every size tested through every create path",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73290,
+      "title": "ci(stable-next): perf-budgets submits from mac-gateway, not mac-gui (M6 refusal red)",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73280,
+      "title": "Cloudflare relay: override ws to 8.23.0 (GHSA-37g9-w4hg-h9qr)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73305,
+      "title": "pr-media gif: two passes, the palette into a file; memory stays flat",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73334,
+      "title": "cmux-next browser: internal pages show the page icon, not a \">_ cmux\" chip, in the omnibar",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73302,
+      "title": "cmux-next: browser page notices fade on their own (5 s, 10 s with an action), held while hovered",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73340,
+      "title": "Computer Use preview: float over the chat, never shift it",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73337,
+      "title": "feat(webviews): browser use tile for @browser-use",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73323,
+      "title": "base red: the host drain cut test reads a chat frozen for its move as open on the target only (from #71908)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73287,
+      "title": "base red: list the 20 GITHUB_TOKEN loops the shared reader finds, each with why it stays (from #71550, #69529, #70002, #70435, #71432, #71757, #72202)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73237,
+      "title": "base red: upload-artifact retention classes on six workflows (from #45778, #72202, #51145, #70435, #68899, #68675)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73185,
+      "title": "base red: agent-turn-cloud.yml meets the workflow guards (from #47017)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73217,
+      "title": "fix(acpmux): two launches' person-key handoffs cannot loop; cap daemon restarts",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73326,
+      "title": "base red: the first-run decisions walk keeps its clean Blacksmith VM under the macOS off switch (from #70435)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72681,
+      "title": "ci: reject unapproved store signing keys",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72899,
+      "title": "hot-verify: a git call the network cut short (curl 18, early EOF) runs again, so one dropped fetch no longer fails a UI proof",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73215,
+      "title": "Computer Use preview: the frame is the window's shape, and sharper",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72046,
+      "title": "acpmux session move: stage times in --json, and a three-shape there-and-back harness",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 49529,
+      "title": "test(browser): merge the two identical real-keychain password import tests",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72476,
+      "title": "fix(tabs): picture a shell at its prompt in its tab's hover card",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/72476/hv-9f3e329af2a7-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 49527,
+      "title": "test(mobile-core): drop the TerminalTheme round-trip of synthesized Codable",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 49532,
+      "title": "test(ios): drop a workspace move-intent test identical to another",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73197,
+      "title": "New Tab: @ and / lists stand on the composer at every density zoom",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/73197/hv-efafd5abc8df-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 73263,
+      "title": "pr-media: fetch the blobs a replaced file had before the push",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72985,
+      "title": "ci(ios): seed DerivedData after publishing its FFI",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72870,
+      "title": "cloud start: the place fallback create sends its own key (cloud-nightly-proofs base red)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/72870/hv-aeea27af5712-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 73225,
+      "title": "cmux-next iOS: a transcript disclosure no longer crashes the app off the main thread",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72632,
+      "title": "hot-verify: reuse rules and web worktrees (fewer new paths per look)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73272,
+      "title": "base red: CEFEngine.sparePageState is back for debug.hibernation (from #73001, #73024)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/73272/hv-f2b0d176a6e8-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 72884,
+      "title": "acpmux: session info's historyBytes lists a chat's event folder once, not on every read",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/72884/hv-7b9ae10e02e8-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 72378,
+      "title": "auto-journey: a failed Cloud turn names its cause",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72391,
+      "title": "billing: the StoreKit slot makes its own iPhone, never the host's",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73271,
+      "title": "base red: mobile FFI repin edits its PR through REST, not gh pr edit",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72316,
+      "title": "cmux-cloud-config: end form_encode's push with a semicolon for clippy",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72937,
+      "title": "cmux-next: pin CCmuxAppFFI to cmux-app-ffi-03991e99a9f4fe6eeeb9796b15c16211cac5627f",
+      "author": "manaflow-cmux-ffi-release[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72051,
+      "title": "cmux chat move: a move to Cloud with no Cloud machine has one first (AutoCloud on)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72802,
+      "title": "acpmux: every turn ends in exactly one terminal event",
+      "author": "quota-goblin-9010[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73238,
+      "title": "base red: the guard group's head pass runs to the job's own deadline, sized to the slot (from #48959, #49214, #46862)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72869,
+      "title": "acpmux: clippy -D warnings passes on base again (30 errors)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73245,
+      "title": "base red: load tests/git_fixture_env.py in 92 git tests (determinism gate, from #63271, #72435, #72187 and 88 more)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73282,
+      "title": "base red: the warn-only PR media lint guard runs after a red guard (from #61992)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72903,
+      "title": "cmux-next: guard app-ffi-pin against falling behind merged FFI ops the app calls",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73288,
+      "title": "base red: seven non-cone sparse checkouts list .gitmodules (from #71757, #45778, #72202, #72981, #70435, #61332)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73099,
+      "title": "feat(ios): warm a terminal tab's Mac attach on touch-down",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73286,
+      "title": "base red: Settings' jsdom test helper does not start the gallery render (from 9abd534faa69)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73268,
+      "title": "base red: workflow apt installs retry a mirror mid-sync (from #71054, #70956)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73253,
+      "title": "nightly: the App Store shelf leaves cmux-linux (8 GiB elastic slots) for the reserved nightly Linux label",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73210,
+      "title": "iOS: workspace groups sit where the Mac's sidebar puts them",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73284,
+      "title": "base red: the artifact drop waits for the five jobs cmux-tui-artifacts gained (from #71854, #72187, #72981)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73223,
+      "title": "head-compile: a stale lock no Linux leg reads cancels no leg; verdict tests on macOS awk; DMG scan reads flag lists",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73230,
+      "title": "fix(sidebar): archived rows dim in see-through windows too",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/73230/hv-6c120ab0dd0c-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 73283,
+      "title": "base red: the PR media hand-off's secrets are its dispatch identities (from #66375)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73279,
+      "title": "base red: cmux-tui.yml's actions: write moves onto the jobs that cancel the run (from #67684)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73052,
+      "title": "cmux-next: one test-process rule, and no app open or launch skips it",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/73052/hv-a56f756a48af-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 73233,
+      "title": "base red: the fleet-runner guard takes the signer label as nightly.yml's whole signing route (from #70704, #70590)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73224,
+      "title": "base red: three guard tests follow runner and gate moves (from #71130, #72187, #67787)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73269,
+      "title": "base red: the push-throttle guard step's warm-sources map, checkout-lean entry, chief key regex and a journey killpg",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73089,
+      "title": "base red: menu rows run through command targets (check-menu-actions, from #70382 and #67606)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/73089/hv-2eac19ed346c-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 73266,
+      "title": "base red: the generated-files seed root check reads its steps as the workflow resolves them (from #72844)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73261,
+      "title": "base red: the Linux export jobs delete their acpmux home on every path (from #71550)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73246,
+      "title": "base red: stable-next's publish signs on the ephemeral macOS pool again, not an owned Mac (from #68244, #70590, #70704)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73231,
+      "title": "base red: the picture click keeps a generation, not a DispatchWorkItem (from #57409)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73259,
+      "title": "base red: fork runner routing trusts the literal required-gate label (from #68244, #70102)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73270,
+      "title": "base red: App Review notes quote the notifications page's new title (from #45856)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73226,
+      "title": "base red: short-gates lint, reasons for seven caps that are not slow-path gates (from #60856, #63266, #64317, #65940, #67042, #69233, #71009)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73249,
+      "title": "base red: ios-kit inputs drop the crates the iOS FFI stopped compiling (from #66923)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73174,
+      "title": "base red: nightly guard tests and token steps after #69631, #69728, #70739 (from #69631, #69728, #70739, #70704)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73257,
+      "title": "base red: side-lane placement test follows #72420 (no PR Release compile on our Macs) (from #72420)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73255,
+      "title": "ci: ios-streamed-validate picks its fb-idb Python 3.15 at run time, naming no home folder's interpreter",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73132,
+      "title": "Page location runs in the Screen Sharing helper, so its grant never restarts cmux (inert until fork API 42)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73248,
+      "title": "base red: Ghostty Zig guard: Windows resolver fails on a helper failure; the warm checkout counts as the init (from #57692, #66768)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73242,
+      "title": "base red: fleet rule lints green again: stale a test host entries, three kill-by-name matches (from #69764, #68400, #71278, #69783)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73250,
+      "title": "base red: app FFI release's re-pin drops the duplicate push-credential step (from #69511)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73247,
+      "title": "base red: the toolchain-r2 test reads no runner kind from its host (from #67776)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73240,
+      "title": "base red: the CI helper walk places .github/nightly-next-gates.toml (from #71944)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73202,
+      "title": "base red: docs-only block puts back the nightly notes guard tests read; cmux-tui-sdks starts on job_deadline.py (from #69467, #69145, #73121)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73241,
+      "title": "base red: the release SDK lane test follows #68244's retired Blacksmith literals (from #68244)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73168,
+      "title": "base red: workflow-shape guard tests follow their workflows' deliberate changes (from #68507, #71130, #72470, #72088, #67214, #44131, #70115)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73235,
+      "title": "base red: two Python HTTP servers bind without a reverse lookup (from #47146, #72187)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73184,
+      "title": "base red: static-analysis-daily.yml meets the workflow guards (from #71722)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73229,
+      "title": "base red: pr-checks.yml's pull_request run starts no job; a ready run is a run of its own (from #71075)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73214,
+      "title": "base red: push filters admit the scripts and actions their steps run; a case pattern is not a command (from #69728, #69214, #70854, #68857, #71054, #48343, #45778, #72202, #69233, #70956, #70636)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73236,
+      "title": "base red: ios-live pair take keeps its refusal in a mktemp file (from #71447)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73234,
+      "title": "base red: sizing_probe waits its interval with time.sleep, not select.select (from #71085)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    }
+  ]
+}
