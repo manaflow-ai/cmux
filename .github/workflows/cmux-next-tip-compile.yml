@@ -44,6 +44,12 @@ on:
       - scripts/ci/tip_compile_watch.py
       - .github/scripts/cmux-tui-clippy-changed.py
       - .github/workflows/cmux-next-tip-compile.yml
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - .github/actions/setup-cmux-tui-rust/action.yml
+      - scripts/ci/apt-ensure.sh
+      - scripts/ci/clippy-base-seed.sh
+      - scripts/ci/init-submodule.sh
+      - scripts/install-zig-ci.sh
 
 permissions: {}
 
