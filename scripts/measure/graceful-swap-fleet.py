@@ -116,6 +116,29 @@ def png(path: Path, w: int = 96, h: int = 64) -> None:
                      + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
+def recorder_after(rows, first, t_trigger, counts) -> dict:
+    """What the recorder gave after the save, from PATH.frames.json rows ([t, status, in movie], host seconds) and its
+    record_read counts: complete (a changed frame), idle (ScreenCaptureKit saw no change) and other frames from the
+    save on, the save's and the last movie frame's time on the movie's clock (s from its first frame). A film with
+    no complete frame after the save while the page drew one means the capture never saw the screen change (pure)."""
+    after = {"complete": 0, "idle": 0, "other": 0}
+    last = None
+    for r in rows:
+        if not (isinstance(r, list) and len(r) >= 3 and isinstance(r[0], (int, float))):
+            continue
+        if r[2]:
+            last = r[0]
+        if r[0] < t_trigger:
+            continue
+        key = r[1] if r[1] in ("complete", "idle") else "other"
+        after[key] += 1
+    keep = ("frames", "complete", "idle", "encoder_not_ready", "callbacks", "first_t", "last_t", "stopped_by",
+            "movie_status", "write_error", "stop_error", "filter")
+    return {"after_save": after, "save_at_s": round(t_trigger - first, 3),
+            "last_movie_frame_s": round(last - first, 3) if last is not None else None,
+            "counts": {k: counts[k] for k in keep if isinstance(counts, dict) and k in counts}}
+
+
 class Scenario:
     def __init__(self, opts):
         self.opts = opts
@@ -422,11 +445,13 @@ class Scenario:
         self.rpc("debug.motion", {"action": "record_stop"})
         if not STRESS.wait(lambda: (self.rpc("debug.motion", {"action": "record_read"}) or {}).get("written"), 30, step=0.2):
             raise RuntimeError(f"the film was not written: {self.rpc('debug.motion', {'action': 'record_read'})}")
+        counts = self.rpc("debug.motion", {"action": "record_read"}) or {}
         frames = json.loads(Path(str(movie) + ".frames.json").read_text())
         rows = frames.get("frames", frames) if isinstance(frames, dict) else frames
         first = next((r[0] for r in rows if isinstance(r, list) and len(r) >= 3 and r[2]), None)
         if first is None:
             raise RuntimeError(f"{movie}: no frame in the movie ({len(rows)} frames listed)")
+        recorder = recorder_after(rows, first, t_trigger, counts)
         run = self.out / "runs" / name
         run.mkdir(parents=True, exist_ok=True)
         marks = run / "marks.txt"
@@ -457,6 +482,7 @@ class Scenario:
             probe.write_text("\n".join(kept) + ("\n" if kept else ""))
         result = GS.analyze(movie, marks, self.regions, run, label or name, text, probe, run / "frames")
         result["trigger_exit"] = code
+        result["recorder"] = recorder
         if code:
             result["ok"] = False  # a trigger that did nothing films nothing: "kept" is not a pass
             log(f"GSW-FLEET {name}: the trigger exited {code}: {str(said)[-600:]}")
@@ -631,20 +657,44 @@ class Scenario:
             return f"no dev-server.log at {src}"
         return "\n".join(src.read_text(errors="replace").splitlines()[-lines:])
 
-    def no_change_cause(self, kind, since_rows) -> str:
+    def no_change_cause(self, kind, since_rows, film=None) -> str:
         """Why warm run 0 of a save series drew nothing, named from what can be read: where the pages load from,
-        whether the save reached them (the in-page timing rows), and the dev server's last lines."""
+        whether the save reached them (the in-page timing rows), the film's own frames after the save, and the dev
+        server's last lines."""
         pages = self.page_sources()
         status = self.overlay_status()
         rows = self.timing_lines() - since_rows
-        if not any(isinstance(n, int) and n > 0 for n in pages.values()):
+        film = film if isinstance(film, dict) else {}
+        regions = [r for r in (film.get("regions") or {}).values() if isinstance(r, dict) and "error" not in r]
+        recorder = film.get("recorder") if isinstance(film.get("recorder"), dict) else {}
+        after = recorder.get("after_save") if isinstance(recorder.get("after_save"), dict) else {}
+        # Step 6a6776353c48 (cmux20-bench, 2026-12-03): every region had frames_after_trigger 0 (a 4.08 s film of 82
+        # frames, all before the save) while both chats' DOM held the GSW marker and the in-page clock drew a frame,
+        # and the cause read "drew out of the watched rect". A film with no frame after the save never saw the
+        # screen, so no rect could have shown it: name that first, with the recorder's own counts after the save.
+        no_frame = bool(regions) and all(not r.get("frames_after_trigger") for r in regions)
+        if no_frame:
+            video = film.get("video") or {}
+            cause = (f"the film has no frame after the save (recorder after it: {after.get('complete', '?')} complete, "
+                     f"{after.get('idle', '?')} idle, {after.get('other', '?')} other; save at "
+                     f"{recorder.get('save_at_s', '?')} s, last movie frame {recorder.get('last_movie_frame_s', '?')} s, "
+                     f"film {video.get('seconds', '?')} s)")
+            counts = recorder.get("counts") if isinstance(recorder.get("counts"), dict) else {}
+            if counts.get("stopped_by") or counts.get("stop_error"):
+                cause += f"; capture stopped by {counts.get('stopped_by') or '?'} {counts.get('stop_error') or ''}".rstrip()
+            if rows > 0:
+                cause += f"; the pages took the hot update ({rows} in-page timing rows)"
+        elif not any(isinstance(n, int) and n > 0 for n in pages.values()):
             cause = "the pages are not on the dev server (no /@vite/client script in chat-a or chat-b)"
         elif rows <= 0:
             cause = "the pages are on the dev server but the save reached none of them (no in-page hot-swap timing row)"
         else:
             cause = f"the pages took the hot update ({rows} in-page timing rows) but drew nothing in the watched region"
         marker = self.marker_dom(kind)
-        if rows > 0 and marker:
+        if rows > 0 and marker and no_frame:
+            shown = [k for k, m in marker.items() if m.get("marker")]
+            cause += f"; GSW marker in the DOM of chat-{','.join(shown) or 'none'}"
+        elif rows > 0 and marker:
             shown = [k for k, m in marker.items() if m.get("marker")]
             if not any(m.get("count") for m in marker.values()):
                 cause += f": no chat page has a {MARKERS[kind]} element, so the edit's component is not on the page"
@@ -655,7 +705,8 @@ class Scenario:
                 cause += (f": {MARKERS[kind]} holds the GSW marker in chat-{','.join(shown)}, so it re-rendered and drew "
                           "out of the watched rect, or under something that covers it")
         self.results["latency"][f"{kind}-cause"] = {"cause": cause, "pages": pages, "status": status, "marker": marker,
-                                                    "timing_rows": rows, "dev_server_log_tail": self.dev_log_tail()}
+                                                    "timing_rows": rows, "recorder": recorder,
+                                                    "dev_server_log_tail": self.dev_log_tail()}
         log(f"GSW-FLEET {kind}: warm run 0 showed no change: {cause}\n  pages: {pages}\n  marker: {marker}\n"
             f"  status: {status}\n  dev-server.log tail:\n{self.dev_log_tail()}")
         return cause
@@ -760,7 +811,7 @@ class Scenario:
                 results.append(result)
             elif watch and not result.get("error") and not any(
                     result.get("regions", {}).get(w, {}).get("first_change_ms") is not None for w in watch):
-                self.no_change_cause(kind, since_rows)
+                self.no_change_cause(kind, since_rows, result)
                 break
             time.sleep(0.5)
         if self.edit(edit, False) == "saved":
