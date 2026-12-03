@@ -32,8 +32,8 @@ import Testing
         try #require(AcpmuxSession(AcpmuxDeltaTests.json(#"{"sessionId":"\#(id)","harness":"claude","cwd":"/p","status":"\#(status)"}"#)))
     }
 
-    /// The hub's writes: one chat's row (a notice, a follow, a later page's row) names that chat; a
-    /// page or a whole list put in at once names none.
+    /// The hub's writes: one chat's row (a notice, a follow) names that chat; a page (the first
+    /// or a later one) or a whole list put in at once names none, nor does a row the cap lets go.
     @Test func theHubNamesTheChatEachWriteWasAbout() throws {
         let hub = AcpmuxHub()
         hub.sessions = ["a": try Self.session("a", status: "idle")]

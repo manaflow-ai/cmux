@@ -151,14 +151,16 @@ import Testing
 
     /// The detector: after the same changes, a reconnect and a refresh send the same requests
     /// and read the same rows from a Mac with 50 chats and one with 10,000. A phone read that
-    /// grows with the Mac's list fails here.
+    /// grows with the Mac's list fails here. The hub holds 10,000 chats' list capped
+    /// (``AcpmuxSessionCap``): not whole, but current to the cursor, so it follows all the same.
     @Test func aReconnectAndARefreshReadOnlyTheChangesWhateverTheListsSize() async throws {
         var reads: [(connect: [String], connectRows: Int, refresh: [String], refreshRows: Int)] = []
         for chats in [50, 10_000] {
             let mac = Mac(chats: chats)
             let (hub, _) = await Self.hubHoldingTheList(of: mac)
-            #expect(hub.listWhole)
-            #expect(hub.sessions.count == chats)
+            let capped = chats > AcpmuxSessionCap.limit
+            #expect(hub.listWhole == !capped)
+            #expect(capped ? hub.sessions.count <= AcpmuxSessionCap.limit : hub.sessions.count == chats)
             // Away: three chats change, one goes.
             for n in 0..<3 { mac.change("s\(n)") }
             mac.remove("s\(chats - 1)")
@@ -166,8 +168,8 @@ import Testing
             await hub.bind(Channel(mac))
             #expect(await hub.waitUntilReady(timeout: Self.wait, clock: ContinuousClock()))
             let connect = (mac.methods, mac.rowsRead)
-            #expect(hub.listWhole)
-            #expect(hub.sessions.count == chats - 1)
+            #expect(hub.listWhole == !capped)
+            #expect(capped ? hub.sessions.count <= AcpmuxSessionCap.limit : hub.sessions.count == chats - 1)
             #expect(hub.sessions["s1"]?.status == "running")
             #expect(hub.sessions["s\(chats - 1)"] == nil)
             // Pull to refresh after three more.
