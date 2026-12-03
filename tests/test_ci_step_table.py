@@ -72,6 +72,47 @@ class WebTestsLandGateTest(unittest.TestCase):
         self.assertFalse([n for n in routed if n.startswith("web-tests-")])
 
 
+class LandGateStepsInThePrTierTest(unittest.TestCase):
+    """A land_gate step runs whenever pr-pipeline's linux job runs a pull request's route, whatever its tier.
+
+    cmux#70405 (73e50e22065c) deleted the composer status code and left 15 string keys no source names. Its landing
+    head (f839fcd516c7, router run 46589799404) found the step table unreadable on the router's sparse checkout, so the
+    router ran "the whole linux route" with no --only list; pr-pipeline.yml ran it as `--tier pr`, which left out every
+    `tier = "push"` step, webviews-checks (land_gate, check:catalog-unused) among them. The pull request merged with
+    that check never run, and feat-cmux-next's webviews checks were red until 8cdd738732d1. #71308, #71350 and #71301
+    landed type errors the same way (web-typecheck is land_gate and push tier too)."""
+
+    CULPRIT = [  # #70405's own change, as the router's changed-paths file lists it
+        "webviews/src/agent-session/acpmux/ComposerStatusDot.tsx",
+        "webviews/src/agent-session/acpmux/composerStatusModel.ts",
+        "webviews/test/check-status-outside-dot.test.ts",
+    ]
+
+    def test_the_culprits_land_gate_steps_run_on_the_pr_tier(self) -> None:
+        t = ci_steps.load()
+        routed = ci_steps.route(t, self.CULPRIT, pr_scope=True, tier="pr").get("linux", [])
+        self.assertIn("webviews-checks", routed)
+
+    def test_every_routed_land_gate_step_is_in_the_pr_tier_route(self) -> None:
+        t = ci_steps.load()
+        gates = [s for s in t.steps.values() if s.land_gate and s.job == "linux"]
+        self.assertTrue(any(s.tier == "push" for s in gates), "no push-tier land_gate step left to check")
+        full = ci_steps.route(t, None, tier="full")
+        pr = ci_steps.route(t, None, tier="pr")
+        for step in gates:
+            with self.subTest(step=step.name):
+                self.assertEqual(step.name in pr.get(step.job, []), step.name in full.get(step.job, []))
+
+    def test_a_push_tier_step_without_land_gate_stays_out_of_the_pr_tier(self) -> None:
+        t = ci_steps.load()
+        pr = ci_steps.route(t, None, tier="pr")
+        plain = [s for s in t.steps.values() if s.tier == "push" and not s.land_gate]
+        self.assertTrue(plain)
+        for step in plain:
+            with self.subTest(step=step.name):
+                self.assertNotIn(step.name, pr.get(step.job, []))
+
+
 class VmImagePinsLandGateTest(unittest.TestCase):
     """A change a web test reads runs that test on its landing head (vm-image-pins, land_gate). 11-28: #64653,
     #64833 and #63946 landed with every web check skipped, and vm-image-manifest / vm-image-cmux-vm-lock went red in
@@ -2901,13 +2942,30 @@ class MacJobTest(unittest.TestCase):
         self.assertTrue(first.endswith("exit 0; }"), first)
         # head-compile.sh's verdict tests on macOS awk (the compile-check-fleet job reads verdicts on a Mac): routed by
         # their own named files alone, no glob and no Swift tier, so the router has nothing to narrow.
-        own_file_step = table.steps["head-compile-verdicts-macos"]
-        self.assertEqual(sorted(step.name for step in steps), [own_file_step.name, "mac-fast-tier"])
-        self.assertTrue(own_file_step.inputs and own_file_step.blocks)
-        for path in own_file_step.inputs:
-            self.assertTrue((ROOT / path).is_file(), path)
-        self.assertNotIn("mac_tiers.py", own_file_step.run)
-        steps = [step for step in steps if step.name != own_file_step.name]
+        named_only = {"lifecycle-accounts-walk"}
+        own_files = {"head-compile-verdicts-macos"}
+        own_inputs = {"ci-target-graph"}
+        self.assertEqual(sorted(step.name for step in steps),
+                         ["ci-target-graph", "head-compile-verdicts-macos", "mac-fast-tier"])
+        for step in [step for step in named if step.name in named_only]:
+            with self.subTest(step=step.name):
+                first = step.run.strip().splitlines()[0]
+                self.assertTrue(first.startswith(f'[ "${{CI_STEP_NAMED:-}}" = {step.name} ] || '), first)
+                self.assertTrue(first.endswith("exit 0; }"), first)
+        for step in [step for step in steps if step.name in own_files]:
+            with self.subTest(step=step.name):
+                self.assertTrue(step.inputs and step.blocks)
+                for path in step.inputs:
+                    self.assertTrue((ROOT / path).is_file(), path)
+                self.assertNotIn("mac_tiers.py", step.run)
+        for step in [step for step in steps if step.name in own_inputs]:
+            with self.subTest(step=step.name):
+                self.assertTrue(step.inputs and step.blocks and step.land_gate)
+                for path in step.inputs:
+                    if "*" not in path:
+                        self.assertTrue((ROOT / path).is_file(), path)
+                self.assertNotIn("mac_tiers.py", step.run)
+        steps = [step for step in steps if step.name not in own_files | own_inputs]
         canary = table.steps["swift-canary"]
         for step in steps + [canary]:
             with self.subTest(step=step.name):
