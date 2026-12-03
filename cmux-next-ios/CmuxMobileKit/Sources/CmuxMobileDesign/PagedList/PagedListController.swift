@@ -1,4 +1,6 @@
-#if os(iOS)
+        // The viewport's part with rows in it (not the insets above the first row or below the last).
+        let from = max(viewport.minY, 0), to = min(viewport.maxY, collectionView.contentSize.height)
+        guard top > from + 0.5 || bottom < to - 0.5,#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -1437,16 +1439,25 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     private var readerTop: CGFloat { collectionView.contentOffset.y + collectionView.adjustedContentInset.top }
 
-    /// The items in view, in order: the visible cells, or, when none of them lies in the viewport any
-    /// more, the layout's items there. Right after a restore moved the offset past every cell drawn (an
-    /// older page landing above the reader moves it thousands of points), the visible cells are still
-    /// the old viewport's until a pass makes the new ones: an anchor taken from them held no row, and
-    /// the next pass had no place to put the reader back after a row that sized there (I10-4).
+    /// The items in view, in order: the visible cells while they cover the viewport from its top to its
+    /// bottom, else the layout's items there. Right after a restore moved the offset (an older page
+    /// landing above the reader moves it thousands of points), the visible cells are still the old
+    /// viewport's until a pass makes the new ones: an anchor taken from them held no row, or missed the
+    /// rows at one end, and the next pass had no place to put the reader back after a row that sized
+    /// there (I10-4).
     private func itemsInView() -> [IndexPath] {
         let visible = collectionView.indexPathsForVisibleItems
         let viewport = collectionView.bounds
-        guard !visible.isEmpty, !visible.contains(where: { collectionView.layoutAttributesForItem(at: $0)?.frame.intersects(viewport) ?? false }),
-              let inView = layout.layoutAttributesForElements(in: viewport) else { return visible.sorted() }
+        var top = CGFloat.infinity, bottom = -CGFloat.infinity
+        for indexPath in visible {
+            guard let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { continue }
+            top = min(top, frame.minY)
+            bottom = max(bottom, frame.maxY)
+        }
+        // The viewport's part with rows in it (not the insets above the first row or below the last).
+        let from = max(viewport.minY, 0), to = min(viewport.maxY, collectionView.contentSize.height)
+        guard top > from + 0.5 || bottom < to - 0.5,
+              let inView = collectionView.collectionViewLayout.layoutAttributesForElements(in: viewport) else { return visible.sorted() }
         return inView.filter { $0.representedElementCategory == .cell }.map(\.indexPath).sorted()
     }
 
