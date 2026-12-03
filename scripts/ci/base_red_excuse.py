@@ -10526,6 +10526,16 @@ def stale_tested_base(repo: str, tested_base: str | None, base_run: dict, github
 # failure among its own (compare_window, one verdict); the first base verdict after the tested base is green and
 # tested a commit ahead of it; that commit is the fix sha written in the receipt. Any read that fails, or any rule
 # that does not hold, leaves the stale-base refusal standing.
+# Judged at the tested base (2026-12-03): the verdict that decides a stale-base red is the base's at the commit the
+# head's run tested, never the newest base pass. Green there: the red is the head's own (GreenAtTestedBase), and a
+# rerun on a newer base only repeats it. Red there with the same failure while a base verdict after it is red too:
+# the base stayed red for a while and the newest pass (BASE_RUN, a commit ahead of the tested base) bounds the fix,
+# so the red is still the base's of that moment and is excused, naming that range.
+class GreenAtTestedBase(Refused):
+    """fixed_after_tested_base's answer when the base passed the red job at the commit the head's run tested: the red
+    is the head's own, whatever the base did after that commit, so a rerun on a newer base is not what fixes it."""
+
+
 FIXED_AFTER_RUNS = 100  # base runs listed per slice of time after the tested base's commit time (one page)
 FIXED_AFTER_SLICE_MINUTES = 10  # one slice: a busy base ran 33 runs of one workflow in the 10 min after (measured)
 FIXED_AFTER_HOURS = 3  # the slices read, oldest first, until the first verdict after the tested base
@@ -10535,14 +10545,13 @@ FIXED_AFTER_JOB_READS = 8  # job lists read before and after the tested base, to
 def fixed_after_tested_base(repo: str, vrepo: str, base: str, name: str, head: tuple, view: "FailedView",
                             tested_base: str, base_run: dict, workflow, github, base_jobs: dict,
                             evidence: "Evidence", suites: "SuiteChecks", run_reads: dict, *,
-                            chromium_without_diagnostics: bool, flake_state: dict | None, workflow_name: str) -> str:
+                            chromium_without_diagnostics: bool, flake_state: dict | None, workflow_name: str,
+                            newest_passed: bool = False) -> str:
     """The audit line excusing red job NAME (HEAD: signature of VIEW) whose run tested TESTED_BASE, a base commit
     behind green BASE_RUN, when the base was red with the same failure at TESTED_BASE and the first base verdict
     after it is green (the rule above). Raises Refused naming the first part that does not hold."""
     if evidence.parent is not None:
         raise Refused("a stacked base's verdicts are its parent PR's checks, not base commits in order")
-    if head is UNPLACED or (not head[1] and not head[2]):
-        raise Refused("no failing test or error line to match with the base's red")
     commit = github.json(f"repos/{repo}/commits/{tested_base}")
     when = str((((commit if isinstance(commit, dict) else {}).get("commit") or {}).get("committer") or {})
                .get("date") or "")
@@ -10600,9 +10609,14 @@ def fixed_after_tested_base(repo: str, vrepo: str, base: str, name: str, head: t
                     if re.fullmatch(r"[0-9a-f]{40}", before) else None)
         if not isinstance(compared, dict) or compared.get("status") not in ("ahead", "identical"):
             raise Refused(f"run {red_run['id']}'s commit is not before the tested base {tested_base[:12]}")
+    if red_job.get("conclusion") == "success":
+        raise GreenAtTestedBase(f"{base} passed it at or before the tested base {tested_base[:12]} (run "
+                                f"{red_run['id']}), so the red is not the base's")
     if red_job.get("conclusion") != "failure":
         raise Refused(f"{base} was {red_job.get('conclusion')} on it at or before the tested base {tested_base[:12]} "
                       f"(run {red_run['id']}), so the red is not the base's")
+    if head is UNPLACED or (not head[1] and not head[2]):
+        raise Refused("no failing test or error line to match with the base's red")
     same = compare_window(vrepo, base, name, head, view,
                           [base_evidence(vrepo, base, name, red_run, red_job, github, run_reads)],
                           chromium_without_diagnostics, flake_state=flake_state, workflow=workflow_name,
@@ -10636,6 +10650,10 @@ def fixed_after_tested_base(repo: str, vrepo: str, base: str, name: str, head: t
         raise Refused(f"no {base} verdict for it in the {FIXED_AFTER_HOURS} h after the tested base "
                       f"{tested_base[:12]} was found")
     green_run, green_job = first
+    if green_job.get("conclusion") == "failure" and newest_passed:
+        # Still red after the tested base: BASE_RUN, the newest pass, is ahead of it (stale_tested_base's compare)
+        # and bounds the fix.
+        green_run, green_job = base_run, {"conclusion": "success"}
     if green_job.get("conclusion") != "success":
         raise Refused(f"the first {base} verdict after the tested base, run {green_run['id']}, is "
                       f"{green_job.get('conclusion')}")
@@ -10645,9 +10663,12 @@ def fixed_after_tested_base(repo: str, vrepo: str, base: str, name: str, head: t
     compared = github.json(f"repos/{repo}/compare/{tested_base}...{fix}?per_page=1")
     if not isinstance(compared, dict) or compared.get("status") != "ahead":
         raise Refused(f"{fix[:12]} is not ahead of the tested base {tested_base[:12]}")
-    # The fix is a commit in TESTED_BASE..FIX (FIX's own verdict is the first green one); both shas in full.
+    # The fix is a commit in TESTED_BASE..FIX (FIX's own verdict is the first green one, or the newest pass when the
+    # base stayed red after the tested base); both shas in full.
+    which = ("the first verdict after the tested base, green" if green_run is not base_run
+             else "the newest verdict, green; the base stayed red after the tested base until then")
     return (f"excused '{name}': red on its tested base, fixed after it (fix in {tested_base}..{fix}: {base} run "
-            f"{green_run['id']} at {fix} is the first verdict after the tested base, green; red at or before it in "
+            f"{green_run['id']} at {fix} is {which}; red at or before it in "
             f"run {red_run['id']} with the same failure: {same})")
 
 
@@ -11505,11 +11526,16 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                                 repo, vrepo, base, base_name, signature(view), view, got.tested_base, base_run,
                                 base_workflow, github, base_jobs, evidence, suites, run_reads,
                                 chromium_without_diagnostics=chromium_without_diagnostics, flake_state=flake_state,
-                                workflow_name=workflow_info.get("name", "")))
+                                workflow_name=workflow_info.get("name", ""),
+                                newest_passed=base_job.get("conclusion") == "success"))
                             continue
                         except (JobBudgetCut, *rate_limited_classes(), *unread_classes(),
                                 *broker_refused_classes()):
                             raise  # a read that never happened: the timed retry or tool error, as on every path
+                        except GreenAtTestedBase as green:
+                            raise Refused(f"'{name}' is this head's own red: its run {job.get('run_id')} merged this "
+                                          f"head into {got.tested_base[:12]}, and {green}; fix it on this head (a "
+                                          f"rerun on a newer {base} base repeats it)") from None
                         except Exception as not_fixed:  # noqa: BLE001 (any other failure: the refusal stands)
                             fixed_after = not_fixed
                     raise Refused(f"'{name}' tested a stale base: its run {job.get('run_id')} merged this head into "

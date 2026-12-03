@@ -435,12 +435,32 @@ class FixedAfterTestedBase(unittest.TestCase):
         self.assertIn(excuse.INCOMPLETE, said)
         self.assertNotIn("tested a stale base", said)
 
+    def test_a_base_green_at_the_tested_base_makes_the_red_the_heads_own(self):
+        # Judged at the tested base, not at the newest base pass: the base passed there, so a rerun on a newer base
+        # repeats the red, and the refusal says to fix it on this head.
+        verdict, said = self.judged(FixedAfterTestedBaseGitHub(red="success"))
+        self.assertEqual(verdict, "refused")
+        self.assertIn(f"'{SWIFT}' is this head's own red: its run 10 merged this head into {STALE_TESTED_BASE[:12]}, "
+                      f"and feat-cmux-next passed it at or before the tested base {STALE_TESTED_BASE[:12]} (run 30)",
+                      said)
+        self.assertIn("fix it on this head", said)
+        self.assertNotIn("tested a stale base", said)
+        self.assertNotIn("merge the feat-cmux-next base and rerun", said)
+
+    def test_a_base_still_red_after_the_tested_base_is_bounded_by_the_newest_pass(self):
+        # Red at the tested base with the same failure, red on the first verdict after it too, green on the newest
+        # (run 20): the red is the base's at the tested base, fixed in the range up to the newest pass.
+        verdict, said = self.judged(FixedAfterTestedBaseGitHub(after="failure"))
+        self.assertEqual(verdict, "excused", said)
+        self.assertIn(f"excused '{SWIFT}': red on its tested base, fixed after it (fix in {STALE_TESTED_BASE}.."
+                      f"{NEW_BASE_SHA}: feat-cmux-next run 20 at {NEW_BASE_SHA} is the newest verdict, green; the "
+                      "base stayed red after the tested base until then; red at or before it in run 30",
+                      "\n".join(said))
+
     def test_every_other_shape_keeps_the_stale_base_refusal(self):
         cases = {
-            "base green at or before the tested base": dict(red="success"),
             "the head's failure is not the base's": dict(red_log=log(SWIFT, TEST_STEP, OTHER,
                                                                      "##[error]1 red tests: palette()")),
-            "first verdict after it red": dict(after="failure"),
             "fix not ahead of the tested base": dict(fix_status="behind"),
             "commit time unread": dict(commit_time=None),
         }
