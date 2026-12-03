@@ -1003,6 +1003,10 @@ function ComposerFrame({
   }, [sessionId]);
   /// Shell mode: plain monospace field, Enter runs a command. The markdown prompt stays mounted beneath, keeping its draft.
   const [shell, setShell] = useState(false);
+  /// A send the chat's sign-in held: only then does the line over the field say why. Until then the
+  /// model menu's account card is the one place a sign-in shows. A cleared hold forgets it.
+  const [authAsked, setAuthAsked] = useState(false);
+  if (authAsked && !authBlock) setAuthAsked(false);
   const [shellText, setShellText] = useState("");
   const shellRef = useRef({ shell, shellText });
   const shellField = useRef<HTMLTextAreaElement>(null);
@@ -2053,6 +2057,7 @@ function ComposerFrame({
       return true;
     }
     // The folder's trust question is open: the prompt stays.
+    if (authBlock) setAuthAsked(true);
     if (authBlock || authBlocked || blockSend || (blocked?.reason && !force)) return false;
     // The host has not taken the last prompt yet: Enter sends no copy, and the composer says so.
     if (sending.current) {
@@ -3367,7 +3372,7 @@ function ComposerFrame({
           {t(remote.note)}
         </p>
       )}
-      {!remote.note && authBlock && !authChecking && (
+      {!remote.note && authBlock && authAsked && !authChecking && (
         <p className="acpmux-composer-remote-note acpmux-composer-trust-note" role="alert">
           {authBlock}
         </p>

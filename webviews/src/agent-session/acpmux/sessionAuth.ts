@@ -211,16 +211,13 @@ export function authText(auth: SessionAuth | undefined, t: Translate = translate
   return label;
 }
 
-/// The model chip's word before the model. A chat whose machine is down gets none: the link is the
-/// machine's, not the model's, and the quiet row's machine link says it in the sidebar's words
-/// (MachineLinkStatus.tsx); "Unavailable" there read as the model being unavailable. The chip's
-/// label (authText) still names the cause.
+/// The model chip's word before the model: "Unavailable" for a route that does not answer, else none.
+/// A sign-in never shows on the chip, for any harness: it is the model menu's account card's alone
+/// (QuickModelColumns.tsx). A chat whose machine is down gets none either: the link is the machine's,
+/// not the model's, and the quiet row's machine link says it in the sidebar's words
+/// (MachineLinkStatus.tsx). The chip's label (authText) still names the cause.
 export function authChipText(auth: SessionAuth | undefined, t: Translate = translate): string | undefined {
-  return authBlocksSend(auth)
-    ? authLoginText(auth, t)
-    : auth?.state === "routeUnreachable"
-      ? t("picker.unavailable")
-      : undefined;
+  return auth?.state === "routeUnreachable" ? t("picker.unavailable") : undefined;
 }
 
 export const canSessionLogin = (auth: SessionAuth | undefined): boolean =>

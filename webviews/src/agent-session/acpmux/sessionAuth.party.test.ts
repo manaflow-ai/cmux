@@ -102,10 +102,11 @@ const cases: { name: string; auth: SessionAuth; words: string; fix: string }[] =
 ];
 
 for (const { name, auth, words, fix } of cases) {
-  test(`${name}: the notice names it, and the chip and the button say the same fix`, () => {
+  test(`${name}: the notice names it and the button says the fix; the chip says nothing`, () => {
     expect(authText(auth, translate)).toBe(words);
     expect(authLoginText(auth, translate)).toBe(fix);
-    expect(authChipText(auth, translate)).toBe(fix);
+    // A sign-in is the account card's alone, never the model chip's.
+    expect(authChipText(auth, translate)).toBeUndefined();
   });
 }
 

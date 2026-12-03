@@ -2823,9 +2823,10 @@ export function NewTabScreen(props: Props) {
         data-icon-column={iconColumn}
         data-attachment-view={attachmentView}
       >
-        {signedOut ? (
-          // Signed out: say so before sending, say what to do first after a try, and offer the two fixes
-          // in place (first-run findings row 5).
+        {signedOut && signInAsked ? (
+          // Signed out: the model menu's account card says so; only a Return or Send the sign-in held
+          // draws this line, so a send is never silent (first-run findings row 5). Another harness
+          // picked reads its own sign-in, and the line goes with the old one's.
           <div className="acpmux-composer-remote-note nt-signed-out" role="alert">
             <span className="nt-signed-out-text">
               {signInAsked && signInFirst ? <strong>{signInFirst}</strong> : null}

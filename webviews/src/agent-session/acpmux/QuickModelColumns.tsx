@@ -28,7 +28,7 @@ import { isDefaultChoice, modelIdName } from "./defaultChoice";
 import { useT } from "./i18n";
 import { OnNewTab } from "./newTabComposer";
 import { isModelRouterKind } from "./routerKinds";
-import { authLoginText, authText, canSessionLogin } from "./sessionAuth";
+import { authBlocksSend, authText, canSessionLogin } from "./sessionAuth";
 import { signInName, useChatAccounts, type ChatAccount } from "./chatAccounts";
 import { QuickModelMenu, StarIcon, UsedMark } from "./QuickModelMenu";
 import { ClaudeConnectRow } from "./ClaudeConnectRow";
@@ -1207,8 +1207,13 @@ function Columns({
   // Only while the chat is known to be on its default: routes read with none bound (or none to read, a Cloud chat), and no account picked in this opening, whose agent has not reported yet.
   const onDefault = !account || (!!accounts.list && !accounts.list.active && !accounts.picked);
   const signIn = onChatTab && !activeAccount && onDefault ? signInName(menu.signIn) : undefined;
-  const signedOut = (!!owner?.note && !!owner.logIn) || (onChatTab && !!auth && canSessionLogin(auth.verdict));
+  // The chat's sign-in shows only here, on the account card of the chat's own harness: never as a strip
+  // over the lists, on another harness's tab, or on the model chip (one place, every harness).
+  const chatSignedOut = onChatTab && !!auth && authBlocksSend(auth.verdict);
+  const signedOut = (!!owner?.note && !!owner.logIn) || chatSignedOut;
   const authNote = auth ? authText(auth.verdict, t) : undefined;
+  // The strip under the search keeps what no account fixes: an unreachable machine or route.
+  const reachNote = auth && !authBlocksSend(auth.verdict) ? authNote : undefined;
   // No harness (empty Starred tab) or one this Mac lacks: no account to open. Empty Starred draws a plain person ring, not a button; a missing harness draws nothing. The corner keeps the avatar's size so nothing moves.
   const avatarShown = !!owner && !owner.setUp;
   const routeFace: Face | undefined = hasOtherRoutes && owner ? { id: owner.id, name: owner.name } : undefined;
@@ -1234,9 +1239,11 @@ function Columns({
   // The harness by its own name ("Claude Code (sr2 internal)"), not its tab's ("Claude Code"), unless the name above already is it.
   const accountHarness = owner && faceName !== owner.name ? owner.name : ownerName;
   const faceDetail = signedOut
-    ? owner?.logInLabel
-      ? ownerName
-      : t("picker.signInToUse", { harness: ownerName })
+    ? chatSignedOut && authNote
+      ? authNote
+      : owner?.logInLabel
+        ? ownerName
+        : t("picker.signInToUse", { harness: ownerName })
     : [onChatTab && activeAccount ? kindLabel(activeAccount.kind) : undefined, accountHarness]
         // Never the name again under itself ("Claude Code / Claude Code", cmux#66053): a harness
         // whose default route is named as the harness has nothing more to say there.
@@ -1339,7 +1346,7 @@ function Columns({
       : []),
   ];
   const accountsLoading = onChatTab && !!account && !accounts.list;
-  const canSignIn = signedOut && (!!owner?.logIn || (onChatTab && !!auth?.onLogin));
+  const canSignIn = signedOut && (!!owner?.logIn || (onChatTab && !!auth?.onLogin && canSessionLogin(auth.verdict)));
 
   // The account card is its own popover under the avatar, floating over the menu (cmux#66053): the menu keeps its size and all models and providers stay reachable. In the menu's flow (cmux#63232) it cut the lists off. Rendered inside the frame so its presses and keys reach the frame's handlers.
   const card = (
@@ -1768,36 +1775,17 @@ function Columns({
             </div>
             <div className="acpmux-cols-strips">
               <hr className="acpmux-cols-sep" />
-              {/* The chat's own readiness (an expired login, a route that needs sign-in, an unreachable
-              machine), whatever tab or search shows: the avatar is the account, not the readiness. */}
-              {auth && authNote && (
+              {/* What no account fixes (an unreachable machine or route), whatever tab or search shows. A
+              sign-in is the account card's (above): the avatar is where accounts change. */}
+              {auth && reachNote && (
                 <>
                   <div className="acpmux-cols-auth">
-                    <span>{authNote}</span>
-                    {/* The actions move as one group: beside the words when they fit, else on their own line. */}
-                    {((canSessionLogin(auth.verdict) && auth.onLogin) || auth.onRefresh) && (
+                    <span>{reachNote}</span>
+                    {auth.onRefresh && (
                       <div className="acpmux-cols-auth-actions">
-                        {canSessionLogin(auth.verdict) && auth.onLogin && (
-                          <button
-                            type="button"
-                            className="acpmux-cols-update-action"
-                            onClick={() => {
-                              close();
-                              auth.onLogin?.();
-                            }}
-                          >
-                            {authLoginText(auth.verdict, t)}
-                          </button>
-                        )}
-                        {auth.onRefresh && (
-                          <button
-                            type="button"
-                            className="acpmux-cols-update-action"
-                            onClick={() => auth.onRefresh?.()}
-                          >
-                            {t("harnesses.checkAgain")}
-                          </button>
-                        )}
+                        <button type="button" className="acpmux-cols-update-action" onClick={() => auth.onRefresh?.()}>
+                          {t("harnesses.checkAgain")}
+                        </button>
                       </div>
                     )}
                   </div>
