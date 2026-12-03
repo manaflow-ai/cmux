@@ -585,7 +585,7 @@ impl Hub {
     /// a failed append): what the host reported is then unknown.
     fn reported_by_left_host(&self, session: &Session) -> Option<FullAccessView> {
         use crate::rpc::method;
-        let own = session.meta().agent_session_id;
+        let own = session.read_meta(|m| m.agent_session_id.clone());
         let own = known_id(own.as_deref());
         let mut modes: Option<Value> = None;
         let mut mode: Option<String> = None;

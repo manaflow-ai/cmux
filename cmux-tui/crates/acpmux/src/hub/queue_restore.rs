@@ -33,7 +33,7 @@ impl Hub {
         only: Option<&str>,
         from: Option<(u64, &QueueCarry)>,
     ) -> Option<QueueCarry> {
-        if session.meta().status == SessionStatus::Closed {
+        if session.read_meta(|m| m.status) == SessionStatus::Closed {
             return None;
         }
         let after = from.map_or(0, |(seq, _)| seq);
@@ -61,7 +61,7 @@ impl Hub {
         let mut digests = queue_waiting::Digests::default();
         let mut branch = match carried {
             Some(c) => c.git_branch.clone(),
-            None => session.meta().git_branch,
+            None => session.read_meta(|m| m.git_branch.clone()),
         };
         // Past the restore point, and what was changed here but is not in the journal yet
         // (`kept_unstored`).

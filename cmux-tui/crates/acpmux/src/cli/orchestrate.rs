@@ -564,7 +564,7 @@ pub(crate) fn split_target(spec: &str) -> (String, Option<String>) {
 }
 
 /// `HARNESS[/MODEL]` as written.
-fn split_target_raw(spec: &str) -> (String, Option<String>) {
+pub(crate) fn split_target_raw(spec: &str) -> (String, Option<String>) {
     match spec.split_once('/') {
         Some((h, m)) if !m.is_empty() => (h.to_owned(), Some(m.to_owned())),
         Some((h, _)) => (h.to_owned(), None),

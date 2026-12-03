@@ -378,7 +378,7 @@ impl Hub {
         stops: u64,
     ) -> Result<Arc<ChildAgent>, RpcError> {
         let Some(checked) = checked else { return self.ensure_child(session, launch, stops).await };
-        let cwd = session.meta().cwd;
+        let cwd = session.read_meta(|m| m.cwd.clone());
         checked.still_at(&cwd)?;
         let pinned = self.ensure_child(session, launch, stops);
         let started = Box::pin(crate::cwd_pin::CwdPin::scope(checked.pin, pinned)).await;
@@ -394,7 +394,7 @@ impl Hub {
         session: &Arc<Session>,
         checked: &CheckedFolder,
     ) -> Result<(), RpcError> {
-        let cwd = session.meta().cwd;
+        let cwd = session.read_meta(|m| m.cwd.clone());
         checked.still_at(&cwd)?;
         let started =
             Box::pin(crate::cwd_pin::CwdPin::scope(checked.pin, self.child_for(session))).await;

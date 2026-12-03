@@ -1,5 +1,7 @@
 //! Parity tests for the `tokens` area: each module pins what the Swift code returns today.
 
+#[path = "tokens/chrome.rs"]
+mod chrome;
 #[path = "tokens/corner_flush.rs"]
 mod corner_flush;
 #[path = "tokens/density.rs"]
@@ -16,6 +18,8 @@ mod metrics;
 mod omnibar_ink;
 #[path = "tokens/plus_button.rs"]
 mod plus_button;
+#[path = "tokens/settings.rs"]
+mod settings;
 #[path = "tokens/sidebar_toggle.rs"]
 mod sidebar_toggle;
 #[path = "tokens/text.rs"]

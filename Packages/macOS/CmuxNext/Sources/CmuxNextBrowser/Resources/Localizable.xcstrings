@@ -30674,7 +30674,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ can’t share your screen: Screen Recording is off for %2$@. Turn on %3$@ in System Settings › Privacy & Security › Screen & System Audio Recording, then quit and reopen %4$@."
+            "value": "%1$@ can’t share your screen: Screen Recording is off for %2$@. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on %3$@; reopen %4$@."
           }
         }
       }

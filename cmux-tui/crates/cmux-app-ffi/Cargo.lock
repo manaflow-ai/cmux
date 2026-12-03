@@ -514,6 +514,7 @@ dependencies = [
  "plist",
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -592,6 +593,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -660,6 +662,7 @@ name = "cmux-layout-reducer"
 version = "0.1.0"
 dependencies = [
  "cmux-action-catalog",
+ "cmux-motion",
  "serde",
  "serde_json",
  "unicode-normalization",
@@ -833,7 +836,7 @@ dependencies = [
 name = "cmux-screen-stream"
 version = "0.1.0"
 dependencies = [
- "base64",
+ "cmux-rd-screen",
  "serde",
  "serde_json",
 ]
@@ -961,6 +964,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-normalization",
  "unicode-segmentation",
  "uuid",
 ]

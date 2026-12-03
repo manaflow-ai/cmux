@@ -1143,6 +1143,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     let local_app_file = local_app.as_ref().map(|a| a.path().to_owned());
     let peer_file = peer.as_ref().map(|a| a.path().to_owned());
     let carrier_file = crate::server::carrier::start(&hub, &home()).await;
+    #[cfg(unix)]
+    hung_holder::step("carrier");
     // A fleet host takes a new channel build within a minute (`cli/host_update_watch.rs`), only
     // from the daemon `acpmux.service` runs: one in another home (a test's, a second daemon's) leaves it.
     if home() == crate::config::default_home() {

@@ -797,13 +797,227 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
+  # Compile breaks, on every pull request head the router starts this workflow for, in minutes. Leo, 2026-11-29: "you
+  # guys absolutely need to be rushing to fix compile breaks man and compile breaking logic needs to be part of
+  # fast-guards absolutely". Before, a feat-cmux-next pull request compiled nothing here: resolve and fast-gates skip a
+  # same-repository head for the land tier, `clippy (changed cmux-tui packages)` (cmux-tui-spec.yml) skips it too and
+  # runs after the merge, and the Swift canary (ci/steps.toml swift-canary, inside the pipeline's linux job) hands a
+  # fleet `fail` to the Mac fallback instead of failing, so a break went red 15+ min after the push or only after the
+  # merge. These jobs carry no land-tier rule (as cmux-next-compile-preflight.yml's web build does): a draft skips them
+  # (it is gated when marked ready, as the gates are), and so does a label other than full-ci or ready-to-land. They
+  # are additive: vars.CI_FAST_COMPILE=0 turns them off. compile-route reads only git (the merge commit's two
+  # parents) and starts the Swift job for a macOS package's Swift change, the Rust job for a cmux-tui Rust change.
+  compile-route:
+    name: compile route
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && format('{0}', vars.CI_FAST_COMPILE) != '0' && !(github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      swift: ${{ steps.route.outputs.swift }}
+      rust: ${{ steps.route.outputs.rust }}
+    steps:
+      - name: Checkout the merge ref
+        if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 3
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &compile-route-sparse |
+            /.gitmodules
+
+      - name: "Pool mirror: checkout the merge ref"
+        if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 3
+        env:
+          SHA: ${{ github.sha }}
+          TOKEN: ${{ github.token }}
+          SPARSE: *compile-route-sparse
+        run: *pool-checkout
+
+      - name: Route the change to the compile checks
+        id: route
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          swift=false rust=false
+          if base="$(git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null && git rev-parse HEAD^1)"; then
+            changed="$(git diff --no-renames --name-only "$base" HEAD)"
+            # The app the build fleet's Debug compile builds is CmuxNext and the macOS packages it links.
+            grep -qE '^Packages/macOS/.+(\.swift|/Package\.resolved)$' <<<"$changed" && swift=true
+            # What cmux-tui-clippy-changed.py reads as a member change, the lock, the pin or the cargo config.
+            grep -qE '^cmux-tui/.+\.rs$|^cmux-tui/(.+/)?Cargo\.(toml|lock)$|^cmux-tui/(rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$|^\.cargo/config\.toml$' <<<"$changed" && rust=true
+          else
+            echo "no merge commit (the head conflicts with its base): nothing to route"
+          fi
+          echo "swift=$swift rust=$rust"
+          { echo "swift=$swift"; echo "rust=$rust"; } >> "$GITHUB_OUTPUT"
+
+  # The build fleet's Debug compile of the app at the pull request's head (fleet_compile_result.py --phase app-debug,
+  # the swift-canary step's record; naming the pull request submits it, so this read starts it at the push, not when
+  # the pipeline's linux job gets there). A `fail` is red here at once, with the fleet's first error and log; no
+  # verdict (none, down) is a warning and leaves the canary and its Mac fallback to judge. A fork's head is not
+  # compiled by the fleet.
+  compile-swift:
+    name: compile (Swift app, build fleet)
+    needs: compile-route
+    if: ${{ !cancelled() && needs.compile-route.outputs.swift == 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the reader
+        if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 3
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &compile-swift-sparse |
+            /scripts/ci/fleet_compile_result.py
+
+      - name: "Pool mirror: checkout the reader"
+        if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 3
+        env:
+          SHA: ${{ github.sha }}
+          TOKEN: ${{ github.token }}
+          SPARSE: *compile-swift-sparse
+        run: *pool-checkout
+
+      - name: The build fleet's Debug compile of the app at the head
+        timeout-minutes: 22
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -uo pipefail
+          # --wait 1260: the job's 25 min less checkout; --no-record 180, as swift-test-compile reads it (the controller
+          # answers 404 until a webhook names this head as the pull request's).
+          word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$HEAD_SHA" --repo "$GITHUB_REPOSITORY" --pr "$PR" \
+            --phase app-debug --wait 1260 --no-record 180)" || word=none
+          case "$word" in
+            pass) echo "the build fleet compiled and linked the app at $HEAD_SHA (Debug)" ;;
+            fail)
+              echo "::error title=Swift compile::the app does not compile at $HEAD_SHA (the build fleet's Debug compile; its first error and log are above). Fix it before anything else runs: \`cmux-ci compile-check --ref $HEAD_SHA --app\`"
+              echo "- the app does not compile at \`$HEAD_SHA\` (build fleet, Debug)" >> "$GITHUB_STEP_SUMMARY"
+              exit 1 ;;
+            superseded) echo "a newer head of this pull request replaced $HEAD_SHA; its own run reads its compile" ;;
+            *) echo "::warning title=Swift compile::no fleet verdict ($word) at $HEAD_SHA; the pipeline's Swift canary and its Mac fallback judge it" ;;
+          esac
+
+  # `cargo clippy --keep-going` on the cmux-tui members the change touches and their dependents, failing only on a
+  # compile error (cmux-tui-clippy-changed.py, the required clippy check's own script and rules, with its base-red
+  # skips), on the warm target the clippy job reads: the pool's warm clippy target, else the shared rust-cache, never
+  # saved here. The lints, the panic ratchet and the frame work contracts stay in that job.
+  compile-rust:
+    name: compile (changed cmux-tui crates)
+    needs: compile-route
+    if: ${{ !cancelled() && needs.compile-route.outputs.rust == 'true' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      GHOSTTY_ZIG_SOURCE: ghostty-next
+      CMUX_GHOSTTY_SRC: ""
+      CMUX_GHOSTTY_VT_ZIG_CPU: baseline
+    steps:
+      - name: Checkout
+        if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: "Pool mirror: checkout"
+        if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 6
+        env:
+          SHA: ${{ github.sha }}
+          TOKEN: ${{ github.token }}
+          SPARSE: ""
+        run: *pool-checkout
+
+      - name: Install Linux build dependencies
+        timeout-minutes: 5
+        run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
+
+      - name: Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)
+        timeout-minutes: 5
+        run: bash scripts/ci/init-submodule.sh ghostty-next
+
+      - name: Install zig
+        timeout-minutes: 5
+        run: ./scripts/install-zig-ci.sh
+
+      - name: Set up pinned Rust
+        timeout-minutes: 5
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      - name: Cap cargo jobs at this runner's memory
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
+          [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
+          jobs="$(bash "$s" 2>/dev/null || true)"
+          [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
+
+      - name: Link the pool warm clippy target
+        id: pool-link
+        if: ${{ format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0' && startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 4
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          disk="$(bash scripts/ci/machine-channel-warm-target.sh pool-dir clippy-x86_64-unknown-linux-gnu)"
+          [[ -n "$disk" ]] || exit 0
+          hit="$(bash scripts/ci/machine-channel-warm-target.sh probe "$disk" clippy-x86_64-unknown-linux-gnu)"
+          echo "pool warm clippy target: $hit at $disk"
+          [[ "$hit" == hit ]] || exit 0
+          bash scripts/ci/machine-channel-warm-target.sh restore "$disk" clippy-x86_64-unknown-linux-gnu
+          if [[ "$(readlink cmux-tui/target 2>/dev/null || true)" == "$disk/target" ]]; then echo "linked=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Restore the cargo build cache
+        if: ${{ steps.pool-link.outputs.linked != 'true' }}
+        timeout-minutes: 6
+        continue-on-error: true
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
+          add-rust-environment-hash-key: false
+          cache-bin: false
+          workspaces: cmux-tui -> target
+          shared-key: cmux-tui-pr-clippy-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          save-if: false
+
+      - name: Compile the changed cmux-tui crates and their dependents
+        timeout-minutes: 25
+        run: |
+          set -uo pipefail
+          base="$(git rev-parse HEAD^1)"
+          start=$SECONDS
+          python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base"; rc=$?
+          echo "- cmux-tui compile (clippy, compile errors only): $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+
   # Only on a dispatch whose prepare found a lowered panic-ratchet row the PR
   # changes (cmux_next_fast_gates.py ratchet_needed). The clippy setup is
   # cmux-tui-spec.yml's clippy job's, and its cargo cache is read, never saved.
   panic-ratchet:
     name: panic ratchet (lowered baseline)
     needs: [resolve, fast-gates]
-    if: ${{ (!cancelled() && needs.fast-gates.outputs.ratchet == 'true') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    # Agent gate: a person's pull request skips it (Leo 2026-11-29, scripts/ci/pr_author.py).
+    if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && ((!cancelled() && needs.fast-gates.outputs.ratchet == 'true') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 40
     permissions:
@@ -892,6 +1106,10 @@ jobs:
     outputs:
       state: ${{ steps.status.outputs.state }}
     steps:
+      - name: Record the job's deadline for rate-limit waits
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 15 * 60 ))" >> "$GITHUB_ENV"'
+
       # The cmux-bot App's own REST budget, as pr-router.yml's cmux/land-tier and cmux-next.yml's same-tree statuses
       # post with. The job's GITHUB_TOKEN draws on the repository's budget, which every workflow drains: on
       # 2026-11-25 run 45554419892 judged cmux#46179 green, its post was refused for that budget and ended green,
@@ -1015,6 +1233,12 @@ jobs:
               exit 1
             fi
             echo "::warning title=GitHub API budget::$CONTEXT ($state) refused for the rate limit on every token (try $tries); posting again in ${soonest}s"
+            # The job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.sh): a wait the runner would cut off is a named red, not a cancel.
+            if [ -n "${JOB_END_EPOCH:-}" ] && [ "${soonest:-0}" -gt $((JOB_END_EPOCH - 90 - $(date +%s))) ]; then
+              until_z="$(date -u -d "@$(($(date +%s) + soonest))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + soonest))" +%H:%MZ)"
+              echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting ${soonest}s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
+              exit 1
+            fi
             sleep "$soonest"
           done
 
@@ -1023,6 +1247,29 @@ jobs:
     name: head fail-fast after fast gates
     needs: fast-gates
     if: ${{ (failure() && needs.fast-gates.result == 'failure' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && format('{0}', vars.CI_HEAD_FAIL_FAST) != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    uses: ./.github/workflows/head-fail-fast.yml
+    with:
+      workflow: cmux-next-fast-gates.yml
+    permissions:
+      actions: write
+      contents: read
+
+  # The same for a compile job's own red: a head that does not compile cancels its other heavy runs.
+  compile-swift-fail-fast:
+    name: head fail-fast after the Swift compile
+    needs: compile-swift
+    if: ${{ (failure() && needs.compile-swift.result == 'failure' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && format('{0}', vars.CI_HEAD_FAIL_FAST) != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    uses: ./.github/workflows/head-fail-fast.yml
+    with:
+      workflow: cmux-next-fast-gates.yml
+    permissions:
+      actions: write
+      contents: read
+
+  compile-rust-fail-fast:
+    name: head fail-fast after the Rust compile
+    needs: compile-rust
+    if: ${{ (failure() && needs.compile-rust.result == 'failure' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && format('{0}', vars.CI_HEAD_FAIL_FAST) != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     uses: ./.github/workflows/head-fail-fast.yml
     with:
       workflow: cmux-next-fast-gates.yml

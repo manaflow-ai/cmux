@@ -1419,6 +1419,21 @@ class CountTests(unittest.TestCase):
         self.assertEqual(got["cloud.machine.evicted"], {"event": "cloud.machine.evicted", "reason": "idle"})
         self.assertEqual(got["machine.reap_stranded"], {"msg": "machine.reap_stranded", "mode": "warn", "why": "dirty"})
 
+    def test_count_splits_delete_lines_by_owner_kind_with_no_ids(self):
+        # interim coordinator 2026-11-29: split each 7-day count line into our machines and customers', with no ids.
+        def evicted(kind, machine):
+            return event({"level": "warn", "event": "cloud.machine.evicted", "stream": "team-object-1", "team": TEAM,
+                          "machine": machine, "reason": "failed_create", "evict_at": 1, "archive": None,
+                          **({"owner_kind": kind} if kind is not None else {})}, status=200)
+        lines = [evicted("user", VM), evicted("user", "vm_other"), evicted("ours", VM), evicted("Acme Corp", VM),
+                 evicted(None, VM)]
+        _, rows = logs.count_totals({"cloud.machine.evicted": (lines, 1, 0)}, 1)
+        got = {r.get("owner_kind"): r["n"] for r in rows}
+        self.assertEqual(got, {"user": 2, "ours": 1, "other": 1, None: 1})
+        text = json.dumps(rows)
+        for secret in (TEAM, VM, "vm_other", "Acme"):
+            self.assertNotIn(secret, text)
+
     def test_count_refuses_free_text_needles_and_more_than_seven_days(self):
         for inputs, want in (({"needles": "hunter2 words"}, "msg literals"),
                              ({"needles": "machine.reaped", "days": "8"}, "days: 1-7"),

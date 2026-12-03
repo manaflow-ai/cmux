@@ -362,6 +362,10 @@ refuse_dirty_source() {
   exit 1
 }
 
+# The job's deadline (JOB_END_EPOCH): no rate-limit wait sleeps into the runner's kill.
+[ -f "$(dirname "${BASH_SOURCE[0]}")/../ci/job_deadline.sh" ] && . "$(dirname "${BASH_SOURCE[0]}")/../ci/job_deadline.sh"
+type job_deadline_fits >/dev/null 2>&1 || job_deadline_fits() { return 0; }
+
 # GitHub API rate limits wait instead of failing. The installation's REST
 # budget is shared by every workflow; when it hit 0 (2026-10-30, 06:48Z to
 # 07:25Z), every feat-cmux-next push's path routing read the artifacts runs as
@@ -444,7 +448,7 @@ github_get() {
       spare_at=$(( spare_at + 1 ))
       continue
     fi
-    if (( $(date +%s) + wait > rate_limit_deadline )); then
+    if (( $(date +%s) + wait > rate_limit_deadline )) || ! job_deadline_fits "$wait" "GitHub read ${url%%\?*}"; then
       echo "note: GitHub API rate limit (HTTP $status) on ${url%%\?*}: it resets in ${wait}s, past this check's rate-limit wait (CMUX_TUI_TREE_RATE_LIMIT_WAIT_SECONDS=$rate_limit_budget)" >&2
       rm -f "$headers"; return 4
     fi

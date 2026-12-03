@@ -261,7 +261,7 @@ impl Hub {
             resident,
             busy: resident && matches!(status, SessionStatus::Running | SessionStatus::Waiting),
             hibernated_at: (hibernated && !resident)
-                .then(|| session.meta().hibernated_ms)
+                .then(|| session.read_meta(|m| m.hibernated_ms))
                 .filter(|ms| *ms != 0),
             policy: Some(WirePolicy {
                 name: self.idle_policy().name().to_owned(),

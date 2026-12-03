@@ -87,7 +87,7 @@ impl Hub {
         model: &str,
         asked: bool,
     ) -> Option<crate::catalog::CatalogHarness> {
-        let harness = session.meta().harness;
+        let harness = session.read_meta(|m| m.harness.clone());
         let profile = self.config.read().await.profile(&harness).cloned()?;
         if let Some(entry) = crate::hub::models_view::curated_for(&self.catalog, &harness, &profile)
         {
@@ -118,7 +118,7 @@ impl Hub {
         session: &Session,
         asked: bool,
     ) -> Option<(String, String)> {
-        if session.meta().capacity_fallback.is_some() {
+        if session.read_meta(|m| m.capacity_fallback.clone()).is_some() {
             return None;
         }
         let running = Self::running_model(session)?;
@@ -207,7 +207,7 @@ impl Hub {
     /// `HOST/NAME` of `session`, for a log line.
     fn who(session: &Session) -> String {
         let host = crate::pairing::machine_name();
-        let name = Some(session.meta().name).filter(|n| !n.is_empty());
+        let name = Some(session.read_meta(|m| m.name.clone())).filter(|n| !n.is_empty());
         format!("{host}/{}", name.unwrap_or_else(|| session.id.clone()))
     }
 

@@ -361,9 +361,8 @@ public struct LaunchShellPaths {
     /// The first part of every image key, from the bundle's version and commit: a new build never
     /// draws an old build's image. Only characters a key component allows (cmux-launch-shell `ImageKey`).
     public nonisolated static func build(info: [String: Any]) -> String {
-        let raw = [info["CFBundleVersion"] as? String, info["CMUXCommit"] as? String].compactMap { $0 }.joined(separator: "+")
-        let kept = raw.unicodeScalars.filter { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || ".+_-".unicodeScalars.contains($0)) }
-        return kept.isEmpty ? "unknown" : String(String.UnicodeScalarView(kept.prefix(128)))
+        let request = ["version": info["CFBundleVersion"] as? String, "commit": info["CMUXCommit"] as? String]
+        return DesignCore.value("launch.shellBuildKey", request, else: "unknown") // cmux-design-core `launch/shell.rs` `build_key`
     }
 }
 

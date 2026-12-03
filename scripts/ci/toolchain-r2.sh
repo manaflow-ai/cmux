@@ -11,7 +11,8 @@
 # github.com refuses setup-bun's anonymous release download outright (403, runs 45765712386 and 45756842046 on
 # 2026-11-26); their restore steps set TOOLCHAIN_R2_ALL=1 so setup-bun finds Bun in place and reads nothing.
 #
-# restore: runs only on a Freestyle runner (RUNNER_NAME fsr-*; TOOLCHAIN_R2_ALL=1 runs anywhere) that lacks
+# restore: runs only on a Freestyle or self-hosted runner (RUNNER_NAME fsr-*, RUNNER_ENVIRONMENT self-hosted;
+#   TOOLCHAIN_R2_ALL=1 runs anywhere) that lacks
 #   the exact version, and puts it where the real installer looks first, so the installer then downloads
 #   nothing: node in RUNNER_TOOL_CACHE/node/VERSION/ARCH (actions/setup-node), bun at ~/.bun/bin/bun
 #   (oven-sh/setup-bun), rust in RUSTUP_HOME/toolchains (rustup toolchain install). Node and Bun archives are
@@ -114,9 +115,13 @@ fi
 
 if [[ "$mode" == restore ]]; then
   if [[ -z "$url" ]]; then say "no cache URL; nothing to restore"; exit 0; fi
+  # Self-hosted runners (the glaeda Macs) restore too: their setup-node reads the node manifest through the
+  # GitHub App installation's shared API quota, and run 46245088990 failed Setup Node on "API rate limit
+  # exceeded for installation" when the direct nodejs.org fallback failed as well.
   case "${RUNNER_NAME:-}" in
     fsr-*) ;;
-    *) [[ "${TOOLCHAIN_R2_ALL:-}" == 1 ]] || { say "not a Freestyle runner; the installer is left alone"; exit 0; } ;;
+    *) [[ "${TOOLCHAIN_R2_ALL:-}" == 1 || "${RUNNER_ENVIRONMENT:-}" == self-hosted ]] \
+         || { say "not a Freestyle or self-hosted runner; the installer is left alone"; exit 0; } ;;
   esac
 fi
 

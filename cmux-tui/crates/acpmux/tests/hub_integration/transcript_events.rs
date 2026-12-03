@@ -127,6 +127,8 @@ async fn a_page_says_it_holds_to_the_log_end_only_when_it_reads_there() {
     // the log's last seq.
     let newest = a.request(method::MUX_ATTACH, ask(method::MUX_ATTACH, json!({})).1).await.unwrap();
     assert_eq!(newest["hasMore"], true);
+    // The person showing the chat with that attach may log a record of its own first.
+    let last = hub.resolve("through").unwrap().meta().last_seq;
     assert_eq!(newest["pageThrough"], json!(last));
     // So does the app's tail-first ask, whose beforeSeq is a sentinel past the end, with or
     // without its cursor: no confirming read is needed.

@@ -538,12 +538,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
         }
         // The hub's own reason goes in the message: "not listed" and "not read yet" need
         // different next steps, and `{}` of a context shows only the outer line.
-        Some(hub::resolve(&src, &args.host).await.map_err(|e| {
-            anyhow!(
-                "{} is neither an ssh peer of this daemon nor a machine the team hub lists ({e:#})",
-                args.host
-            )
-        })?)
+        Some(hub::resolve(&src, &args.host).await.map_err(|e| hub::unlisted(&args.host, &e))?)
     } else {
         None
     };
@@ -2017,13 +2012,13 @@ impl Targets {
         if let Some(t) = &self.here {
             return Ok(t.clone());
         }
-        // A machine a person works at is never a target: moving there is what a move off one
-        // avoids (`server/place.rs`). A named one is the caller's choice.
+        // A machine a person works at is never a target: a move off one avoids it
+        // (`server/place.rs`). A named one is the caller's choice.
         let observer = self.observer.as_deref().unwrap_or(src);
         let verdict = observer
             .request(
                 "_acpmux/place",
-                json!({"work": "agent", "offInteractive": true, "outdatedOk": true}),
+                json!({"work":"agent","offInteractive":true,"outdatedOk":true,"harness":harness}),
             )
             .await?;
         let hosts = verdict.get("hosts").and_then(Value::as_array).cloned().unwrap_or_default();

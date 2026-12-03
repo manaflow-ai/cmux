@@ -695,9 +695,14 @@ impl Hub {
         if requires_claude_team && !claude_launch {
             return Err(claude_route_unavailable("claude.team.not_claude_launch"));
         }
+        // A remote-origin chain the caller put at the VM boundary (`vm_boundary.rs`) runs with no
+        // outer sandbox, as a local start does, so it reaches this daemon's loopback egress proxy
+        // and takes the hub's route like one; only a sandboxed remote chain cannot.
+        let sandboxed_remote =
+            sandboxed_remote_chain(meta.remote_origin, self.vm_boundary_unsandboxed(meta).await);
         if claude_family
             && !claude_launch
-            && !meta.remote_origin
+            && !sandboxed_remote
             && crate::joined_model_plane::may_opt_in(&p.env, "CMUX_CLAUDE_AUTH", "claude")
             && !crate::codex_cloud_auth::owner_cloud_image_at(&self.vm_marker_root())
             && crate::joined_model_plane::now().is_some()
@@ -712,7 +717,7 @@ impl Hub {
         let claude_on_cloud = requires_claude_team
             || (claude_launch
                 && crate::codex_cloud_auth::owner_cloud_image_at(&self.vm_marker_root()));
-        let claude_here = claude_launch && !claude_on_cloud && !meta.remote_origin;
+        let claude_here = claude_launch && !claude_on_cloud && !sandboxed_remote;
         let claude_opted = claude_here
             && crate::joined_model_plane::may_opt_in(&p.env, "CMUX_CLAUDE_AUTH", "claude");
         let claude_joined = match claude_here.then(crate::joined_model_plane::state) {
@@ -724,13 +729,13 @@ impl Hub {
         };
         let claude_unchosen = claude_joined.is_some() && !claude_opted;
         let claude_join = claude_joined.filter(|_| claude_opted);
-        // A remote-origin Claude on a joined machine: the hub's route is never its route (above),
+        // A sandboxed remote-origin Claude on a joined machine: the hub's route is never its route (above),
         // so one with no sign-in of its own fails here with the way out, rather than start Direct
         // and answer "Not logged in" every turn (2026-11-28: `acpmux new --machine HOST -m
         // claude/opus` from a peer). Keychain sign-ins are never read, so not on macOS.
         let claude_remote_joined = claude_launch
             && !claude_on_cloud
-            && meta.remote_origin
+            && sandboxed_remote
             && !cfg!(target_os = "macos")
             && crate::joined_model_plane::now().is_some();
         let resolved = match (claude_on_cloud
@@ -818,9 +823,13 @@ impl Hub {
                 )
             {
                 tracing::warn!(session = %meta.id, code = "joined_model_plane.remote_no_sign_in", "a remote-origin claude on this joined machine has no sign-in of its own");
+                // Tagged as the host's own chain refusing: an automatic start goes on to the next
+                // machine and the daemon puts this one last (`cli/place.rs` `try_next`), as for a
+                // peer whose health does not say `signIn` yet (`placement::claude_signin_refusal`).
                 return Err(RpcError::invalid_params(
                     crate::joined_model_plane::remote_no_sign_in(),
-                ));
+                )
+                .with_data(json!({"reason": crate::start_refusals::REASON})));
             }
             let pair = match &flag {
                 Ok(_) if requires_claude_team => crate::claude_cloud_auth::required_team_pair(
@@ -893,7 +902,7 @@ impl Hub {
                 crate::claude_cloud_auth::drop_plane_pair(
                     &mut p.env,
                     &env,
-                    &crate::cloud_model_plane::machine_plane(),
+                    &crate::cloud_model_plane::image_plane(),
                 );
             }
             if let (Some(pair), Ok(flag)) = (pair, &flag) {
@@ -1130,6 +1139,15 @@ impl Hub {
 /// Why a joined launch gets no proxy (`vault::egress::machine_credential_env`).
 const NO_PROXY: &str = "the egress proxy cannot fill the machine credential for this launch (it \
 did not start, or the launch names an HTTPS proxy of its own)";
+
+/// Whether a launch is a remote chain inside the platform sandbox: remote-origin and not
+/// unsandboxed at the VM boundary its caller asked for (`vm_boundary.rs`). Only such a chain
+/// reaches no loopback port, so only it is kept off the joined machine's hub route, whose egress
+/// proxy listens on loopback (`joined_model_plane.rs`). One at the boundary starts as a local
+/// launch does and takes the route by the same rules.
+pub(super) fn sandboxed_remote_chain(remote_origin: bool, vm_boundary_unsandboxed: bool) -> bool {
+    remote_origin && !vm_boundary_unsandboxed
+}
 
 /// The launch error of a launch that opted in to the joined model plane but whose `gate`
 /// declined it, with `why` (joined_model_plane.rs): one WARN with a stable code, then the error

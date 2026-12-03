@@ -36,3 +36,12 @@ fn a_pushed_reading_keeps_what_the_hub_takes_and_nothing_else() {
     assert!(w.to_string().len() <= WIRE_BYTES);
     assert_eq!(wire(&json!({})), json!({}));
 }
+
+/// A peer's row keeps `signIn`, which the pick reads (`placement::claude_signin_refusal`).
+#[test]
+fn a_peer_row_keeps_what_its_host_cannot_sign_in() {
+    let v =
+        trim(serde_json::json!({"cpus": 4, "signIn": {"claude": {"remote": false}}, "junk": 1}));
+    assert_eq!(v["signIn"]["claude"]["remote"], false);
+    assert!(v.get("junk").is_none());
+}

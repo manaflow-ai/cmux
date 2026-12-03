@@ -89,6 +89,7 @@ jobs:
           sparse-checkout: |
             .github/actions/fleet-client
             .gitmodules
+            scripts/ci/fleet_client_fetch.py
           sparse-checkout-cone-mode: false
 
       # A gateway Mac's own ~/.local/bin/cmux-ci can predate --detach; the controller's client

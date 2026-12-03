@@ -511,13 +511,13 @@ impl Hub {
         let cutoff = now_ms().saturating_sub(u64::try_from(after.as_millis()).unwrap_or(u64::MAX));
         let hosted = Self::live_host_sessions();
         let mut sessions = self.sessions();
-        sessions.sort_by_key(|s| s.meta().updated_at);
+        sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
         let (mut archived, mut before, mut after_bytes) = (0u64, 0u64, 0u64);
         for session in sessions {
             if self.shutting_down() {
                 break;
             }
-            if session.meta().cold.is_some() {
+            if session.read_meta(|m| m.cold.clone()).is_some() {
                 if !self.store.is_cold(&session.id) {
                     self.warm_chat(&session);
                 }

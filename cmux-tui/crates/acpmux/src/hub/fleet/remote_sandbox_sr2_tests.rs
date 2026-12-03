@@ -75,3 +75,58 @@ fn sr2_route_reads_the_profile_first() {
         assert_eq!(route(&bad), None);
     }
 }
+
+/// 2026-11-28 23:32Z on: every remote Claude turn on a Mac died with "subrouter: mkdir
+/// /tmp/sr2-claude2-N: operation not permitted". Its `claude` profile is the fleet's
+/// (leo-workspace machines/harnesses/claude.toml): `claude-coord-cap COORD DENY ~/bin/sr2 claude2
+/// --autocompact N`, sr2 behind a wrapper, which a first-word test missed, so sr2 ran in the
+/// sandbox. The wrapper stays (its coordinator words) and execs Claude Code on the gateway.
+#[test]
+fn sr2_behind_a_wrapper_runs_claude_through_the_wrapper() {
+    let argv = [
+        "/Users/l/.local/bin/claude-coord-cap",
+        "236663",
+        "Workflow,ReportFindings,AskUserQuestion",
+        "/Users/l/bin/sr2",
+        "claude2",
+        "--autocompact",
+        "150000",
+    ];
+    let p = profile(&argv, &[(ROUTE_ENV, GATEWAY)]);
+    assert!(is_sr2(&p.argv));
+    assert_eq!(launcher_at(&p.argv), Some(3));
+    let mut args = strings(&argv[1..]);
+    args.extend(strings(&["-p", "--input-format", "stream-json"]));
+    // acpmux's own `claude` profile is this same wrapper on such a host: never taken as Claude Code.
+    for claude in [None, Some("/Users/l/.local/bin/claude-coord-cap".to_string())] {
+        let (program, out, routed) = sr2_plan(&p, args.clone(), claude, route(&p)).unwrap();
+        assert_eq!(program, "/Users/l/.local/bin/claude-coord-cap");
+        assert_eq!(
+            out,
+            strings(&[
+                "236663",
+                "Workflow,ReportFindings,AskUserQuestion",
+                "claude",
+                "--autocompact",
+                "150000",
+                "-p",
+                "--input-format",
+                "stream-json",
+            ])
+        );
+        assert_eq!(routed.argv[0], program);
+        assert_eq!(routed.env["ANTHROPIC_BASE_URL"], GATEWAY);
+        assert!(!routed.env.contains_key(ROUTE_ENV));
+        assert!(!out.iter().any(|w| crate::sr2_priority::is_sr2_launcher(w) || w == "claude2"));
+    }
+    let (_, out, _) =
+        sr2_plan(&p, args, Some("/Users/l/.local/bin/claude".into()), route(&p)).unwrap();
+    assert_eq!(out[2], "/Users/l/.local/bin/claude");
+    // A flag's value is not a launcher; a wrapper over another sr2 agent is still refused.
+    assert!(!is_sr2(&strings(&["claude", "--settings", "/x/sr2"])));
+    let codex = profile(&["/w/claude-coord-cap", "1", "D", "/b/sr2", "codex"], &[]);
+    assert!(
+        sr2_plan(&codex, strings(&["1", "D", "/b/sr2", "codex"]), None, Some(GATEWAY.into()))
+            .is_err()
+    );
+}

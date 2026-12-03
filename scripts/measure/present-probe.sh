@@ -22,7 +22,7 @@ clang -fobjc-arc -framework AppKit -framework CoreVideo -framework CoreGraphics 
 sw_vers | tr '\n' ' '; sysctl -n hw.model; echo
 run_paths() {  # DISPLAY_ID LABEL
   for path in appkit layer metal metal-nosync; do
-    line=$(timeout 120 "$work/present-probe" "$path" "$samples" "$1" 2>"$work/$2-$path.err" | tail -1)
+    line=$(perl -e 'alarm shift; exec @ARGV' 120 "$work/present-probe" "$path" "$samples" "$1" 2>"$work/$2-$path.err" | tail -1)
     echo "PRESENT_PROBE {\"display_label\":\"$2\",${line#\{}"
     [[ -n "$line" ]] || tail -3 "$work/$2-$path.err"
   done

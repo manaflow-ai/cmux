@@ -2231,9 +2231,22 @@ def cmd_rfb_bench(args):
 # --- the orchestrator ---------------------------------------------------------------------
 
 
+# How long `reach` itself may hold a call before it starts. On a driver host that meters its fan-out (the
+# fleet's fan-out guard, on the Mac the nightly's rate leg is driven from), a reach started while another
+# reach of this process is still live (the clock-serve, a serve or bench popen) is a second client of one
+# group: it parks until the host reports room, up to host-budget's cpu_window_max_s (600 s). Every bound
+# below is the Mac's own work, so a reach call's bound adds this wait. On 2026-11-29 the wired pair's rate
+# leg lost every sub-leg (rate, ultra, loss1, input_scroll) to "clock-probe ... timed out after 80.0
+# seconds": the probe parked behind its own clock-serve, while the probe itself stops by 20 s.
+REACH_ADMIT_S = 600
+
+
 class Remote:
     def __init__(self, name, via):
         self.name, self.via = name, via
+        # Only a plain `reach` runs the driver host's fan-out admission; ssh, local and a lane VM's relay
+        # (SpoolRemote, PeerRemote: no metered host in their path) start at once.
+        self.admit_s = REACH_ADMIT_S if via == "reach" else 0
 
     def argv(self, cmd):
         if self.via == "ssh":
@@ -2248,7 +2261,7 @@ class Remote:
         # With no input, stdin is /dev/null: an inherited stdin lets `reach`/`ssh` read (and
         # swallow) the orchestrator's own stdin, or wait on it, and the call stalls to its timeout.
         kw = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
-        p = subprocess.run(self.argv(cmd), capture_output=True, text=True, timeout=timeout, **kw)
+        p = subprocess.run(self.argv(cmd), capture_output=True, text=True, timeout=timeout + self.admit_s, **kw)
         if p.returncode != 0:
             raise RuntimeError(f"{self.name}: {cmd[:80]}: exit {p.returncode}: {p.stderr.strip()[-400:]}")
         return p.stdout
@@ -2259,6 +2272,7 @@ class Remote:
         # A reader thread owns stdout. select() on a buffered pipe misses lines that one
         # read already pulled into the buffer (a signaling line then never gets relayed).
         p.lines = queue.Queue()
+        p.admit_s = self.admit_s  # readline's extra wait for the first line only: reach starts it once admitted
 
         def pump():
             for line in p.stdout:
@@ -2275,7 +2289,7 @@ class Remote:
                                      f"cat > {shlex.quote(remote_path)}.tmp && chmod {mode} "
                                      f"{shlex.quote(remote_path)}.tmp && mv {shlex.quote(remote_path)}.tmp "
                                      f"{shlex.quote(remote_path)}"),
-                           input=data, capture_output=True, timeout=300)
+                           input=data, capture_output=True, timeout=300 + self.admit_s)
         if p.returncode != 0:
             raise RuntimeError(f"{self.name}: put {remote_path}: {p.stderr.decode()[-300:]}")
 
@@ -2326,6 +2340,7 @@ class SpoolRemote(Remote):
 
     def __init__(self, name):
         super().__init__(name, "reach")
+        self.admit_s = 0  # a lane VM's broker relay: no fan-out admission on its path
         self.runner = None
         self.lock = threading.Lock()
 
@@ -2619,14 +2634,20 @@ def tailnet(addr):
 
 def readline(proc, deadline):
     """The next stdout line of a Remote.popen process, or None at EOF or the deadline. A spool
-    process's lines arrive by polling through the relay, so its deadline gets the relay's lag."""
+    process's lines arrive by polling through the relay, so its deadline gets the relay's lag. Until
+    its first line, a plain reach process's deadline also gets the driver host's fan-out admission
+    (REACH_ADMIT_S): its command has not started before that; later short polls keep their own bound."""
     left = deadline - time.time() + getattr(proc, "lag_s", 0)
+    if not getattr(proc, "spoke", False):
+        left += getattr(proc, "admit_s", 0)
     if left <= 0:
         return None
     try:
-        return proc.lines.get(timeout=left)
+        line = proc.lines.get(timeout=left)
     except queue.Empty:
         return None
+    proc.spoke = True
+    return line
 
 
 class Orchestrator:

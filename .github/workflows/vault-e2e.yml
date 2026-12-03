@@ -112,6 +112,10 @@ jobs:
           key: ${{ steps.r2-cargo-key.outputs.registry-key }}
           restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
       - name: Build cmux (cmux-tui) with the vault's device and machine sides
+        # Bounded well past a normal build (18 to 28 min, and the -j 2 second pass after an out-of-memory kill): a
+        # runner that compiles several times slower fails here, named, instead of running toward timeout-minutes (120;
+        # 11-29 a 95-minute build was cancelled at 108 minutes).
+        timeout-minutes: 45
         working-directory: cmux-tui
         env:
           CARGO_NET_RETRY: "10"

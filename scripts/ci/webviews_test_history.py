@@ -84,6 +84,25 @@ A test is green on a run whose file ran and named neither it nor the file as red
 without naming tests (a timeout, a crash) says nothing about that file's tests on that run.
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 import argparse
 import hashlib
@@ -709,7 +728,7 @@ def fetch(repo: str, branch: str, token: str | None, get=_get, wait: float = 0,
         delay = rate_wait(status, headers, clock())
         if delay is not None and delay <= wait:
             print(f"webview test history: the artifact list is rate limited; listing again in {delay:.0f} s", flush=True)
-            sleep(delay)
+            job_deadline.sleep(delay, "GitHub read (rate limit)", sleep=sleep)
             status, headers, body = get(f"{api}/repos/{repo}/actions/artifacts?{query}", token)
         if status != 200:
             left = {k.lower(): v for k, v in (headers or {}).items()}.get("x-ratelimit-remaining")

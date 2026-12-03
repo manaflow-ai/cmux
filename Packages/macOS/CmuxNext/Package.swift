@@ -197,7 +197,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 0fc1220f17fba0e9377b2942dc7cee10a31ace38e5189db109ca9afc31a30bff
+// app-ffi-pin-checksum: 6cc34f6e2147b3f6139f8ec66dc7a54894036799facfcbdcd32a750792d60fe1
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -551,6 +551,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextActions",
                 "CmuxNextAgentPane",
+                // The banner badge for an OSC 7501 alert (StatusNotificationImage, ProgramStatusNotification).
+                "CmuxNextBridge",
                 "CmuxNextCompat",
                 "CmuxNextControl",
                 "CmuxNextDaemon",
@@ -1224,7 +1226,12 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
             ],
-            swiftSettings: daemonSwiftSettings
+            swiftSettings: daemonSwiftSettings,
+            // The FFI's request and reply types cmux-tui/bindings/codegen/swift_ffi/window_rules.json lists,
+            // generated from the Rust crate cmux-window-rules by every build (never committed, RFD 0048).
+            plugins: [
+                .plugin(name: "WindowRulesWireTypesPlugin"),
+            ]
         ),
         .target(
             name: "CmuxNextFocusUI",
@@ -2612,6 +2619,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         ),
         // Runs cmux-tui/bindings/codegen/swift_app/generate.py --out into its work directory.
         .plugin(name: "DaemonWireTypesPlugin", capability: .buildTool()),
+        // Runs cmux-tui/bindings/codegen/swift_ffi/generate.py --out into its work directory.
+        .plugin(name: "WindowRulesWireTypesPlugin", capability: .buildTool()),
         // Runs scripts/cmux-next/gen-daemon-capabilities.py --swift-out into its work directory.
         .plugin(name: "DaemonCapabilitiesPlugin", capability: .buildTool()),
         .testTarget(

@@ -483,7 +483,9 @@ impl Hub {
         };
         let applied = match (field, value) {
             (Field::Title(_), Some(Value::String(name))) => {
-                if session.meta().name == *name || crate::session_name::validate(name).is_err() {
+                if session.read_meta(|m| m.name.clone()) == *name
+                    || crate::session_name::validate(name).is_err()
+                {
                     return;
                 }
                 self.rename(session, name.clone()).await
@@ -492,13 +494,14 @@ impl Hub {
             (Field::Read(_), Some(Value::Bool(false))) => self.mark_unread_answered(session),
             (Field::Pin(_), Some(Value::Bool(pinned))) => self.set_pinned(session, *pinned),
             (Field::Draft(_), Some(Value::String(text))) => {
-                if session.meta().composer_draft.as_deref() == Some(text.as_str()) {
+                if session.read_meta(|m| m.composer_draft.clone()).as_deref() == Some(text.as_str())
+                {
                     return;
                 }
                 self.set_composer_draft(session, text).map(drop)
             }
             (Field::Draft(_), None | Some(Value::Null)) => {
-                if session.meta().composer_draft.is_none() {
+                if session.read_meta(|m| m.composer_draft.clone()).is_none() {
                     return;
                 }
                 self.set_composer_draft(session, "").map(drop)

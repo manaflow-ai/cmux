@@ -28,8 +28,7 @@ and fails when:
   - a fixture the base had is edited or deleted, other than below a `floor` this change raises;
   - a version constant goes down;
   - an `unreviewed` entry is new, or an unreviewed format's version changes (give it a policy first);
-  - a `migrate` entry that is new, newly migrate, or whose version changes does not say what an older build
-    does with the newer data (`downgrade` = reads, refuses or one-way, with a `downgrade_note`; one-way also
+  - a `migrate` entry does not say what an older build does with the newer data (`downgrade` = reads, refuses or one-way, with a `downgrade_note`; one-way also
     names its `backup`): a rollback (RFD persisted-format-migrations) must not lose work;
   - a webviews storage key is not registered, a registered key is no longer named by the code without
     `retired` saying why losing its data is fine, a retired key comes back, or an entry is deleted;
@@ -305,15 +304,17 @@ def test_files(root: Path, surface: Surface, file: str) -> tuple[str, list[Path]
 
 def check_downgrade(entry: dict, label: str, const: str, before: int | None, current: int, old: dict | None,
                     has_base: bool) -> list[str]:
-    """A migrate format says what an older build does with the newer data, once its shape is being changed."""
+    """Every migrate format says what an older build does with the newer data: a rollback reads it whether or not
+    this change touched its shape (cmuxterm-hq#40664, class "persisted format without migration")."""
     downgrade = entry.get("downgrade")
     if downgrade is None:
         changed = has_base and (old is None or old.get("policy") != "migrate" or
                                 (before is not None and current != before))
-        if not changed:
-            return []
-        why = (f"{const} changed from {before} to {current}" if before is not None and current != before
-               else "this entry is new as migrate")
+        if changed:
+            why = (f"{const} changed from {before} to {current}" if before is not None and current != before
+                   else "this entry is new as migrate")
+        else:
+            why = "a migrate format says what an older build does with the newer data"
         return [f"{label}: {why}; say what an older build does with the newer data after a rollback: "
                 f"`downgrade` = {', '.join(DOWNGRADES)} with a `downgrade_note` (one-way also names `backup`)"]
     errors = []

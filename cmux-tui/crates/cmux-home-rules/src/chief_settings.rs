@@ -74,6 +74,7 @@ pub const OPS: &[&str] = &[
     "pictureExtension",
     "pictureFileName",
     "namesPicture",
+    "avatarShown",
     "pathKey",
     "squareCrop",
     "squaredCacheName",
@@ -104,9 +105,8 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         | "titleMigration"
         | "selectChief" => chief_names::call(name, request),
         "cropStep" | "cropRender" | "registryMediaType" | "pictureExtension"
-        | "pictureFileName" | "namesPicture" | "pathKey" | "squareCrop" | "squaredCacheName" => {
-            picture::call(name, request)
-        }
+        | "pictureFileName" | "namesPicture" | "avatarShown" | "pathKey" | "squareCrop"
+        | "squaredCacheName" => picture::call(name, request),
         "controlLine" | "computerSection" | "computerNote" | "computerPoll" => {
             computer::call(name, request)
         }

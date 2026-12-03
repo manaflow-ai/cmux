@@ -26,10 +26,44 @@ pub fn write_frames<F: Borrow<Frame>>(
     writer: &mut impl Write,
     frames: &[F],
 ) -> Result<(), ProtocolError> {
+    write_frames_with(writer, frames, None)
+}
+
+/// [`write_frames`] with every header at `version`: a host serving a peer that negotiated an
+/// older protocol writes the shared broadcast frames at that peer's version, so the peer's
+/// exact frame-version checks still pass and an older build keeps its session.
+pub fn write_frames_at_version<F: Borrow<Frame>>(
+    writer: &mut impl Write,
+    frames: &[F],
+    version: u16,
+) -> Result<(), ProtocolError> {
+    write_frames_with(writer, frames, Some(version))
+}
+
+fn write_frames_with<F: Borrow<Frame>>(
+    writer: &mut impl Write,
+    frames: &[F],
+    version: Option<u16>,
+) -> Result<(), ProtocolError> {
     let mut headers: Vec<[u8; HEADER_LEN]> = Vec::with_capacity(frames.len());
     let mut failure = None;
     for frame in frames {
-        match encode_header(frame.borrow(), MAX_FRAME_PAYLOAD) {
+        let encoded = match version {
+            Some(version) if version != frame.borrow().version => {
+                let frame = frame.borrow();
+                let mut header = encode_header(frame, MAX_FRAME_PAYLOAD);
+                if let Ok(bytes) = header.as_mut() {
+                    if version == 0 {
+                        header = Err(ProtocolError::InvalidVersion(version));
+                    } else {
+                        bytes[4..6].copy_from_slice(&version.to_le_bytes());
+                    }
+                }
+                header
+            }
+            _ => encode_header(frame.borrow(), MAX_FRAME_PAYLOAD),
+        };
+        match encoded {
             Ok(header) => headers.push(header),
             Err(error) => {
                 failure = Some(error);

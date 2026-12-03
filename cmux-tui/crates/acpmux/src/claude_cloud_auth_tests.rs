@@ -415,3 +415,14 @@ fn no_plane_drops_nothing() {
     drop_plane_pair(&mut env, &BTreeMap::new(), &BTreeMap::new());
     assert!(env.is_empty());
 }
+
+#[test]
+fn own_launch_drops_a_plane_host_base_url_in_another_form() {
+    let mut env = BTreeMap::new();
+    let effective = BTreeMap::from([
+        ("ANTHROPIC_BASE_URL".to_owned(), "https://coderouter.cmux.internal/".to_owned()),
+        ("ANTHROPIC_API_KEY".to_owned(), crate::cloud_model_plane::PLACEHOLDER.to_owned()),
+    ]);
+    drop_plane_pair(&mut env, &effective, &plane_pair());
+    assert_eq!(unset_of(&env), ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"]);
+}

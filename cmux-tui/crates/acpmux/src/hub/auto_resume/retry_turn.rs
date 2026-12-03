@@ -455,7 +455,7 @@ impl Hub {
         if session.turn().is_some() || session.queue().iter().any(|q| !q.aside()) {
             return Err(busy());
         }
-        let last = session.meta().last_turn.unwrap_or(Value::Null);
+        let last = session.read_meta(|m| m.last_turn.clone()).unwrap_or(Value::Null);
         let field = |k: &str| last.get(k).and_then(Value::as_str).map(str::to_owned);
         let status = field("status");
         let (Some("failed"), Some(cut_turn), Some(failed)) =

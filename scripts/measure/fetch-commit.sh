@@ -31,6 +31,16 @@ measure_fetch_commit() {
       err+="  $remote (try $try): $(printf '%s' "$why" | tail -n 2 | tr '\n' ' ')"$'\n'
     done
   done
+  # A partial clone whose promisor is broken (a removed step bundle, a half-written pack) fails every plain fetch with
+  # "could not fetch ... from promisor remote" or "invalid index-pack output": the thin pack names delta bases this
+  # checkout cannot read. --refetch ignores the local objects and takes whole ones, so it does not lean on them (the
+  # look of cmux#64221 died that way twice on a fleet Mac, steps debd78f3 and e55f7d29, 2026-11-29).
+  for remote in origin "${CMUX_MEASURE_FETCH_URL:-https://github.com/manaflow-ai/cmux.git}"; do
+    [[ "$remote" == origin ]] && ! git -C "$root" remote get-url origin >/dev/null 2>&1 && continue
+    why="$(git -C "$root" -c gc.auto=0 -c maintenance.auto=false fetch -q --refetch --no-tags --no-recurse-submodules \
+      ${depth[@]+"${depth[@]}"} "$remote" "$sha" 2>&1)" && return 0
+    err+="  $remote (refetch): $(printf '%s' "$why" | tail -n 2 | tr '\n' ' ')"$'\n'
+  done
   printf 'measure_fetch_commit: cannot fetch %s from origin or %s\n%s' \
     "$sha" "${CMUX_MEASURE_FETCH_URL:-https://github.com/manaflow-ai/cmux.git}" "$err" >&2
   return 1
@@ -51,7 +61,10 @@ measure_merge_base() {
   for step in --deepen=200 --deepen=2000 --unshallow; do
     [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]] || break
     why="$(git -C "$root" -c gc.auto=0 -c maintenance.auto=false fetch -q --no-tags --no-recurse-submodules \
-      "$step" "$remote" "$a" "$b" 2>&1)" || { echo "measure_merge_base: fetch $step from $remote: $why" >&2; return 1; }
+      "$step" "$remote" "$a" "$b" 2>&1)" \
+      || why="$why; refetch: $(git -C "$root" -c gc.auto=0 -c maintenance.auto=false fetch -q --refetch --no-tags \
+        --no-recurse-submodules "$step" "$remote" "$a" "$b" 2>&1)" \
+      || { echo "measure_merge_base: fetch $step from $remote: $why" >&2; return 1; }
     git -C "$root" merge-base "$a" "$b" 2>/dev/null && return 0
   done
   echo "measure_merge_base: $a and $b share no history in $root, even unshallowed" >&2

@@ -241,7 +241,7 @@ pub(crate) fn handle(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
                 .resolve(session)
                 .ok()
                 .filter(|chat| !chat.purged.load(std::sync::atomic::Ordering::SeqCst))
-                .map(|chat| chat.meta().name);
+                .map(|chat| chat.read_meta(|m| m.name.clone()));
             names.insert(session.to_owned(), name);
         }
     }

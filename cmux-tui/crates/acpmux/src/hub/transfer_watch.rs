@@ -294,7 +294,7 @@ impl Hub {
                 // just after a restart, or a crash before the bundle was removed).
                 let mut moving = session.moving.lock().unwrap_or_else(|e| e.into_inner());
                 if moving.is_none()
-                    && session.meta().moved_to.is_none()
+                    && session.read_meta(|m| m.moved_to.clone()).is_none()
                     && session.transfer_blocked() != Some(false)
                 {
                     *moving = Some(transfer_id.clone());
@@ -370,7 +370,8 @@ impl Hub {
         let dir = transfers_dir().join(transfer_id);
         // A commit marks where the chat went (its `moving` stays); an abort clears `moving`. A
         // stopped chat is closed for its whole move, so its status says nothing here.
-        while session.moving().as_deref() == Some(transfer_id) && session.meta().moved_to.is_none()
+        while session.moving().as_deref() == Some(transfer_id)
+            && session.read_meta(|m| m.moved_to.clone()).is_none()
         {
             // Enabled before the lease is read, so a change after the read is not missed.
             let changed = self.transfer_lease_changed.notified();
@@ -444,7 +445,9 @@ impl Hub {
         transfer_id: &str,
         gone_at: std::time::SystemTime,
     ) -> Option<std::time::Duration> {
-        if session.moving().as_deref() != Some(transfer_id) || session.meta().moved_to.is_some() {
+        if session.moving().as_deref() != Some(transfer_id)
+            || session.read_meta(|m| m.moved_to.clone()).is_some()
+        {
             return None;
         }
         let dir = transfers_dir().join(transfer_id);

@@ -160,8 +160,13 @@ pub(super) struct Start {
     pub timeout: Option<String>,
     /// `--allow-large`: a Cloud chat's `--from-folder` copied even past the copy's limits.
     pub allow_large: bool,
+    /// `--force`: a Cloud chat's `--name` another chat on its machine holds takes the first free
+    /// `NAME-2` to `NAME-9` (`cloud start-chat --force`) instead of refusing the start.
+    pub force: bool,
     /// `--timings`: a Cloud chat's `stages` as a table on stderr (`cloud start-chat --timings`).
     pub timings: bool,
+    /// `--dry-run`: the plan printed, nothing started (dry_run.rs).
+    pub dry_run: bool,
     /// `--brief FILE`: the first prompt, read from FILE when the chat starts (brief.rs).
     pub brief: Option<String>,
     /// `--done-merged|--done-in-nightly|--done-readback`: the typed done-when the first prompt
@@ -277,7 +282,9 @@ pub(super) fn parse_with(
         wait: false,
         timeout: None,
         allow_large: false,
+        force: false,
         timings: false,
+        dry_run: false,
         brief: None,
         done: brief::DoneWhen::default(),
         no_focus: false,
@@ -340,6 +347,7 @@ pub(super) fn parse_with(
             }
             "--mode" => start.mode = Some(cloud_start_chat::setting_word("--mode", &value()?)?),
             "--no-folder" => start.no_folder = true,
+            "--force" => start.force = true,
             "--cwd" => start.cwd = Some(value()?),
             "--from-folder" => {
                 if start.from_folder.is_some() {
@@ -367,6 +375,7 @@ pub(super) fn parse_with(
             "--no-wait" => start.wait = false,
             "--allow-large" => start.allow_large = true,
             "--timings" => start.timings = true,
+            "--dry-run" => start.dry_run = true,
             "--no-focus" => start.no_focus = true,
             "--make-room" => start.make_room = true,
             "--account" => {
@@ -972,6 +981,8 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
         eprintln!("{EMPTY_CLOUD_FOLDER}");
     }
     let start = match route {
+        // A dry run clones nothing; it reports where the clone would go (dry_run.rs).
+        Route::Here if start.dry_run => start,
         // Every other argument is checked before anything is cloned.
         // So are the files `--attach` names: the start below refuses the same ones.
         Route::Here
@@ -1001,6 +1012,9 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
         }
         Route::Joined(_) => start,
     };
+    if start.dry_run {
+        return dry_run::run(global, &start, &route);
+    }
     match route {
         Route::Here => match here_wait(&start) {
             // `--wait`: start, wait for the turn and print the reply (agents/turn.rs).
@@ -1085,28 +1099,31 @@ const REPO_HERE_ONLY: &str = "--repo starts a chat here in a clone; a Cloud chat
 /// `--repo`, `start` as it is. `--cwd` with `--repo` names where the clone goes.
 fn in_repo(mut start: Start, output: OutputMode) -> Result<Start, Failure> {
     let Some(repo) = start.repo.clone() else { return Ok(start) };
-    let dir = match &start.cwd {
-        Some(cwd) if std::path::Path::new(cwd).is_absolute() => std::path::PathBuf::from(cwd),
-        Some(cwd) => {
-            return Err(Failure::Usage(UsageError::new(format!(
-                "--cwd {cwd}: give the clone's folder as an absolute path"
-            ))));
-        }
-        None => {
-            let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) else {
-                return Err(Failure::Usage(UsageError::new(
-                    "--repo clones into ~/cmux/repos, but HOME is not set; give --cwd DIR",
-                )));
-            };
-            local_repo::default_dir(std::path::Path::new(&home), &repo)
-        }
-    };
+    let dir = repo_dir(&start, &repo).map_err(Failure::Usage)?;
     if output == OutputMode::Human {
         eprintln!("cmux: {} in {}", repo.display(), dir.display());
     }
     local_repo::ensure(&repo.url(), repo.r#ref.as_deref(), &dir).map_err(Failure::Repo)?;
     start.cwd = Some(dir.to_string_lossy().into_owned());
     Ok(start)
+}
+
+/// The folder `repo`'s clone goes in: `--cwd` (absolute), else ~/cmux/repos/HOST/OWNER/NAME.
+fn repo_dir(start: &Start, repo: &Repo) -> Result<std::path::PathBuf, UsageError> {
+    match &start.cwd {
+        Some(cwd) if std::path::Path::new(cwd).is_absolute() => Ok(std::path::PathBuf::from(cwd)),
+        Some(cwd) => Err(UsageError::new(format!(
+            "--cwd {cwd}: give the clone's folder as an absolute path"
+        ))),
+        None => {
+            let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) else {
+                return Err(UsageError::new(
+                    "--repo clones into ~/cmux/repos, but HOME is not set; give --cwd DIR",
+                ));
+            };
+            Ok(local_repo::default_dir(std::path::Path::new(&home), repo))
+        }
+    }
 }
 
 /// Where `start` runs. An environment makes the chat's machine, so `--on cloud --environment`
@@ -1288,6 +1305,12 @@ pub(super) fn new_args(start: &Start) -> Result<Vec<String>, UsageError> {
 
 /// [`new_args`] with `prompt` as the prompt's text.
 fn new_words(start: &Start, prompt: Option<String>) -> Result<Vec<String>, UsageError> {
+    if start.force {
+        return Err(UsageError::new(
+            "--force is a Cloud chat's: a name another chat on its VM holds takes NAME-2 to NAME-9 \
+             there; a chat here is started with --name as it is",
+        ));
+    }
     let mut words = Vec::new();
     for (flag, value) in [
         ("--harness", &start.agent),
@@ -1311,10 +1334,9 @@ fn new_words(start: &Start, prompt: Option<String>) -> Result<Vec<String>, Usage
 
 /// The `cloud start-chat` words for this start on `machine`.
 pub(super) fn cloud_words(start: &Start, machine: &Machine) -> Result<Vec<String>, UsageError> {
-    if start.name.is_some() {
+    if start.force && start.name.is_none() {
         return Err(UsageError::new(
-            "--name names a chat here; a Cloud chat takes --harness, --model, --effort, \
-             --mode, --cwd, --from-folder, --no-folder and --prompt",
+            "--force takes a chat name another chat holds: give --name NAME",
         ));
     }
     // Refused, never dropped: a Cloud chat's first prompt is text only (`cloud start-chat`).
@@ -1367,6 +1389,13 @@ pub(super) fn cloud_words(start: &Start, machine: &Machine) -> Result<Vec<String
     if start.no_folder {
         words.push("--no-folder".to_owned());
     }
+    // The chat's name, apart from the machine's (`--on vm:NAME` is `--name` there).
+    if let Some(name) = &start.name {
+        words.extend(["--chat-name".to_owned(), name.clone()]);
+    }
+    if start.force {
+        words.push("--force".to_owned());
+    }
     Ok(words)
 }
 
@@ -1384,6 +1413,7 @@ fn usage_failure(error: &UsageError, output: OutputMode) -> i32 {
 }
 
 mod auto_place;
+mod dry_run;
 pub(super) mod hybrid_start;
 pub(super) mod joined;
 

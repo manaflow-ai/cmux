@@ -3,6 +3,7 @@ import CmuxNextAgentPane
 import CmuxNextBookmarks
 import CmuxNextBrowser
 import CmuxNextHome
+@testable import CmuxNextOnboarding
 import CmuxNextPages
 import CmuxNextServer
 import CmuxNextSidebar
@@ -26,7 +27,7 @@ import Testing
         (.chiefInspector, .standard), (.debugSettings, .standard), (.homeChannels, PageFactory.homeChannelsEngineOptions),
         (.changelog, .standard), (.files, .standard), (.stats, .standard),
         (.chiefUsage, .standard), (.agentActivity, .standard), (.github, .standard), (.bookmarks, .standard), (.taskManager, .standard),
-        (.serverCards, ServerPanelPopover.engineOptions),
+        (.serverCards, ServerPanelPopover.engineOptions), (.onboarding, OnboardingWindowController.engineOptions),
     ]
 
     /// The pages that still show in WebKit, and why (webviews-chromium-AUDIT.md).
@@ -36,6 +37,8 @@ import Testing
         PageDescriptor.groupEditor.id: .transparentOverlay,
         // Settings opens from the page host pool's parked WebKit document, so it paints with its tab.
         PageDescriptor.settings.id: .pooledInstantOpen,
+        // The onboarding window is not key when it comes up; Chromium's page window drops that first click.
+        PageDescriptor.onboarding.id: .firstClick,
     ]
 
     /// A bundle with a resource folder for every shipped page, and the table Chromium gets for it.

@@ -130,9 +130,9 @@ pub(super) async fn queue(
         .filter(|t| !t.is_empty())
         .ok_or_else(|| RpcError::invalid_params("request.sessionId is required"))?
         .to_owned();
-    // A name nothing live here answers to goes to the session that took it over or claimed it,
-    // and a session on a peer that is down is looked up on the mesh hub first (`send_check.rs`).
-    let asked = target.clone();
+    // A shown sender goes to the address it decorates (`inbox::readdress`), a name nothing live
+    // here answers to to who took it over, a peer that is down via the hub (`send_check.rs`).
+    let (asked, target) = crate::hub::inbox::readdress(hub, &mut request, target);
     let (target, unchecked) = super::send_check::route(hub, &mut request, target).await?;
     // Team-scoped addresses are always hub-routed and are never resolved as
     // local session names. The mesh sender applies the team-messaging gate and address

@@ -32,6 +32,10 @@ struct StubHub {
     script: Mutex<VecDeque<Answer>>,
     /// Names the hub does not know: refused, whatever the script says.
     unknown: Vec<&'static str>,
+    /// When any: the hub's live sessions `(id, name, host)`, matched as the hub matches a
+    /// prompt's `to` (cmux-platform `Core.ts` `resolveTarget`: every field given equals the
+    /// row's, `name` against names only); a post that matches none is refused unknown.
+    live: Vec<(&'static str, &'static str, &'static str)>,
     /// Every post that reached it.
     posts: Mutex<Vec<OutMessage>>,
     /// The message it holds under each idempotency key: one per key, however often it is posted.
@@ -68,7 +72,15 @@ impl MeshHub for StubHub {
         self.posts.lock().unwrap().push(message.clone());
         let name = message.to.name.clone().unwrap_or_default();
         let down = self.down_until.lock().unwrap().is_some_and(|u| tokio::time::Instant::now() < u);
-        let answer = if self.unknown.contains(&name.as_str()) {
+        let to = &message.to;
+        let unmatched = !self.live.is_empty()
+            && !self.live.iter().any(|(id, name, host)| {
+                (to.session_id.is_some() || to.name.is_some())
+                    && to.session_id.as_deref().is_none_or(|v| v == *id)
+                    && to.name.as_deref().is_none_or(|v| v == *name)
+                    && to.host.as_deref().is_none_or(|v| v == *host)
+            });
+        let answer = if self.unknown.contains(&name.as_str()) || unmatched {
             Answer::Fail(404, "mesh.unknown_recipient")
         } else if down {
             Answer::Fail(503, "mesh.unavailable")
@@ -749,4 +761,58 @@ async fn a_flapping_hub_gate_wakes_each_delivery_once_per_back_off_not_per_flap(
     let bound = SENDS * 8 + flaps as usize * 4;
     assert!(attempts as usize <= bound, "{attempts} attempts in ten minutes (bound {bound})");
     assert!(ids.iter().all(|id| !hub.outbox.get(id).unwrap().settled()), "all still kept");
+}
+
+/// The listed id and name of a hub-listed session on a machine with no peer link here, as
+/// `acpmux ls` printed them on 2026-11-29 (`lane-host-b`'s start-matrix lane).
+const LS_ID: &str = "01a223d7-32c8-764b-80b7-10ac52096b06";
+const LS_HOST: &str = "lane-host-b";
+const LS_NAME: &str = "start-matrix-phone";
+
+fn ls_listed_hub() -> (Arc<Hub>, Arc<StubHub>) {
+    setup(StubHub { live: vec![(LS_ID, LS_NAME, LS_HOST)], ..StubHub::default() })
+}
+
+/// The `sessionId` `acpmux ls` prints for a session only the hub routes is an address a send
+/// takes, though the hub's book does not answer in time to qualify it (`send_check::bare_id`).
+/// Before: the bare id went to the hub as a `name`, which it matches only against names, and the
+/// send bounced `404 mesh.unknown_recipient` (leo-relay's dead letter 01a225be-..., 2026-11-29).
+#[tokio::test(start_paused = true)]
+async fn a_session_id_ls_lists_is_a_routable_recipient_through_the_hub() {
+    let (hub, stub) = ls_listed_hub();
+    let sent = call(&hub, method::MUX_SEND_QUEUE, request(LS_ID, "prompt-ls-bare-id")).await;
+    let sent = sent.expect("the id ls printed is taken");
+    assert!(sent.get("redirectedFrom").is_none(), "{sent}");
+    let posts = stub.posts.lock().unwrap();
+    let to = &posts.last().expect("posted to the hub").to;
+    assert_eq!((to.session_id.as_deref(), to.name.as_deref()), (Some(LS_ID), None), "{to:?}");
+}
+
+/// The sender's name an inbox shows for an authenticated sender with a label,
+/// `HOST/NAME (label: L)`, is the address it decorates: a reply to it reaches that session, and
+/// the answer says what it was read as. Before: the whole string went to the hub as a name and
+/// bounced (leo-relay's dead letter 01a225ba-...).
+#[tokio::test(start_paused = true)]
+async fn an_inbox_shown_sender_with_its_label_reaches_the_address_it_decorates() {
+    let (hub, stub) = ls_listed_hub();
+    let address = format!("{LS_HOST}/{LS_NAME}");
+    let shown = format!("{address} (label: {address})");
+    let sent = call(&hub, method::MUX_SEND_QUEUE, request(&shown, "prompt-ls-shown")).await;
+    let sent = sent.expect("the shown name is taken");
+    assert_eq!(sent["redirectedFrom"], json!(shown), "{sent}");
+    let posts = stub.posts.lock().unwrap();
+    let to = &posts.last().expect("posted to the hub").to;
+    assert_eq!((to.name.as_deref(), to.host.as_deref()), (Some(LS_NAME), Some(LS_HOST)), "{to:?}");
+}
+
+/// A hub refusal of a send names the fields it was asked by, not a bare "no session".
+#[tokio::test(start_paused = true)]
+async fn an_unknown_recipient_refusal_names_the_fields_the_hub_was_asked_by() {
+    let (hub, _) = ls_listed_hub();
+    let e = call(&hub, method::MUX_SEND_QUEUE, request("far-host/nobody", "prompt-ls-none")).await;
+    let e = e.unwrap_err();
+    assert_eq!(e["data"]["reason"], "no_session", "{e}");
+    let text = e["message"].as_str().unwrap();
+    assert!(text.contains("name `nobody` on host `far-host`"), "{text}");
+    assert!(text.contains("acpmux resolve far-host/nobody"), "{text}");
 }

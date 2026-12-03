@@ -18,7 +18,7 @@ impl Hub {
         self.session_log(source).await;
         // The parent's reservation survives deletion of its child. An incomplete operation
         // never allocates another child. Guard checks run before this lookup on every retry.
-        if let Some(saved) = source.meta().fork_requests.get(request) {
+        if let Some(saved) = source.read_meta(|m| m.fork_requests.clone()).get(request) {
             if saved.prompt_id != prompt {
                 return Err(refused(
                     "fork.request_conflict",
@@ -45,7 +45,7 @@ impl Hub {
             }
             return Ok((child, None));
         }
-        let harness = source.meta().harness;
+        let harness = source.read_meta(|m| m.harness.clone());
         let supported = {
             let config = self.config.read().await;
             config.profile(&harness).and_then(|p| crate::config::turn_cut(&harness, p)).is_some()

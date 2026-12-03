@@ -89,7 +89,7 @@ impl Hub {
             .session_handles()
             .iter()
             .filter(|s| s.status() != SessionStatus::Closed)
-            .map(|s| (s.id.clone(), s.meta().cwd))
+            .map(|s| (s.id.clone(), s.read_meta(|m| m.cwd.clone())))
             .collect();
         let mut pass = FreedTmp::default();
         let mut aside = Vec::new();
@@ -110,7 +110,7 @@ impl Hub {
                 continue;
             }
             let mut cwds = open_cwds.clone();
-            cwds.push((session.id.clone(), session.meta().cwd));
+            cwds.push((session.id.clone(), session.read_meta(|m| m.cwd.clone())));
             use crate::agent::session_tmp::Freed;
             match crate::agent::session_tmp::free_closed_session(&session.id, &cwds) {
                 Freed::Aside(dir) => {

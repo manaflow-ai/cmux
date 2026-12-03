@@ -6,7 +6,7 @@ impl Hub {
     /// The profile to fall over to, when the current one names one that exists.
     pub(super) async fn fallback_profile(&self, session: &Session) -> Option<String> {
         let cfg = self.config.read().await;
-        let agent = session.meta().harness;
+        let agent = session.read_meta(|m| m.harness.clone());
         let to = cfg.harnesses.get(&agent)?.fallback.clone()?;
         if to == agent || !cfg.harnesses.contains_key(&to) {
             return None;
@@ -100,8 +100,10 @@ impl Hub {
                         session.stderr_tail.lock().unwrap().iter().cloned().collect();
                     if let Some(last) = tail.iter().rev().find(|line| explains_exit(line)).cloned()
                     {
-                        e.message =
-                            format!("agent process closed ({}): {last}", session.meta().harness);
+                        e.message = format!(
+                            "agent process closed ({}): {last}",
+                            session.read_meta(|m| m.harness.clone())
+                        );
                     }
                 }
                 return Err(e);

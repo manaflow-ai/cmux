@@ -185,7 +185,7 @@ async fn handle(
             req.worktree,
             crate::placement::sub_fork::this_machine().as_deref(),
         );
-        let checkout = req.cwd.clone().unwrap_or_else(|| parent.meta().cwd.clone());
+        let checkout = req.cwd.clone().unwrap_or_else(|| parent.read_meta(|m| m.cwd.clone()));
         let fork_outcome = crate::placement::sub_fork::on_start(
             &sub_fork,
             &req.prompt,
@@ -313,7 +313,9 @@ async fn start_on_fleet(
         return None;
     }
     let prompt = str_param(params, "prompt").filter(|p| !p.trim().is_empty())?;
-    let Some(peer) = fleet_host(hub, super::place::brief_work(prompt)).await else {
+    let Some(peer) =
+        fleet_host(hub, super::place::brief_work(prompt), str_param(params, "harness")).await
+    else {
         *note = Some(format!(
             "{here} is a machine a person works at, but no fleet host has room; started here"
         ));

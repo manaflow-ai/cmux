@@ -125,8 +125,11 @@ SHELL_PACKAGE = "Prototypes/UiLayerHost"
 SHELL_PRODUCT = "cmux-ui-layer"
 # The shell's scenes (UiShellShoot.swift scenes()) by the module whose views each draws. A module the scenes all
 # lean on (the design system, its tokens and icons) shoots them all. Other modules the shell links (Settings, Compat,
-# the preview leaf) draw in no scene: a change there has nothing to show here.
-SHELL_SCENES = ("tabs", "sidebar-states", "all-themes", "keycaps")
+# the preview leaf) draw in no scene: a change there has nothing to show here. `sidebar` and `updated-card` are the
+# real SidebarView over a fixed model (UiShellSidebarScene.swift), `toasts` the Toast Playground. Each scene's
+# variants (`--variant`) and both looks (`--appearance light,dark`) are `cmux-ui-layer --list`'s and
+# scripts/ci/ui-shell-shoot.sh's; scripts/cmux-next/check-ui-shell-scenes.py holds these tables to the hosts.
+SHELL_SCENES = ("tabs", "sidebar-states", "all-themes", "keycaps", "sidebar", "updated-card", "toasts")
 # The heavy modules' scenes, by the UiLayerHost product that draws them. Each host links one heavy module (and what it
 # needs), so a push to it is that module's incremental build plus the host's link, on the warm .build the leaf shell
 # shares (ui-preview-heavy-rebuild.sh, one-module rebuilds: a per-module build 7.0 s median for AgentPane, the app
@@ -157,7 +160,7 @@ HEAVY_HOST_SOURCES = {
 ALL_SWIFT_SCENES = SHELL_SCENES + tuple(HEAVY_SCENES)
 SWIFT_SCENES = {
     "CmuxNextTabs": ("tabs",),
-    "CmuxNextSidebar": ("sidebar-states",),
+    "CmuxNextSidebar": ("sidebar-states", "sidebar", "updated-card"),
     "CmuxNextDesign": SHELL_SCENES,
     "CmuxNextDesignTokens": SHELL_SCENES,
     "CmuxNextIcons": SHELL_SCENES,

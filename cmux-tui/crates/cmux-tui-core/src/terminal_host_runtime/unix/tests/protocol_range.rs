@@ -97,3 +97,44 @@ fn no_common_version_closes_without_host_hello() {
     assert!(error.contains(VERSION_INCOMPATIBLE), "{error}");
     assert!(read_required_frame(&mut client, "host hello").is_err());
 }
+
+/// Detector for "custody accepts the range" (compat-rules-capabilities; Leo: "we need to add
+/// better gracefulness for all our various version changes"). An owner one build older sends a
+/// custody hello at the floor; one build newer walks down to ours. Either way the live session
+/// moves, never drops. A peer outside the window, or an answer newer than the hello, is refused.
+#[test]
+fn pty_custody_accepts_every_version_in_its_range() {
+    use super::super::pty_custody::custody_versions_ok;
+    let floor = PTY_CUSTODY_PROTOCOL_VERSION;
+    let n = PROTOCOL_VERSION;
+    assert_eq!(pty_custody_versions(), floor..=n);
+    for frame_version in pty_custody_versions() {
+        for selected in floor..=frame_version {
+            assert!(
+                custody_versions_ok(frame_version, selected),
+                "v{frame_version} -> v{selected}"
+            );
+        }
+        assert!(!custody_versions_ok(frame_version, frame_version + 1), "answer newer than hello");
+    }
+    assert!(!custody_versions_ok(n + 1, n), "a newer frame falls back on the owner's walk");
+    assert!(!custody_versions_ok(floor - 1, floor - 1), "below the custody floor");
+}
+
+/// The exact hello today's build sends for custody, at the floor version, still negotiates a
+/// version the custody server accepts on every later host build.
+#[test]
+fn old_build_custody_hello_negotiates_inside_the_custody_range() {
+    use super::super::pty_custody::custody_versions_ok;
+    let host = test_host_shared();
+    let floor = PTY_CUSTODY_PROTOCOL_VERSION;
+    let hello = owner_hello(&host, floor, floor);
+    let response = authenticate_client(&host, &hello).unwrap();
+    assert_eq!(response.selected_version, floor);
+    assert!(custody_versions_ok(floor, response.selected_version));
+    // The newest owner's first attempt: min at the floor, max at ours.
+    let hello = owner_hello(&host, floor, PROTOCOL_VERSION);
+    let response = authenticate_client(&host, &hello).unwrap();
+    assert_eq!(response.selected_version, PROTOCOL_VERSION);
+    assert!(custody_versions_ok(PROTOCOL_VERSION, response.selected_version));
+}

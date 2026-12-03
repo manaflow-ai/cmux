@@ -201,7 +201,7 @@ impl Hub {
         params: &Value,
     ) -> Result<Value, RpcError> {
         let ask = check(params)?;
-        if session.meta().remote_origin {
+        if session.read_meta(|m| m.remote_origin) {
             return Err(RpcError::invalid_params(
                 "a chat a remote device started runs nothing as root",
             ));

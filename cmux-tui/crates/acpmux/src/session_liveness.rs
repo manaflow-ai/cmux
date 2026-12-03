@@ -20,7 +20,8 @@ pub struct HarnessFailures {
     reason: Option<StuckReason>,
     error: String,
     /// Turn results whose agent process never answered: it exited or failed to spawn
-    /// (`agent.exited`, `spawn.failed`), counted since this field was saved. Never reset.
+    /// (`agent.exited`, `spawn.failed`), or the prompt never reached one (`agentStarted: false`),
+    /// counted since this field was saved. Never reset.
     #[serde(skip_serializing_if = "is_zero")]
     no_agent_turns: u64,
     /// Whether any turn result since this field was saved shows the agent ran (any other
@@ -170,9 +171,13 @@ impl HarnessFailures {
         self.through_seq = seq;
         let status = result["status"].as_str().unwrap_or_default();
         let kind = result["errorKind"].as_str().unwrap_or_default();
+        // A turn whose prompt never reached an agent (`fail_unstarted_turn` writes
+        // `agentStarted: false`: a remote start refused, a host that did not answer) is one too,
+        // typed or not; its kind stays what it was, so `classify` reads it as before.
         if status == "failed"
             && (kind == crate::recovery::kind::AGENT_EXITED
-                || kind == crate::recovery::kind::SPAWN_FAILED)
+                || kind == crate::recovery::kind::SPAWN_FAILED
+                || result["agentStarted"] == false)
         {
             self.no_agent_turns = self.no_agent_turns.saturating_add(1);
         } else {

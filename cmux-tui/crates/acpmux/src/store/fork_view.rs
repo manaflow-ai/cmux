@@ -963,6 +963,9 @@ impl Store for ForkView {
     fn durability(&self) -> Option<Durability> {
         self.inner.durability()
     }
+    fn appended_lsn(&self) -> Option<u64> {
+        self.inner.appended_lsn()
+    }
     fn stop_reason(&self) -> Option<tokio::sync::watch::Receiver<Option<String>>> {
         self.inner.stop_reason()
     }

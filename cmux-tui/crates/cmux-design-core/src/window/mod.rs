@@ -13,6 +13,7 @@ pub mod click_trace;
 pub mod diagnostics;
 pub mod fill;
 pub mod key_repeat;
+pub mod policy;
 pub mod press;
 pub mod targeting;
 pub mod top_row;
@@ -139,6 +140,8 @@ pub fn call(name: &str, request: &Value) -> OpResult {
         "topAlignment" => diagnostics::op_top_alignment(request),
         // Surface fill
         "compensatedFill" => fill::op_compensated_fill(request),
+        // Window, pointer and scroll policy
+        _ if policy::OPS.contains(&name) => policy::call(name, request),
         _ => Err(OpError::Unknown),
     }
 }

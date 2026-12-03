@@ -613,7 +613,7 @@ impl Hub {
         child: &Arc<ChildAgent>,
         prompt_id: &str,
     ) -> bool {
-        let Some(sid) = session.meta().agent_session_id else { return false };
+        let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) else { return false };
         let params = json!({"sessionId": sid, "promptId": prompt_id});
         let answer = child.request(method::MUX_STEER_WITHDRAW, params).await;
         matches!(&answer, Ok(v) if v["withdrawn"] == true)

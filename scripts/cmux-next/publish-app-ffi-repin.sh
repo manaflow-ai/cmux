@@ -58,6 +58,9 @@ rate_limited() {
   error_lines "$1" | grep -qiE 'rate limit|abuse detection|submitted too quickly' && return 0
   [[ "$status" == 403 && "$(header "$1.headers" x-ratelimit-remaining)" == 0 ]]
 }
+# The job's deadline (JOB_END_EPOCH): no rate-limit wait sleeps into the runner's kill.
+[ -f "$(dirname "${BASH_SOURCE[0]}")/../ci/job_deadline.sh" ] && . "$(dirname "${BASH_SOURCE[0]}")/../ci/job_deadline.sh"
+type job_deadline_fits >/dev/null 2>&1 || job_deadline_fits() { return 0; }
 # rate_limit_wait HEADERS ATTEMPT: sets wait_s and wait_why for the next ask, or fails when the run's bound is spent
 # or the limit lifts after it.
 rate_limit_wait() {
@@ -87,6 +90,10 @@ rate_limit_wait() {
   fi
   if ((left <= 0 || wait_s > left)); then
     wait_why="$wait_why, past this run's ${rate_limit_max}s rate-limit wait (${waited}s waited)"
+    return 1
+  fi
+  if ! job_deadline_fits "$wait_s" "re-pin GitHub read ($wait_why)" 2>/dev/null; then
+    wait_why="$wait_why, past the job's deadline (JOB_END_EPOCH)"
     return 1
   fi
   echo $((waited + wait_s)) >"$rate_limit_waited"

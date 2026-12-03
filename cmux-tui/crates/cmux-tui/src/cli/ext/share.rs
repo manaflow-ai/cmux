@@ -313,7 +313,9 @@ pub(super) fn check_share(dir: &Path) -> Result<ShareCheck, Vec<dev::Problem>> {
             "add the topic {TOPIC} to the GitHub repository so cmux ext search lists it"
         ));
     }
-    if let (Some(repo), Some(commit)) = (&repo, &commit) {
+    // A link only once nothing blocks: one to an unpushed commit or an unbuilt script fails for
+    // whoever adds it, so a refusal prints the reasons and no link.
+    if let (Some(repo), Some(commit), true) = (&repo, &commit, check.blocking.is_empty()) {
         check.link = Some(share_link(repo, commit, subdir.as_deref()));
     }
     Ok(check)

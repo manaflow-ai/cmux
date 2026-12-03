@@ -100,6 +100,8 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 5
+    env:
+      GH_HTTP_DEADLINE_S: "240"  # gh_http gives up loudly before timeout-minutes
     outputs:
       needed: ${{ steps.plan.outputs.needed }}
       base: ${{ steps.plan.outputs.base }}

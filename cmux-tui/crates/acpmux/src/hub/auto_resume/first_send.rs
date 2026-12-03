@@ -59,7 +59,7 @@ fn retry_reason(error: &str) -> &'static str {
 pub(super) fn retries(session: &Session, cut: &CutTurn<'_>) -> bool {
     retried_error(cut.error)
         && split_attempt(cut.prompt_id).1 == 0
-        && session.meta().turn_count == 1
+        && session.read_meta(|m| m.turn_count) == 1
 }
 
 impl Hub {

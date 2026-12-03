@@ -180,7 +180,7 @@ async fn run(chats: usize) -> String {
             json!({"status": "completed", "turnId": format!("t{n}"), "turnSeq": n}),
         );
     }
-    let tail = long.meta().last_seq.saturating_sub(10);
+    let tail = long.read_meta(|m| m.last_seq).saturating_sub(10);
 
     // The load: eight loops of heavy opens of the long chat.
     let stop = Arc::new(AtomicBool::new(false));

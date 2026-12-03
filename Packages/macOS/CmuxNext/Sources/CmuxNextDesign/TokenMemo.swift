@@ -82,4 +82,6 @@ nonisolated private final class TokenMemoSignal: Observable, Sendable {
 final class TokenMemos {
     let tabStripHeight = TokenMemo<CGFloat>(), tabHeight = TokenMemo<CGFloat>(), chromeRowHeight = TokenMemo<CGFloat>()
     let paneChrome = TokenMemo<PaneChromeMetrics>(), cornerFlush = TokenMemo<CornerFlush>(), sidebarRow = TokenMemo<SidebarRowTokens>()
+    /// The kept replies of the `tokens.metrics_*` rules (``MetricsRules``).
+    let rules = MetricsRules()
 }

@@ -67,9 +67,15 @@ class ReadTest(unittest.TestCase):
 
     def test_a_running_record_is_waited_for_past_the_no_record_bound(self):
         word, why, _, t = run([(200, rec("running"))], wait=1500, no_record=60)
-        self.assertEqual(word, "none")
+        self.assertEqual(word, "pending")
         self.assertIn("no verdict in 1500", why)
         self.assertGreaterEqual(t, 1490)
+
+    def test_a_deadline_after_a_lost_record_is_none_not_pending(self):
+        # cmux#67148 read "none (... (tip check running))" at the deadline and went red: running is pending, but a
+        # deadline whose newest read found no record (or no service) still has no verdict.
+        word, _, _, _ = run([(200, rec("running")), (404, None)], wait=600, no_record=60)
+        self.assertEqual(word, "none")
 
     def test_service_down_two_minutes_hands_back(self):
         word, why, _, t = run([(530, None)])

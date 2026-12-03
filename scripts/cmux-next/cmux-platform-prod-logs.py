@@ -489,6 +489,10 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  "spares": INT, "wanted": INT, "live": INT, "total": INT, "failure": TOKEN, "reason": TOKEN,
                  "mode": TOKEN, "attempt": INT, "total_ms": INT, "path": TOKEN, "fallback": TOKEN, "behind": INT,
                  "paused_for_ms": INT, "why": TOKEN, "exit": INT,
+                 # cloud.machine.mesh_enroll (cmux-platform MeshEnroll.ts): a real join says whether the guest's daemon
+                 # restarted (restarted, deferred, restart_failed) and how many older credentials it revoked; an
+                 # already-joined machine logs the same outcome "joined" with neither, so these two tell them apart.
+                 "restart": TOKEN, "superseded": INT,
                  # cloud.approval.run's split (cmux-platform#2295): queued, re-admission, delivery and the run itself.
                  "queued_ms": INT, "admit_ms": INT, "delivery_ms": INT, "run_ms": INT,
                  # machines.spare.fill's refill timing (cmux-platform lane/spare-fill-log-timing, hq#31487): the create
@@ -1295,6 +1299,10 @@ def snapshot_event(j):
 MACHINE_EVENTS = frozenset({"cloud.machine.test_reaped", "cloud.machine.test_reap_due", "cloud.machine.purged",
                             "cloud.machine.evict_due", "cloud.machine.evicted"})
 MACHINE_EVENT_FIELDS = {"team": ID, "machine": ID, "reason": TOKEN, "status": TOKEN, "refused": TOKEN, "hours": INT}
+# Whose machine the line is about, no id (cmux-platform CloudCore.ownerKind): `ours` (a test machine, a spare, or one a
+# company-grant account made: our fleet, lanes and tests) or `user` (a customer's). The interim coordinator,
+# 2026-11-29: split each 7-day delete count into our machines and customers', with no ids; another word reads `other`.
+OWNER_KINDS = frozenset({"ours", "user"})
 
 
 def machine_event(j):
@@ -1309,6 +1317,8 @@ def machine_event(j):
         out["stream"] = base.tag(stream)
     if j.get("mode") in REAP_MODES:
         out["mode"] = j["mode"]
+    if "owner_kind" in j:
+        out["owner_kind"] = j["owner_kind"] if j["owner_kind"] in OWNER_KINDS else "other"
     if "expires_at" in j:
         out["has_expiry"] = j["expires_at"] is not None
     return out

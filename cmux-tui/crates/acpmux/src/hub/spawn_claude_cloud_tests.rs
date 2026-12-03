@@ -440,3 +440,42 @@ async fn managed_provider_settings_start_on_the_machine_route_not_a_refusal() {
         .await
         .unwrap_or_else(|e| panic!("own login: refused {e:?}"));
 }
+
+/// A remote-origin Claude start (a peer's `acpmux new --machine`) on a joined machine: one its
+/// caller put at the VM boundary runs unsandboxed, as a local start does, so it takes the hub's
+/// route by the local rules; a sandboxed one reaches no loopback proxy and stays off it.
+#[tokio::test]
+async fn a_remote_origin_claude_at_the_vm_boundary_takes_the_joined_route_as_a_local_start() {
+    let home = tempfile::tempdir().unwrap();
+    let hub = hub(home.path());
+    let meta = |remote: bool, boundary: bool| -> SessionMeta {
+        let mut m: SessionMeta = serde_json::from_value(json!({
+            "schema": META_SCHEMA,
+            "id": "remote-claude",
+            "name": "remote-claude",
+            "harness": "claude",
+            "cwd": home.path(),
+            "status": "idle",
+            "createdAt": 1,
+            "updatedAt": 1,
+        }))
+        .unwrap();
+        m.remote_origin = remote;
+        m.vm_boundary = boundary;
+        m
+    };
+    let sandboxed =
+        |m: &SessionMeta, unsandboxed: bool| sandboxed_remote_chain(m.remote_origin, unsandboxed);
+    let local = meta(false, false);
+    assert!(!sandboxed(&local, hub.vm_boundary_unsandboxed(&local).await));
+    let peer = meta(true, false);
+    assert!(sandboxed(&peer, hub.vm_boundary_unsandboxed(&peer).await));
+    let boundary = meta(true, true);
+    let unsandboxed = hub.vm_boundary_unsandboxed(&boundary).await;
+    // The boundary is taken only on Linux (`Hub::takes_vm_boundary`); elsewhere it stays sandboxed.
+    assert_eq!(unsandboxed, cfg!(target_os = "linux"));
+    assert_eq!(sandboxed(&boundary, unsandboxed), !cfg!(target_os = "linux"));
+    // A guest whose own config says `vmHost: false` keeps every remote chain sandboxed.
+    hub.config.write().await.vm_host = Some(false);
+    assert!(sandboxed(&boundary, hub.vm_boundary_unsandboxed(&boundary).await));
+}

@@ -1,0 +1,126 @@
+name: ui shells build
+
+# Leo 2026-11-29: "if we do indeed have a swift shell then let's just build more swift shells and redirect 99% of
+# these ui things to, if they can't otherwise be hotswapped, do tiny builds". The UI shell hosts
+# (Prototypes/UiLayerHost: cmux-ui-layer, cmux-ui-home, cmux-ui-settings, cmux-ui-cloud) are the tiny builds an agent
+# shoots a UI change with (scripts/ci/ui-shell-shoot.sh) instead of the app build. A pull request into
+# feat-cmux-next that touches a CmuxNext source or the shell (scripts/ci/pr_router.json `paths`) checks they still
+# build, so a module change never breaks the tiny build on the next agent:
+#   scenes       Linux: every scene in scripts/cmux-next/ui-preview-worker.py's tables is drawn by a host, and every
+#                host product is in ui-shell-shoot.sh's HOST_PRODUCTS (scripts/cmux-next/check-ui-shell-scenes.py)
+#   build-fleet  a fleet Mac builds every host product (ui-shell-shoot.sh --build-all)
+#
+# The Mac run is a fleet step submitted from a Linux runner by the cmux-ci client (as cmux-next-sidebar-bench.yml
+# does; tests/test_ci_gateway_jobs_on_linux.py). No client, a queue that never started the step, or no record of it
+# is no verdict: a warning, not a red.
+on:
+  # Started only by pr-router.yml (one router per push, RFD 0023).
+  workflow_call:
+  workflow_dispatch:
+  # A push of this file to feat-cmux-next registers the workflow with GitHub, so a dispatch of it does not
+  # answer 404 (tests/test_ci_workflows_registered.py); that run builds the merged tip.
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/cmux-next-ui-shells.yml]
+
+permissions: {}
+
+concurrency:
+  group: cmux-next-ui-shells-${{ github.event.pull_request.number || github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
+
+jobs:
+  scenes:
+    name: ui shells scenes match the tables
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - name: Checkout the shell and its tables
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 1
+          sparse-checkout: |
+            Prototypes/UiLayerHost
+            scripts/cmux-next/check-ui-shell-scenes.py
+            scripts/cmux-next/ui-preview-worker.py
+            scripts/ci/ui-shell-shoot.sh
+            tests/test_check_ui_shell_scenes.py
+          sparse-checkout-cone-mode: false
+
+      - name: Check every scene has a host and every host is built
+        run: |
+          python3 scripts/cmux-next/check-ui-shell-scenes.py
+          python3 tests/test_check_ui_shell_scenes.py
+
+  build-fleet:
+    name: ui shells build (build fleet)
+    if: ${{ github.repository == 'manaflow-ai/cmux' }}
+    # The fleet controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet ("runner NAME has no route
+    # to the controller"), so a job that fetches the fleet client runs on the gateway runner.
+    # tests/test_ci_gateway_jobs_on_linux.py fails a fleet-client job that names only cmux-linux.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    permissions:
+      contents: read
+    # The client's queue wait (20 min) and run limit (25 min), and the report.
+    timeout-minutes: 50
+    steps:
+      - name: Checkout the fleet client
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 1
+          sparse-checkout: |
+            .github/actions/fleet-client
+          sparse-checkout-cone-mode: false
+
+      - uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+
+      - name: Build every UI shell host on the build fleet
+        env:
+          REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -uo pipefail
+          if ! [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::the commit to build is not a full sha ('$REF')"
+            exit 1
+          fi
+          client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
+          if ! [[ -x "$client" ]]; then
+            echo "::warning title=UI shells build: no verdict::$client is not installed on runner $RUNNER_NAME"
+            exit 0
+          fi
+          status=0
+          "$client" run --class light --script scripts/ci/ui-shell-shoot.sh --ref "$REF" --arg=--build-all \
+            --no-supersede --timeout 1500 --queue-timeout 1200 > "$RUNNER_TEMP/ui-shells.log" 2>&1 || status=$?
+          step_re='^cmux-ci: step ([0-9a-f]{6,64}) '
+          state_re='"state": *"([a-z_]*)"'
+          code_re='"exit_code": *(-?[0-9]+)'
+          id="" state="" code=""
+          while IFS= read -r line || [[ -n "$line" ]]; do
+            printf '%s\n' "$line"
+            if [[ -z "$id" && "$line" =~ $step_re ]]; then id="${BASH_REMATCH[1]}"; fi
+            if [[ "$line" == ui-shell-shoot:* ]]; then printf '    %s\n' "$line" >> "$GITHUB_STEP_SUMMARY"; fi
+          done < "$RUNNER_TEMP/ui-shells.log"
+          if [[ -n "$id" ]] && json="$("$client" status "$id" 2>&1)"; then
+            if [[ "$json" =~ $state_re ]]; then state="${BASH_REMATCH[1]}"; fi
+            if [[ "$json" =~ $code_re ]]; then code="${BASH_REMATCH[1]}"; fi
+          fi
+          if [[ "$status" == 0 && "$state" == "done" && "$code" == 0 ]]; then
+            echo "every UI shell host built at $REF (step $id)" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [[ ( "$state" == failed || "$state" == "done" ) && "$code" =~ ^-?[0-9]+$ && "$code" -ne 0 ]]; then
+            echo "::error title=UI shells build::a UI shell host did not build at $REF (step $id, exit $code): scripts/ci/ui-shell-shoot.sh --build-all"
+            exit 1
+          else
+            echo "::warning title=UI shells build: no verdict::no verdict (client exit $status, step ${id:-none} ${state:-unknown})"
+          fi

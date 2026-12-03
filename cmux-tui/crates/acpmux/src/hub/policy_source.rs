@@ -232,7 +232,7 @@ impl Hub {
     /// host is adopted and before an agent starts, under the chat's spawn lock. Returns whether the
     /// chat was one: its host has then ended, or is marked unadoptable.
     pub(super) async fn end_cleared_host(&self, session: &Arc<Session>) -> bool {
-        if session.meta().policy_source.as_deref() != Some(CLEARED_HOST) {
+        if session.read_meta(|m| m.policy_source.clone()).as_deref() != Some(CLEARED_HOST) {
             return false;
         }
         self.end_unadopted_host(session).await;
@@ -264,7 +264,7 @@ impl Hub {
     /// none leaves the chat `clearedHost`, so a later restart adopts the host it starts.
     pub(super) async fn refuse_cleared_host(&self, session: &Arc<Session>) -> Result<(), RpcError> {
         if !self.end_cleared_host(session).await
-            || session.meta().policy_source.as_deref() != Some(CLEARED_HOST)
+            || session.read_meta(|m| m.policy_source.clone()).as_deref() != Some(CLEARED_HOST)
         {
             return Ok(());
         }

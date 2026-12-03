@@ -112,7 +112,7 @@ impl<C: AutoCloud + 'static> Importer<C> {
             let copy = copy::read(self.cloud.as_ref(), &view.id).await?;
             match &copy.snapshot {
                 Some(snapshot) => {
-                    let cwd = local.as_ref().map(|session| session.meta().cwd);
+                    let cwd = local.as_ref().map(|session| session.read_meta(|m| m.cwd.clone()));
                     self.arrive(view, reason, &copy, snapshot, cwd).await?
                 }
                 None if copy.events.is_empty() => self.start_from_repo(view).await?,

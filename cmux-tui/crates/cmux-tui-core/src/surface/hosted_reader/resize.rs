@@ -2,6 +2,7 @@
 //! the authoritative replay that replaces the mirror's parser.
 
 use super::*;
+use crate::scrolled_back_anchor::{restore_scrolled_back_anchor, scrolled_back_anchor};
 
 impl HostedReader {
     /// Apply one `Resized` transition: commit the host's geometry.
@@ -98,16 +99,17 @@ impl HostedReader {
             // an unchanged one, and after a cell-metric or kitty-limit change).
             // A fresh parser starts at the live bottom: a reader scrolled
             // back would be snapped down with no input of theirs. Keep the
-            // viewport's top line, counted from the end of the content.
-            let kept_from_end = (!before.1 && (geometry.cols, geometry.rows) == (cols, rows))
-                .then(|| term.scrollbar())
-                .flatten()
-                .map(|scrollbar| scrollbar.total.saturating_sub(scrollbar.offset));
+            // rows the reader was on. The host builds the replay at its own
+            // parser, ahead of this mirror by the output still in flight, so
+            // the distance from the end alone lands that many rows lower
+            // (prod Cloud run 46235291578: top 667 -> 727); the rows' text
+            // finds them again, as the app's remote mirror does.
+            let kept = (!before.1 && (geometry.cols, geometry.rows) == (cols, rows))
+                .then(|| scrolled_back_anchor(term))
+                .flatten();
             *term = replacement;
-            if let Some(from_end) = kept_from_end
-                && let Some(scrollbar) = term.scrollbar()
-            {
-                set_terminal_scroll_offset(term, scrollbar.total.saturating_sub(from_end));
+            if let Some(anchor) = kept {
+                restore_scrolled_back_anchor(term, &anchor);
             }
             pty.mouse_encoders.lock().unwrap().sync_from_terminal(term);
             *geometry = next_geometry;

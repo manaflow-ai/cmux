@@ -29,7 +29,13 @@ runs:
         # when every try found no route, a runner off the tailnet: the cmux-runner-pool-* VMs are not members, cmuxterm-hq
         # docs/handbook/fleet-waiter-job-holds-its-mini.md#the-cmux-linux-pool-is-off-the-tailnet-2026-11-28). It prints
         # its own ::error line naming the cause.
-        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/fleet_client_fetch.py" fetch "$client_dir" "$CONTROLLER" --tries 3 || exit 1
+        fetch="$GITHUB_ACTION_PATH/../../../scripts/ci/fleet_client_fetch.py"
+        if [[ ! -f "$fetch" ]]; then
+          # A sparse checkout of the action folder alone (run 46233948824 failed here in 45 ms with "can't open file").
+          echo "::error title=fleet client::scripts/ci/fleet_client_fetch.py is not in this checkout: add it to the job's sparse-checkout next to .github/actions/fleet-client"
+          exit 1
+        fi
+        python3 -I "$fetch" fetch "$client_dir" "$CONTROLLER" --tries 3 || exit 1
         if [[ ! -f "$client_dir/ci-client.py" ]]; then
           echo "::error title=fleet client::the controller's client has no ci-client.py"
           exit 1

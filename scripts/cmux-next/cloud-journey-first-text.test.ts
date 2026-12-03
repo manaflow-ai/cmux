@@ -232,6 +232,19 @@ time.sleep(10)`);
     expect(result.stdout.trim()).toMatch(/^@@first-text \d+ -?\d+$/);
   });
 
+  test("follows again a stream that ended after its turn started but before text (runs 46177960997, 46235291578)", () => {
+    const text = JSON.stringify(chunk("agent_message_chunk", "I'm on Earth."));
+    const result = runTail(`n = os.path.join(os.path.dirname(sys.argv[0]), 'n')
+k = int(open(n).read()) if os.path.exists(n) else 0
+open(n, 'w').write(str(k + 1))
+print('{"kind":"turn_started"}', flush=True)
+if k < 2: sys.exit(0)
+print(${JSON.stringify(text)}, flush=True)
+time.sleep(10)`);
+    expect(result.status).toBe(0);
+    expect(result.stdout.trim()).toMatch(/^@@first-text \d+ -?\d+$/);
+  });
+
   test("accepts the live session/update shape", () => {
     const live = { method: "session/update", params: chunk().msg.params };
     expect(runTail(`print('{"kind":"turn_started"}', flush=True)\nprint(${JSON.stringify(JSON.stringify(live))}, flush=True)`).stdout.trim()).toMatch(/^@@first-text \d+ -?\d+$/);

@@ -513,13 +513,59 @@ impl EventEnvelope {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "event", content = "params", rename_all = "snake_case")]
 pub enum ProviderEvent {
     SnapshotChanged(SnapshotChangedEvent),
     ConnectionClosed(ConnectionClosedEvent),
     ConnectionProgress(ConnectionProgressEvent),
     Notice(ProviderNotice),
+    /// An event a newer provider sends that this client doesn't know: skipped, never a parse failure.
+    Unknown,
+}
+
+const KNOWN_EVENTS: [&str; 4] =
+    ["snapshot_changed", "connection_closed", "connection_progress", "notice"];
+
+/// `{"event": NAME, "params": ...}`; a NAME this build doesn't know reads as [`ProviderEvent::Unknown`]
+/// whatever its params (`#[serde(other)]` takes only a variant with no content).
+impl<'de> Deserialize<'de> for ProviderEvent {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(tag = "event", content = "params", rename_all = "snake_case")]
+        enum Known {
+            SnapshotChanged(SnapshotChangedEvent),
+            ConnectionClosed(ConnectionClosedEvent),
+            ConnectionProgress(ConnectionProgressEvent),
+            Notice(ProviderNotice),
+        }
+        /// Any other name; its params are skipped unread.
+        #[derive(Deserialize)]
+        struct Other {
+            event: String,
+            #[serde(default, rename = "params")]
+            _params: serde::de::IgnoredAny,
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Frame {
+            Known(Known),
+            Other(Other),
+        }
+        Ok(match Frame::deserialize(deserializer)? {
+            Frame::Known(Known::SnapshotChanged(event)) => Self::SnapshotChanged(event),
+            Frame::Known(Known::ConnectionClosed(event)) => Self::ConnectionClosed(event),
+            Frame::Known(Known::ConnectionProgress(event)) => Self::ConnectionProgress(event),
+            Frame::Known(Known::Notice(event)) => Self::Notice(event),
+            // A known name whose params don't read is a broken frame, not a newer event.
+            Frame::Other(Other { event, .. }) if KNOWN_EVENTS.contains(&event.as_str()) => {
+                return Err(D::Error::custom(format!(
+                    "invalid params for provider event `{event}`"
+                )));
+            }
+            Frame::Other(_) => Self::Unknown,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

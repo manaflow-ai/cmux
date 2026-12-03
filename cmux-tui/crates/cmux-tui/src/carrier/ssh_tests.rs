@@ -922,6 +922,22 @@ fn a_failed_routes_line_says_why_in_fixed_codes_only() {
     // A quoted stderr tail (even one holding `; ` or a marker) is its own field.
     let said = "x; ssh stderr: \"a; carrier ssh key: b\"; relay: timed out";
     assert_eq!(why_codes(said).as_deref(), Some("other,timeout"));
+    // ...but the tunnel hop it names is the code, not ssh's own exit 255
+    // (07:25Z Nightly failover row: why=ssh_exit_255 while the stderr said
+    // socks reply 0x06).
+    let hop = "the ssh link ended (ssh exit 255); ssh stderr: \"Error: link transport failed: \
+               wireguard hub /h/tunnel.sock: socks reply 0x06 (TTL expired): TCP connect timed \
+               out after the WireGuard handshake (CONNECT to [fd00::7]:22)\"; relay: timed out";
+    assert_eq!(why_codes(hop).as_deref(), Some("wg_connect_timeout,timeout"));
+    let no_handshake = "the ssh link ended (ssh exit 255); ssh stderr: \"socks reply 0x04 (host \
+                        unreachable): no WireGuard handshake with the VM\"";
+    assert_eq!(why_codes(no_handshake).as_deref(), Some("wg_no_handshake"));
+    let banner = "the ssh link ended (ssh exit 255); ssh stderr: \"Connection timed out during \
+                  banner exchange\"";
+    assert_eq!(why_codes(banner).as_deref(), Some("exit_255"));
+    let cut = "the ssh link ended (ssh exit 255); ssh stderr: \"socks reply 0x06 (TTL expired): \
+               TCP connect timed out after the WireGuard\"";
+    assert_eq!(why_codes(cut).as_deref(), Some("wg_connect_timeout"));
     assert_eq!(why_codes("  "), None);
     // Which of ssh-endpoint's refusals dropped the route, or failed the key:
     // the platform's status and fixed code, never other text.

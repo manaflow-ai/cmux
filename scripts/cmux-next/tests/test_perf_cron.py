@@ -6300,7 +6300,7 @@ class SideLinuxRequestTests(unittest.TestCase):
                                                                                          tzinfo=datetime.timezone.utc))
         cur.update(host="cmux20-bench", yield_since="2026-11-28T16:28:10Z", measure_version=5, linux_requests={})
         state["current"] = cur
-        for name in ("web-ui-god", "web-ui-flat", "web-ui-flat-grown", "web-ui-ladder", "web-ui-memory"):
+        for name in ("web-ui-god", "web-ui-flat", "web-ui-flat-grown", "web-ui-ladder", "web-ui-million"):
             cur["parts"][name] = {"state": "done", "worker": cron.LINUX_FLEET_CLASS}
             state.setdefault("part_stored", {})[name] = {"sha": self.CDF, "at": self.STORED_AT, "rows": 10}
         return state
@@ -6324,10 +6324,31 @@ class SideLinuxRequestTests(unittest.TestCase):
             state["side_asks"][part]["answered_at"] = cron.iso(t)
             state["part_stored"][part] = {"sha": self.TIP, "at": cron.iso(t), "rows": 1}
             asked.append(part)
-        self.assertEqual(asked, ["web-ui-ladder", "web-ui-flat", "web-ui-flat-grown", "web-ui-god", "web-ui-fidelity"],
-                         "73dd2afd's goal part second, not behind web-ui-god's 145-minute job")
+        # The goal parts with no stored rows (fidelity, and orchestrator, settled, memory, god curve and infinite items,
+        # which carry feeds_goal since 11-29) go after every stored one.
+        unstored = {"web-ui-fidelity", "web-ui-orchestrator", "web-ui-settled", "web-ui-memory", "web-ui-god-curve",
+                    "infinite-items"}
+        self.assertEqual(set(asked[4:]), unstored)
+        # web-ui-ladder's 45-minute run cap (its noisy tabs rungs read up to 180 s of windows) ties web-ui-flat's 55.
+        self.assertEqual(asked[:4], ["web-ui-flat", "web-ui-ladder", "web-ui-flat-grown", "web-ui-god"],
+                         "73dd2afd's goal part among the first, not behind web-ui-god's 145-minute job")
         self.assertEqual(cur["parts_todo"], self.MAC_TODO, "the Mac pass keeps its parts")
         self.assertEqual(cur["host"], "cmux20-bench", "...and its host")
+
+    def test_every_linux_part_a_now_goal_reads_is_side_asked(self):
+        # 2026-11-29: web-ui-orchestrator's rows are NOW's competitive.orchestrator.p99_frame_ms_16_children, but the
+        # part carried no goal, so side_linux_pick never asked it at a newer tip: while tip e21b12629 ran its 28 Mac
+        # parts, its 03:33Z 10 ms row held the goal after cmux#67140 (6.1 ms on the probe at a later tip) merged.
+        for part, goal in (("web-ui-orchestrator", "competitive-orchestrator-16"),
+                           ("web-ui-settled", "settled-page-ceiling"), ("web-ui-memory", "memory-per-chat"),
+                           ("web-ui-god-curve", "god-chat-ratios"), ("infinite-items", "infinite-items-flat"),
+                           ("web-ui-flat", "chats-flat-at-any-length"), ("web-ui-god", "god-chat-ratios"),
+                           ("web-ui-ladder", "sim-fidelity-flat-ladder")):
+            self.assertEqual(cron.side_goal(part), goal, part)
+        state = self.state()
+        state["part_stored"]["web-ui-orchestrator"] = {"sha": self.CDF, "at": "2026-11-28T03:33:15Z", "rows": 5}
+        self.assertEqual(cron.side_linux_pick(state, self.TIP, self.NOW, True, True), "web-ui-orchestrator",
+                         "the oldest goal rows go first")
 
     def test_a_tie_goes_to_the_shortest_job(self):
         state = self.state()
@@ -6348,10 +6369,12 @@ class SideLinuxRequestTests(unittest.TestCase):
         self.assertEqual(cron.side_linux_pick(state, self.TIP, self.NOW, False, True), "", "no controller route")
         self.assertEqual(cron.side_linux_pick(state, self.TIP, self.NOW, True, False), "", "no LINUX_SCRIPT at the tip")
         self.assertEqual(cron.side_linux_pick(state, self.CDF, self.NOW, True, True), "", "no newer tip")
-        self.assertEqual(cron.side_linux_pick(state, self.TIP, self.NOW, True, True, supported={"web-ui-memory"}), "",
+        self.assertEqual(cron.side_linux_pick(state, self.TIP, self.NOW, True, True, supported={"web-ui-million"}), "",
                          "no goal part the tip supports")
         fresh = self.state()
-        fresh["part_stored"]["web-ui-fidelity"] = {"sha": self.CDF, "at": self.STORED_AT, "rows": 2}
+        for p in cron.PARTS:
+            if p.get("where") == "linux" and cron.side_goal(p["name"]):
+                fresh["part_stored"].setdefault(p["name"], {"sha": self.CDF, "at": self.STORED_AT, "rows": 2})
         fresh["part_stored"] = {n: {**e, "at": cron.iso(self.NOW - datetime.timedelta(hours=cron.SIDE_STALE_HOURS - 1))}
                                 for n, e in fresh["part_stored"].items()}
         self.assertEqual(cron.side_linux_pick(fresh, self.TIP, self.NOW, True, True), "", "rows under SIDE_STALE_HOURS")
@@ -6363,19 +6386,19 @@ class SideLinuxRequestTests(unittest.TestCase):
     def test_a_part_is_asked_at_most_linux_requests_max_times_per_tip(self):
         state = self.state()
         t, asked = self.NOW, []
-        for _ in range(cron.LINUX_REQUESTS_MAX * 5 + 5):
+        goal = [p["name"] for p in cron.PARTS if p.get("where") == "linux" and cron.side_goal(p["name"])]
+        for _ in range(cron.LINUX_REQUESTS_MAX * len(goal) + 5):
             part = cron.side_linux_pick(state, self.TIP, t, True, True)
             if part:
                 cron.side_ask(state, part, self.TIP, t)
                 asked.append(part)
             t += datetime.timedelta(minutes=cron.linux_answer_minutes("web-ui-god") + 1)
-        goal = [p["name"] for p in cron.PARTS if p.get("where") == "linux" and cron.side_goal(p["name"])]
         self.assertIn("web-ui-flat", goal)
         self.assertIn("web-ui-flat-grown", goal)
         self.assertEqual(sorted(set(asked)), sorted(goal))
         self.assertTrue(all(asked.count(p) == cron.LINUX_REQUESTS_MAX for p in goal), asked)
-        self.assertNotIn("web-ui-memory", asked, "not a goal part: waits for the next tip measurement")
-        self.assertEqual(cron.side_linux_pick(state, "f" * 40, t, True, True), "web-ui-ladder", "a newer tip asks again")
+        self.assertNotIn("web-ui-million", asked, "not a goal part: waits for the next tip measurement")
+        self.assertEqual(cron.side_linux_pick(state, "f" * 40, t, True, True), "web-ui-flat", "a newer tip asks again")
 
     def test_the_answer_stores_rows_at_the_tip_and_leaves_the_mac_pass_alone(self):
         state = self.state()
@@ -6432,6 +6455,8 @@ class SideLinuxRequestTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertTrue(cron.store_side(state, "web-ui-ladder", d, "u", self.NOW))
         self.assertEqual(state["part_stored"]["web-ui-ladder"]["sha"], self.CDF)
+        # web-ui-flat ties web-ui-ladder's run cap and goes first; once it holds this tip, the yielded ladder is next.
+        state["part_stored"]["web-ui-flat"] = dict(state["part_stored"]["web-ui-ladder"], sha=self.TIP)
         self.assertEqual(cron.side_linux_pick(state, self.TIP, self.NOW, True, True), "web-ui-ladder")
 
     def test_each_side_answer_notes_its_outcome_at_the_side_sha(self):

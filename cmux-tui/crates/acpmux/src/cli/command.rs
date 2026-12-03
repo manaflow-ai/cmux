@@ -7,8 +7,8 @@ pub use crate::cli::command_harness::{CodexRuntimeCmd, HarnessCmd, SecretCmd};
 pub use crate::cli::command_host::{PeerCmd, TicketCmd};
 pub use crate::cli::command_new::NewArgs;
 pub use crate::cli::command_session::{
-    AutoSettleMode, InboxArgs, InboxCmd, ListenCmd, SendNotice, SendRelay, SendThread, SessionCmd,
-    SessionInboxOpts, SessionInboxTarget,
+    AutoSettleMode, InboxArgs, InboxCmd, LastMessageArgs, ListenCmd, SendNotice, SendRelay,
+    SendThread, SessionCmd, SessionInboxOpts, SessionInboxTarget,
 };
 pub use crate::cli::task::BriefsCmd;
 
@@ -510,6 +510,8 @@ pub enum Command {
         #[arg(long)]
         clear: bool,
     },
+    #[command(hide = true)]
+    LastMessage(LastMessageArgs),
     /// Print the last reply of a session (plain text).
     #[command(aliases = aliases::LAST)]
     Last {
@@ -1874,6 +1876,7 @@ pub fn flatten(c: Command) -> Command {
             }
             SessionCmd::Move(args) => Command::MoveSessions(args),
             SessionCmd::Rebalance(args) => Command::Rebalance(args),
+            SessionCmd::LastMessage(a) => Command::LastMessage(a),
             SessionCmd::Tail { session, last, follow, since } => {
                 Command::Tail { session, last, follow, since }
             }
@@ -2013,71 +2016,8 @@ mod help_contract_tests;
 mod intent_tests;
 
 #[cfg(test)]
-mod config_set_tests {
-    use super::{Cli, Command};
-    use clap::Parser;
-
-    #[test]
-    fn config_set_accepts_session_resource_assignment() {
-        let cli =
-            Cli::try_parse_from(["acpmux", "config", "--set", "session.memory_mb=6144"]).unwrap();
-        match cli.command {
-            Some(Command::Config { set: Some(value), .. }) => {
-                assert_eq!(value, "session.memory_mb=6144")
-            }
-            _ => panic!("unexpected command"),
-        }
-    }
-}
-
-#[cfg(test)]
-mod deadline_defaults_tests {
-    use super::{Cli, Command};
-    use clap::Parser;
-
-    #[test]
-    fn send_waits_for_a_live_peer_by_default() {
-        let cli = Cli::try_parse_from(["acpmux", "send", "session", "slow reply"]).unwrap();
-        match cli.command {
-            Some(Command::Send { stall, .. }) => assert_eq!(stall, 0),
-            _ => panic!("expected send command"),
-        }
-    }
-
-    #[test]
-    fn explicit_stall_remains_a_caller_choice() {
-        let cli = Cli::try_parse_from(["acpmux", "send", "session", "--stall", "7"]).unwrap();
-        match cli.command {
-            Some(Command::Send { stall, .. }) => assert_eq!(stall, 7),
-            _ => panic!("expected send command"),
-        }
-    }
-
-    /// `acpmux send --gather` (`hub/cold_wake.rs`): a named sender's message or notice that waits
-    /// for the chat's batch, and so never waits for its reply.
-    #[test]
-    fn a_gather_send_parses_and_never_waits_for_a_reply() {
-        let parse = |argv: &[&str]| Cli::try_parse_from(argv);
-        assert!(parse(&["acpmux", "send", "c", "hi", "--gather", "--from", "forum"]).is_ok());
-        let notice = [
-            "acpmux",
-            "send",
-            "c",
-            "--notice",
-            "--severity",
-            "info",
-            "--title",
-            "T",
-            "--sender",
-            "slack",
-            "--gather",
-        ];
-        assert!(parse(&notice).is_ok());
-        for clash in ["--wait", "--quiet"] {
-            assert!(parse(&["acpmux", "send", "c", "hi", "--gather", clash]).is_err(), "{clash}");
-        }
-    }
-}
+#[path = "command_parse_tests.rs"]
+mod parse_tests;
 
 /// `acpmux exec-router ...`.
 #[derive(Debug, clap::Subcommand)]

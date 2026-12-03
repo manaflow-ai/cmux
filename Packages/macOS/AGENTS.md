@@ -42,8 +42,12 @@ change needs no app build there (`cmux app try .`, or `cmux-ci hot-verify N --lo
 | Package lists and imports; namespaces | `python3 scripts/cmux-next/check-package-dependency-lists.py`; `./scripts/lint-ios-package-conventions.sh` | here, 10 s; 50 s |
 | New files in their language | `git diff -z --name-status -M origin/feat-cmux-next... > /tmp/f; python3 scripts/ci/language_boundaries.py --files /tmp/f --format git-z` | here |
 | Xcode project, lockfiles | `bash scripts/check-pbxproj.sh`, `python3 scripts/check-package-resolved-policy.py` | here |
+| A UI change, pictured light and dark (tiny build: one UI shell host, not the app) | `cmux-ci run --class light --display --script scripts/ci/ui-shell-shoot.sh --ref SHA --arg=--scene --arg=tabs --arg=--appearance --arg=light,dark --artifact Prototypes/UiLayerHost/.build/ui-shell-shoot.tar` | fleet: about 2 min cold (110.8 s build), 7 s from a one-file edit to a PNG (5.8 s rebuild + 1.2 s shoot, hq `goals/ui-shell-screenshot.md`), plus the light-class queue; the app is 193 s to a compile verdict alone |
+| UI shell scenes match the preview tables; every host in CI | `python3 scripts/cmux-next/check-ui-shell-scenes.py` (`--json` lists scenes) | here, 1 s |
 
 On a Mac, Swift that only changes function bodies goes into a running app with no build: `cmux live start --swift`.
+For a UI change, prefer: hot-swap (`cmux live start --swift`, web hot reload) > the tiny UI shell build above > a
+full app build. A scene no host draws yet: add a `UiShellScene` to a `Prototypes/UiLayerHost` host.
 
 ## Targeted tests
 

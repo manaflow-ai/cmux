@@ -390,3 +390,23 @@ fn a_launch_with_the_placeholder_is_on_the_route() {
     assert!(!routes(&env("ANTHROPIC_API_KEY", "cmux-secret://ANTHROPIC_API_KEY")));
     assert!(!routes(&BTreeMap::new()));
 }
+
+/// What a host's health says (`signIn.claude.remote: false`) is the create-time refusal above,
+/// read with no launch: a joined machine with no sign-in of its own says it, and a signed-in one,
+/// one not joined, or a Cloud image (which signs in through its image) does not.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_host_says_it_has_no_remote_claude_sign_in_exactly_when_create_would_refuse() {
+    use crate::claude_cloud_auth::remote_sign_in_missing;
+    let none = |_: &str| None;
+    let m = machine(false);
+    assert!(remote_sign_in_missing(&m.root, &m.home, &none, true));
+    assert!(!remote_sign_in_missing(&m.root, &m.home, &none, false), "not joined");
+    let key = |k: &str| (k == "ANTHROPIC_API_KEY").then(|| "sk-own".to_owned());
+    assert!(!remote_sign_in_missing(&m.root, &m.home, &key, true), "a key of its own");
+    std::fs::write(m.home.join(".claude/.credentials.json"), r#"{"claudeAiOauth":{"a":1}}"#)
+        .unwrap();
+    assert!(!remote_sign_in_missing(&m.root, &m.home, &none, true), "signed in");
+    let image = machine(true);
+    assert!(!remote_sign_in_missing(&image.root, &image.home, &none, true), "a Cloud image");
+}

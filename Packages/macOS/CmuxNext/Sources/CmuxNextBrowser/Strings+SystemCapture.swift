@@ -13,7 +13,7 @@ extension Strings {
         return switch capture {
         case .screenRecording:
             String(localized: "browser.systemCapture.screenRecording",
-                   defaultValue: "\(origin) can’t share your screen: Screen Recording is off for \(app). Turn on \(app) in System Settings › Privacy & Security › Screen & System Audio Recording, then quit and reopen \(app).",
+                   defaultValue: "\(origin) can’t share your screen: Screen Recording is off for \(app). In System Settings › Privacy & Security › Screen & System Audio Recording, turn on \(app); reopen \(app).",
                    bundle: .localizedModule)
         case .camera:
             String(localized: "browser.systemCapture.camera",

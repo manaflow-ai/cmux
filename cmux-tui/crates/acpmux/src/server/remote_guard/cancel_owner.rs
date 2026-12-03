@@ -40,7 +40,7 @@ pub(in crate::server) fn check(
 ) -> Result<(), RpcError> {
     let key = crate::server::session_key(params)?;
     match hub.resolve(key) {
-        Ok(session) if session.meta().remote_origin => Ok(()),
+        Ok(session) if session.read_meta(|m| m.remote_origin) => Ok(()),
         Ok(_) if owner(origin, auth, params) => Ok(()),
         Ok(_) if auth == crate::server::ConnAuth::CarrierTeam => Ok(()),
         Ok(_) if sender.is_some_and(|d| hub.pairing.own_phone(d)) => Ok(()),

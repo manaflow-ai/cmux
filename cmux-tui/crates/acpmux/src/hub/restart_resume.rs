@@ -630,7 +630,7 @@ impl Hub {
             return None;
         }
         let prompt_id = prompt_id.filter(|p| !p.is_empty())?;
-        let own_session_id = session.meta().agent_session_id;
+        let own_session_id = session.read_meta(|m| m.agent_session_id.clone());
         let (unfinished, omitted_tools) = collect_unfinished(|page| {
             let _ = self.scan_heads_off(&session.id, &mut |head| {
                 if tool_end.is_some_and(|end| head.seq >= end) {

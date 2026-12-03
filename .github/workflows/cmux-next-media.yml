@@ -477,6 +477,8 @@ jobs:
         if: steps.scope.outputs.is_ui == 'true'
         shell: bash
         continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Setup Bun
@@ -497,6 +499,8 @@ jobs:
         if: steps.scope.outputs.is_ui == 'true'
         shell: bash
         continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
 
       - name: Setup Node
@@ -1021,6 +1025,10 @@ jobs:
     permissions:
       actions: write
     steps:
+      - name: Record the job's deadline for rate-limit waits
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 70 * 60 ))" >> "$GITHUB_ENV"'
+
       # Data only: the publisher reads these with the tour artifact and takes the
       # pull request and its head from this run's own record, never from here.
       - name: Keep what the comment needs
@@ -1096,6 +1104,12 @@ jobs:
             wait_s=$(( soonest - $(date +%s) + 5 ))
             [[ "$wait_s" -le 3900 ]] || { echo "::error::every identity (${names[*]}) is rate limited; the soonest resets in ${wait_s}s"; exit 1; }
             echo "Every identity (${names[*]}) is rate limited; waiting ${wait_s}s for the soonest reset."
+            # The job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.sh): a wait the runner would cut off is a named red, not a cancel.
+            if [ -n "${JOB_END_EPOCH:-}" ] && [ "${wait_s:-0}" -gt $((JOB_END_EPOCH - 90 - $(date +%s))) ]; then
+              until_z="$(date -u -d "@$(($(date +%s) + wait_s))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + wait_s))" +%H:%MZ)"
+              echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting ${wait_s}s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
+              exit 1
+            fi
             [[ "$wait_s" -le 0 ]] || sleep "$wait_s"
             rc=0; start || rc=$?
           fi

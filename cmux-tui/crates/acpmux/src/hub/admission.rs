@@ -15,6 +15,9 @@
 //!   huge-blue's 12 the stall reconciler's PONG to claude-sr2 was refused,
 //!   2026-10-26). A create whose client asks (`_meta.acpmux.placeRedirect`) starts on
 //!   that peer instead (`admission_redirect.rs`), and here, warned, when it cannot.
+//!   Opt-in ([`saturated_hold_on`], off by default): past the cap with the host
+//!   saturated too, a create that is no person's, not forced, and that no peer took is
+//!   refused, naming where to start it ([`holds_saturated`]).
 //!   The registry is `FLEET_REGISTRY` when set,
 //!   else the first that exists of `~/.ssh/config.d/fleet-registry.json` (the
 //!   copy `reach --install` renders) and leo-workspace's own
@@ -103,6 +106,63 @@ impl OverCap {
             self.live, self.max
         )
     }
+}
+
+/// `1` turns the saturated hold on for this host, `0` off, over the registry's setting.
+pub const SATURATED_HOLD_ENV: &str = "ACPMUX_SATURATED_HOLD";
+
+/// Whether this host refuses a saturated over-cap create ([`holds_saturated`]): off unless
+/// `SATURATED_HOLD_ENV` is `1` or the registry sets `lane_place.hold_saturated` to `true`.
+/// `SATURATED_HOLD_ENV` `0` turns it off whatever the registry says.
+pub(crate) fn saturated_hold_on(
+    registry: Option<&Value>,
+    env: impl Fn(&str) -> Option<String>,
+) -> bool {
+    match env(SATURATED_HOLD_ENV).as_deref().map(str::trim) {
+        Some("1") => true,
+        Some("0") => false,
+        _ => {
+            registry.and_then(|r| r.pointer("/lane_place/hold_saturated")).and_then(Value::as_bool)
+                == Some(true)
+        }
+    }
+}
+
+/// Whether a create past this host's cap is refused because the host is saturated too:
+/// starting another session on a host already too loaded to answer slows every session it has.
+/// `on`: [`saturated_hold_on`]. `busy`: the host-budget verdict reads the host saturated, so a
+/// count alone on a calm host still only warns. Never held: a person's own start, a forced one
+/// (`--force-admit`), or one that went to a peer or took a filler's room (`moved`).
+pub(crate) fn holds_saturated(on: bool, busy: bool, ask: &Ask<'_>, moved: bool) -> bool {
+    on && busy && !moved && !ask.person && !(ask.force && ask.can_force)
+}
+
+/// The refusal of [`holds_saturated`], naming where to start instead.
+fn saturated_refusal(
+    over: &OverCap,
+    why: &str,
+    suggested: Option<&str>,
+    scaling: bool,
+) -> RpcError {
+    let host = super::start_gate::host_label();
+    let next = match suggested {
+        Some(peer) => format!(
+            "Next: start it on {peer} (`acpmux new --machine {peer}`), or `--machine auto`."
+        ),
+        None if scaling => {
+            "Next: a machine is being added; start it with `--machine auto` once it joins.".into()
+        }
+        None => {
+            "Next: no connected host has room; start it with `--machine auto` once one does.".into()
+        }
+    };
+    let message = format!(
+        "new session refused: {host} has {} live sessions, past its cap of {}, and is saturated ({why}); a session here would slow the ones it has. {next} Override: acpmux new --force-admit, or {SATURATED_HOLD_ENV}=0 on this host.",
+        over.live, over.max
+    );
+    let data =
+        json!({"live": over.live, "max": over.max, "saturated": why, "suggestedHost": suggested});
+    super::subsession_guard::refusal(REASON, message, data)
 }
 
 /// What the checks read, so a test can give its own.
@@ -648,6 +708,31 @@ impl Hub {
             let reason = super::admission_redirect::Reason::OverCap;
             super::admission_redirect::log("local_not_asked", reason, None, Some(ask.who));
         }
+        // Opted in, past its cap and saturated (the host-budget verdict, not a count alone), a
+        // create nobody here asked for in person starts nowhere here: it went to a peer above,
+        // or it is refused with where to start it (`holds_saturated`).
+        if let Some(over) = verdict.over.as_ref()
+            && holds_saturated(
+                saturated_hold_on(registry.as_deref(), |k| std::env::var(k).ok()),
+                busy,
+                &ask,
+                admitted.placed.is_some() || admitted.freed.is_some(),
+            )
+        {
+            let suggested = peers
+                .as_ref()
+                .filter(|p| super::admission_scale_up::room_elsewhere(p).is_some())
+                .and_then(|p| p.get("pick").and_then(Value::as_str).map(str::to_owned));
+            let why = shadow.get("reason").and_then(Value::as_str).unwrap_or("saturated");
+            tracing::warn!(
+                caller = ask.who,
+                live = over.live,
+                max = over.max,
+                why,
+                "session/new refused: over its cap and saturated"
+            );
+            return Err(saturated_refusal(over, why, suggested.as_deref(), scaling_up));
+        }
         admitted.warning = match (&verdict.over, &peers) {
             (Some(over), Some(peers)) => Some(self.over_cap_warning(over, peers, &ask, scaling_up)),
             _ => None,
@@ -708,7 +793,7 @@ impl Hub {
 
 impl Hub {
     /// The family of harness `name` (a family or profile name), or of the default harness.
-    async fn admission_family(&self, name: Option<&str>) -> String {
+    pub(crate) async fn admission_family(&self, name: Option<&str>) -> String {
         let cfg = self.config.read().await;
         let Some(name) = name.map(str::to_owned).or_else(|| cfg.default_harness.clone()) else {
             // acpmux's own default is Claude Code.

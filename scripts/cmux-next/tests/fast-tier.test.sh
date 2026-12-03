@@ -125,21 +125,23 @@ registry '{"entries": [
   {"name": "reducer", "kind": "cargo", "path": "cmux-tui", "package": "cmux-layout-reducer", "owner": "op-test"},
   {"name": "core", "kind": "cargo", "path": "cmux-tui", "package": "cmux-tui-core", "filter": "mux::tests::matrix", "lib": true, "owner": "op-test"}]}'
 run --dry-run
+# fast-tier.py builds and runs every cargo entry with CARGO_FAST_PROFILE (#64972): cmux-tui-core's test library at opt-level 0.
+cargo_fast="--config profile\\.dev\\.package\\.cmux-tui-core\\.opt-level=0"
 expect "dry run builds a Swift package once" 0 "^BUILD swift build --build-tests --package-path Packages/Shared/CmuxHomeRender$"
 if [ "$(grep -c '^BUILD swift build' <<<"$out")" -ne 1 ]; then echo "FAIL: one build per Swift package" >&2; printf '%s\n' "$out" >&2; exit 1; fi
 expect "dry run plans each Swift package's tests once, outside the cap" 0 "^BUILD swift test --skip-build --list-tests --package-path Packages/Shared/CmuxHomeRender$"
 expect "dry run tests each Swift entry against the built package" 0 "^RUN tokens: swift test --skip-build --package-path Packages/Shared/CmuxHomeRender --filter MotionTokenTests$"
-expect "dry run builds cargo test binaries once, outside the cap" 0 "^BUILD cargo test --locked --no-run -p cmux-motion \\(in cmux-tui\\)$"
-expect "dry run builds each cargo package alone, with the features its entry runs with" 0 "^BUILD cargo test --locked --no-run -p cmux-layout-reducer \\(in cmux-tui\\)$"
-expect "dry run tests a cargo entry" 0 "^RUN clock: cargo test --locked -p cmux-motion \(in cmux-tui\)$"
+expect "dry run builds cargo test binaries once, outside the cap" 0 "^BUILD cargo test --locked ${cargo_fast} --no-run -p cmux-motion \\(in cmux-tui\\)$"
+expect "dry run builds each cargo package alone, with the features its entry runs with" 0 "^BUILD cargo test --locked ${cargo_fast} --no-run -p cmux-layout-reducer \\(in cmux-tui\\)$"
+expect "dry run tests a cargo entry" 0 "^RUN clock: cargo test --locked ${cargo_fast} -p cmux-motion \(in cmux-tui\)$"
 # A lib entry builds and runs only the library's unit tests, not every integration-test binary.
-expect "dry run builds a lib entry's library tests only" 0 "^BUILD cargo test --locked --no-run -p cmux-tui-core --lib \(in cmux-tui\)$"
-expect "dry run runs a lib entry against its library tests" 0 "^RUN core: cargo test --locked -p cmux-tui-core --lib -- mux::tests::matrix \(in cmux-tui\)$"
+expect "dry run builds a lib entry's library tests only" 0 "^BUILD cargo test --locked ${cargo_fast} --no-run -p cmux-tui-core --lib \(in cmux-tui\)$"
+expect "dry run runs a lib entry against its library tests" 0 "^RUN core: cargo test --locked ${cargo_fast} -p cmux-tui-core --lib -- mux::tests::matrix \(in cmux-tui\)$"
 
 # --kind splits one registry between the Linux cargo job and the Mac Swift job:
 # each runs and builds only its kinds, and a kind with no entry is refused.
 run --dry-run --kind cargo
-expect "--kind cargo runs the cargo entry" 0 "^RUN clock: cargo test --locked -p cmux-motion"
+expect "--kind cargo runs the cargo entry" 0 "^RUN clock: cargo test --locked ${cargo_fast} -p cmux-motion"
 if grep -q "swift" <<<"$out"; then echo "FAIL: --kind cargo built or ran a Swift entry" >&2; printf '%s\n' "$out" >&2; exit 1; fi
 run --dry-run --kind swift --kind script
 expect "--kind swift runs the Swift entries" 0 "^RUN tokens: swift test"
@@ -351,7 +353,7 @@ expect "a script change runs its script entry" 0 "^RUN perf completeness: "
 if grep -q "^BUILD cargo" <<<"$out"; then echo "FAIL: a script-only change built the cargo tests" >&2; printf '%s\n' "$out" >&2; exit 1; fi
 scoped cmux-tui/crates/cmux-layout-reducer/src/lib.rs
 expect "a crate change runs the entries that compile it" 0 "^RUN sidebar layout reducer: cargo test"
-expect "a crate change builds the cargo tests" 0 "^BUILD cargo test --locked --no-run -p cmux-layout-reducer"
+expect "a crate change builds the cargo tests" 0 "^BUILD cargo test --locked ${cargo_fast} --no-run -p cmux-layout-reducer"
 scoped scripts/cmux-next/fast-tier.json
 expect "a registry change runs every entry" 0 "^RUN matrix core: cargo test"
 expect "a registry change runs every script entry" 0 "^RUN perf completeness: "

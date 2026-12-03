@@ -151,9 +151,12 @@ pub(crate) fn arm(home: &Path) {
 }
 
 /// One startup step between the lock and the accept loop is done: a starting beat and a log line,
-/// so a holder is never silent while it starts.
-pub(crate) fn step(name: &str) {
+/// so a holder is never silent while it starts. Also a startup mark (`gauges.rs`): a restart that
+/// spent 1 s between "socket ready" and "requests ready" said nothing of which step held it
+/// (lab daemon-x0.02-idle, 2026-11-29).
+pub(crate) fn step(name: &'static str) {
     beat(Phase::Starting);
+    crate::gauges::global().mark(name);
     tracing::debug!("daemon start: {name} done");
 }
 

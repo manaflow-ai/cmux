@@ -177,7 +177,7 @@ impl Hub {
         Box::pin(self.set_model(fork, model)).await.map_err(|e| {
             RpcError::invalid_params(format!(
                 "model {model:?} for {}: {}",
-                fork.meta().harness,
+                fork.read_meta(|m| m.harness.clone()),
                 e.message
             ))
         })?;

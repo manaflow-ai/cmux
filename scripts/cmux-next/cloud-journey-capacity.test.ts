@@ -81,6 +81,10 @@ describe("a full cap names the machines that hold it", () => {
     expect(machineSlots(journeys)).toEqual({ held: 20, leaving: 6 });
     expect(capacityHeadroom(p, 1, "t", machineSlots(journeys))).toMatchObject({ ok: false, final: false });
     expect(capacityHeadroom(p, 1, "t", { held: 19, leaving: 0 })).toMatchObject({ ok: true, detail: expect.stringContaining("machines 19/20") });
+    // plan.get's machines_held counts claimed spares machine.list hides (run 46248567084: list 16/20, cap 20/20).
+    expect(capacityHeadroom({ ...p, machines_held: 20 }, 2, "t", { held: 16, leaving: 0 })).toMatchObject({ ok: false, final: true, reason: expect.stringContaining("quota_machines:t held 20/20 (paused included), need 2, 0 leaving soon") });
+    expect(capacityHeadroom({ ...p, machines_held: 19 }, 1, "t", { held: 16, leaving: 1 })).toMatchObject({ ok: true, detail: expect.stringContaining("machines 19/20") });
+    expect(capacityHeadroom({ ...p, machines_held: 12 }, 2, "t", { held: 16, leaving: 0 })).toMatchObject({ ok: true, detail: expect.stringContaining("machines 16/20") });
     // A plan answer with no max_machines (production before cmux-platform names it) leaves the slot to create.
     expect(capacityHeadroom(plan(6, 20), 1, "t", { held: 20, leaving: 0 })).toEqual({ ok: true, detail: "quota_headroom:t used 6/20, need 1: room" });
   });

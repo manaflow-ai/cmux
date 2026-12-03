@@ -311,6 +311,12 @@ pub trait SleepGate: Send + Sync {
     /// Whether the machine is asleep now. A read that fails answers false:
     /// the link probes as it would without a gate.
     async fn asleep(&self) -> bool;
+    /// Whether the link reads the gate before every heartbeat and redial,
+    /// not only once idle for [`Self::look`]. A machine paused within one
+    /// look of the last send otherwise gets a probe before the first read.
+    fn read_while_busy(&self) -> bool {
+        false
+    }
 }
 
 /// Told how each attempt to reattach an established session's carrier (a
@@ -617,22 +623,6 @@ impl ClientConnection {
         let look = self.sleep_gate()?.look();
         let since = self.last_action.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         (since.elapsed() >= look).then_some(look)
-    }
-
-    /// Whether the link must send nothing now: it is idle and its gate says
-    /// the machine is asleep. Reads the gate (only when idle) and records the
-    /// answer as the quiet hold.
-    async fn hold_quiet(&self) -> bool {
-        let Some(gate) = self.sleep_gate() else { return false };
-        if self.idle_look().is_none() {
-            self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, false));
-            return false;
-        }
-        let asleep = gate.asleep().await;
-        // An action while the read ran wins: its byte is the wake.
-        let asleep = asleep && self.idle_look().is_some();
-        self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, asleep) != asleep);
-        asleep
     }
 
     /// Returns once the link may send: at once unless it holds quiet, else

@@ -139,7 +139,7 @@ impl Hub {
         let profile = &crate::subrouter_priority::profile_with(profile, priority);
         let tap = self.session_tap(session);
         let is_claude = profile.kind == crate::config::HarnessKind::ClaudeStdio;
-        let mut existing_sid = session.meta().agent_session_id.clone();
+        let mut existing_sid = session.read_meta(|m| m.agent_session_id.clone());
         // Cleared only once the fork has started; a failed start retries it.
         let fork_from = session.fork_from.lock().unwrap().clone();
         // Resume a Claude conversation only from a store that has it: one
@@ -554,7 +554,7 @@ impl Hub {
             self.remember_models(&meta_now.harness, &meta_now);
             return Ok(child);
         }
-        let existing = session.meta().agent_session_id;
+        let existing = session.read_meta(|m| m.agent_session_id.clone());
         // This start's answer for the person's own `cmux` entry (`record_spawn_inputs`).
         let codex_answer = session.codex_answer.lock().unwrap_or_else(|e| e.into_inner()).clone();
         // What the user had chosen before; replayed after load or new.
@@ -653,7 +653,7 @@ impl Hub {
         };
         let loaded = forked_here || loaded;
         if !loaded {
-            let had_history = session.meta().agent_session_id.is_some();
+            let had_history = session.read_meta(|m| m.agent_session_id.clone()).is_some();
             let res = match child
                 .request(
                     method::SESSION_NEW,
@@ -763,7 +763,7 @@ impl Hub {
         saved: &SessionMeta,
         off: &super::full_access_bound::OffLatch,
     ) {
-        let Some(sid) = session.meta().agent_session_id else { return };
+        let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) else { return };
         // A resumed chat saved in a full-access mode does not get it back while the setting is off.
         if let Some(mode) = saved
             .modes

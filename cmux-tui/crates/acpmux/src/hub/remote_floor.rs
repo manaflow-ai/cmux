@@ -258,7 +258,7 @@ impl Hub {
             if s.turn().map(|t| t.turn_id) != Some(turn.turn_id) {
                 return;
             }
-            if let (Some(c), Some(sid)) = (child, s.meta().agent_session_id) {
+            if let (Some(c), Some(sid)) = (child, s.read_meta(|m| m.agent_session_id.clone())) {
                 let _ = c.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;
             }
             drop(input_handoff);

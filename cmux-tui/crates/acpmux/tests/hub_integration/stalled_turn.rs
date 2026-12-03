@@ -54,6 +54,8 @@ async fn a_turn_whose_model_went_quiet_ends_as_stalled_unless_someone_holds_it()
     // "hang": one word, then nothing, and no answer to the cancel.
     start(&mut c, &free, "hang", "working").await;
     start(&mut c, &held, "hang", "working").await;
+    // A prompt holds its chat hidden (cmux#66105, #66264): the person's client shows it.
+    c.request("_acpmux/view", json!({"sessionId": held, "visible": true})).await.unwrap();
     c.request(method::MUX_DETACH, json!({"sessionId": free})).await.unwrap();
     let settle = || tokio::time::sleep(Duration::from_millis(200));
 
@@ -103,6 +105,8 @@ async fn a_viewer_holds_a_stalled_turn_for_four_periods_not_forever() {
     hub.config.write().await.stalled_turn_end_ms = Some(60_000);
     let held = new_session(&mut c, "stall-viewed").await;
     start(&mut c, &held, "hang", "working").await;
+    // A prompt holds its chat hidden (cmux#66105, #66264): the person's client shows it.
+    c.request("_acpmux/view", json!({"sessionId": held, "visible": true})).await.unwrap();
     // The client stays attached the whole time.
     for _ in 0..3 {
         clock.advance(Duration::from_secs(61));

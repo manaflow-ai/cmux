@@ -14,6 +14,15 @@
 use super::super::transfer::{Staged, refused_as};
 use super::*;
 
+/// Why `resolve` of `host` failed, in the move's words: a hub that is failing is not one that
+/// does not list the machine (`transfer_pull::HUB_UNAVAILABLE`).
+pub(super) fn unlisted(host: &str, e: &anyhow::Error) -> anyhow::Error {
+    if format!("{e:#}").contains(crate::hub::transfer_pull::HUB_UNAVAILABLE) {
+        return anyhow!("{host} is not an ssh peer of this daemon; {e:#}");
+    }
+    anyhow!("{host} is neither an ssh peer of this daemon nor a machine the team hub lists ({e:#})")
+}
+
 pub(super) async fn resolve(src: &Client, name: &str) -> Result<Value> {
     src.request("_acpmux/transfer_hub", json!({"resolve": name})).await
 }

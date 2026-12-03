@@ -27,6 +27,8 @@ args = sys.argv[1:]
 # session_move.rs PLAIN_SCRIPT, the folder a move makes on the target, by its exact text:
 # other scripts (the carry's APPLY_SCRIPT) also read `d` and `mkdir -p`.
 PLAIN = 'read -r d || exit 2; mkdir -p -- "$d"'
+UNPACK = 'tar -xzf "$b" -C "$d"'
+POSIX = "exec /bin/sh -c '"
 if '-W' in args and link:
     import queue, socket as net, threading, time
     port, delay = link[0], link[1] / 1000
@@ -146,6 +148,14 @@ elif PLAIN in command:
     assert str(folder).startswith(home + '/')
     folder.mkdir(parents=True, exist_ok=True)
     print(folder.resolve())
+elif UNPACK in command and command.startswith(POSIX):
+    # session_move_files.rs UNPACK_SCRIPT, a plain folder's files: the target is this machine,
+    # so its script runs here as the remote /bin/sh would run it, only under the target's home.
+    import subprocess
+    script = command[len(POSIX):-1].replace("'\\''", "'")
+    data = sys.stdin.buffer.read()
+    assert data.split(b'\n', 1)[0].decode().startswith(home + '/')
+    sys.exit(subprocess.run(['/bin/sh', '-c', script], input=data).returncode)
 else:
     sys.exit(1)
 "#,

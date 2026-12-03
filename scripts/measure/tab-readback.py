@@ -20,13 +20,16 @@ Writes OUT/result.json and prints `TAB_READBACK {json}`. Exit 0 when both parts 
 from __future__ import annotations
 
 import argparse
+import atexit
 import importlib.util
 import itertools
 import json
 import os
 import plistlib
 import re
+import select
 import socket
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -128,9 +131,11 @@ WALK_TIMEOUT_MS = 8000
 MARKDOWN_ROW = re.compile(r'^\s*- (?:\[(\d+)\] )?(AX\w+)((?: "[^"]*")*)(?: = "([^"]*)")?(?: \(([^)]*)\))?')
 
 
-def markdown_nodes(markdown: str, window_id) -> list:
+def markdown_nodes(markdown: str, window_id, snapshot_id=None) -> list:
     """The rows of a tree_markdown answer: role, the quoted and parenthesised text as label, and the row's [N] as
-    its element_index where CuaDriver gave one (what its click takes)."""
+    its element_index where CuaDriver gave one, plus "SNAPSHOT:N" as its element_token when the answer named its
+    snapshot: drivers that answer only markdown take element_token and refuse element_index (step 0ad27be5,
+    11-29: "click: unknown argument element_index", so the right-click on Mango never happened)."""
     found = []
     for line in markdown.splitlines():
         match = MARKDOWN_ROW.match(line)
@@ -141,6 +146,8 @@ def markdown_nodes(markdown: str, window_id) -> list:
                 "_window": window_id, "_markdown": True}
         if match.group(1) is not None:
             node["element_index"] = int(match.group(1))
+            if snapshot_id:
+                node["element_token"] = f"{snapshot_id}:{match.group(1)}"
         found.append(node)
     return found
 
@@ -177,7 +184,7 @@ def ax_elements(pid: int) -> list:
             markdown = state.get("tree_markdown") if isinstance(state, dict) else None
             if isinstance(markdown, str):
                 seen = {(str(e.get("role")), e.get("element_index")) for e in found[before:]}
-                found += [n for n in markdown_nodes(markdown, window["window_id"])
+                found += [n for n in markdown_nodes(markdown, window["window_id"], snapshot_of(state))
                           if "element_index" not in n or (n["role"], n["element_index"]) not in seen]
     if not found:
         AX_EMPTY_RAW[:] = raw
@@ -196,16 +203,192 @@ def labels(element: dict) -> str:
                                                          "identifier")).lower()
 
 
+ACCEPTED_ARGS = re.compile(r"accepted: ([\w, ]+)")
+
+
+def refused(reply) -> str | None:
+    """The driver's refusal text, whether it came as {"error": ...} or {"status": "refused", "refusal": {...}}."""
+    if not isinstance(reply, dict):
+        return None
+    if reply.get("status") == "refused":
+        return str((reply.get("refusal") or {}).get("message") or reply.get("refusal") or "refused")
+    return str(reply["error"]) if reply.get("error") else None
+
+
+class McpSession:
+    """One `cua-driver mcp` stdio session. cua-driver keeps a get_window_state snapshot only inside the process that
+    read it, so a `cua-driver call click` in a new process refused the token from the read just before it ("element_token
+    is stale; call get_window_state again to refresh; pid ... has no current snapshot": cmuxs-Mac-mini-3, step
+    7a5e152c, 11-29, after the re-read of #67801). The re-read and the click go through this one process, as
+    scripts/ci/startup_paths.py CuaSession does."""
+
+    def __init__(self, binary: str, timeout: float = 90.0):
+        env = dict(os.environ, HOME=lkr.real_home())  # it proxies to the granted daemon under the real HOME
+        env.pop("CFFIXED_USER_HOME", None)
+        self.timeout, self.n = timeout, 0
+        self.p = subprocess.Popen([binary, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True, bufsize=1, env=env)
+        self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                "clientInfo": {"name": "tab-readback", "version": "1"}})
+        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+        self.p.stdin.flush()
+
+    def rpc(self, method: str, params: dict) -> dict:
+        self.n += 1
+        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params}) + "\n")
+        self.p.stdin.flush()
+        end = time.monotonic() + self.timeout
+        while time.monotonic() < end:
+            ready, _, _ = select.select([self.p.stdout], [], [], max(0.0, end - time.monotonic()))
+            if not ready:
+                break
+            line = self.p.stdout.readline()
+            if not line:
+                raise RuntimeError(f"cua-driver mcp {method}: exited")
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if msg.get("id") == self.n:
+                if "error" in msg:
+                    raise RuntimeError(f"cua-driver mcp {method}: {json.dumps(msg['error'])[:300]}")
+                return msg.get("result") or {}
+        raise RuntimeError(f"cua-driver mcp {method}: no answer in {self.timeout:.0f} s")
+
+    def call(self, tool: str, args: dict) -> dict:
+        res = self.rpc("tools/call", {"name": tool, "arguments": args})
+        text = "\n".join(c.get("text", "") for c in res.get("content") or []
+                         if isinstance(c, dict) and c.get("type") == "text")
+        if res.get("isError"):
+            return {"error": text[:400] or "refused"}
+        out = dict(res["structuredContent"]) if isinstance(res.get("structuredContent"), dict) else {}
+        if not out and text:
+            try:
+                parsed = json.loads(text)
+                if isinstance(parsed, dict):
+                    return parsed
+            except ValueError:
+                pass
+        if text and "tree_markdown" not in out:
+            out["markdown"] = text
+        return out
+
+    def close(self) -> None:
+        try:
+            self.p.stdin.close()
+            self.p.wait(timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            self.p.kill()
+
+
+SESSION: list = []  # [McpSession] once started, [None] when it cannot start (then a process per call)
+SESSION_NOTES: list = []
+
+
+def drive(tool: str, args: dict, timeout: float = 60) -> dict:
+    """A driver call that must share a snapshot with the one before it: through the run's `cua-driver mcp` session,
+    or `cua-driver call` (lkr.cua) when no session starts."""
+    if not SESSION:
+        binary = lkr.cua_binary()
+        try:
+            SESSION.append(McpSession(binary) if binary else None)
+            if SESSION[0]:
+                atexit.register(SESSION[0].close)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            SESSION[:] = [None]
+            SESSION_NOTES.append(f"no mcp session: {str(error)[-200:]}")
+    if SESSION[0] is not None:
+        try:
+            return SESSION[0].call(tool, args)
+        except (OSError, RuntimeError, ValueError) as error:
+            SESSION[0].close()
+            SESSION[:] = [None]
+            SESSION_NOTES.append(f"mcp session ended: {str(error)[-200:]}")
+    return lkr.cua(tool, args, timeout=timeout)
+
+
+def fresh_row(pid: int, element: dict) -> dict:
+    """ELEMENT as the window's newest snapshot names it. A snapshot token lasts only until the next walk of that
+    pid: ax_elements walks every window, so a row read from one window held a token the driver had already
+    dropped (cmux-austin-mini-1, step 7772838f, 11-29: "call get_window_state again to refresh; pid ... has no
+    current snapshot", so Mango was never right-clicked). The window is read again just before the click and the
+    row matched by role and label in that same answer."""
+    state = drive("get_window_state", {"pid": pid, "window_id": element["_window"], "include_screenshot": False,
+                                         "include_accessibility_tree": True, "timeout_ms": WALK_TIMEOUT_MS,
+                                         "max_depth": 80, "max_elements": 8000}, timeout=60)
+    if isinstance(state, dict) and isinstance(state.get("structuredContent"), dict):
+        state = dict(state["structuredContent"], **{k: v for k, v in state.items() if k != "structuredContent"})
+    markdown = (state.get("tree_markdown") or state.get("markdown")) if isinstance(state, dict) else None
+    if not isinstance(markdown, str):
+        return element
+    rows = markdown_nodes(markdown, element["_window"], snapshot_of(state))
+    same = [r for r in rows if "element_index" in r and r["role"] == element.get("role")
+            and r["label"] == element.get("label")]
+    if not same:
+        return element
+    best = min(same, key=lambda r: abs(r["element_index"] - int(element.get("element_index") or 0)))
+    return dict(element, **{k: best[k] for k in ("element_index", "element_token") if k in best})
+
+
+SNAPSHOT_ID = re.compile(r'snapshot[_ ]id\W{0,3}([\w.-]+)')
+
+
+def snapshot_of(state) -> str | None:
+    """A get_window_state answer's snapshot id: a snapshot_id key at any depth, or "snapshot_id: X" in its text
+    (the same read scripts/ci/startup_paths.py makes)."""
+    stack = [state]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            if node.get("snapshot_id"):
+                return str(node["snapshot_id"])
+            stack += list(node.values())
+        elif isinstance(node, list):
+            stack += node
+    stack = [state]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            stack += list(node.values())
+        elif isinstance(node, list):
+            stack += node
+        elif isinstance(node, str) and "snapshot" in node:
+            m = SNAPSHOT_ID.search(node)
+            if m:
+                return m.group(1)
+    return None
+
+
 def press(pid: int, element: dict, button: str = "left") -> dict:
-    if "element_token" in element or "element_index" in element:
-        token = ({"element_token": element["element_token"]} if "element_token" in element
-                 else {"element_index": element["element_index"]})
+    """Click ELEMENT by its token, then its index, then the index as a token; a refusal names the arguments the
+    driver accepts, so a key it does not take is skipped. Falls back to the frame's middle (desktop scope)."""
+    if element.get("_markdown") and element.get("_window") is not None:
+        element = fresh_row(pid, element)
+    candidates = []
+    if "element_token" in element:
+        candidates.append({"element_token": element["element_token"]})
+    if "element_index" in element:
+        candidates += [{"element_index": element["element_index"]}, {"element_token": str(element["element_index"])}]
+    accepted, tried = None, []
+    for token in candidates:
+        if accepted is not None and not set(token) <= accepted:
+            continue
         args = {"pid": pid, "window_id": element["_window"], **token}
         if button != "left":
             args["button"] = button
-        return lkr.cua("click", args)
+        reply = drive("click", args)
+        why = refused(reply)
+        if not why:
+            return reply
+        tried.append(f"{next(iter(token))}: {why[:200]}")
+        listed = ACCEPTED_ARGS.search(why)
+        if listed:
+            accepted = {k.strip() for k in listed.group(1).split(",") if k.strip()}
     f = frame_of(element)
     if not f:
+        if candidates:
+            return {"error": "refused: " + " | ".join(tried)[:700], "role": element.get("role"),
+                    "session": SESSION_NOTES[-2:] or ("mcp" if SESSION and SESSION[0] else "call")}
         return {"error": "not clickable: no index, token or frame", "role": element.get("role")}
     return lkr.cua("click", {"x": f["x"] + f["w"] / 2, "y": f["y"] + f["h"] / 2, "scope": "desktop",
                              **({"button": button} if button != "left" else {})})
