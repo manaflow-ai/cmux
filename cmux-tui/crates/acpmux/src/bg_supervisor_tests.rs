@@ -18,6 +18,7 @@ fn spec(dir: &Path, id: &str, command: &str, gate: bool) -> Spec {
         notify: false,
         result_line: false,
         subagent: None,
+        sandbox: None,
         tool_call_id: None,
         gate,
     }

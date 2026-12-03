@@ -123,10 +123,15 @@ pub(crate) fn start(spec: Spec, mark: String) -> anyhow::Result<Started> {
         let shell = ["/bin/bash", "/bin/sh"].into_iter().find(|s| Path::new(s).exists());
         let shell = shell.unwrap_or("/bin/sh");
         let gate = if spec.gate { Some(std::io::pipe()?) } else { None };
-        let mut cmd = match &gate {
+        let cmd = match &gate {
             None => {
-                let mut cmd = std::process::Command::new(shell);
-                cmd.arg("-c").arg(&spec.command);
+                let (program, args) = crate::sandbox_authority::wrap_shell(
+                    spec.sandbox.as_deref(),
+                    shell,
+                    &spec.command,
+                );
+                let mut cmd = std::process::Command::new(program);
+                cmd.args(args);
                 cmd
             }
             // The gate's shell waits for its byte on fd 3, then becomes the task's shell (same
@@ -142,6 +147,15 @@ pub(crate) fn start(spec: Spec, mark: String) -> anyhow::Result<Started> {
                     .arg(&spec.command);
                 cmd
             }
+        };
+        // The chat's local sandbox wraps the whole task, gate included (`sandbox_authority.rs`).
+        let mut cmd = match (&gate, spec.sandbox.as_deref()) {
+            (Some(_), Some(prefix)) => {
+                let mut wrapped = std::process::Command::new(crate::local_sandbox::SANDBOX_EXEC);
+                wrapped.args(prefix).arg(cmd.get_program()).args(cmd.get_args());
+                wrapped
+            }
+            _ => cmd,
         };
         // Exactly the env the daemon built (the agent's), never this process's own on top of
         // it, plus the task's mark.

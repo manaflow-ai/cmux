@@ -167,6 +167,30 @@
           ]
         },
         {
+          "key": "sessions.sandbox",
+          "name": "sandbox",
+          "note": "On: acpmux starts a local chat's Claude Code on macOS in the Seatbelt profile cmux-tui/crates/acpmux/sandbox/local-agent.sb (local_sandbox.rs): writes only to the chat's folders, temporary folders and the harness's and toolchains' state; no credential files (~/.ssh, ~/.aws, cloud tokens, browser cookies); outbound network only on ports 443, 80 and 22 and loopback. Read at each agent start. A file that cannot be read keeps it on; the managed-preference source (MDM on macOS) can force it on, never off. Codex is not wrapped yet (its asking modes run their own Seatbelt sandbox, which cannot nest).",
+          "title": {
+            "key": "settings.sessions.sandbox",
+            "text": "Sandbox Local Agents"
+          },
+          "help": {
+            "key": "settings.sessions.sandbox.help",
+            "text": "Claude Code can't read your credentials, write outside its folders or reach other ports."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "sandbox",
+            "seatbelt",
+            "security",
+            "lockdown",
+            "credentials",
+            "network",
+            "safety"
+          ]
+        },
+        {
           "key": "sessions.lockdown",
           "name": "lockdown",
           "note": "Lockdown mode (RFD 0211, The app on the Mac 3): on, the app turns Cloud and computer use off as DisabledFeatures [\"cloud\", \"computerUse\"] does (SettingsController load), and acpmux refuses an agent start or a model switch outside sessions.lockdownHarnesses and sessions.lockdownModels (cmux-tui/crates/acpmux/src/lockdown.rs, pushed in _acpmux/chat_settings). An MDM profile (managed domain com.manaflow.cmux) or the team policy can force it; a forced key is locked in Settings. Off by default.",

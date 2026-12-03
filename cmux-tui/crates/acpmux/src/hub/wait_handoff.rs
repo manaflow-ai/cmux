@@ -325,6 +325,8 @@ impl Hub {
                     true,
                     false,
                     None,
+                    // The agent's own wait: it runs inside the chat's sandbox.
+                    false,
                     None,
                     crate::session_budget::TaskClass::Task,
                 )

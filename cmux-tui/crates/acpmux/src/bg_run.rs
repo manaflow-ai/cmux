@@ -120,6 +120,10 @@ pub struct Spec {
     /// its end goes to that subagent while it runs (`hub/bg_notify.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent: Option<serde_json::Value>,
+    /// The chat's local sandbox (`sandbox_authority.rs`): `sandbox-exec` arguments up to the
+    /// program. Set, the task's shell runs inside it, as the chat's agent does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<Vec<String>>,
     /// The harness tool call that started it (Claude Code's Bash call the hook rewrote,
     /// `bg_hook.rs`): the process registry lists the task under that call (`hub/bg_registry.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
