@@ -972,7 +972,10 @@ impl Overlay {
             }
             // A deleted file's number has no name left (`forget_name` drops it, under the same
             // lock as the delete), so a number with a name and other names is a hard link.
-            if nlink > 1 && inner.paths.contains_key(&ino) {
+            // (A manifest number has no `paths` entry until renamed; it is live until `dead`.)
+            let live = inner.paths.contains_key(&ino)
+                || (ino <= self.manifest.head_len() as u64 && !inner.dead.contains(&ino));
+            if nlink > 1 && live {
                 // Another name of a hard-linked file: remember it under this name too.
                 inner.inos.insert(path.to_owned(), ino);
                 return ino;
