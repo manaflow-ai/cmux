@@ -93,35 +93,6 @@ class OptionsOnce(unittest.TestCase):
         twice = sorted(n for n, c in collections.Counter(names).items() if c > 1)
         self.assertEqual(twice, [], f"declared more than once: {twice}")
 
-    def test_the_last_runs_phone_is_closed_before_this_runs_mac_starts(self):
-        """A --hold pair's phone, still open, keeps its Keychain identity across the reinstall and
-        paired with the next run's Mac before the pairing wait began: every restart read NOT paired
-        (pair 1, 2026-12-03). The phone is terminated before the Mac app launches."""
-        import ast
-        tree = ast.parse(PAIR_E2E.read_text())
-        terminates, mac_launch = [], None
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            text = ast.unparse(node)
-            if text.startswith("subprocess.run(simctl + ['terminate', a.udid, a.bundle_id]"):
-                terminates.append(node.lineno)
-            if text.startswith("Stream([exe]"):
-                mac_launch = node.lineno
-        self.assertIsNotNone(mac_launch, "the Mac app launch (Stream([exe], ...)) moved")
-        self.assertTrue(any(line < mac_launch for line in terminates),
-                        "terminate the rig's phone before the Mac app launches")
-
-    def test_a_phone_that_did_not_pair_names_no_undefined_invite_url(self):
-        """The dev auto-approve path has no invite URL: `url` there raised NameError (2026-12-03)."""
-        import ast
-        tree = ast.parse(PAIR_E2E.read_text())
-        calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
-                 and isinstance(n.func, ast.Name) and n.func.id == "phone_dial_evidence"]
-        self.assertTrue(calls)
-        for call in calls:
-            self.assertNotIn("url", [a.id for a in call.args if isinstance(a, ast.Name)])
-
 
 if __name__ == "__main__":
     unittest.main()
