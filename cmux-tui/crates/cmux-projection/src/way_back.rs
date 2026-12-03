@@ -6,8 +6,9 @@
 //! The rules, one per case:
 //! - A path the machine changed (in the upper layer, its bytes or kind differ from the manifest's)
 //!   is written to the Mac when the Mac's file still matches the manifest (kind, size and
-//!   modification time; a link's text). When it does not, the Mac's file stays as it is and the
-//!   machine's version is a named conflict, written beside it ([`Conflict::beside`]).
+//!   modification time, and not [`MacStat::touched`]: an edit that kept both; a link's text).
+//!   When it does not, the Mac's file stays as it is and the machine's version is a named
+//!   conflict, written beside it ([`Conflict::beside`]).
 //! - A copy-up the machine never wrote (same size and modification time as the manifest: a
 //!   `chmod`, or a file only opened for writing) is no write; a changed mode alone is a
 //!   [`Chmod`], applied only where the Mac did not change the mode too.
@@ -54,6 +55,10 @@ pub struct MacStat {
     pub mtime_ns: i64,
     /// A link's text.
     pub link: Option<String>,
+    /// The Mac changed the file since the manifest in a way its size and modification time do not
+    /// show (the caller saw its change time move and its bytes are not known to be the
+    /// manifest's): it is never replaced or deleted, whatever its size and time say.
+    pub touched: bool,
 }
 
 /// Write the upper layer's `path` to the Mac.
@@ -222,13 +227,15 @@ fn hidden(manifest: &Manifest, whiteouts: &[String]) -> BTreeSet<String> {
 }
 
 /// Whether the Mac's path is still what the manifest listed: same kind, and a file's size and
-/// modification time, a link's text. A folder always is (its time moves with what it holds).
+/// modification time, a link's text. A folder always is (its time moves with what it holds). A
+/// file the caller found [`MacStat::touched`] never is: an edit that kept the size and the time
+/// (a tool that restores times, a disk that keeps whole seconds) is the Mac's change too.
 fn unchanged(entry: &Entry, mac: &MacStat) -> bool {
     if entry.kind != mac.kind {
         return false;
     }
     match entry.kind {
-        Kind::File => entry.size == mac.size && entry.mtime_ns == mac.mtime_ns,
+        Kind::File => entry.size == mac.size && entry.mtime_ns == mac.mtime_ns && !mac.touched,
         Kind::Link => entry.link == mac.link,
         Kind::Dir => true,
     }

@@ -708,6 +708,8 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
     // Every dial of this server names the folder, so the machine's mount says which it mirrors.
     let _ = SERVED_FOLDER.set(folder.to_string_lossy().into_owned());
     let started = Instant::now();
+    // Bring Back's three-way reads a change time after this as a touch here (`project_base.rs`).
+    super::project_base::listing_starts();
     // A machine with `projection-extend-v1` mounts a small head first (the root's entries and the
     // harness folders), and the whole folder extends it in place: the chat's start no longer
     // waits on the listing, sending and mounting of every file (cmux#53069).

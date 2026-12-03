@@ -46,6 +46,7 @@ fn mac_as_listed(manifest: &Manifest) -> BTreeMap<String, MacStat> {
                 mode: entry.mode,
                 mtime_ns: entry.mtime_ns,
                 link: entry.link.clone(),
+                touched: false,
             },
         );
     }
@@ -110,6 +111,27 @@ fn an_edit_over_a_mac_file_changed_since_the_manifest_is_a_conflict_written_besi
 }
 
 #[test]
+fn an_edit_or_a_delete_over_a_mac_edit_that_kept_size_and_time_is_a_conflict() {
+    // The Mac rewrote both files keeping their size and modification time: only the caller's
+    // second look (`touched`) tells. Neither is replaced or deleted.
+    let mut mac = mac_as_listed(&manifest());
+    mac.get_mut("src/a.rs").unwrap().touched = true;
+    mac.get_mut("src/b.rs").unwrap().touched = true;
+    let plan = run(&[up("src/a.rs", 9, T + 5)], &["src/b.rs"], &mac);
+    assert!(plan.writes.is_empty() && plan.deletes.is_empty(), "{plan:?}");
+    assert_eq!(
+        plan.conflicts,
+        [
+            Conflict { path: "src/a.rs".into(), why: Why::ChangedOnMac, beside: true },
+            Conflict { path: "src/b.rs".into(), why: Why::DeletedHereChangedThere, beside: false },
+        ]
+    );
+    // A copy-up the machine never wrote changes nothing either way.
+    let plan = run(&[up("src/a.rs", 2, T)], &[], &mac);
+    assert!(plan.is_empty() && plan.unchanged == 1, "{plan:?}");
+}
+
+#[test]
 fn an_edit_of_a_file_the_mac_deleted_is_a_conflict() {
     let mut mac = mac_as_listed(&manifest());
     mac.remove("src/a.rs");
@@ -132,7 +154,14 @@ fn a_new_file_comes_back_unless_the_mac_made_one_there_too() {
     let mut mac = mac_as_listed(&manifest());
     mac.insert(
         "src/new.rs".into(),
-        MacStat { kind: Kind::File, size: 1, mode: 0o644, mtime_ns: T + 7, link: None },
+        MacStat {
+            kind: Kind::File,
+            size: 1,
+            mode: 0o644,
+            mtime_ns: T + 7,
+            link: None,
+            touched: false,
+        },
     );
     let plan = run(&[new], &[], &mac);
     assert!(plan.writes.is_empty());
@@ -405,7 +434,14 @@ fn the_plan_reads_only_touched_paths_whatever_the_folder_size() {
         .map(|path| {
             (
                 path.clone(),
-                MacStat { kind: Kind::File, size: 10, mode: 0o644, mtime_ns: T, link: None },
+                MacStat {
+                    kind: Kind::File,
+                    size: 10,
+                    mode: 0o644,
+                    mtime_ns: T,
+                    link: None,
+                    touched: false,
+                },
             )
         })
         .collect();
