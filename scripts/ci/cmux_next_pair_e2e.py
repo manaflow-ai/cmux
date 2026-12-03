@@ -1345,8 +1345,10 @@ def newtab_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, not
     rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec", "h264", "--force", video],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1)
-    env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL=f"cmux://tab/{_tab_link_id(tab)}",
-               SIMCTL_CHILD_CMUX_MOBILE_NEWTAB_PROBE=f"terminal,browser:{NEWTAB_ADDRESS}",
+    # The live-terminal demo, as the theme leg: it waits for the Mac's live workspace list, then opens its
+    # terminal. A cmux://tab link opened the phone's restored workspace before the list came, and that page
+    # stayed "Still connecting" with no tab kinds (run f0d0797d).
+    env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_NEWTAB_PROBE=f"terminal,browser:{NEWTAB_ADDRESS}",
                SIMCTL_CHILD_CMUX_MOBILE_NEWTAB_ANSWER_DELAY="2")
     frames = []
     try:
@@ -1355,8 +1357,9 @@ def newtab_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, not
         since = time.monotonic()
         # Setup marked done for the signed-in account too (its preferences are per account once live; the
         # install-time plist only covers the first launch): the phone opens on the Mac's tab, not setup.
-        subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-strip-probe", "-cmuxMobile.settings.horizontalTabs",
-                                 "<true/>", "-cmuxMobile.setupComplete", "YES"],
+        subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-demo", "live-terminal",
+                                 "-cmux-strip-probe", "-cmuxMobile.settings.horizontalTabs", "<true/>",
+                                 "-cmuxMobile.setupComplete", "YES"],
                        env=env, check=True, capture_output=True, timeout=60)
         # Screens for the whole probe (about 30 s): each timed on this host's clock, as the log lines are.
         deadline = time.monotonic() + 120
