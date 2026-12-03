@@ -2358,7 +2358,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// it drops nothing within `edgeMargin` rows of the reader's visible rows (the store reads part of
     /// the page, or none, when that leaves no room): the list's rows are folded and filtered, so a
     /// row count says nothing of how many events lie between the reader and an edge.
-    private func requestEdgePages(top: Int, end: Int) {
+    /// `atRest`: the rest check asks (``checkEdgePages``), not a row coming on screen: the window
+    /// grows only as rows come on screen near its end, as before the cap (a rest check read one page
+    /// more than the reader reached, FeedReadBackPillTests on the fleet).
+    private func requestEdgePages(top: Int, end: Int, atRest: Bool = false) {
         guard let view = collectionView, view.numberOfSections > 1, store.olderOnDisk > 0 || store.newerOnDisk > 0 else { return }
         let rows = view.numberOfRows(inSection: 1)
         guard rows > 0 else {
@@ -2370,7 +2373,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // A page that grows the window without sliding it moves nothing above the reader: it loads
         // during a fling too, as before the cap.
         if nearEnd, store.olderOnDisk > 0, store.olderPageFits {
-            store.loadOlder()
+            if !atRest { store.loadOlder() }
             return
         }
         guard !committing, !heldUntilRest, !applyScheduled, !batchInFlight, latest.first?.id == store.visibleItems.first?.id,
@@ -2498,10 +2501,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         let rows = (view.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.map(\.row)
         guard let low = rows.min(), let high = rows.max() else {
             // No row to show still asks: newer matches of a filter may wait on disk.
-            if view.numberOfSections > 1, view.numberOfRows(inSection: 1) == 0 { requestEdgePages(top: 0, end: 0) }
+            if view.numberOfSections > 1, view.numberOfRows(inSection: 1) == 0 { requestEdgePages(top: 0, end: 0, atRest: true) }
             return
         }
-        requestEdgePages(top: low, end: high)
+        requestEdgePages(top: low, end: high, atRest: true)
     }
 
     // MARK: Scrolling

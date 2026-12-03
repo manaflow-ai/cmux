@@ -108,7 +108,7 @@ import UIKit
         let table = rig.table
         // A fling ends at the top: its end callback comes in the frame of its last move (review 12:
         // the list still counted as moving and never asked again).
-        table.contentOffset.y = -table.adjustedContentInset.top
+        rig.toTop()
         rig.list.scrollViewDidEndDecelerating(table)
         try await rig.newest(top: "e2990")
     }
@@ -176,6 +176,16 @@ import UIKit
             return rig
         }
 
+        /// To the list's true top as a fling ends there: the rows coming on screen are measured on the
+        /// way and the bounce holds the top (a single set from deep left rows measured after it).
+        func toTop() {
+            for _ in 0..<8 {
+                table.contentOffset.y = -table.adjustedContentInset.top
+                window.layoutIfNeeded()
+                if table.contentOffset.y + table.adjustedContentInset.top <= 0.5 { break }
+            }
+        }
+
         func update() {
             list.update(items: store.visibleItems, header: AnyView(EmptyView()), signature: AnyHashable(0), headerContent: AnyHashable(0))
         }
@@ -200,7 +210,7 @@ import UIKit
             }
             update()
             await quiet()
-            #expect(store.newerOnDisk == 0, "the newest stayed on disk: \(store.newerOnDisk); y=\(Int(table.contentOffset.y + table.adjustedContentInset.top)) loading=\(store.isLoadingOlder)/\(store.isLoadingNewer) pending=\(list.hasPendingWork); edges: \(list.edgeLog.suffix(12))", sourceLocation: sourceLocation)
+            #expect(store.newerOnDisk == 0, "the newest stayed on disk: \(store.newerOnDisk); y=\(Int(table.contentOffset.y + table.adjustedContentInset.top)) loading=\(store.isLoadingOlder)/\(store.isLoadingNewer) pending=\(list.hasPendingWork); edges: \(list.edgeLog.suffix(12)); trace: \(table.accessibilityValue ?? "")", sourceLocation: sourceLocation)
             #expect(store.items.first?.id == "e2999", sourceLocation: sourceLocation)
             #expect(store.items.count <= FeedStore.memoryCap, sourceLocation: sourceLocation)
             #expect(FeedReadBackPillTests.topRow(table) == top,
