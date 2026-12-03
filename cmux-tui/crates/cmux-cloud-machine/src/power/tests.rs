@@ -369,3 +369,37 @@ fn random_walks_keep_the_invariants() {
     }
     assert_eq!(seen.len(), STATES, "the walks reach every state: {seen:?}");
 }
+
+/// One word per state: every state but `unknown` has one, a state and its record status never
+/// disagree except where only the power state knows more (a running VM whose daemon has not
+/// answered is still Waking), and the table carries each word's id and English once.
+#[test]
+fn every_state_reads_as_one_word_the_table_carries() {
+    let table = table();
+    let words = table["words"].as_array().expect("words");
+    assert_eq!(words.len(), Word::ALL.len());
+    for word in Word::ALL {
+        assert!(
+            words.iter().any(|w| w["id"] == word.as_str() && w["english"] == word.english()),
+            "{word:?}"
+        );
+    }
+    for row in table["states"].as_array().expect("states") {
+        let state = row["state"].as_str().expect("state");
+        let status = row["status"].as_str().expect("status");
+        let by_status = &table["statusWords"][status];
+        match state {
+            "unknown" => assert!(row["word"].is_null() && by_status.is_null(), "{row}"),
+            "running" => {
+                assert_eq!(row["word"], "waking", "no handshake yet: {row}");
+                assert_eq!(by_status, "awake", "{row}");
+            }
+            _ => {
+                assert!(row["word"].is_string(), "{state} has no word");
+                assert_eq!(&row["word"], by_status, "{state} and its status disagree");
+            }
+        }
+    }
+    assert_eq!(Word::of_status(Status::Paused), Some(Word::Asleep));
+    assert_eq!(Word::of_status(Status::Pausing), Some(Word::Asleep));
+}

@@ -352,7 +352,7 @@ test("the chip says what its card says of a machine that is asleep, waking, fail
   }
   expect(seen).toEqual({
     ready: ["live", undefined, "Machine: atlas-box"],
-    paused: ["idle", "Paused", "Machine: atlas-box, Paused"],
+    paused: ["idle", "Asleep", "Machine: atlas-box, Asleep"],
     booting: ["busy", "Waking", "Machine: atlas-box, Waking"],
     failed: ["error", "Failed", "Machine: atlas-box, Failed"],
     deleting: ["idle", undefined, "Machine: atlas-box"],

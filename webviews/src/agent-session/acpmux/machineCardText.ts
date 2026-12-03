@@ -1,18 +1,20 @@
 import type { Translate } from "./i18n";
 import type { CloudMachine } from "./cloudMachines";
 import type { MachineCardModel, MachineCardStatus } from "./machineCardModel";
+import { MACHINE_WORD_KEYS } from "./machineStateWords";
 
-/// The status's word: Awake and Asleep, as the person says it of a machine.
+/// The status's word: Awake and Asleep, as the person says it of a machine. The keys are the chip's
+/// too (machineStateWords.ts, Rust's `power::Word`).
 export function machineStatusWord(status: MachineCardStatus, t: Translate): string {
   switch (status) {
     case "awake":
-      return t("machineCard.awake");
+      return t(MACHINE_WORD_KEYS.awake);
     case "paused":
-      return t("machineCard.asleep");
+      return t(MACHINE_WORD_KEYS.asleep);
     case "starting":
-      return t("machineCard.waking");
+      return t(MACHINE_WORD_KEYS.waking);
     case "failed":
-      return t("machineCard.failed");
+      return t(MACHINE_WORD_KEYS.failed);
   }
 }
 

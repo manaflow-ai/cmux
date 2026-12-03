@@ -157,15 +157,28 @@ func cloudMachineColor(_ status: CloudMachine.Status) -> Color {
     }
 }
 
+/// The machine's state word: Rust's (cmux-cloud-machine `power::Word`, `statusWords` of
+/// schemas/cloud-machine-power/table.json), the same word the Mac's machine chip and card say.
+/// CloudMachineWordsTests replays the table against it.
 func cloudMachineStatusTitle(_ status: CloudMachine.Status) -> String {
+    switch status {
+    case .provisioning, .starting: String(localized: "Waking")
+    case .running: String(localized: "Awake")
+    case .pausing, .paused: String(localized: "Asleep")
+    case .deleting: String(localized: "Deleting")
+    case .failed: String(localized: "Failed")
+    }
+}
+
+/// The change under way on a machine in a transition, beside its hourglass: what is being done to
+/// it, not its state word.
+func cloudMachineChangeTitle(_ status: CloudMachine.Status) -> String {
     switch status {
     case .provisioning: String(localized: "Setting up")
     case .starting: String(localized: "Starting")
-    case .running: String(localized: "Running")
     case .pausing: String(localized: "Pausing")
-    case .paused: String(localized: "Paused")
     case .deleting: String(localized: "Deleting")
-    case .failed: String(localized: "Failed")
+    case .running, .paused, .failed: cloudMachineStatusTitle(status)
     }
 }
 
@@ -432,7 +445,7 @@ struct CloudMachineDetail: View {
             Button("Start", systemImage: "play.circle") { Task { await model.start(machine) } }
                 .accessibilityIdentifier("cloudMachines.start")
         default:
-            Label(cloudMachineStatusTitle(machine.status), systemImage: "hourglass").foregroundStyle(theme.colors.label2)
+            Label(cloudMachineChangeTitle(machine.status), systemImage: "hourglass").foregroundStyle(theme.colors.label2)
         }
     }
 
