@@ -25,8 +25,10 @@ public final class WorkspaceSync {
     /// The bound `daemon` channel was lost under this sync, not unbound by it: it closed (the
     /// Mac's daemon dropped a connection its link could not drain in time) or its setup got no
     /// answer. The sync is unbound by then (`daemon` nil); only a new channel brings the list
-    /// back, so the coordinator binds one on the same link.
-    @ObservationIgnored var onChannelLost: (@MainActor () -> Void)?
+    /// back, so the coordinator binds one on the same link. `owner` is what the lost line was bound
+    /// with (`bind(_:macID:cached:owner:)`: the coordinator's link), so a loss is credited to the
+    /// link its channel was on, not to whichever link serves the Mac when it is said.
+    @ObservationIgnored var onChannelLost: (@MainActor (_ owner: any MacLink) -> Void)?
 
     @ObservationIgnored public var onTree: (@MainActor (DaemonTree) -> Void)?
     /// Metadata-only changes; consumers can update just these workspace rows.
@@ -110,12 +112,24 @@ public final class WorkspaceSync {
     /// the Mac never answers took folder taps, which then failed under "Couldn't expand …".
     public var isBound: Bool { client != nil && !initializing }
 
-    /// Binds a fresh `daemon` channel for `macID` (nil unbinds). `cached` is
+    /// Binds a fresh `daemon` channel for `macID`. `cached` is
     /// what the list shows for the Mac before this answer (the launch
     /// snapshot): the first live list keeps those rows' known activity times,
     /// so it reconciles with them instead of resorting every row to "no
-    /// activity seen yet".
-    public func bind(_ channel: (any LinkChannel)?, macID: String, cached: [Workspace] = []) async {
+    /// activity seen yet". `owner` is the link the channel came on (see the
+    /// `Prepared` overload).
+    public func bind(_ channel: any LinkChannel, macID: String, cached: [Workspace] = [], owner: any MacLink) async {
+        await bind(line: (channel, owner), macID: macID, cached: cached)
+    }
+
+    /// Unbinds the list: its channel closes, its rows stay, and no loss is said
+    /// (`onChannelLost` is for a channel lost under the sync, not one it let go).
+    public func unbind() async {
+        await bind(line: nil, macID: "", cached: [])
+    }
+
+    /// A channel and the link it came on, or none (unbind).
+    private func bind(line: (channel: any LinkChannel, owner: any MacLink)?, macID: String, cached: [Workspace]) async {
         stopUpdates()
         let oldClient = client
         client = nil
@@ -123,12 +137,13 @@ public final class WorkspaceSync {
         let serial = connectionSerial
         activity = [:]
         titles = [:]
-        if channel == nil {
+        if line == nil {
             lastError = nil
             identity = nil
         }
         if let oldClient { await oldClient.close() }
-        guard let channel else { return }
+        guard let line else { return }
+        let channel = line.channel
         guard connectionSerial == serial, !Task.isCancelled else {
             await channel.close(code: "eof", reason: "binding superseded")
             return
@@ -139,7 +154,7 @@ public final class WorkspaceSync {
             await prepared.client.close()
             return
         }
-        await bind(prepared, macID: macID, cached: cached)
+        await bind(prepared, macID: macID, cached: cached, owner: line.owner)
     }
 
     /// A `daemon` channel whose client is reading and whose setup batch is on
@@ -184,7 +199,10 @@ public final class WorkspaceSync {
 
     /// Binds a prepared `daemon` channel for `macID` and publishes its list
     /// when the setup answers arrive.
-    public func bind(_ prepared: Prepared, macID: String, cached: [Workspace] = []) async {
+    /// `owner` names the line for `onChannelLost`: the link the channel came on. Never nil, so no bind
+    /// can leave it out: the coordinator takes a loss only for its served link, so a line bound with
+    /// none would have every loss ignored and its list left unbound (review L2 of #71359).
+    public func bind(_ prepared: Prepared, macID: String, cached: [Workspace] = [], owner: any MacLink) async {
         stopUpdates()
         let oldClient = client
         initializing = true
@@ -210,7 +228,7 @@ public final class WorkspaceSync {
             }
             // The stream ends with its channel. An unbind of this sync's own cancels this task first.
             guard !Task.isCancelled else { return }
-            await self?.channelClosed(client)
+            await self?.channelClosed(client, owner: owner)
         }
         // Publish the new owner before closing the old one; close can suspend
         // while another bind arrives. Stale cleanup must never replace that owner.
@@ -237,7 +255,7 @@ public final class WorkspaceSync {
             lastError = LinkController.reason(error)
             identity = nil
             await closeFailedClient(client)
-            onChannelLost?()
+            onChannelLost?(owner)
             return
         }
         do {
@@ -325,11 +343,11 @@ public final class WorkspaceSync {
     /// the Mac still read as connected, and every folder tap failed at once on the closed channel
     /// ("Couldn't expand …") until the link itself dropped. Now the sync unbinds (edits wait for
     /// a channel instead of failing on this one) and asks for a new channel (`onChannelLost`).
-    private func channelClosed(_ closed: DaemonClient) async {
+    private func channelClosed(_ closed: DaemonClient, owner: any MacLink) async {
         guard client === closed else { return }
         log.error("daemon channel closed under the workspaces list")
         await closeFailedClient(closed)
-        onChannelLost?()
+        onChannelLost?(owner)
     }
 
     /// Setup can fail after the client has started its reader. Clear the

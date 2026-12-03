@@ -21,7 +21,7 @@ import Testing
         sync.onTree = { tree in published.append(tree); continuation.yield(tree) }
         sync.onRows = { tree, _, _ in published.append(tree); continuation.yield(tree) }
 
-        await sync.bind(channel, macID: "mac")
+        await sync.bind(channel, macID: "mac", owner: MockMacLink())
         let result = try await replayTree(updates) { tree in
             tree.workspaces.first?.tabs.first?.title == "after-snapshot"
         }
@@ -33,7 +33,7 @@ import Testing
         #expect(published.allSatisfy { $0.workspaces.first?.tabs.count == 2 })
         #expect(published.allSatisfy { $0.workspaces.first?.tabs.last?.title == "snapshot-tab" })
         #expect(channel.listWorkspaceRequests >= snapshotRequest)
-        await sync.bind(nil, macID: "mac")
+        await sync.unbind()
     }
 
     /// The daemon can capture a snapshot, then send a newer title event
@@ -67,7 +67,7 @@ import Testing
                 rowsContinuation.yield(tree)
             }
         }
-        await sync.bind(channel, macID: "mac")
+        await sync.bind(channel, macID: "mac", owner: MockMacLink())
         if request == 3 {
             _ = try await replayTree(ready) { _ in true }
             await sync.refresh()
@@ -77,7 +77,7 @@ import Testing
         #expect(restored.workspaces.first?.tabs.map(\.id) == ["s1", "s2"])
         // For the explicit refresh only onRows satisfies the barrier; no
         // follow-up list can conceal a dropped event.
-        await sync.bind(nil, macID: "mac")
+        await sync.unbind()
     }
 
     /// Both changes must go through the full consumer callback: it invalidates
@@ -99,7 +99,7 @@ import Testing
             if fullPublications > 2 { updateContinuation.yield(tree) }
         }
         sync.onRows = { tree, _, _ in rowPublications += 1; updateContinuation.yield(tree) }
-        await sync.bind(channel, macID: "mac")
+        await sync.bind(channel, macID: "mac", owner: MockMacLink())
         _ = try await replayTree(ready) { _ in true }
 
         if change == "agent-binding" {
@@ -116,7 +116,7 @@ import Testing
         #expect(channel.listWorkspaceRequests == 2)
         if change == "agent-binding" { #expect(updated.agentTabs["s1"]?.session == "new-session") }
         else { #expect(updated.notificationMarkers[2]?.unread == false) }
-        await sync.bind(nil, macID: "mac")
+        await sync.unbind()
     }
 
     @Test func coarseEventBurstsCoalesceWithoutStarvingAgentUpdates() async throws {
@@ -144,7 +144,7 @@ import Testing
             }
             if tree.workspaces.first?.tabs.first?.title == "bursts-settled" { settledContinuation.yield(tree) }
         }
-        await sync.bind(channel, macID: "mac")
+        await sync.bind(channel, macID: "mac", owner: MockMacLink())
         _ = try await replayTree(ready) { _ in true }
         let personalBefore = channel.listPersonalRequests
         let layoutBefore = channel.sidebarLayoutRequests
@@ -163,7 +163,7 @@ import Testing
         #expect(channel.listWorkspaceRequests == 4)
         #expect(channel.listPersonalRequests - personalBefore <= 2)
         #expect(channel.sidebarLayoutRequests - layoutBefore <= 2)
-        await sync.bind(nil, macID: "mac")
+        await sync.unbind()
     }
 
     @Test func notificationRefreshesOnceWithoutReloadingArrangement() async throws {
@@ -188,7 +188,7 @@ import Testing
             }
         }
         sync.onRows = { tree, _, _ in settledContinuation.yield(tree) }
-        await sync.bind(channel, macID: "mac")
+        await sync.bind(channel, macID: "mac", owner: MockMacLink())
         let baseline = try await replayTree(ready) { _ in true }
         #expect(baseline.notificationMarkers[1]?.unread == false)
         #expect(channel.listWorkspaceRequests == 2)
@@ -208,7 +208,7 @@ import Testing
         #expect(channel.listWorkspaceRequests == 3)
         #expect(channel.listPersonalRequests == personalBefore)
         #expect(channel.sidebarLayoutRequests == layoutBefore)
-        await sync.bind(nil, macID: "mac")
+        await sync.unbind()
     }
 
     @Test(.timeLimit(.minutes(1)), arguments: ["identify", "list-agents", "list-workspaces"])
@@ -218,7 +218,7 @@ import Testing
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         let prepared = await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone",
                                                    authorizationTimeout: .zero, replyTimeout: .milliseconds(50))
-        await sync.bind(prepared, macID: "mac")
+        await sync.bind(prepared, macID: "mac", owner: MockMacLink())
         #expect(sync.daemon == nil)
         #expect(channel.isClosed)
         #expect(sync.tree == nil)
@@ -226,11 +226,11 @@ import Testing
 
         let retry = ReplayDaemonChannel()
         defer { retry.finish() }
-        await sync.bind(retry, macID: "mac")
+        await sync.bind(retry, macID: "mac", owner: MockMacLink())
         #expect(sync.tree?.workspaces.first?.id == "one")
         #expect(sync.daemon != nil)
         #expect(sync.lastError == nil)
-        await sync.bind(nil, macID: "mac")
+        await sync.unbind()
         #expect(retry.isClosed)
     }
 
@@ -246,7 +246,7 @@ import Testing
         defer { start.finish() }
         let binding = Task {
             start.yield(())
-            await sync.bind(prepared, macID: "mac")
+            await sync.bind(prepared, macID: "mac", owner: MockMacLink())
         }
         var startedIterator = started.makeAsyncIterator()
         _ = await startedIterator.next()
@@ -281,7 +281,7 @@ import Testing
         let line = ReplayDaemonChannel(holdSnapshotRequest: 1, onSnapshotHeld: { listedContinuation.yield(()) })
         defer { line.finish() }
         let prepared = await WorkspaceSync.prepare(line, deviceID: "test", deviceName: "iPhone")
-        let binding = Task { await sync.bind(prepared, macID: mac) }
+        let binding = Task { await sync.bind(prepared, macID: mac, owner: MockMacLink()) }
         _ = try await replayValue(listed) { _ in true }
         for _ in 0..<200 where !(sync.daemon != nil && !sync.isBound) { await Task.yield() }
         try #require(sync.daemon != nil && !sync.isBound)
@@ -301,7 +301,7 @@ import Testing
         #expect(sync.isBound)
         #expect(backend.canManage(on: mac))
         #expect(redrawn.withLock { $0 }, "the setup answered and a page that read the edit rights was not told")
-        await sync.bind(nil, macID: mac)
+        await sync.unbind()
     }
 
     /// A drain that resubscribes (the Mac's event stream overflowed) asks the terminals to read
@@ -317,7 +317,7 @@ import Testing
         let line = ReplayDaemonChannel()
         defer { line.finish() }
         let prepared = await WorkspaceSync.prepare(line, deviceID: "test", deviceName: "iPhone")
-        await sync.bind(prepared, macID: mac)
+        await sync.bind(prepared, macID: mac, owner: MockMacLink())
         await sync.waitForUpdates()
 
         // On its own line, a resubscribe asks once.
@@ -342,7 +342,7 @@ import Testing
         settled = reads
         sync.handle(.resubscribe)
         _ = try await replayValue(held) { _ in true }
-        await sync.bind(nil, macID: mac)
+        await sync.unbind()
         gateContinuation.finish()
         await sync.waitForUpdates()
         #expect(reads == settled, "the drain of a line that went asked the terminals to read again")
@@ -358,7 +358,7 @@ import Testing
         let lineA = ReplayDaemonChannel()
         defer { lineA.finish() }
         let preparedA = await WorkspaceSync.prepare(lineA, deviceID: "test", deviceName: "iPhone")
-        await sync.bind(preparedA, macID: mac)
+        await sync.bind(preparedA, macID: mac, owner: MockMacLink())
         // The bind's own follow-up list (the Mac's order and pins) starts in a task of its own.
         for _ in 0..<1000 where lineA.listWorkspaceRequests < 2 { await Task.yield() }
         await sync.waitForUpdates()
@@ -390,7 +390,7 @@ import Testing
         let lineB = ReplayDaemonChannel(holdSnapshotRequest: 2, onSnapshotHeld: { listedBContinuation.yield(()) })
         defer { lineB.finish() }
         let preparedB = await WorkspaceSync.prepare(lineB, deviceID: "test", deviceName: "iPhone")
-        await sync.bind(preparedB, macID: mac)
+        await sync.bind(preparedB, macID: mac, owner: MockMacLink())
         _ = try await replayValue(listedB) { _ in true }
 
         // B asks its list again. `refresh()` marks it before its first suspension, and nothing
@@ -411,7 +411,7 @@ import Testing
         await sync.waitForUpdates()
         #expect(lineB.listWorkspaceRequests == 3, "the list of the line that went cleared the new line's list-again")
         #expect(lineA.listWorkspaceRequests == 2, "the line that went listed after the redial")
-        await sync.bind(nil, macID: mac)
+        await sync.unbind()
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -426,7 +426,7 @@ import Testing
         defer { start.finish() }
         let binding = Task {
             start.yield(())
-            await sync.bind(prepared, macID: "old")
+            await sync.bind(prepared, macID: "old", owner: MockMacLink())
         }
         var startedIterator = started.makeAsyncIterator()
         _ = await startedIterator.next()
@@ -434,14 +434,14 @@ import Testing
         _ = await iterator.next()
         let current = ReplayDaemonChannel()
         defer { current.finish() }
-        await sync.bind(current, macID: "current")
+        await sync.bind(current, macID: "current", owner: MockMacLink())
         await binding.value
         #expect(old.isClosed)
         #expect(!current.isClosed)
         #expect(sync.macID == "current")
         #expect(sync.tree?.workspaces.first?.id == "one")
         #expect(sync.lastError == nil)
-        await sync.bind(nil, macID: "current")
+        await sync.unbind()
     }
 
     @Test func setupFailureRecoversOnWorkspaceAddedWithoutAnotherBind() async throws {
@@ -452,7 +452,7 @@ import Testing
         defer { continuation.finish() }
         sync.onTree = { continuation.yield($0) }
         sync.onRows = { tree, _, _ in continuation.yield(tree) }
-        await sync.bind(channel, macID: "mac")
+        await sync.bind(channel, macID: "mac", owner: MockMacLink())
         #expect(sync.tree == nil)
         #expect(sync.lastError != nil)
         #expect(!channel.isClosed, "a server rejection keeps the subscribed channel available for recovery")
@@ -464,7 +464,7 @@ import Testing
         #expect(recovered.workspaces.first?.tabs.first?.title == "snapshot-title")
         #expect(channel.listWorkspaceRequests == 2)
         #expect(sync.lastError == nil)
-        await sync.bind(nil, macID: "mac")
+        await sync.unbind()
     }
 }
 

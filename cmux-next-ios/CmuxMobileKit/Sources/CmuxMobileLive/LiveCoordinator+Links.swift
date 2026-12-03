@@ -75,9 +75,9 @@ extension LiveCoordinator {
             self.updateDiagnostics(session)
         }
         // The list's channel lost under a link that stays up (`workspacesChannelLost`).
-        session.workspaces.onChannelLost = { [weak self, weak session] in
+        session.workspaces.onChannelLost = { [weak self, weak session] owner in
             guard let self, let session else { return }
-            self.workspacesChannelLost(session)
+            self.workspacesChannelLost(session, lostOn: owner)
         }
         session.workspaces.onTree = { [weak self, weak session] tree in
             guard let self, let session else { return }
@@ -195,7 +195,7 @@ extension LiveCoordinator {
         let macID = session.macID
         guard let link else {
             Task {
-                await session.workspaces.bind(nil, macID: "")
+                await session.workspaces.unbind()
                 await session.acpmux.bind(nil)
             }
             if chiefMacID == macID { chiefOffline() }
@@ -387,7 +387,7 @@ extension LiveCoordinator {
                     await ready.client.close()
                     return
                 }
-                await session.workspaces.bind(ready, macID: macID, cached: cached)
+                await session.workspaces.bind(ready, macID: macID, cached: cached, owner: link)
             } else {
                 let daemon = try await link.openChannel(service: "daemon", args: [:])
                 ConnectTimeline.shared.mark("daemon_channel_open")
@@ -397,23 +397,45 @@ extension LiveCoordinator {
                     await daemon.close(code: "eof", reason: "link replaced")
                     return
                 }
-                await session.workspaces.bind(daemon, macID: macID, cached: cached)
+                await session.workspaces.bind(daemon, macID: macID, cached: cached, owner: link)
             }
             if rebinding() { return }
             // The link may have moved on (closed, or this Mac was removed).
-            if let error = session.workspaces.lastError, session.currentLink === link, store.macData[macID]?.source != .live {
-                session.daemonError = error
-                updateDiagnostics(session)
-                holdOffline(macID)
+            if let error = session.workspaces.lastError, session.currentLink === link, !listLive(session) {
+                failWorkspaces(session, error)
             }
         } catch {
             log.error("daemon channel: \(String(describing: error), privacy: .public)")
-            // As after a bind: a list already live is not failed by one more open that did not.
-            if session.currentLink === link, !rebinding(), store.macData[macID]?.source != .live {
-                session.daemonError = LinkController.reason(error)
-                updateDiagnostics(session)
-                holdOffline(macID)
+            // As after a bind: a list already live on a channel is not failed by one more open that did not.
+            if session.currentLink === link, !rebinding(), !listLive(session) {
+                failWorkspaces(session, LinkController.reason(error))
             }
+        }
+    }
+
+    /// Whether this Mac's list is live on a channel: the store reads live and a line is bound. A list
+    /// can read live with none under it (review L1 of #71359): a standby link's line publishes a tree
+    /// while a redial is under way, the redial wins, the new link's first open fails, and then the
+    /// standby's line goes. Its loss is the old link's, so nothing rebinds the list. Edits stay off,
+    /// and Retry only probes the link. So the bind's failure, its deadline and Retry count the list
+    /// live only while a line is bound.
+    private func listLive(_ session: MacSession) -> Bool {
+        store.macData[session.macID]?.source == .live && session.workspaces.daemon != nil
+    }
+
+    /// Says the Mac's list did not come, with Retry over the last-known rows. A list that reads live
+    /// with no line under it (`listLive`) goes last-known first, so its view says so and Retry binds
+    /// it. A bind's failure says "Offline" past the shared quiet bound (`holdOffline`); the list's
+    /// deadline, already past that bound, says it `atOnce`.
+    private func failWorkspaces(_ session: MacSession, _ reason: String, atOnce: Bool = false) {
+        let macID = session.macID
+        session.daemonError = reason
+        updateDiagnostics(session)
+        if store.macData[macID]?.source == .live { store.handleMacData(.disconnected(at: Date()), macID: macID) }
+        if atOnce {
+            store.handleMacData(.failed("Offline"), macID: macID)
+        } else {
+            holdOffline(macID)
         }
     }
 
@@ -425,12 +447,14 @@ extension LiveCoordinator {
     /// - `retry(macID:)` binds it again, as it does any list that is not live (review H1: the store
     ///   stayed `.live`, so Retry only pinged a link that was fine, and Recovery said Connected);
     /// - the list binds again by itself, bounded (`rebindWorkspaces`), and after the last try says so.
-    func workspacesChannelLost(_ session: MacSession) {
+    func workspacesChannelLost(_ session: MacSession, lostOn owner: any MacLink) {
         let macID = session.macID
         // A loss said after another bind already took its place is stale (`onChannelLost` comes after
-        // the close is awaited).
+        // the close is awaited). So is the loss of a channel another link opened: a standby's channel
+        // that ends after a new link is served and before its bind binds (review L4 of #66704) would
+        // cancel that bind's deadline and start a rebind beside it.
         guard sessions[macID] === session, let link = session.servedLink, session.currentLink === link,
-              session.workspaces.daemon == nil else { return }
+              owner === link, session.workspaces.daemon == nil else { return }
         session.workspacesLost = true
         // The bind's deadline no longer applies: each of the rebind's tries arms its own, and its last says so.
         session.workspacesTimeout?.cancel()
@@ -573,10 +597,9 @@ extension LiveCoordinator {
     /// Fails the workspace list when `link` does not bring it in time.
     private func armWorkspacesDeadline(_ session: MacSession, _ link: any MacLink) {
         session.workspacesTimeout?.cancel()
-        let macID = session.macID
         session.workspacesTimeout = Task { [weak self, weak session, clock] in
             do { try await clock.sleep(for: Self.workspacesDeadline) } catch { return }
-            guard let self, let session, session.currentLink === link, self.store.macData[macID]?.source != .live else { return }
+            guard let self, let session, session.currentLink === link, !self.listLive(session) else { return }
             // The Mac holds the daemon channel while its person answers "Allow … to connect?"
             // on this link; pairing re-arms the deadline once it passes, and a refusal or
             // timeout fails the channel itself.
@@ -589,9 +612,7 @@ extension LiveCoordinator {
                 return
             }
             log.error("workspaces did not arrive in time")
-            session.daemonError = Self.workspacesLate
-            self.updateDiagnostics(session)
-            self.store.handleMacData(.failed("Offline"), macID: macID)
+            self.failWorkspaces(session, Self.workspacesLate, atOnce: true)
         }
     }
 
@@ -627,7 +648,7 @@ extension LiveCoordinator {
             Task { [weak self] in await self?.serve(session, current) }
             return
         }
-        if session.link.phase.isConnected, let servedLink = session.servedLink, store.macData[macID]?.source != .live {
+        if session.link.phase.isConnected, let servedLink = session.servedLink, !listLive(session) {
             store.handleMacData(.connecting, macID: macID)
             bindWorkspaces(session, servedLink)
         } else {
