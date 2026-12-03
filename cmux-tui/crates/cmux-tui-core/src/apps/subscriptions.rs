@@ -9,6 +9,8 @@ use super::supervisor::{ApiError, Host, HostKey, HostState, Inner, Out, Supervis
 
 pub(crate) const AGENT_INVENTORY_INVALIDATION_CAPABILITY: &str = "agent-cli-app-invalidation-v1";
 pub(super) const INVENTORY_STREAM: &str = "agent_cli.changed";
+/// The person typed in a terminal (`mux/input_signal.rs`): a stream with a body, under its own scope.
+pub(crate) const TERMINAL_INPUT_STREAM: &str = crate::mux::input_signal::STREAM;
 /// `apps-provider-changed {family}`: a provider tells readable subscribers its family changed.
 pub(crate) const PROVIDER_CHANGED_CAPABILITY: &str = "app-provider-changed-v1";
 
@@ -23,7 +25,19 @@ pub(super) fn declared_reads(stream: &str) -> Option<&'static str> {
 /// reads `integration.request` with `{provider: "github", method: "GET"}`, so it needs
 /// `integration:github:read`, not any integration grant.
 pub(super) fn declared(stream: &str) -> Option<(&'static str, &'static Value)> {
-    static TABLE: std::sync::OnceLock<Vec<(String, String, Value)>> = std::sync::OnceLock::new();
+    declared_event(stream).map(|(reads, params, _)| (reads, params))
+}
+
+/// A stream with a body (`body` in the table, such as `terminal.input`) names its own `scope`, which
+/// the app must hold besides what its `reads` op needs; `None` for an invalidation stream.
+pub(super) fn own_scope(stream: &str) -> Option<&'static str> {
+    declared_event(stream).and_then(|(_, _, own)| own)
+}
+
+#[allow(clippy::type_complexity)]
+fn declared_event(stream: &str) -> Option<(&'static str, &'static Value, Option<&'static str>)> {
+    static TABLE: std::sync::OnceLock<Vec<(String, String, Value, Option<String>)>> =
+        std::sync::OnceLock::new();
     TABLE
         .get_or_init(|| {
             let table: Value =
@@ -39,6 +53,10 @@ pub(super) fn declared(stream: &str) -> Option<(&'static str, &'static Value)> {
                                 name.clone(),
                                 event["reads"].as_str()?.to_string(),
                                 event.get("readsParams").cloned().unwrap_or(Value::Null),
+                                event
+                                    .get("body")
+                                    .and(event["scope"].as_str())
+                                    .map(str::to_string),
                             ))
                         })
                         .collect()
@@ -46,8 +64,8 @@ pub(super) fn declared(stream: &str) -> Option<(&'static str, &'static Value)> {
                 .unwrap_or_default()
         })
         .iter()
-        .find(|(name, _, _)| name == stream)
-        .map(|(_, reads, params)| (reads.as_str(), params))
+        .find(|(name, _, _, _)| name == stream)
+        .map(|(_, reads, params, own)| (reads.as_str(), params, own.as_deref()))
 }
 
 /// A sequence belongs to this supervisor boot and its current provider connection.
@@ -74,9 +92,12 @@ impl Supervisor {
         {
             return false;
         }
-        let Some(family) = stream.strip_suffix(".changed").filter(|s| !s.is_empty()) else {
+        // An invalidation stream is `<family>.changed`; a stream with a body (`terminal.input`)
+        // is any name the table declares.
+        let family = stream.strip_suffix(".changed").filter(|s| !s.is_empty());
+        if family.is_none() && declared(stream).is_none() {
             return false;
-        };
+        }
         let grant = Self::grant_for(inner, key);
         let table = ScopeTable::get();
         let allowed = |op: &str, params: &Value| {
@@ -92,11 +113,19 @@ impl Supervisor {
         // A stream the SDKs' table declares is readable with its `reads` op and `readsParams`
         // (`theme.changed` reads `settings.get`); a provider family's stream, with that family's
         // list or get.
-        match declared(stream) {
-            Some((op, params)) => allowed(op, params),
-            None => ["list", "get"]
+        // A stream with a body under its own scope (`terminal.input`, `terminal:typing`) needs that
+        // scope in both grants as well.
+        if let Some(own) = own_scope(stream)
+            && !(grant.scopes.contains(own) && host.grant.scopes.contains(own))
+        {
+            return false;
+        }
+        match (declared(stream), family) {
+            (Some((op, params)), _) => allowed(op, params),
+            (None, Some(family)) => ["list", "get"]
                 .iter()
                 .any(|verb| allowed(&format!("{family}.{verb}"), &Value::Null)),
+            (None, None) => false,
         }
     }
 
@@ -211,7 +240,9 @@ impl Supervisor {
     }
 
     /// Host sends only queue; holding the lock orders delivery with revocation and unsubscribe.
-    pub(super) fn publish_stream_locked(inner: &Inner, stream: &str, body: Value) {
+    /// Answers how many subscriptions it was sent to.
+    pub(super) fn publish_stream_locked(inner: &Inner, stream: &str, body: Value) -> usize {
+        let mut sent = 0;
         for (key, host) in &inner.hosts {
             if !Self::stream_readable(inner, key, host, stream) {
                 continue;
@@ -219,7 +250,9 @@ impl Supervisor {
             let Some(process) = &host.process else { continue };
             for (sub, _) in host.subs.iter().filter(|(_, s)| s.as_str() == stream) {
                 process.send(&ToHost::Event { sub: *sub, body: body.clone() });
+                sent += 1;
             }
         }
+        sent
     }
 }

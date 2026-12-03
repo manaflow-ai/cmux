@@ -346,6 +346,31 @@ pub(super) fn note_resource_input(
     }
 }
 
+/// The terminal id a v2 `terminal.input.write` or `terminal.input.keys` names (`term_…`), the only
+/// typing `terminal.input` counts on this path; a selector such as `current` names none.
+pub(super) fn typed_terminal(
+    operation: ResourceOperation,
+    selectors: &crate::ResourceSelectors,
+) -> Option<String> {
+    matches!(operation, ResourceOperation::TerminalInputWrite | ResourceOperation::TerminalInputKeys)
+        .then(|| selectors.terminal.clone())
+        .flatten()
+        .filter(|terminal| terminal.starts_with("term_"))
+}
+
+/// A person's v2 typing that succeeded counts toward its terminal's next `terminal.input` event
+/// (`mux/input_signal.rs`); an agent's or a script's never does.
+pub(super) fn note_resource_typing(
+    mux: &Mux,
+    client: u64,
+    terminal: Option<&str>,
+    response: &Value,
+) {
+    if terminal.is_some() && response["ok"] == true && is_person(mux, client) {
+        mux.input_signal.note(terminal);
+    }
+}
+
 /// The echo marks' JSON: each is null until it happened.
 fn echo_json(echo: &EchoMarks) -> Value {
     let at = |a: &AtomicU64| Some(a.load(Ordering::Relaxed)).filter(|ms| *ms != 0);

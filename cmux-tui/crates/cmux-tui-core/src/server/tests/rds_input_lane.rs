@@ -525,6 +525,78 @@ fn an_activity_subscriber_hears_the_persons_keys_on_both_arms() {
     }
 }
 
+/// `terminal.input` (mux/input_signal.rs): with an app listening, a person's keys reach it as `{terminal, count}`
+/// on both arms, at once for the first key and in one trailing event for the keys of the window after it; an
+/// unattached connection's `send` (an agent, a script) never counts; and a window no app heard disarms the signal,
+/// so a key costs one atomic load again.
+#[test]
+fn terminal_input_hears_the_persons_keys_with_counts_and_never_automation() {
+    for lane in [false, true] {
+        let connection = TypingConnection::open_with(lane);
+        let terminal = connection.mux.surface(connection.surface).unwrap().terminal_public_id().unwrap().as_str().to_owned();
+        let (heard, events) = mpsc::channel::<Value>();
+        let listening = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let listen = Arc::clone(&listening);
+        connection.mux.input_signal.arm(move || {
+            Box::new(move |body| {
+                let on = listen.load(std::sync::atomic::Ordering::SeqCst);
+                if on {
+                    let _ = heard.send(body);
+                }
+                on
+            })
+        });
+        connection.submit("first", b'1');
+        connection.settle(&["first"]);
+        let first = events.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| panic!("lane {lane}: no event"));
+        assert_eq!(first, json!({"terminal": terminal, "count": 1}), "lane {lane}");
+        for (i, byte) in [b'a', b'b', b'c'].into_iter().enumerate() {
+            let id = format!("k{i}");
+            connection.submit(&id, byte);
+            connection.settle(&[id.as_str()]);
+        }
+        let mut counted = 0;
+        while counted < 3 {
+            let event = events.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| panic!("lane {lane}: {counted} of 3 keys heard"));
+            assert_eq!(event["terminal"], terminal, "lane {lane}");
+            counted += event["count"].as_u64().unwrap();
+        }
+        assert_eq!(counted, 3, "lane {lane}: every key counted once");
+
+        // Automation: a connection that never attached sends to the same terminal.
+        let (agent_writer, agent_outbound) = captured_writer();
+        let agent = connection.mux.control_clients().register(ClientTransport::Unix, agent_writer.clone());
+        let agent_scheduler =
+            Arc::new(ConnectionSurfaceScheduler::new(connection.mux.surface_operation_admission.clone()));
+        let line = json!({"id": "agent", "cmd": "send", "surface": connection.surface, "text": "x"}).to_string();
+        assert!(handle_connection_frame(&connection.mux, agent, ClientTransport::Unix, &line, &agent_writer, &agent_scheduler));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            match agent_outbound.try_pop() {
+                Some(reply) if reply.contains("\"agent\"") => break,
+                _ => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+        assert!(
+            events.recv_timeout(crate::mux::input_signal::WINDOW * 4).is_err(),
+            "lane {lane}: an unattached send counted as the person's typing"
+        );
+
+        // Nobody heard the next window: the signal disarms and later keys are not counted.
+        listening.store(false, std::sync::atomic::Ordering::SeqCst);
+        connection.submit("unheard", b'u');
+        connection.settle(&["unheard"]);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while connection.mux.input_signal.is_armed() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!connection.mux.input_signal.is_armed(), "lane {lane}: a window no app heard left the signal armed");
+        agent_scheduler.finish_and_wait();
+        disconnect_client(&connection.mux, agent, false);
+        connection.close();
+    }
+}
+
 /// One step of a sizing scenario for [`grid_trace`].
 #[derive(Clone, Copy, Debug)]
 enum SizingStep {

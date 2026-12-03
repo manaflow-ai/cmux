@@ -63,6 +63,9 @@ impl ApiError {
 /// Routes an app's catalog op to the daemon's own dispatcher.
 /// How `OpRouter::start_events` hands a change to the supervisor: a stream name and its body.
 pub type StreamPublish = Box<dyn Fn(&str, Value) + Send + Sync>;
+/// How `OpRouter::input_demand` hands a `terminal.input` body to the supervisor: true when at least
+/// one readable subscriber heard it.
+pub type InputPublish = Box<dyn Fn(Value) -> bool + Send + Sync>;
 
 pub trait OpRouter: Send + Sync {
     /// Runs `op` for `app`. Ok is the ABI ok body (`{value, ...}`), Err the
@@ -98,6 +101,12 @@ pub trait OpRouter: Send + Sync {
     /// `{"live": bool}` for a stream with a push channel). Called once, on the
     /// first app subscription.
     fn start_events(&self, publish: StreamPublish);
+    /// An app subscribed to `terminal.input` (`cmux-tui-core` mux/input_signal.rs): count the
+    /// person's typing from now on and hand each throttled event to `publish`, which answers
+    /// whether any app heard it. A router with no terminals ignores it.
+    fn input_demand(&self, publish: InputPublish) {
+        let _ = publish;
+    }
     /// For a stream fed by a push channel outside this machine (`github.changed`, the Cloud's
     /// webhooks): whether that channel is live now. A new subscriber hears `{"live": bool}` first,
     /// so a watch knows whether to keep its slow re-read. `None` for every other stream.
@@ -339,6 +348,9 @@ pub(super) enum Out {
     Broadcast(Value),
     Respond(Responder, Result<Value, ApiError>),
     StartEvents,
+    /// An app subscribed to `terminal.input`: the router arms the person-typing signal
+    /// (`OpRouter::input_demand`), outside the lock.
+    InputDemand,
     /// Tell a new subscriber of a pushed stream whether its push channel is live
     /// (`OpRouter::stream_live`); the router is asked outside the lock.
     StreamLiveness {
@@ -937,6 +949,14 @@ impl Supervisor {
                         if let Some(me) = me.upgrade() {
                             me.publish(stream, body);
                         }
+                    }));
+                }
+                Out::InputDemand => {
+                    let me = self.me.clone();
+                    self.router.input_demand(Box::new(move |body| {
+                        me.upgrade().is_some_and(|me| {
+                            me.publish_heard(super::subscriptions::TERMINAL_INPUT_STREAM, body)
+                        })
                     }));
                 }
                 Out::StreamLiveness { key, sub, stream } => {

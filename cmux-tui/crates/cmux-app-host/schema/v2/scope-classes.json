@@ -16,6 +16,8 @@
     { "pattern": "^sidebar:write$", "class": "elevated", "$comment": "the user's sidebar document (sidebar-doc-v1): apps read it with the app, change it only by an explicit user grant, like sidebar_layout:write" },
     { "pattern": "^sidebar_layout:write$", "class": "elevated", "$comment": "the user's own sidebar arrangement (sidebar-sections.md 5): apps read it with the app, change it only by an explicit user grant" },
     { "pattern": "^(feed:answer|terminal:input|fs:write|clipboard:write|mcp:expose|usage:read)$", "class": "restricted" },
+    { "pattern": "^effects:play$", "class": "standard", "$comment": "short visual effects the app plays for an extension (effect.sparks, effect.shake): rate-limited, none under Reduce Motion, no input and no screen read" },
+    { "pattern": "^terminal:typing$", "class": "sensitive", "gates": "the terminal.input event (events.json): when the person types into which terminal, never what; highlighted on the consent sheet because typing rhythm is personal" },
     { "pattern": "^[a-z][a-z0-9_.-]{0,160}:answer$", "class": "restricted", "gates": "answers in a family other than feed (manifest scopes the schema allows; no catalog op needs one yet)" },
     { "pattern": "^[a-z][a-z0-9_.-]{0,160}:input$", "class": "restricted", "gates": "input to a family other than terminal (manifest scopes the schema allows; no catalog op needs one yet)" },
     { "pattern": "^[a-z][a-z0-9_.-]{0,160}:keys$", "class": "restricted", "$comment": "create and revoke credentials of the family, for example coderouter:keys", "gates": "provider ops the Mac app answers (coderouter:keys); they are not in scopes.json yet" },

@@ -1,5 +1,5 @@
 {
-  "$comment": "The event streams an extension can subscribe to (cmux.events.on, cmux.live). An event is an invalidation with no payload: the app reads again (a stream fed from outside this machine, github.changed, may say {\"live\": bool} about its push channel). The daemon delivers a stream only to an app that may call its `reads` op with its optional `readsParams` (apps/subscriptions.rs stream_readable), so that op's scope is the stream's scope; a `reads` op whose catalog scope has a <placeholder> (integration.request) names the narrowed scope in `scope`. tools/gen-cmux-global.ts checks each `reads` against the catalog and writes the SDKs' table (cmux-extension-sdk/api.json); cmux-tui-core's routing tests check that every stream the daemon publishes is listed here.",
+  "$comment": "The event streams an extension can subscribe to (cmux.events.on, cmux.live). An event named <family>.changed is an invalidation with no payload: the app reads again (a stream fed from outside this machine, github.changed, may say {\"live\": bool} about its push channel). The daemon delivers a stream only to an app that may call its `reads` op with its optional `readsParams` (apps/subscriptions.rs stream_readable), so that op's scope is the stream's scope; a `reads` op whose catalog scope has a <placeholder> (integration.request) names the narrowed scope in `scope`. A stream with a `body` (terminal.input) carries that payload and names its own `scope`, which an app must hold besides its `reads` op's scope. tools/gen-cmux-global.ts checks each `reads` against the catalog and writes the SDKs' table (cmux-extension-sdk/api.json); cmux-tui-core's routing tests check that every stream the daemon publishes is listed here.",
   "version": 1,
   "events": {
     "workspace.changed": {
@@ -25,6 +25,16 @@
     "terminal.changed": {
       "docs": "A terminal started, ended or changed its title or folder.",
       "reads": "terminal.list"
+    },
+    "window_record.changed": {
+      "docs": "An app window's record changed: the workspace and screen it shows, its selected tab per pane (selected_tabs, pane id -> tab id), its focused pane (focused_pane), its order (lower is further front) or whether it is open. The window's own selection, not the daemon's shared default: the focused tab is the front open record's selected_tabs[focused_pane]. Read window_record.list again.",
+      "reads": "window_record.list"
+    },
+    "terminal.input": {
+      "docs": "The person typed, pasted or sent keys into a terminal (cmux's own window, the phone, a TUI). Never the keys or the text: the body is {\"terminal\": \"term_…\", \"count\": n}, n being the inputs to that terminal since its last event. At most one event per terminal every 50 ms while the person types, none while they do not, and none for input an agent, a script or an extension sent (terminal.input.*). Needs terminal:typing (its own scope, shown on the consent sheet) besides terminal:read. Read the terminal with terminal.get or terminal.list.",
+      "reads": "terminal.list",
+      "scope": "terminal:typing",
+      "body": { "terminal": "string", "count": "integer" }
     },
     "agent.changed": {
       "docs": "An agent's state changed (working, blocked, idle, done).",

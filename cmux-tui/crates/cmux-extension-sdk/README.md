@@ -98,13 +98,15 @@ cmux ext dev --once --json   # one round, for an agent's loop
 | `Particles({choreography, trigger?, phase?, size?})` | A glyph of dots that plays a `cmux.particles/1` document frame by frame (`ParticleChoreography`; app-host `js/ABI.md` "Particles choreography"): `trigger` is an acpmux tool kind or session state (`ChoreographyTrigger`) that picks the phases, `phase` loops one phase. cmux validates the document and draws nothing for one it refuses (the app log says why). |
 | `SDK_VERSION`, `API_VERSION`, `RUNTIME_VERSION` | Versions (below). |
 
-Events (from `cmux-app-host/schema/v2/events.json`; each is an invalidation with no payload):
+Events (from `cmux-app-host/schema/v2/events.json`; each `.changed` is an invalidation with no payload):
 
 | Stream | Scope | Fires when |
 | --- | --- | --- |
 | `workspace.changed` | `workspace:read` | a workspace is created, closed, renamed, reordered, selected or restyled |
 | `screen.changed`, `pane.changed`, `tab.changed` | `workspace:read` | a layout, pane or tab changes |
 | `terminal.changed` | `terminal:read` | a terminal starts, ends or changes its title or folder |
+| `window_record.changed` | `window_record:read` | an app window's record changes: its shown workspace and screen, selected tab per pane, focused pane or order. The focused tab is the front open record's `selected_tabs[focused_pane]` (the window's own selection, not the daemon's shared default) |
+| `terminal.input` | `terminal:typing` and `terminal:read` | the person types, pastes or sends keys into a terminal; body `{terminal, count}` (inputs since its last event, never the keys), at most once per terminal every 50 ms, never for input an agent, script or extension sent. `onTerminalInput(fn)` hands you the body |
 | `agent.changed` | `agent:read` | an agent's state changes |
 | `agent_chat.changed` | `agent_chat:read` | a chat is added, closed, renamed, read or changes state |
 | `chat.changed` | `chat:read` | a listed field of a chat changes (`chat.list`; not `updated_ms` alone) |
