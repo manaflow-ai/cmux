@@ -146,6 +146,25 @@ read -r majors skipped < <(gate majors --images "$images" --host-os "$(sw_vers -
 # The largest image first: it comes down while the build is still compiled and signed.
 read -r -a list < <(for m in ${majors//,/ }; do echo "$(gate need-gb --images "$images" --major "$m") $m"; done | sort -rn -s -k1,1 | awk '{ printf "%s ", $2 }')
 
+# make_room GB: ask the host's own reclaimer (cmux-disk, the fleet's glaeda-disk) to free GB before an image comes
+# down. It deletes only what its verdicts call reproducible and idle (job leftovers, build caches, old logs) and
+# stops at the need. Why (2026-12-03, run 47187656696): cmux-lawrence-2 sat at 135 GB free, 8 GB short of the 43 GB
+# macOS 27 image plus the 100 GB floor, while its caches held more than that; the gate refused the fetch and the
+# nightly went unpublished. The floor itself stays: a host still short after the pass is refused as before.
+# NIGHTLY_MATRIX_RECLAIM_BIN names another reclaimer (tests); none on the host: nothing to do.
+make_room() {
+  local want="$1" bin="${NIGHTLY_MATRIX_RECLAIM_BIN-}" before
+  if [ -z "${NIGHTLY_MATRIX_RECLAIM_BIN+x}" ]; then
+    bin="$(command -v cmux-disk 2>/dev/null || true)"
+    [ -n "$bin" ] || [ ! -x "/Users/$(id -un)/.local/bin/cmux-disk" ] || bin="/Users/$(id -un)/.local/bin/cmux-disk"
+  fi
+  [ -n "$bin" ] && [ -x "$bin" ] || { echo "no cmux-disk on this host to make room for $want GB"; return 0; }
+  before="$(free_gb)"
+  echo "$before GB free, under the $want GB this fetch needs with the floor: $bin --pressure --apply --need $want"
+  bounded "${NIGHTLY_MATRIX_RECLAIM_SECONDS:-900}" "$bin" --pressure --apply --need "$want" > "$dir/make-room.log" 2>&1
+  echo "make room: exit $?, $(free_gb) GB free (was $before; make-room.log)"
+}
+
 # fetch MAJOR SECONDS: its pinned image into its own Tart home, within SECONDS. Refused when the free disk would go
 # under the floor.
 fetch() {
@@ -153,6 +172,7 @@ fetch() {
   [ "$bound" -gt 0 ] || { echo "no time left to fetch macOS $major"; return 1; }
   need="$(gate need-gb --images "$images" --major "$major")" || { echo "images.json has no size for macOS $major"; return 1; }
   free="$(free_gb)"
+  if [ -n "$free" ] && [ $(( free - need )) -lt "$floor" ]; then make_room $(( need + floor )); free="$(free_gb)"; fi
   if [ -z "$free" ] || [ $(( free - need )) -lt "$floor" ]; then
     echo "macOS $major's image needs about $need GB and $root has ${free:-an unknown number of} GB free: fetching it would take the host under its $floor GB floor"
     return 1
