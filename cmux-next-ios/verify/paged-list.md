@@ -186,6 +186,18 @@ of a scroll a finger or the jump interrupted is refused this way) or `.notHeld` 
 that row, or was released mid-scroll). `scrollTo` never
 loads a row and never retries: on `.notHeld` the screen brings the row in first (a windowed model's
 reader) and calls `scrollTo` again once the list shows it.
+`control.accessibilityFocus(id)` moves VoiceOver to a held row (a `.layoutChanged` post with its cell),
+as Reveal in List does from the scroll's completion on `.arrived`; false, and nothing posted, when the
+list doesn't hold the row or has no cell for it.
+
+### Content scroll view
+
+The list names itself its screen's content scroll view (`setContentScrollView(_:for:)`) for `.top`
+and `.bottom` as it enters a window: the navigation bar's search drawer and scroll edge and the tab
+bar's minimize on scroll follow it. Each controller from the list's own (the library's host, with an
+accessory) up to its screen (the hosting controller in the navigation stack, a presented one, the
+window's root) is told, unless it already names a scroll view (a chat's keyboard dock keeps its own).
+A list that left the window hands the place to the one that comes in (a search's own list).
 An animated scroll rides a spring whose target is read each frame, so rows that land or size themselves on the way retarget it; Reduce Motion makes it a jump. The move is the list's own:
 the shift measure counts it as explained, and the place it ends at is kept.
 

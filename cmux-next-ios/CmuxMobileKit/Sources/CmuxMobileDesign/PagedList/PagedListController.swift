@@ -355,7 +355,37 @@ final class PagedListCollectionView: UICollectionView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { onWindow?() }
+        guard window != nil else { return }
+        nameAsContentScrollView()
+        onWindow?()
+    }
+
+    /// The list is its screen's content scroll view for both edges, as Workspaces' and the Feed's own
+    /// collections were: the navigation bar's search drawer and scroll edge follow `.top`, the tab
+    /// bar's minimize on scroll follows `.bottom`. Each controller from the list's own up to its
+    /// screen (the one in a navigation stack, a presented one, the window's root) is told, unless it
+    /// already names a scroll view of its own (a chat's keyboard dock). A list that left the window
+    /// (the screen's search swapped another list in) hands its place to the one that came. The walk
+    /// follows the views, not controller parents, which SwiftUI may set after the view is in place.
+    func nameAsContentScrollView() {
+        var view: UIView? = self
+        while let current = view {
+            if let controller = current.next as? UIViewController {
+                if controller is UINavigationController || controller is UITabBarController
+                    || controller is UISplitViewController { return }
+                for edge in [NSDirectionalRectEdge.top, .bottom] {
+                    let named = controller.contentScrollView(for: edge)
+                    if named == nil || (named is PagedListCollectionView && named?.window == nil) {
+                        controller.setContentScrollView(self, for: edge)
+                    }
+                }
+                let parent = controller.parent
+                if parent is UINavigationController || parent is UITabBarController || parent is UISplitViewController
+                    || (parent == nil && controller.presentingViewController != nil)
+                    || controller === window?.rootViewController { return }
+            }
+            view = current.superview
+        }
     }
     /// While a set of the offset runs, what it asked for (each outermost set numbered): UIKit may
     /// move the offset further inside it (rows above it sized as they came into view, with the
@@ -2142,6 +2172,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             old.scroll = nil
             old.bottom = nil
             old.frame = nil
+            old.focus = nil
         }
         attachedControl = control
         guard let control else { return }
@@ -2154,6 +2185,20 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         control.bottom = { [weak self] in self?.visibleBottom ?? .infinity }
         control.frame = { [weak self] id in self?.frame(of: id) }
+        control.focus = { [weak self] id in self?.accessibilityFocus(id) ?? false }
+    }
+
+    /// Posts VoiceOver's focus move (`.layoutChanged`); tests read what was posted.
+    var postLayoutChanged: (Any) -> Void = { UIAccessibility.post(notification: .layoutChanged, argument: $0) }
+
+    /// Moves VoiceOver to row `id`'s cell (``PagedListControl/accessibilityFocus(_:)``): false when
+    /// the list doesn't hold the row or has no cell for it.
+    func accessibilityFocus(_ id: Item.ID) -> Bool {
+        guard let indexPath = dataSource.indexPath(for: .row(id)) else { return false }
+        if collectionView.cellForItem(at: indexPath) == nil { collectionView.layoutIfNeeded() }
+        guard let cell = collectionView.cellForItem(at: indexPath) else { return false }
+        postLayoutChanged(cell)
+        return true
     }
 
     /// The control the screen attached (``attach(_:)``).
