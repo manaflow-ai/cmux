@@ -783,10 +783,6 @@ path = "tests/test_nightly_promotion_admission.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_intent_familiar_review_git.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_notification_semantics.py"
 lane = "linux-guard"
 
@@ -1993,6 +1989,10 @@ path = "tests/test_cloud_journey_prod_no_model_secrets.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cloud_journey_prod_not_run.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cloud_journey_prod_oidc_sign_in.py"
 lane = "linux-guard"
 
@@ -2002,6 +2002,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fast_checks_bun_workspaces.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_setup_bun_private_home.py"
 lane = "linux-guard"
 
 [[test]]
@@ -2675,3 +2679,19 @@ lane = "linux-guard"
 path = "tests/test_console_user_on_console.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23). Pins the console-user read in scripts/ci/preflight-e2e-gui-activation.py and scripts/release-media/host_agent.py to the IOConsoleUsers session on the console, not /dev/console's last login; run python3 tests/test_console_user_on_console.py yourself after changing either (under a second, no build)."
+
+[[test]]
+path = "tests/test_nightly_promote_token_pools.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_risk_tier_never_red.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cloud_internals_stay_private.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_check_mcp_config_urls.py"
+lane = "linux-guard"

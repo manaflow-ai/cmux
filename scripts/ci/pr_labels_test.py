@@ -57,5 +57,41 @@ class Rules(unittest.TestCase):
         self.assertFalse(pl.glob_re("docs/*").match("docs/a/b.md"))
 
 
+class Fetch(unittest.TestCase):
+    """A GraphQL page that times out (gh: "unexpected end of JSON input") is asked again smaller, not a red run."""
+
+    def run_with(self, fake):
+        import json
+        import types
+        calls, run, sleep = [], pl.subprocess.run, pl.time.sleep
+
+        def fake_run(cmd, **_):
+            n = int(next(a for a in cmd if a.startswith("n="))[2:])
+            calls.append(n)
+            return fake(n, json, types)
+        pl.subprocess.run, pl.time.sleep = fake_run, lambda _s: None
+        try:
+            return calls, pl.fetch_prs("o", "r")
+        finally:
+            pl.subprocess.run, pl.time.sleep = run, sleep
+
+    def test_empty_body_halves_the_page(self):
+        node = {"number": 7, "title": "", "body": "", "baseRefName": "feat-cmux-next",
+                "author": {"login": "a", "__typename": "Bot"}, "labels": {"nodes": []}, "files": {"nodes": []}}
+
+        def fake(n, json, types):
+            if n > 12:
+                return types.SimpleNamespace(returncode=1, stdout="", stderr="unexpected end of JSON input")
+            page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [node]}
+            return types.SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({"data": {"repository": {"pullRequests": page}}}))
+        calls, prs = self.run_with(fake)
+        self.assertEqual(calls, [50, 50, 25, 25, 12])
+        self.assertEqual([p["number"] for p in prs], [7])
+
+    def test_other_errors_still_raise(self):
+        with self.assertRaises(RuntimeError):
+            self.run_with(lambda n, json, types: types.SimpleNamespace(returncode=1, stdout="", stderr="HTTP 401: Bad credentials"))
+
+
 if __name__ == "__main__":
     unittest.main()
