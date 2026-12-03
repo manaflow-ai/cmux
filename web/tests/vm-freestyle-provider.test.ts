@@ -88,7 +88,7 @@ const PRODUCTION = { VERCEL_ENV: "production" } as const;
 
 function providerWith(
   fake: { readonly client: Freestyle },
-  environment: { readonly VERCEL_ENV?: string } = PRODUCTION,
+  environment: { readonly VERCEL_ENV?: string; readonly VERCEL_PROJECT_ID?: string } = PRODUCTION,
 ): FreestyleProvider {
   return new FreestyleProvider({
     client: () => fake.client,
@@ -1098,6 +1098,21 @@ describe("FreestyleProvider deployment idle backstop", () => {
       idleTimeoutSeconds: FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS,
       metadata: { cmux: "cloud", cmuxDeployment: "preview" },
     });
+  });
+
+  test("staging runs as a Vercel production deployment: persistent, and tagged staging", async () => {
+    const fake = fakeFreestyle({ probeExit: 0 });
+    await providerWith(fake, { VERCEL_ENV: "production", VERCEL_PROJECT_ID: "prj_804LTAUdOwulMvEfcmfnU8bvGo3T" }).create({ image: "sh-devbox" });
+
+    expect(fake.creates[0]).toMatchObject({
+      idleTimeoutSeconds: FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS,
+      metadata: { cmux: "cloud", cmuxDeployment: "staging" },
+    });
+  });
+
+  test("the backstop catches a leak within a day without cutting an afternoon of quiet work", () => {
+    expect(FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS).toBeGreaterThanOrEqual(6 * 3600);
+    expect(FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS).toBeLessThanOrEqual(24 * 3600);
   });
 
   test("a production machine stays persistent and is tagged production", async () => {

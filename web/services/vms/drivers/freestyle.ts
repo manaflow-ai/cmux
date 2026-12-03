@@ -212,17 +212,28 @@ const SCP_PREPARE_EXEC_TIMEOUT_MS = 20_000;
 /** Cloud machines are durable boxes; only an explicit pause/stop should put one to sleep. */
 export const FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS = -1;
 /**
- * Outside production the provider's own idle timer pauses a machine after an
- * hour without network or exec traffic. A dev backend or preview deployment
+ * Outside production the provider's own idle timer pauses a machine after 12
+ * hours without network or exec traffic. A dev backend or preview deployment
  * creates with the shared key, and its vm-idle-pause cron (idlePause.ts) stops
  * with the stack, so without this nothing ever paused its machines: on Dec 2,
  * 2026, 77 machines with no row in any database had run for 35 to 84 days.
- * Production keeps FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS; its cron decides.
+ * While the stack lives its own cron pauses first (30 minutes by default); 12
+ * hours is long enough that the timer almost never cuts quiet work (an agent
+ * turn talks to its model, so it is not quiet), and short enough to stop a
+ * leak within a day. Production and staging keep
+ * FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS; their cron decides.
  */
-export const FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS = 60 * 60;
+export const FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS = 12 * 60 * 60;
+
+/**
+ * Vercel project of cmux-staging. It deploys to that project's production
+ * environment, so it runs with VERCEL_ENV=production; keep in step with
+ * scripts/cloud-vm/projects.mjs and billing/apple/config.ts.
+ */
+const STAGING_VERCEL_PROJECT_ID = "prj_804LTAUdOwulMvEfcmfnU8bvGo3T";
 
 /** The deployment variables the idle policy reads; tests pass their own. */
-export type FreestyleDeploymentEnvironment = { readonly VERCEL_ENV?: string };
+export type FreestyleDeploymentEnvironment = { readonly VERCEL_ENV?: string; readonly VERCEL_PROJECT_ID?: string };
 
 function isProductionDeployment(environment: FreestyleDeploymentEnvironment): boolean {
   return environment.VERCEL_ENV === "production";
@@ -233,9 +244,15 @@ export function freestyleIdleTimeoutSeconds(environment: FreestyleDeploymentEnvi
   return isProductionDeployment(environment) ? FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS : FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS;
 }
 
+/** The deployment that creates a machine: production, staging, preview or development. */
+function freestyleDeploymentName(environment: FreestyleDeploymentEnvironment): string {
+  if (isProductionDeployment(environment) && environment.VERCEL_PROJECT_ID === STAGING_VERCEL_PROJECT_ID) return "staging";
+  return environment.VERCEL_ENV || "development";
+}
+
 /** Provider metadata every Cloud machine carries: `cmuxDeployment` names the deployment that made it. */
 export function freestyleCloudMetadata(environment: FreestyleDeploymentEnvironment): Record<string, string> {
-  return { cmux: "cloud", cmuxDeployment: environment.VERCEL_ENV || "development" };
+  return { cmux: "cloud", cmuxDeployment: freestyleDeploymentName(environment) };
 }
 /** Metadata key tying a Freestyle VM to the one create call that asked for it. */
 export const FREESTYLE_CREATE_ATTEMPT_METADATA_KEY = "cmuxCreateAttempt";
@@ -1209,7 +1226,7 @@ export class FreestyleProvider implements VMProvider {
       client: freestyleClient,
     },
   ) {
-    this.environment = this.deps.environment ?? { VERCEL_ENV: process.env.VERCEL_ENV };
+    this.environment = this.deps.environment ?? { VERCEL_ENV: process.env.VERCEL_ENV, VERCEL_PROJECT_ID: process.env.VERCEL_PROJECT_ID };
     this.privateNetworking = new FreestylePrivateNetworking(this.deps.client);
     this.resourceStats = new FreestyleResourceStatsReader(this.deps.client);
     this.healthInventory = freestyleHealthInventory(this.deps.client);
