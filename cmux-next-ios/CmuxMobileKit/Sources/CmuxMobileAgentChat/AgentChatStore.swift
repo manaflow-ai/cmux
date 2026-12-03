@@ -2064,7 +2064,7 @@ public final class AgentChatStore {
         guard range.lowerBound > 0, !range.isEmpty else { return 0 }
         let segment = Array(turns[range])
         // Right above the gap: older than every turn on the newer disk, so onto the first segment.
-        if newerSpills.isEmpty { newerSpills = [makeNewerSpill()] }
+        if newerSpills.isEmpty { newerSpills = [newerSegment()] }
         if turnsOnDiskNewer == 0, let last = segment.last { newestOnNewerDisk = (last.id, last.status == .completed) }
         // The turn nearest the window first: a pop gives back the oldest of them first.
         newerSpills[0].push(segment)
@@ -2089,7 +2089,7 @@ public final class AgentChatStore {
         if let live = turns[(gap + 1)..<end].firstIndex(where: Self.isLive) { end = live }
         guard end > gap + 1 else { return }
         let segment = Array(turns[(gap + 1)..<end])
-        let spill = makeNewerSpill()
+        let spill = newerSegment()
         spill.push(segment)
         newerSpills.append(spill)
         diffs.forget(segment)
@@ -2107,12 +2107,25 @@ public final class AgentChatStore {
             let page = await first.pop()
             if !page.isEmpty { return page }
             // (A segment appended meanwhile stays: only the one read is dropped.)
-            if newerSpills.first === first {
+            if newerSpills.first?.directory == first.directory {
                 first.discard()
                 newerSpills.removeFirst()
             }
         }
         return []
+    }
+
+    /// Segments made for the newer disk so far (each gets its own folder).
+    @ObservationIgnored private var newerSegmentsMade = 0
+
+    /// A new segment of the newer disk, in its own folder beside the one `makeNewerSpill` names (a
+    /// spill's pages are its folder's files: two segments in one folder would read each other's).
+    private func newerSegment() -> RowSpill<AgentTurn> {
+        let base = makeNewerSpill()
+        newerSegmentsMade += 1
+        let folder = base.directory.deletingLastPathComponent()
+            .appending(path: "\(base.directory.lastPathComponent)-\(newerSegmentsMade)", directoryHint: .isDirectory)
+        return RowSpill(directory: folder, pageSize: base.pageSize, maxRows: base.maxRows)
     }
 
     /// The reader nears the bottom of the turns shown: the newer page on disk comes back below them.
