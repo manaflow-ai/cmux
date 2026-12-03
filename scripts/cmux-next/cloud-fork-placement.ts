@@ -89,8 +89,8 @@ export function retrySameKey(status: number, body: any): boolean {
 }
 
 /**
- * 503 machine.unavailable ("machine service unavailable"): the platform's machine service refused this send before
- * admitting it. Run 47170033032's run 1 got it once and failed the run; the same keyed send is safe to repeat, so it
+ * 503 machine.unavailable ("machine service unavailable"): the platform's machine service refused this send, before
+ * or after an earlier send was admitted. Run 47170033032's run 1 got it once and failed the run; the same keyed send is safe to repeat, so it
  * is asked again for a short bound (unavailableMs), counted apart, and a longer outage still fails the run.
  */
 export function unavailable(status: number, body: any): boolean {
@@ -123,7 +123,8 @@ export async function sendKeyed(
   for (;;) {
     const t0 = now();
     const answer = await send();
-    if (unavailable(answer.status, answer.body) && admitted === null) {
+    // Before or after the fork was admitted: run 47220091671's run 1 answered pending, then machine.unavailable.
+    if (unavailable(answer.status, answer.body)) {
       unavailableUntil ??= t0 + (opts.unavailableMs ?? 120_000);
       if (now() <= unavailableUntil) {
         unavailableRetries++;
