@@ -772,7 +772,7 @@ public struct WorkspacesList: View {
         .pagedHoldsReorders()
         // Rows of one shape share a height, so rows read back from disk or far down measure
         // nothing (the old list's height cache; I13 probe: 197 rows measured in 45 edits).
-        .pagedHeightShape { [accessible = typeSize.isAccessibilitySize] entry in entry.heightShape(accessibility: accessible) }
+        .pagedHeightShape { entry, size in entry.heightShape(size) }
         .pagedControl(listControl)
         .pagedRefreshIfLive(refresh)
         .pagedIdentifier("workspaces.list")
