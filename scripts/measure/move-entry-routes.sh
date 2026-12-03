@@ -26,6 +26,8 @@
 #     [--arg=rounds=N] [--arg=routes=app,cli-move,cli-cloud,chat-move] [--arg=backend=staging|prod|default] \
 #     [--arg=build=VERSION | --arg=dmg=URL | --arg=build-at=SHA] \
 #     --artifact .build/move-entry-routes/report.tgz --timeout 3600
+# No fleet Mac holds the agent account; from any Mac, the signed-in route is the readback workflow (production):
+#   gh workflow run chat-move-nightly-readback.yml --ref feat-cmux-next -f check=move-entry-routes
 # Prints MER lines, a table (route, direction, first feedback ms, first output ms, done ms, landed), and
 # MOVE_ENTRY_ROUTES {json}; report.tgz holds result.json and summary.md. Exit 0 when every route moved both ways and
 # every refusal was loud, 1 otherwise, 3 rig.
