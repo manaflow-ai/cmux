@@ -78,7 +78,9 @@ public struct SessionArtifacts: Sendable {
         /// files the agent edited or created and your attachments, then files
         /// it read, then other files it touched or named, then links. Newest
         /// first within each tier.
-        func result(limit: Int? = nil) -> SessionArtifacts {
+        var result: SessionArtifacts { result(limit: nil) }
+
+        func result(limit: Int?) -> SessionArtifacts {
             let ranked = entries.values.sorted { lhs, rhs in
                 let (a, b) = (Self.tier(lhs.artifact, lhs.weight), Self.tier(rhs.artifact, rhs.weight))
                 return a != b ? a < b : lhs.artifact.order > rhs.artifact.order

@@ -49,13 +49,15 @@ import Testing
 }
 
 @Suite struct ArtifactNewestTieTests {
-    /// Ties at the cut keep every higher order first.
+    /// More items at the cut's order than room left: every higher order stays, ties fill the rest.
     @Test func tiesAtTheFloorNeverPushOutHigherOrders() {
-        var list = (0..<(TerminalArtifact.heldLimit + 1)).map { TerminalArtifact(reference: "f\($0).txt", kind: .text, order: $0) }
-        let floor = list.count - TerminalArtifact.trimmedTo
-        list.insert(TerminalArtifact(reference: "tie.txt", kind: .text, order: floor), at: 0)
+        let n = TerminalArtifact.heldLimit + 1
+        var list = (0..<n).map { TerminalArtifact(reference: "f\($0).txt", kind: .text, order: $0) }
+        let floor = n - TerminalArtifact.trimmedTo
+        for t in 0..<3 { list.insert(TerminalArtifact(reference: "tie\(t).txt", kind: .text, order: floor), at: 0) }
         let kept = TerminalArtifact.newest(list)
         #expect(kept.count == TerminalArtifact.trimmedTo)
-        #expect(kept.contains { $0.order == list.count - 2 })
+        let above = Set(((floor + 1)..<n))
+        #expect(above.isSubset(of: Set(kept.map(\.order))), "an order above the cut went")
     }
 }
