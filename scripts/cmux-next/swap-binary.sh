@@ -122,6 +122,23 @@ fetch_local() {
   git -C "$src" fetch -q --no-tags --no-recurse-submodules --update-shallow ${tips[@]+"${tips[@]}"} "$repo" "$sha"
 }
 
+# prepare_src SRC REPO REF: SRC (the host's warm clone of the step checkout REPO, made here when missing) checked out
+# clean at REF. Plain git, so a Linux test runs it (prepare-src), under this script's own `set -euo pipefail`.
+prepare_src() {
+  local src="$1" repo="$2" ref="$3" sha
+  if [[ ! -d "$src/.git" ]]; then
+    # A shallow step checkout may refuse a local clone: then an empty repository that fetches REF from GitHub.
+    rm -rf "$src"; git clone -q --no-checkout "$repo" "$src" 2>/dev/null || { rm -rf "$src"; git init -q "$src"; }
+  fi
+  # A clone of a blobless step checkout lacks its blobs and its promisor, and this src is warm: every run (an old src
+  # too) gets the promisor, or checkout dies "unable to read sha1 file" (clone-keeps-promisor.sh).
+  clone_keeps_promisor "$repo" "$src"
+  fetch_commit "$src" "$ref" || fetch_local "$src" "$repo" "$ref" || die "cannot fetch $ref"
+  sha="$(git -C "$src" rev-parse "$ref^{commit}")"
+  git -C "$src" -c advice.detachedHead=false checkout -q --force --detach "$sha"
+  git -C "$src" clean -qfdx
+}
+
 cmd_check() {
   local from="${1:?FROM_SHA}" ref="${2:?REF}" repo
   shift 2
@@ -249,17 +266,8 @@ cmd_build() {
     echo "SB-WARN the host's build root is busy: building cold in $root" >&2
   fi
   src="$root/src"
-  if [[ ! -d "$src/.git" ]]; then
-    # A shallow step checkout may refuse a local clone: then an empty repository that fetches REF from GitHub.
-    rm -rf "$src"; git clone -q --no-checkout "$repo" "$src" 2>/dev/null || { rm -rf "$src"; git init -q "$src"; }
-  fi
-  # A clone of a blobless step checkout lacks its blobs and its promisor, and this src is warm: every run (an old src
-  # too) gets the promisor, or checkout dies "unable to read sha1 file" (clone-keeps-promisor.sh).
-  clone_keeps_promisor "$repo" "$src"
-  fetch_commit "$src" "$ref" || fetch_local "$src" "$repo" "$ref" || die "cannot fetch $ref"
-  ref="$(git -C "$src" rev-parse "$ref^{commit}")"
-  git -C "$src" -c advice.detachedHead=false checkout -q --force --detach "$ref"
-  git -C "$src" clean -qfdx
+  prepare_src "$src" "$repo" "$ref"
+  ref="$(git -C "$src" rev-parse HEAD)"
   select_xcode "$like"
   unset SDKROOT
   wrapper "$src" "$root/app-exe"
@@ -501,6 +509,7 @@ case "$cmd" in
   make) cmd_make "$@" ;;
   check-paths) check_paths ;;  # for tests: the paths on stdin a swap cannot carry
   fetch-local) fetch_local "$@" ;; # for tests: fetch_local SRC REPO SHA
+  prepare-src) prepare_src "$@" ;; # for tests: prepare_src SRC REPO REF
   wrapper) wrapper "$@" ;;     # for tests: the wrapper package of a checkout (wrapper SRC DIR)
   *) usage 1 ;;
 esac

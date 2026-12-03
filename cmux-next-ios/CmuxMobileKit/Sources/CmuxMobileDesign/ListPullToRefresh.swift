@@ -164,11 +164,9 @@ public final class ListPullToRefresh {
         guard resting, !UIAccessibility.isReduceMotionEnabled, scrollView.window != nil else {
             return setHeld(inset, in: scrollView, pinToTop: resting)
         }
-        slide = Slide(from: held, to: inset, start: now, top: top,
+        slide = Slide(from: held, to: inset, start: CACurrentMediaTime(), top: top,
                       fromOffset: scrollView.contentOffset.y, written: scrollView.contentOffset.y)
-        guard steppedClock == nil else { return }
         let link = CADisplayLink(target: SlideTarget(self), selector: #selector(SlideTarget.tick(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         slideLink = link
     }
@@ -186,14 +184,6 @@ public final class ListPullToRefresh {
 
     private var slide: Slide?
     private var slideLink: CADisplayLink?
-    /// Tests: the clock a slide reads, with its frames drawn by `stepSlide()` instead of the
-    /// display link, so how many frames a slide takes does not hang on how busy the main thread is.
-    var steppedClock: (() -> CFTimeInterval)?
-    /// The slot is moving (tests).
-    var isSliding: Bool { slide != nil }
-    /// Draws the slide's next frame at `steppedClock`'s time (tests).
-    func stepSlide() { slideFrame() }
-    private var now: CFTimeInterval { steppedClock?() ?? CACurrentMediaTime() }
 
     fileprivate func slideFrame() {
         guard var slide, let scrollView else { return stopSliding() }
@@ -206,7 +196,7 @@ public final class ListPullToRefresh {
             return setHeld(slide.to, in: scrollView, pinToTop: false)
         }
         let spring = CmuxMobileTheme.standard.motion.smooth
-        let elapsed = now - slide.start
+        let elapsed = CACurrentMediaTime() - slide.start
         // A critically damped spring (bounce 0) settling within the spring's duration.
         let omega = 2 * Double.pi / spring.duration
         let progress = CGFloat(elapsed >= spring.duration ? 1 : 1 - (1 + omega * elapsed) * exp(-omega * elapsed))

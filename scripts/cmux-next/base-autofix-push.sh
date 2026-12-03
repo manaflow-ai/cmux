@@ -242,15 +242,17 @@ trap 'if [[ -n "${CMUX_BASE_AUTOFIX_HELD:-}" ]]; then if ((held_exit)); then pri
 # credentials. The parent retains its authentication for fetch/push; only this check runs without it.
 # Every stale Cargo.lock regenerated in the checkout at the tip (cargo-locks.py fix: `cargo update
 # --workspace`, a resolve that builds nothing) and staged. Fails, leaving the tree as it was, when the fixer
-# is missing, leaves a lock stale (`left:`), or writes anything but a Cargo.lock. Like action_parity, cargo
+# is missing, leaves a lock stale (`left:`), or writes anything but a tracked Cargo.lock: a file it creates
+# counts (the fixer only rewrites the tip's tracked locks), and is removed again. Like action_parity, cargo
 # sees no publication credentials.
 remake_locks() {
-  local top out changed
+  local top out changed untracked created
   top="$(git rev-parse --show-toplevel)"
   [[ -f "$top/scripts/cmux-next/cargo-locks.py" ]] || {
     echo "::warning::no scripts/cmux-next/cargo-locks.py on ${tip:0:12}; the held Cargo locks wait for the next run" >&2
     return 1
   }
+  untracked="$(git -C "$top" -c core.quotePath=false ls-files --others --exclude-standard | LC_ALL=C sort)"
   out="$(
     unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
     for auth_var in "${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"; do
@@ -260,13 +262,23 @@ remake_locks() {
   )" || true
   printf '%s\n' "$out" | grep -E '^(fixed|left|stale|unchecked):' || true
   changed="$(git -C "$top" diff --name-only)"
-  if grep -q '^left:' <<<"$out" || grep -vqE '(^|/)Cargo\.lock$' <<<"${changed:-Cargo.lock}"; then
+  created="$(LC_ALL=C comm -13 <(printf '%s\n' "$untracked") \
+    <(git -C "$top" -c core.quotePath=false ls-files --others --exclude-standard | LC_ALL=C sort) | sed '/^$/d')"
+  if grep -q '^left:' <<<"$out" || [[ -n "$created" ]] || grep -vqE '(^|/)Cargo\.lock$' <<<"${changed:-Cargo.lock}"; then
     echo "::warning::the Cargo locks could not be made again on ${tip:0:12}; they wait for the next run" >&2
     git -C "$top" checkout --quiet -- . 2>/dev/null || true
+    [[ -z "$created" ]] || (cd "$top" && mapfile -t strays <<<"$created" && git clean --quiet -f -- "${strays[@]}") || true
     return 1
   fi
   [[ -z "$changed" ]] || (cd "$top" && mapfile -t locks <<<"$changed" && git add -- "${locks[@]}")
   echo "Made the Cargo locks again on ${tip:0:12}: ${changed:-none was stale there}"
+}
+# Ends the run on a hold when every file this repair writes waits for the newer run.
+held_everything() {
+  held_exit=1
+  echo "::error::$branch moved to ${tip:0:12} after ${base:0:12} and changed the inputs or the files of everything this repair writes; the newer run repairs them:" >&2
+  printf '%s' "$held" | sed 's/^/  /' >&2
+  exit 1
 }
 action_parity() { # <dir>
   (
@@ -502,13 +514,19 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
       echo "$branch at ${tip:0:12} already holds what is left of this repair; nothing to push."
       exit 0
     fi
-    if ((${#kept[@]} == 0)); then
-      held_exit=1
-      echo "::error::$branch moved to ${tip:0:12} after ${base:0:12} and changed the inputs or the files of everything this repair writes; the newer run repairs them:" >&2
-      printf '%s' "$held" | sed 's/^/  /' >&2
-      exit 1
+    # A held Cargo lock needs no file of the repair: it is made again on the tip below. So a repair whose
+    # every file waits still goes onto the tip when one of them is a lock, and ends on the hold only after
+    # the remake. #68106 put the remake after this exit, so a repair that wrote only cmux-tui/Cargo.lock,
+    # held by a moved manifest, still ended here and left the tip's lock stale; its own test was red the
+    # first time the checks job ran it (d81b2bd0, 2026-12-02).
+    if ((${#kept[@]} == 0)) && ! grep -qE '(^|/)Cargo\.lock$' <<<"$held"; then
+      held_everything
     fi
-    echo "$branch moved to ${tip:0:12} after ${base:0:12} (attempt $attempt of $attempts); writing ${#kept[@]} repaired file(s) onto it."
+    if ((${#kept[@]})); then
+      echo "$branch moved to ${tip:0:12} after ${base:0:12} (attempt $attempt of $attempts); writing ${#kept[@]} repaired file(s) onto it."
+    else
+      echo "$branch moved to ${tip:0:12} after ${base:0:12} (attempt $attempt of $attempts); every repaired file waits, so only its held Cargo locks are made again on it."
+    fi
     git checkout --quiet --detach "$tip"
     for path in "${kept[@]}"; do
       if [[ "$path" == "$snapshot" ]]; then
@@ -544,6 +562,7 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
     fi
     if git diff --cached --quiet; then
       if [[ -n "$held" ]]; then
+        ((${#kept[@]})) || held_everything
         held_exit=1
         echo "::error::$branch ${tip:0:12} already holds the repairs that could land; left to the next run:" >&2
         printf '%s' "$held" | sed 's/^/  /' >&2

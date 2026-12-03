@@ -115,6 +115,12 @@ extension WindowManager {
 
     /// Sets the window's shown workspace (its own state); see `WindowState.showWorkspace(_:keepsCreation:keepsPage:)`.
     func select(_ workspaceID: String?, in state: WindowState, keepsCreation: Bool = false, keepsPage: Bool = false, via: String = "select") {
+        // A pick since a pin was sent wins over that pin's selection, also a pick back to the workspace shown when it was
+        // sent: the pinned workspace still joins the view when its pin lands, unselected (`landedPins`). The repair that
+        // lands a pin is no pick.
+        if via != "repair", via != "reconcile-repair", !pinSelections.isEmpty {
+            for (id, pending) in pinSelections where pending.window == state.id && id != workspaceID { pinSelections[id] = nil }
+        }
         if let workspaceID { enterProfile(of: workspaceID, in: state) }
         if let workspaceID, let machine = services.machines.daemon(forWorkspace: workspaceID)?.machineID { state.machineID = machine }
         state.shownVia = via; state.showWorkspace(workspaceID, keepsCreation: keepsCreation || services.cloud.creations.opens(workspaceID, shownIn: state), keepsPage: keepsPage)
@@ -536,8 +542,10 @@ extension WindowManager {
             return changes
         }
         // A workspace that changed profile leaves no trace in membership; one moved in while Spaces is off is selected once its pin lands.
-        if registry.value == before, preferred.isEmpty {
-            let pinned = pinSelections.isEmpty ? [:] : landedPins()
+        // Its pin lands in whatever delta carries it, also one that changed the registry (a workspace filed or moved in the same
+        // pass): the transition's repair does not know the pin, so the landed pins get their own repair here.
+        let pinned = pinSelections.isEmpty ? [:] : landedPins()
+        if (registry.value == before && preferred.isEmpty) || !pinned.isEmpty {
             repairSelections(previous: [:], preferred: pinned, gesture: !pinned.isEmpty)
         }
         if let launch = launchWindowID, restored, registry.value.window(launch) != nil { launchWindowID = nil }

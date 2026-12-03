@@ -71,6 +71,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 import plistlib
@@ -1186,8 +1187,39 @@ def system_log_errors(pid: int, since: float, limit: int = 40) -> list[str]:
     return (keyed or lines)[:limit]
 
 
-def screenshot(out: Path) -> str | None:
+# The capture gate the measure scripts share (scripts/measure/unattended_capture.py). A checkout without it is treated
+# as unattended: the smoke's CI jobs check out only the scripts they name (a scheduled run uses main's workflow and
+# its list), and none of them is watched; the shot is only a diagnostic, and a prompt left on a screen nobody answers
+# costs more than its loss.
+UNATTENDED_CAPTURE = Path(__file__).resolve().parents[1] / "measure" / "unattended_capture.py"
+
+
+def screenshot_refusal(gate: Path = UNATTENDED_CAPTURE) -> str | None:
+    """Why this run takes no screenshot, or None when it may. `screencapture` here runs as a child of the job (the
+    runner's bash is its responsible process), so on a screen nobody watches macOS shows '"bash" is requesting to
+    bypass the system private window picker' (Allow / Open System Settings only) and leaves it up for days: on
+    2026-11-30 and 2026-12-01 the nightly launch smoke's shot left one on two shared Macs, and every later run there
+    met it. A person's run (no CI or fleet env, or CMUX_CAPTURE_ATTENDED=1) shoots as before."""
+    try:
+        spec = importlib.util.spec_from_file_location("unattended_capture", gate)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    except (OSError, ImportError, AttributeError):
+        return f"no capture gate at {gate} (a sparse checkout): not shot, as on any screen nobody watches"
+    except Exception as error:  # a broken gate never fails a good launch, and never shoots
+        return f"the capture gate at {gate} did not load ({type(error).__name__}): not shot"
+    try:
+        return module.capture_refusal()
+    except Exception as error:
+        return f"the capture gate failed ({type(error).__name__}): not shot"
+
+
+def screenshot(out: Path, refusal: Callable[[], str | None] = screenshot_refusal) -> str | None:
     if shutil.which("screencapture") is None:
+        return None
+    refused = refusal()
+    if refused:
+        print(f"fresh-home smoke: no screenshot: {refused}", file=sys.stderr)
         return None
     path = out / "fresh-home.png"
     try:
