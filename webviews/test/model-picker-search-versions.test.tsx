@@ -133,6 +133,12 @@ const pi = {
     { id: "sonnet-4-20250514", name: "Sonnet 4 2025-05-14" },
     { id: "sonnet-4-5", name: "Sonnet 4.5" },
     { id: "sonnet-4-20250929", name: "Sonnet 4 2025-09-29" },
+    // Two series of one maker: their numbers never compare.
+    { id: "deepseek-r1", name: "DeepSeek R1" },
+    { id: "deepseek-v3", name: "DeepSeek V3" },
+    // "mini" is also the start of the effort "minimal": the whole name typed still leads.
+    { id: "gpt-5.1-mini", name: "GPT-5.1 mini" },
+    { id: "gpt-5-mini", name: "GPT-5 mini" },
   ],
 };
 
@@ -214,6 +220,14 @@ describe("model search lists bigger versions first", () => {
     const found = sections();
     expect(found["Claude Code"]).toEqual(["Fable 5", "Fable 5.2", "Fable 5.1"]);
     expect(found["Pi"]).toEqual(["Fable 5", "Fable 5.10", "Fable 5.9"]);
+  });
+
+  test("two series of one maker keep their order; a typed whole name leads a half-typed effort", async () => {
+    await openPicker();
+    await search("deepseek");
+    expect(sections()["Pi"]).toEqual(["DeepSeek R1", "DeepSeek V3"]);
+    await search("gpt-5 mini");
+    expect(sections()["Pi"]).toEqual(["GPT-5 mini", "GPT-5.1 mini"]);
   });
 
   test("a harness's own menu that names an older version first lists the newer one first", async () => {

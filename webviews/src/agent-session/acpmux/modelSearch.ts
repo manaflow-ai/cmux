@@ -12,7 +12,6 @@ import {
   narrows,
   queryFlatWords,
   searchKeys,
-  settledWords,
   type ParsedQuery,
   type QueryModel,
   type SearchKeys,
@@ -82,7 +81,9 @@ export class ModelSearchIndex<M extends QueryModel, E> {
       if (result.rows.length < from.length && narrows(result.query, query)) from = result.rows;
     const flatWords = queryFlatWords(query);
     const rows = from.filter((row) => fitsKeys(row.keys, row.model, query, flatWords));
-    const words = settledWords(query);
+    // This query found these rows: every word of it is a model word here (`find` drops an effort
+    // still being typed before it asks again).
+    const words = query.words;
     const ranked = newestFirstBySection(
       rows,
       (row) => row.entry,

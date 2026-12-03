@@ -209,7 +209,8 @@ function shownSections(
   const runs = sections.older.find((choice) => choice.id === model);
   if (!runs) return sections;
   return {
-    latest: [...sections.latest, runs],
+    // The running older model joins its line's places, newest first (modelRank.ts).
+    latest: [...newestFirst([...sections.latest, runs], choiceName)],
     older: sections.older.filter((choice) => choice !== runs),
   };
 }
@@ -1316,7 +1317,12 @@ export function ModelPicker(props: ModelPickerProps) {
     // Harnesses set up here first, then those a pick signs in first.
     const rank = (entry: HarnessChoice) => (needsSetup(entry) ? 1 : 0);
     const found = searchModels(searchable, typed, lang);
-    const words = settledWords(typed);
+    // The words the matches were found by: all of them, unless none fit and an effort still being
+    // typed waited (matchingModels).
+    const words =
+      typed.typing && found[0] && !fitsQuery(found[0].model, found[0].entry.name, typed)
+        ? settledWords(typed)
+        : typed.words;
     // A model several providers serve is one match, at its best-ranked provider's row.
     const groupOf = new Map<ModelChoice, ModelChoice>();
     for (const entry of new Set(found.map((match) => match.entry))) {

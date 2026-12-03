@@ -15,8 +15,11 @@
 
 /// A snapshot date in a name ("2025-06-14", "2025-06", "20250614"): a release's date, never its version.
 const DATE = /(?<!\d)((?:19|20)\d{2})[-./]?(0[1-9]|1[0-2])(?:[-./]?(0[1-9]|[12]\d|3[01]))?(?!\d)/u;
-/// The first version in a name: digits with dots between ("5", "5.10", "6.1").
-const VERSION = /\d+(?:\.\d+)*/u;
+/// The first version in a name: digits with dots between ("5", "5.10", "6.1", the "4.1" of "V4.1"),
+/// never a size or a variant the digits run into ("70B", "1M", "4o").
+const VERSION = /\d+(?:\.\d+)*(?![\p{L}\d])/u;
+/// Words after a line's name that name no other line: "Fable Latest" is a Fable.
+const ALIAS_WORDS = new Set(["latest", "preview", "beta", "alpha", "exp", "experimental", "stable"]);
 
 export type VersionKey = {
   /// The line: the name's words that hold no digit, lowercased ("claude fable", "gpt sol").
@@ -45,8 +48,11 @@ export function versionKey(name: string): VersionKey {
   const undated = dated ? head.slice(0, dated.index) + " " + head.slice(dated.index + dated[0].length) : head;
   const found = VERSION.exec(undated);
   key = {
+    // A word with digits is the version or a size, except its letters before them: "R1" and "V3"
+    // are the lines "r" and "v", so DeepSeek R1 and DeepSeek V3 stay apart.
     line: words(undated)
-      .filter((word) => !/\d/u.test(word))
+      .map((word) => (/\d/u.test(word) ? (/^\p{L}+(?=\d)/u.exec(word)?.[0] ?? "") : word))
+      .filter(Boolean)
       .join(" "),
     version: found ? found[0].split(".").map(Number) : [],
     date,
@@ -59,7 +65,7 @@ export function versionKey(name: string): VersionKey {
 /// Negative when `a` comes first: the higher version (a missing number counts lowest, so 5.1 is
 /// above 5), a version above none, then the newer date, a date above none.
 export function compareVersions(a: VersionKey, b: VersionKey): number {
-  if (a.version.length === 0 || b.version.length === 0) return b.version.length - a.version.length;
+  if ((a.version.length === 0) !== (b.version.length === 0)) return b.version.length - a.version.length;
   for (let index = 0; index < Math.max(a.version.length, b.version.length); index += 1) {
     const difference = (b.version[index] ?? -1) - (a.version[index] ?? -1);
     if (difference !== 0) return difference;
@@ -73,12 +79,12 @@ export function compareVersions(a: VersionKey, b: VersionKey): number {
 export function matchStrength(name: string, queryWords: readonly string[]): number {
   if (queryWords.length === 0) return 0;
   const { text, nameWords, flatName, numbered } = nameParts(name);
-  const flatQuery = queryWords.flatMap(words).join("");
+  const { flats, flatQuery } = compiled(queryWords);
   // A name with no version that the query spells names its line ("fable"), not one model: its
   // numbered models stay ahead of it.
   if (flatQuery !== "" && flatQuery === flatName && numbered) return 0;
-  const starts = (word: string) => {
-    const flat = words(word).join("");
+  const starts = (word: string, index: number) => {
+    const flat = flats[index]!;
     if (flat === "") return false;
     for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + 1))
       if (at === 0 || !/[\p{L}\p{N}]/u.test(text[at - 1]!)) return true;
@@ -91,8 +97,19 @@ export function matchStrength(name: string, queryWords: readonly string[]): numb
     return false;
   };
   if (queryWords.every(starts)) return 1;
-  const inside = (word: string) => text.includes(word) || flatName.includes(words(word).join("") || "\u0000");
+  const inside = (word: string, index: number) => text.includes(word) || flatName.includes(flats[index]! || "\u0000");
   return queryWords.every(inside) ? 2 : 3;
+}
+
+/// A query's words with only their letters and digits, and those joined: once per query, not per name.
+let lastQuery: { key: string; flats: string[]; flatQuery: string } | undefined;
+function compiled(queryWords: readonly string[]): { flats: string[]; flatQuery: string } {
+  const key = queryWords.join("\u0000");
+  if (lastQuery?.key !== key) {
+    const flats = queryWords.map((word) => words(word).join(""));
+    lastQuery = { key, flats, flatQuery: flats.join("") };
+  }
+  return lastQuery;
 }
 
 /// A name lowercased, its words, those joined, and whether it states a version: once per name.
@@ -113,14 +130,15 @@ function nameParts(name: string): NameParts {
   return parts;
 }
 
-/// The line a model belongs to: its own, or for a name with no version the longest numbered line
-/// of the list its words start with ("Claude Fable Latest" joins "claude fable").
+/// The line a model belongs to: its own, or for a name with no version that ends in alias words
+/// the numbered line those words follow ("Claude Fable Latest" joins "claude fable").
 function lineOf(key: VersionKey, numbered: ReadonlySet<string>): string {
   if (key.version.length > 0) return key.line;
   const parts = key.line.split(" ");
-  for (let end = parts.length; end > 0; end -= 1) {
-    const prefix = parts.slice(0, end).join(" ");
-    if (numbered.has(prefix)) return prefix;
+  while (parts.length > 1 && ALIAS_WORDS.has(parts.at(-1)!)) {
+    parts.pop();
+    const line = parts.join(" ");
+    if (numbered.has(line)) return line;
   }
   return key.line;
 }
