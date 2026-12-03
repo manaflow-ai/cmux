@@ -347,3 +347,42 @@ fn agy_keeps_its_flags_and_drops_conversation_prompt_and_new_project() {
     }
     assert!(!job_is_non_interactive("antigravity", &strings(&["agy", "fix it"]), &[]));
 }
+
+/// Codex takes its reasoning effort only as inline configuration
+/// (`-c model_reasoning_effort=xhigh`). That one key, with a plain effort
+/// word, is kept so a resume runs on the same effort; any other `-c` value
+/// can hold a credential and is still dropped.
+#[test]
+fn codex_keeps_its_reasoning_effort_and_drops_other_inline_configuration() {
+    let codex = agent_launch_from_job(
+        "codex",
+        &strings(&[
+            "codex",
+            "-m",
+            "gpt-5.5",
+            "-c",
+            "model_reasoning_effort=xhigh",
+            "--config=model_reasoning_effort=\"high\"",
+            "-cmodel_reasoning_effort=low",
+            "-c",
+            "model_reasoning_effort=$(curl x)",
+            "-c",
+            "model_reasoning_effort=xhigh;env.TOKEN=1",
+            "-c",
+            "mcp_servers.x.env={API=\"1\"}",
+        ]),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        codex.args,
+        strings(&[
+            "-m",
+            "gpt-5.5",
+            "-c",
+            "model_reasoning_effort=xhigh",
+            "--config=model_reasoning_effort=\"high\"",
+            "-cmodel_reasoning_effort=low",
+        ])
+    );
+}
