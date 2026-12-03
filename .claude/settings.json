@@ -10,6 +10,16 @@
             "timeout": 120
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel)}/scripts/agent-hooks/pre-tool-use-tree-copy.sh\"",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUse": [
