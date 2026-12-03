@@ -10,7 +10,7 @@ import Foundation
 /// `relaunch.on_show` until the phone's attach starts it; the phone used to flash "The shell
 /// ended." for it. `shell-ended` is the real end: the overlay and Restart Shell Here stay.
 extension DemoDriver {
-    static let shellOpenNames: Set<String> = ["shell-open-parked", "shell-open-cold", "shell-open-slow", "shell-ended"]
+    nonisolated static let shellOpenNames: Set<String> = ["shell-open-parked", "shell-open-cold", "shell-open-slow", "shell-ended"]
 
     /// The focused terminal `s1` of workspace `ws-shell`, as the Mac lists it.
     enum ShellOpenTerminal {
