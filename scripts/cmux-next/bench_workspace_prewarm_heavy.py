@@ -13,10 +13,11 @@ holds `--tabs` terminal tabs, each with the same scrollback.
 Phases, each switch recorded frame by frame (`debug.new_tab {frame_strip}`, the app's own window) and timed
 (`debug.workspace_switch`):
 - step: Next Workspace (Ctrl-Cmd-]) through the heavy rows, resting `--dwell-ms` on each. With the warm-up, a rest
-  attaches the next row's terminals ahead; without it every step is cold.
+  attaches the rows beside it and, once a step gave the direction, premounts the row one further (`stepAhead`);
+  without it every step is cold.
 - tabs: Next Tab (Ctrl-Tab) through the "tabs" workspace's strip, resting the same.
 - sweep: Next Workspace held (key repeat, no rest) back up over the rows: nothing may attach until it stops.
-- grace: 35 s idle, then the app's footprint and the attachments ahead again (the 30 s grace lets them go).
+- grace: 45 s idle, then the app's footprint and the attachments ahead again (the 30 s grace lets them go).
 The app's footprint (`debug.wakeups`) and the warm-up's state (`debug.workspace_prewarm`, PR builds only) are sampled
 after every switch. DIR gets report.json and frames-<phase>-<n>/. Prints BENCH-PREWARM lines.
 """
@@ -33,7 +34,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from verify_workspace_prewarm import App, daemon_socket  # noqa: E402  (beside this script on the capture Mac)
 
-KEEP = ("frame_count", "blank", "blank_pane_frames", "intermediate", "content_blank", "content_intermediate",
+KEEP = ("blank_pane_sum", "frame_count", "blank", "blank_pane_frames", "intermediate", "content_blank", "content_intermediate",
         "first_change_ms", "settled_ms", "pane_rects", "mean_interval_ms", "error")
 
 
@@ -98,6 +99,7 @@ def sample(app: App) -> dict:
     windows = warm.get("windows") or [{}]
     return {"t": time.monotonic(), "footprint_mb": app.footprint_mb(),
             "attached_ahead": None if "error" in warm else len(warm.get("attached_ahead") or []),
+            "attached_keys": None if "error" in warm else warm.get("attached_ahead"),
             "prewarm": None if "error" in warm else {k: windows[0].get(k) for k in ("counts", "views", "budget", "misses_in_a_row", "mounts_on") if k in windows[0]}}
 
 
@@ -110,7 +112,11 @@ def switch(app: App, out: str, label: str, key: str, modifiers: list[str], durat
     strip = app.rpc("debug.new_tab", params, timeout=60)
     time.sleep(0.5)  # sleep-ok: a cold switch reports once its content shows
     switches = app.rpc("debug.workspace_switch", {"action": "stop"}).get("switches") or []
-    return {"strip": {k: strip.get(k) for k in KEEP if k in strip}, "switches": switches[-repeat:] if switches else []}
+    frames = [{"ms": f.get("ms"), "blank_panes": f.get("blank_panes"), "content_blank": f.get("content_blank"), "file": f.get("file")}
+              for f in strip.get("frames") or [] if (f.get("ms") or 0) >= -50]
+    kept = {k: strip.get(k) for k in KEEP if k in strip}
+    kept["blank_pane_sum"] = sum(int(f["blank_panes"] or 0) for f in frames)  # panes x frames shown blank
+    return {"strip": kept, "frames": frames, "switches": switches[-repeat:] if switches else []}
 
 
 def main():
@@ -164,7 +170,7 @@ def main():
         report["samples"].append({"phase": f"step-{index}", **entry["after"]})
         s, w = entry["strip"], (entry["switches"] or [{}])[-1]
         print(f"BENCH-PREWARM-STEP {index} kind={w.get('kind')} commit_ms={w.get('commit_end_ms')} settled_ms={s.get('settled_ms')} "
-              f"first_change_ms={s.get('first_change_ms')} blank={s.get('blank')} blank_pane_frames={s.get('blank_pane_frames')} "
+              f"first_change_ms={s.get('first_change_ms')} blank={s.get('blank')} blank_pane_frames={s.get('blank_pane_frames')} blank_pane_sum={s.get('blank_pane_sum')} "
               f"content_intermediate={s.get('content_intermediate')} footprint_mb={entry['after']['footprint_mb']} attached_ahead={entry['after']['attached_ahead']}", flush=True)
 
     # tabs: Next Tab through the "tabs" workspace's strip.
@@ -172,7 +178,7 @@ def main():
         app.action("goToWorkspace", workspace=made["tabs"])
         time.sleep(args.dwell_ms / 1000)  # sleep-ok: the rest
         for index in range(1, args.tabs):
-            entry = {"index": index, **switch(app, args.out, f"tab-{index:02d}", "\t", ["control"], args.strip_ms)}
+            entry = {"index": index, **switch(app, args.out, f"tab-{index:02d}", "tab", ["control"], args.strip_ms)}
             time.sleep(max(0, args.dwell_ms / 1000 - args.strip_ms / 1000))  # sleep-ok: the rest
             entry["after"] = sample(app)
             report["tabs"].append(entry)
@@ -195,8 +201,8 @@ def main():
 
     # grace: idle past the 30 s grace.
     idle_from = time.monotonic()
-    for second in (5, 15, 25, 35):
-        time.sleep(max(0, idle_from + second - time.monotonic()))  # sleep-ok: samples at 5, 15, 25 and 35 s idle
+    for second in (5, 15, 25, 35, 45):
+        time.sleep(max(0, idle_from + second - time.monotonic()))  # sleep-ok: samples at 5 to 45 s idle
         report["samples"].append({"phase": f"idle-{second}s", **sample(app)})
     report["grace"] = report["samples"][-1]
     print(f"BENCH-PREWARM-GRACE footprint_mb={report['grace']['footprint_mb']} attached_ahead={report['grace']['attached_ahead']}", flush=True)

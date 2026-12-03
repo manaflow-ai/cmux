@@ -74,6 +74,8 @@ package final class WorkspacePrewarmer<View: AnyObject> {
     private var screenGate: HoverWakeGate?
     /// A shown workspace that rests: its sidebar neighbors attach ahead (a keyboard step through workspaces).
     private var shownGate: HoverWakeGate?
+    /// The workspace shown before the current one, for a keyboard run's direction (``shownRested(_:)``).
+    private var shownBefore: (previous: String?, current: String?) = (nil, nil)
     /// A shown strip tab that rests: the tabs beside it attach ahead (a keyboard step through tabs).
     private var selectGate: HoverWakeGate?
     private var pendingSelect: (key: String, order: [String])?
@@ -170,6 +172,7 @@ package final class WorkspacePrewarmer<View: AnyObject> {
     /// Workspace `id` showed in this window. A rest's guess that came true counts as a hit; once it stays shown for
     /// the dwell (a keyboard step through workspaces passes on), its sidebar neighbors attach ahead. O(1) now.
     package func didShow(_ id: String) {
+        if shownBefore.current != id { shownBefore = (shownBefore.current, id) }
         if intended.contains(id) {
             _ = intended.remove(where: { _ in true }) // the rests before the hit were the scan that led to it: never misses
             accuracy.hit()
@@ -249,12 +252,19 @@ package final class WorkspacePrewarmer<View: AnyObject> {
         }
     }
 
-    /// The shown workspace rested: its sidebar neighbors attach ahead.
+    /// The shown workspace rested: its sidebar neighbors attach ahead. When it came from the row beside it (a Next or
+    /// Previous Workspace step, a click on the next row), the row one further the same way is the likely next show:
+    /// it gets the rest's whole intent (``intent(_:cause:)``: a premounted view, its content, within the budget, the
+    /// accuracy brake and the grace), so the next step lands on a built view instead of panes that fill in one by one.
     private func shownRested(_ id: String) {
         let budget = self.budget
         guard id == hooks.shown(), budget.neighborRadius > 0 else { return }
+        let order = hooks.order()
+        if let ahead = WorkspacePrewarmBudget.ahead(of: id, from: shownBefore.previous, in: order) {
+            intent(ahead, cause: "stepAhead") // it attaches the rows beside `ahead` too, `id` excepted (shown)
+        }
         var left = budget.attaches
-        for neighbor in WorkspacePrewarmBudget.neighbors(of: id, in: hooks.order(), radius: budget.neighborRadius) where left > 0 {
+        for neighbor in WorkspacePrewarmBudget.neighbors(of: id, in: order, radius: budget.neighborRadius) where left > 0 {
             let keys = attachAhead(workspace: neighbor, left)
             left -= keys.count
             started(keys)

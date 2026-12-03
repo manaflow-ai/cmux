@@ -55,6 +55,28 @@ struct WorkspacePrewarmSignalsTests {
         }
     }
 
+    /// Next Workspace twice, then a rest: the row one further the same way gets a premounted view, and the next step
+    /// shows that view (no cold build, no panes filling in one by one).
+    @Test func aRestAfterAStepPremountsTheRowAheadAndTheNextStepTakesIt() async throws {
+        try await LargeSessionWindowFixture.withController(.large) { _, controller in
+            controller.prewarm.budgetOverride = Self.roomy
+            let order = controller.prewarmHooks.order()
+            try #require(order.count > 12, "fixture: too few rows")
+            let shown = controller.state.workspaceID
+            let start = try #require((4..<(order.count - 3)).first { ![order[$0 - 1], order[$0], order[$0 + 1]].contains(shown) }, "fixture: no free run")
+            controller.services.windows.show(workspaceID: order[start - 1], in: controller.state, from: .thisWindow)
+            controller.services.windows.show(workspaceID: order[start], in: controller.state, from: .thisWindow) // one step down
+            try await Self.until("the row ahead is premounted") { controller.prewarm.views[order[start + 1]] != nil }
+            #expect(controller.prewarm.views[order[start - 1]] == nil, "the row the step came from was premounted")
+            #expect(controller.prewarm.counts["stepAhead"] == 1, "\(controller.prewarm.counts)")
+
+            controller.services.windows.show(workspaceID: order[start + 1], in: controller.state, from: .thisWindow) // the next step
+            await LargeSessionWindowFixture.drainMain()
+            #expect(controller.prewarm.shownPrewarmed.last == order[start + 1], "the next step built a new view instead of the premounted one")
+            #expect(controller.prewarm.accuracy.misses == 0)
+        }
+    }
+
     @Test func guessesThatKeepMissingStopMountingUntilOneIsOpened() async throws {
         try await LargeSessionWindowFixture.withController(.large) { store, controller in
             controller.prewarm.budgetOverride = Self.roomy

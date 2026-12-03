@@ -70,6 +70,14 @@ package nonisolated struct WorkspacePrewarmBudget: Equatable, Sendable {
                                neighborRadius: min(neighborRadius, cap.neighborRadius), attaches: min(attaches, cap.attaches))
     }
 
+    /// The row one further from `previous` past `id` when `previous` is the row right beside `id` in `order` (a step's
+    /// direction of travel); nil otherwise (a jump, the list's end, no previous).
+    package static func ahead<ID: Equatable>(of id: ID, from previous: ID?, in order: [ID]) -> ID? {
+        guard let previous, let at = order.firstIndex(of: id), let from = order.firstIndex(of: previous), abs(at - from) == 1 else { return nil }
+        let next = at + (at - from)
+        return order.indices.contains(next) ? order[next] : nil
+    }
+
     /// The rows `radius` steps before and after `id` in `order` (nearest first, the row after before the row before:
     /// a pointer moving down the list is the usual way), never `id` itself. Empty when `id` is not listed.
     package static func neighbors<ID: Equatable>(of id: ID, in order: [ID], radius: Int) -> [ID] {

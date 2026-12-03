@@ -129,4 +129,13 @@ struct WorkspacePrewarmTests {
         #expect(WorkspacePrewarmBudget(pressure: .normal, lowPower: true, physicalBytes: 64 << 30).neighborRadius == 0)
         #expect(WorkspacePrewarmBudget(pressure: .normal, lowPower: false, physicalBytes: 8 << 30).mounts == 1)
     }
+
+    @Test func theRowAheadIsOneFurtherTheWayAStepCame() {
+        let order = ["a", "b", "c", "d", "e"]
+        #expect(WorkspacePrewarmBudget.ahead(of: "c", from: "b", in: order) == "d", "a step down heads on down")
+        #expect(WorkspacePrewarmBudget.ahead(of: "c", from: "d", in: order) == "b", "a step up heads on up")
+        #expect(WorkspacePrewarmBudget.ahead(of: "e", from: "d", in: order) == nil, "past the list's end")
+        #expect(WorkspacePrewarmBudget.ahead(of: "d", from: "a", in: order) == nil, "a jump has no direction")
+        #expect(WorkspacePrewarmBudget.ahead(of: "c", from: nil, in: order) == nil)
+    }
 }

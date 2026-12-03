@@ -29,12 +29,13 @@ arrow key starts nothing. Each intent pulls the levers below, cheapest first, in
 
 ### More signals (Aziz 2026-12-02: "pull as many levers as you can")
 
-Every one is cheap (attach ahead only) and gated by a dwell or an intentional act, so a run of keys or a sweep
-starts nothing:
+Each is gated by a dwell or an intentional act, so a run of keys or a sweep starts nothing; all but the step's
+direction of travel only attach ahead:
 
 | Signal | Lever | Gate |
 | --- | --- | --- |
 | A workspace shows and stays shown (Next/Previous Workspace, Cmd-digit, a click) | Its sidebar neighbors (±radius) attach ahead: the next step of a keyboard run lands on replayed terminals. | `shownGate`, the dwell: a held Next Workspace key attaches nothing until it stops. |
+| The shown workspace came from the row right beside it (a Next or Previous Workspace step, a click on the next row) and stays | The row one further the same way gets a rest's whole intent (`stepAhead`): a premounted view and its content, so the next step shows a built view instead of panes that fill in one by one (measured on 4-pane workspaces: the cold step shows 1 to 3 blank panes for 1 to 2 frames). | `shownGate`, the dwell; the view cap, the accuracy brake (a run that stops is one miss) and the grace, like a row rest. |
 | A strip tab shows in the focused pane and stays (Ctrl-Tab, Select Tab N, a click) | The tabs beside it attach ahead. | `selectGate`, the dwell. |
 | Command or Control held on purpose (the digit chips show) | The workspaces the Cmd-digits select attach their first shown terminal ahead, then the strip tabs the digits select. | The chips' own 0.3 s intentional hold; once per hold. |
 | The pointer rests on a tab row in the sidebar | That tab's terminal attaches ahead (beside the agent chat's read-ahead). | `sidebarTabGate`, the dwell. |
