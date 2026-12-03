@@ -32,6 +32,11 @@ if [[ "${BUILD_TRACK:-}" == nightly-next ]]; then
   # shellcheck source=scripts/cmux-next/lib/nightly-swift-defines.sh
   source scripts/cmux-next/lib/nightly-swift-defines.sh
   swift_defines="${swift_defines:+$swift_defines }$CMUX_NIGHTLY_NEXT_SWIFT_DEFINES"
+  # Never ship a nightly-next build whose pinned CCmuxAppFFI lags behind a merged FFI op the app calls
+  # (2026-12-02: Nightly linked an old fallback_op after #72273 merged and broke move-to-cloud).
+  if [[ "${CMUX_SKIP_APP_FFI_OP_PIN:-0}" != 1 ]]; then
+    python3 -I scripts/cmux-next/check_app_ffi_ops.py --check-modified
+  fi
 fi
 # The live code variant (app-build-live-code.sh): every CmuxNext target unoptimized, testable and a
 # file at a time, linked with its symbols exported (and, on the relink, the listed ones interposable).

@@ -34,7 +34,7 @@ pub(super) use run::{
 
 mod agent_open;
 mod batch;
-mod call;
+pub(super) mod call;
 mod chat_memory;
 mod chat_perf;
 mod classic;

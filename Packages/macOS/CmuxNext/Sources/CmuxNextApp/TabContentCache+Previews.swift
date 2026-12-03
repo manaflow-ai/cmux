@@ -85,7 +85,6 @@ extension TabContentCache {
         pageThumbnailVersions[key] = blank ? nil : version; pageThumbnailURLs[key] = blank ? nil : capture.url
         if !blank {
             keepFrameOnDisk(image, for: key) // also the picture the next launch shows first
-            phonePictures?.offerThumbnail(image, tab: key)
         }
         return image
     }

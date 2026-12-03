@@ -6,7 +6,7 @@ package raw
 const (
 	SDKSchemaVersion   = 2
 	MuxProtocolVersion = 12
-	SDKIRSHA256        = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a"
+	SDKIRSHA256        = "fa9387365fde79be3c9b25175c93da9dce35cade2e16a46d424a717d6e6ca994"
 )
 
 type Authority string
@@ -262,6 +262,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"ping":                               {Name: "ping", GoMethod: "Ping", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"process-census":                     {Name: "process-census", GoMethod: "ProcessCensus", Authority: AuthorityLocalAdmin, Since: 12, Capability: "process-census-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"process-info":                       {Name: "process-info", GoMethod: "ProcessInfo", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"program-resume-records":             {Name: "program-resume-records", GoMethod: "ProgramResumeRecords", Authority: AuthorityControl, Since: 12, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"put-blob":                           {Name: "put-blob", GoMethod: "PutBlob", Authority: AuthorityControl, Since: 12, Capability: "icon-assets-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"put-frontend-projection":            {Name: "put-frontend-projection", GoMethod: "PutFrontendProjection", Authority: AuthorityControl, Since: 7, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"put-session":                        {Name: "put-session", GoMethod: "PutSession", Authority: AuthorityControl, Since: 12, Capability: "profiles-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -530,7 +531,7 @@ func ProfileInfo(name Profile) (ProfileMetadata, bool) {
 }
 
 func AllCommandMetadata() []CommandMetadata {
-	result := make([]CommandMetadata, 0, 318)
+	result := make([]CommandMetadata, 0, 319)
 	result = append(result, cloneCommandMetadata(commandMetadata["ack-tab-notifications"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-screens-to-screen-group"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-tabs-to-tab-group"]))
@@ -731,6 +732,7 @@ func AllCommandMetadata() []CommandMetadata {
 	result = append(result, cloneCommandMetadata(commandMetadata["ping"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["process-census"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["process-info"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["program-resume-records"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["put-blob"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["put-frontend-projection"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["put-session"]))

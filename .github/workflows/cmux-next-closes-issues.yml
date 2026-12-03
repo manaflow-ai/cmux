@@ -49,6 +49,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/next_closes_issues.py
+            .gitmodules
           sparse-checkout-cone-mode: false
       - name: Ask whether the merge names an issue to close
         id: gate
