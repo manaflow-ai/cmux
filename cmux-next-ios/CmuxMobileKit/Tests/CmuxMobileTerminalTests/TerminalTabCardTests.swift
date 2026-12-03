@@ -173,7 +173,7 @@ import UIKit
 /// 120-column screen as text shrunk to fit the phone's width, a tiny terminal in the card's corner,
 /// and sometimes an empty card. A frozen preview shows the page's own frame where there is one and
 /// draws text at the page's font size.
-@Suite struct TerminalFrozenPreviewTests {
+@MainActor @Suite struct TerminalFrozenPreviewTests {
     @Test func aFrozenPreviewShowsThePagesFrameOverTheMacsText() {
         #expect(TerminalCardContent.screenText.preferringFrame(hasSnapshot: true, started: true) == .snapshot)
         #expect(TerminalCardContent.screenText.preferringFrame(hasSnapshot: true, started: false) == .savedFrame)

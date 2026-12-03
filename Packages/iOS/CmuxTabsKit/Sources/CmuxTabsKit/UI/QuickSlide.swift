@@ -717,7 +717,7 @@ private struct DockStage: View {
                             still: still, preview: preview, reduceMotion: reduceMotion, colors: colors, probe: state.frames)
                 .equatable()
                 .modifier(DockPreviewPlacement(fisheye: fisheye, entry: previewEntry, top: g.dockTop, size: g.size,
-                                               card: g.dockCardSize, scroll: state.dockScroll, focus: state.dockFocus, open: state.dockOpen, land: state.landProgress,
+                                               cardSize: g.dockCardSize, scroll: state.dockScroll, focus: state.dockFocus, open: state.dockOpen, land: state.landProgress,
                                                reduceMotion: reduceMotion))
                 .allowsHitTesting(false)
         }
@@ -816,8 +816,8 @@ private nonisolated struct DockRow: View, Animatable {
         let lift = (1 - open) * -16
         let effective = QuickSlideFisheye(track: fisheye.track, magnification: 1 + (fisheye.magnification - 1) * open,
                                           radius: fisheye.radius)
-        let glyphs = glyphs, hover = hover, activeIndex = activeIndex, focus = focus + scroll, top = top, colors = colors
         let scroll = scroll, width = width
+        let glyphs = glyphs, hover = hover, activeIndex = activeIndex, focus = focus + scroll, top = top, colors = colors
         Canvas(rendersAsynchronously: false) { context, _ in
             var resolved: [String: GraphicsContext.ResolvedImage] = [:]
             // Small tiles first, so the magnified ones draw over their neighbours.
@@ -969,7 +969,7 @@ private nonisolated struct DockPreviewPlacement: ViewModifier, Animatable {
     var entry: Int
     var top: CGFloat
     var size: CGSize
-    var card: CGSize
+    var cardSize: CGSize
     var scroll: CGFloat
     var focus: CGFloat
     var open: CGFloat
@@ -982,7 +982,7 @@ private nonisolated struct DockPreviewPlacement: ViewModifier, Animatable {
     }
 
     @MainActor func body(content: Content) -> some View {
-        let cardW = card.width, cardH = card.height
+        let cardW = cardSize.width, cardH = cardSize.height
         let x = fisheye.item(entry, focus: focus + scroll).center - scroll
         let cx = min(max(x, cardW / 2 + 12), size.width - cardW / 2 - 12)
         let card = CGRect(x: cx - cardW / 2, y: top + fisheye.baseTile * fisheye.magnification + 34, width: cardW, height: cardH)
