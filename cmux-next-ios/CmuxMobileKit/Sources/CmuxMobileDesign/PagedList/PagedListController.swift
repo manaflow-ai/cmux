@@ -175,7 +175,10 @@ public final class PagedListProbe {
     /// notification of the set it is part of, if any. So a port's probe that watches `contentOffset`
     /// adds each delta to the offset it last saw: then each notification's move from that offset is
     /// the scroll's alone (the finger, a fling, the list's deliberate moves), and those moves plus
-    /// these deltas are the offset's whole move (as the old table's `correcting {}` was).
+    /// these deltas are the offset's whole move (as the old table's `correcting {}` was). The list's own
+    /// corrections are written from Swift through the scroll view's override, which notifies no
+    /// `contentOffset` observer: this hook is the only report of them (I8-10: the reader's restore after
+    /// an apply mid-fling, +455 pt with no notification, read as the next deceleration step's).
     public var offsetCorrected: ((CGFloat) -> Void)?
 
     public init() {}

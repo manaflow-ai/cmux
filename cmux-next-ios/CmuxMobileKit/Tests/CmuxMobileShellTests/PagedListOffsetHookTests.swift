@@ -93,6 +93,17 @@ import UIKit
         }
     }
 
+    /// Moves the offset as UIKit does (the finger's pan, a fling's step): through the scroll view's own
+    /// Objective-C setter, which a `contentOffset` observer sees. A Swift write through the subclass's
+    /// static type calls its override directly and notifies no observer.
+    private func scroll(_ list: UIScrollView, to y: CGFloat) {
+        list.setValue(NSValue(cgPoint: CGPoint(x: list.contentOffset.x, y: y)), forKey: "contentOffset")
+    }
+
+    private func scroll(_ list: UIScrollView, by dy: CGFloat) {
+        scroll(list, to: list.contentOffset.y + dy)
+    }
+
     private func top(_ list: UICollectionView, _ item: Int) -> CGFloat? {
         guard let attributes = list.layoutAttributesForItem(at: IndexPath(item: item, section: 0)) else { return nil }
         return list.convert(attributes.frame.origin, to: nil).y
@@ -104,18 +115,18 @@ import UIKit
         let rig = makeRig(rows: (0 ..< 200).map { Row(id: $0) })
         defer { rig.window.isHidden = true }
         let list = rig.list
-        list.contentOffset.y = 3000
+        scroll(list, to: 3000)
         settle(list)
         rig.port.reset(at: list.contentOffset.y)
         var bounds = list.bounds
         bounds.origin.y += 37
-        list.bounds = bounds
+        (list as UIView).bounds = bounds
         #expect(rig.port.corrections.count == 1 && abs(rig.port.corrected - 37) < 0.01, "the hook told \(rig.port.corrections)")
         #expect(rig.port.notifications == 0, "a bounds-only set notified \(rig.port.notifications) times")
         // The next scroll step reads as itself, not as 37 pt more.
         list.deceleratesInTests = true
         defer { list.deceleratesInTests = false }
-        list.contentOffset.y += 6
+        scroll(list, by: 6)
         #expect(abs(rig.port.scroll - 6) < 0.01, "the step read \(rig.port.scroll) pt, not 6")
         #expect(abs(rig.port.corrected - 37) < 0.01, "the corrections came to \(rig.port.corrected) pt")
         _ = rig.watch
@@ -128,14 +139,14 @@ import UIKit
         defer { rig.window.isHidden = true }
         let list = rig.list
         // Rows near the top, measured when the list first laid out.
-        list.contentOffset.y = 200
+        scroll(list, to: 200)
         settle(list)
         rig.port.reset(at: list.contentOffset.y)
         list.deceleratesInTests = true
         defer { list.deceleratesInTests = false }
         let start = list.contentOffset.y
         for _ in 0 ..< 5 {
-            list.contentOffset.y += 8
+            scroll(list, by: 8)
             list.layoutIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.005))
         }
@@ -172,7 +183,7 @@ import UIKit
         // The fling lands deep in rows never drawn, then coasts up a few steps (rows above come into
         // view and measure).
         let jump = estimated.frame.minY + 20 - list.adjustedContentInset.top - start
-        list.contentOffset.y += jump
+        scroll(list, by: jump)
         settle(list)
         #expect(abs(rig.port.scroll - jump) < 0.5, "the notifications read \(rig.port.scroll) pt for the fling's \(jump) pt jump")
         #expect(abs((rig.port.scroll + rig.port.corrected) - (list.contentOffset.y - start)) < 0.01, "the jump's scroll \(rig.port.scroll) + corrected \(rig.port.corrected) is not its net move \(list.contentOffset.y - start)")
@@ -184,7 +195,7 @@ import UIKit
         let readBefore = try #require(top(list, readItem))
         var steps: CGFloat = 0
         for _ in 0 ..< 12 {
-            list.contentOffset.y -= 30
+            scroll(list, by: -30)
             steps -= 30
             list.layoutIfNeeded()
             CATransaction.flush()
@@ -212,17 +223,21 @@ import UIKit
         let rig = makeRig(rows: rows)
         defer { rig.window.isHidden = true }
         let list = rig.list
-        // The reader at row 30, every row up to it measured on the way.
+        // Every row up to 31 measured on the way down; then row 30 cut by the top edge, 50 pt of it above,
+        // so row 31 is the row read and row 30 (on screen, so it sizes again) is above it.
         for _ in 0 ..< 30 {
-            list.contentOffset.y += 100
+            scroll(list, by: 100)
             settle(list)
         }
+        let row30 = try #require(list.layoutAttributesForItem(at: IndexPath(item: 30, section: 0)))
+        scroll(list, to: row30.frame.minY + 50 - list.adjustedContentInset.top)
+        settle(list)
         let before = try #require(top(list, 32))
         rig.port.reset(at: list.contentOffset.y)
         let start = list.contentOffset.y
         list.deceleratesInTests = true
         defer { list.deceleratesInTests = false }
-        rows[10].height = 160
+        rows[30].height = 160
         rig.controller.update(items: rows, edge: .end)
         settle(list)
         let net = list.contentOffset.y - start
@@ -244,7 +259,7 @@ import UIKit
         defer { rig.window.isHidden = true }
         let list = rig.list
         for _ in 0 ..< 30 {
-            list.contentOffset.y += 100
+            scroll(list, by: 100)
             settle(list)
         }
         guard let readAt = list.indexPathForItem(at: CGPoint(x: 10, y: list.contentOffset.y + list.adjustedContentInset.top + 150)) else {
