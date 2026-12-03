@@ -70,6 +70,9 @@ import UIKit
         source.warmAhead("web1")
         source.warmAhead("missing")
         #expect(terminal.warmed == ["term2"])
+        // The overview scrolled under the finger that touched a card: what it warmed goes.
+        source.letGoWarmAhead()
+        #expect(terminal.letGo == 1)
     }
 }
 #endif

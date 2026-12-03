@@ -1435,6 +1435,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
         terminal.attachAhead(for: tab, in: workspace)
     }
 
+    /// The overview scrolled under the finger that touched a card: that tab is not opening.
+    public func letGoWarmAhead() {
+        terminal.letGoAttachAhead()
+    }
+
     public func overviewVisibilityChanged(_ visible: Bool) {
         setCardsFollow(shown: visible)
         if !visible {

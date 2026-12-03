@@ -128,15 +128,28 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         guard tab.kind == .terminal, !tab.hasEndedShell, let sessionProvider else { return }
         // A live host already shows it (a warm tab): nothing to start.
         if hosts[tab.id] != nil, liveTabs.contains(tab.id), hostMacs[tab.id] == workspace.macID { return }
-        ahead.warm(AheadKey(macID: workspace.macID, tabID: tab.id)) { sessionProvider(tab, workspace.macID) }
+        ahead.warm(AheadKey(macID: workspace.macID, tabID: tab.id)) {
+            guard let session = sessionProvider(tab, workspace.macID) else { return nil }
+            // A Fit to Phone page claims its size when it starts, so its first replay comes at the
+            // phone's grid. One started ahead would replay at the Mac's grid and reflow when the
+            // claim lands: such a page attaches on its own. A projected page (the default) does not.
+            guard TerminalProjectingSession.isEnabled(for: session.programName) else {
+                session.stop()
+                return nil
+            }
+            return session
+        }
     }
 
     func letGoAttachAhead() {
         ahead.letGo { _ in true }
     }
 
-    private func setAppActive(_ active: Bool) {
+    /// Internal for tests: the background and foreground observers call it.
+    func setAppActive(_ active: Bool) {
         appActive = active
+        // In the background no page opens: attaches started ahead go now, not after their grace.
+        if !active { ahead.reset() }
         for host in hosts.values { host.model.setAppActive(active) }
     }
 
@@ -371,6 +384,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// Drops a tab's host: its Mac attach stops, its frames go.
     private func release(_ id: String) {
         let key = hostFrameKeys.removeValue(forKey: id)
+        let mac = hostMacs[id]
         hosts.removeValue(forKey: id)?.model.session.stop()
         cardViews[id] = nil
         stopWatching(id)
@@ -387,7 +401,8 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         }
         upgrade.removed(tabID: id)
         placeholderTabs[id] = nil
-        ahead.letGo { $0.tabID == id }
+        // Only the released host's Mac: another Mac's tab with the same id may have just started one.
+        ahead.letGo { $0.tabID == id && (mac == nil || $0.macID == mac) }
     }
 
     /// Tabs last shown with an ended shell (``page(for:in:context:)``).
