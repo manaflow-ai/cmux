@@ -70,8 +70,7 @@ extension NSWorkspace {
 /// a CI Mac whose screen is captured, the window stayed until someone closed it. A test passes its own opener
 /// (a recorder) where it checks what opens; a test that forgets gets "not opened" and a line on stderr naming
 /// the URL. The app itself is unchanged.
-public nonisolated struct ExternalOpens {
-    public nonisolated init() {}
+public nonisolated enum ExternalOpens {
     /// This process's answer, read once.
     public static let refusedHere: Bool = {
         let process = ProcessInfo.processInfo
