@@ -1069,8 +1069,8 @@ pub fn derive_family(name: &str, profile: &HarnessProfile) -> String {
     name.split(['-', '_', '.']).next().unwrap_or(name).to_lowercase()
 }
 
-/// The agent program a profile runs, whatever `family` it declares for itself (`claude-sr2`
-/// declares `claude-sr2` and runs Claude Code): its kind, else its argv basenames, else its
+/// The agent program a profile runs, whatever `family` it declares for itself (`claude-router`
+/// declares `claude-router` and runs Claude Code): its kind, else its argv basenames, else its
 /// family. Where a moved chat lands on another machine (`hub/transfer_in.rs`): that machine's
 /// profile for the same agent, under the owner's login there.
 pub fn base_agent(name: &str, profile: &HarnessProfile) -> String {
@@ -1083,7 +1083,7 @@ pub fn base_agent(name: &str, profile: &HarnessProfile) -> String {
     }
 }
 
-/// The agent a harness name says by its first word (`claude-sr2` -> `claude`), for a machine
+/// The agent a harness name says by its first word (`claude-router` -> `claude`), for a machine
 /// that knows only the name.
 pub fn name_agent(name: &str) -> String {
     name.split(['-', '_', '.']).next().unwrap_or(name).to_lowercase()

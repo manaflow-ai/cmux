@@ -1,4 +1,4 @@
-//! A chat on a harness name the target lacks (`claude-sr2`, Claude Code through a router
+//! A chat on a harness name the target lacks (`claude-router`, Claude Code through a router
 //! profile) lands on the target's own harness for the same agent, by itself or `--as HARNESS`.
 use super::session_move::prompt;
 use super::*;
@@ -66,7 +66,7 @@ async fn session_move_as_lands_a_chat_on_the_targets_harness_for_the_same_agent(
     assert_eq!(info["moving"], false, "{info}");
 
     // (b) No --as: moved, on the target's `fake`, the profile for the same agent (Leo
-    // 2026-12-03, a `claude-sr2` chat refused by Cloud), history intact, and it answers there.
+    // 2026-12-03, a `claude-router` chat refused by Cloud), history intact, and it answers there.
     let (moved, text) = move_as(&source, &id, &destination, None).await;
     assert!(moved, "a custom profile of an agent the target runs must move: {text}");
     let mut dst = Rpc::connect(&target.socket).await;

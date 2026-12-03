@@ -1013,7 +1013,7 @@ impl Hub {
         if let Some(family) = family {
             answer.set("harnessFamily", json!(family));
         }
-        // The agent program itself, whatever family a custom profile declares (`claude-sr2`
+        // The agent program itself, whatever family a custom profile declares (`claude-router`
         // runs Claude Code): a receiver without the profile lands the chat on its own for it.
         if let Some(profile) = cfg.harnesses.get(&meta.harness) {
             answer.set("harnessAgent", json!(crate::config::base_agent(&meta.harness, profile)));

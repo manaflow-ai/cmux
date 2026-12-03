@@ -558,7 +558,7 @@ fn auto_passes_over_a_host_without_the_chats_harness() {
         |_| 0,
         |t| Ok(if t.name == "fs-lane" { with(Some(&["codex"])) } else { with(Some(&["claude"])) }),
     );
-    // A host with only `claude` takes a `claude-sr2` chat: it lands on `claude` there.
+    // A host with only `claude` takes a chat of another Claude profile: it lands on `claude` there.
     assert_eq!(w.pick.unwrap().name, "gcp-lane");
     assert_eq!(w.skipped.len(), 1);
     assert_eq!(w.skipped[0].0, "fs-lane");

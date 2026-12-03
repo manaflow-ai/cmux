@@ -1415,7 +1415,7 @@ struct RemoteDaemon {
 
 impl RemoteDaemon {
     /// Why this target cannot run a chat of `harness`: it listed its harnesses and neither that
-    /// one nor one named for its agent (`claude-sr2` -> `claude`) is among them; the chat lands on
+    /// one nor one named for its agent (`claude-router` -> `claude`) is among them; the chat lands on
     /// the target's profile for the same agent (`hub/transfer_in.rs` `received_harness`). A
     /// target that listed none (an older build, no answer) is not refused here; its
     /// `transfer_receive` still is.

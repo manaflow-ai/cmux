@@ -1193,7 +1193,7 @@ fn as_harness_of(params: &Value) -> Option<&str> {
 /// Where a chat on the source's harness `source` (of the family `family` and running the agent
 /// program `agent`, when the source says) lands here: on `as_harness` (`session move --as`),
 /// else on its own name, else on this machine's profile for the same agent. A custom profile
-/// (`claude-sr2`, Claude Code through the owner's gateway; `codex-work`) is the source
+/// (`claude-router`, Claude Code through a router; `codex-work`) is the source
 /// machine's own: the move runs the same agent on this machine's profile for it, under the
 /// owner's login (`transfer_finish`), on any target (a Cloud machine, a VM, another Mac). The
 /// agent is the source's word (`config::base_agent`), else its family, else the name's first
@@ -1261,7 +1261,7 @@ pub(super) fn received_harness(
         );
         return Err(e.with_data(json!({"harness": source, "as": name})));
     };
-    // A custom profile's own family (`claude-sr2`) still runs the agent `theirs` runs.
+    // A custom profile's own family (`claude-router`) still runs the agent `theirs` runs.
     let same_agent = agent.or(Some(ours.as_str())).is_some_and(|a| {
         cfg.harnesses.get(name).is_some_and(|p| crate::config::base_agent(name, p) == a)
     });
