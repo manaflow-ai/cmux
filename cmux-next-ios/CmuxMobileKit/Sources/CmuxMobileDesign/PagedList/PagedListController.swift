@@ -1125,6 +1125,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         sizingStarved = sized == 0 ? sizingStarved + 1 : 0
         if sized > 0, probe?.cost != nil { cost("row.premeasure", (CACurrentMediaTime() - start) * 1000) }
+        // About two seconds (at 120 Hz) with no time to spare: given up, the link stopped; the
+        // model's move goes unsized at the window's end and asks again with its next rows.
+        if sizingStarved > 240 { return finishSizing(false) }
         guard sizingNext >= sizingQueue.count else { return }
         finishSizing(true)
     }
@@ -1177,6 +1180,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let done = sizingDone
         sizingDone = nil
         done?(sized)
+        // Called after the frame's commit, before the run loop sleeps: a move it lets go (a new
+        // update) runs now, not on the next event.
+        CFRunLoopWakeUp(CFRunLoopGetMain())
     }
 
     /// Sizes `item` as its cell would at `width` (a cell off screen with the list's traits) and keeps
