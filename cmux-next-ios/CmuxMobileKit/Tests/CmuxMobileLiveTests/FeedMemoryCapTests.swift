@@ -426,6 +426,30 @@ import Testing
         #expect(Self.isOneRun(store.items))
     }
 
+    /// An answered ask on disk above the window, re-reported raw by the Mac (open again, so it comes
+    /// into memory at once), then answered again (so it leaves as a stray): when its page comes back,
+    /// the disk copy and the stray are one event, the newer copy.
+    @Test func anEventOnDiskAndAStrayComeBackOnce() async {
+        let store = Self.store(events: 3000, ask: 2950)
+        defer { store.useSpill(nil) }
+        store.resolveElsewhere("e2950", text: "Answered")
+        while store.olderOnDisk > 0 { await store.loadOlderPage() }
+        #expect(store.item(id: "e2950") == nil)
+        store.mergeHistory([FeedSpillTests.item(2950, ask: true, bytes: Self.bodyBytes)])
+        #expect(store.item(id: "e2950") != nil, "the open ask did not come into memory")
+        store.resolveElsewhere("e2950", text: "Answered again")
+        store.mergeHistory([FeedSpillTests.item(10, bytes: Self.bodyBytes)])
+        #expect(store.item(id: "e2950") == nil, "the answered ask stayed on top of the deep window")
+        var twice = 0
+        while store.newerOnDisk > 0 {
+            await store.loadNewerPage()
+            if store.items.count(where: { $0.id == "e2950" }) > 1 { twice += 1 }
+        }
+        #expect(twice == 0, "e2950 was held twice")
+        #expect(store.item(id: "e2950")?.resolution == "Answered again")
+        #expect(Set(store.items.map(\.id)).count == store.items.count)
+    }
+
     /// An open ask never leaves memory as the window slides past it either way, and is never held twice.
     @Test func anOpenAskStaysInMemoryAsTheWindowSlides() async {
         let store = Self.store(events: 3000, ask: 2500)

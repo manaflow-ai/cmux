@@ -2298,11 +2298,16 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
               latest.last?.id == store.visibleItems.last?.id else { return }
         let visible = (view.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.map(\.row)
         guard let first = visible.min(), let last = visible.max() else { return }
-        if nearEnd, store.olderOnDisk > 0 {
-            guard let bound = rowTime(max(0, first - Self.edgeMargin), in: view) else { return }
-            store.loadOlder(keepingFrom: bound)
-        } else if top < Self.loadOlderLead, store.newerOnDisk > 0 {
-            guard let bound = rowTime(min(rows - 1, last + Self.edgeMargin), in: view) else { return }
+        // No room for an older page above the reader's bound (the window's rows above them are its
+        // own, or the whole window shows on one screen, a single chat folded): nothing slides. A slide
+        // there would drop the rows on screen, and at the list's true top `restoreWindow` would send it
+        // straight back to the newest. Expanding the fold or scrolling on gives the rows room.
+        if nearEnd, store.olderOnDisk > 0, let bound = rowTime(max(0, first - Self.edgeMargin), in: view),
+           store.loadOlder(keepingFrom: bound) {
+            return
+        }
+        if top < Self.loadOlderLead, store.newerOnDisk > 0,
+           let bound = rowTime(min(rows - 1, last + Self.edgeMargin), in: view) {
             store.loadNewer(keepingThrough: bound)
         }
     }
