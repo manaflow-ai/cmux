@@ -80,18 +80,18 @@ public final class BrowserChromeTabState: Sendable {
         didSet { chrome?.setAccessoryView(accessory?.view, height: accessory?.height ?? 0) }
     }
     /// The tab's notice, from ``showNotice(_:action:untilResolved:)`` until the person closes it
-    /// (`BrowserChromeView.closeNotice`), its time on screen ends (one not `untilResolved`), or its condition ends
+    /// (`BrowserChromeView.closeNotice`), its time ends (one not `untilResolved`), or its condition ends
     /// (``hideNotice(saying:)``). The tab holds it, shown or not: every chrome that binds the tab shows it, so a chrome
     /// that goes takes none away (a pane torn down when its workspace hibernates; before, the rebuilt pane showed a
     /// page that never loads with no word why).
     var notice: (text: String, action: (title: String, run: () -> Void)?, untilResolved: Bool)?
 
-    /// Shows `text` over the tab's page now, or when the tab next shows. It fades after its time on screen
-    /// (`BrowserNoticeView.shownDuration`); `untilResolved` (a tab that waits for Chromium) keeps it with the tab after
-    /// that, so each pane that shows the tab again says it again, until the person closes it or ``hideNotice(saying:)``.
+    /// Shows `text` over the tab's page now, or when the tab next shows. It ends after its time
+    /// (`BrowserNoticeView.shownDuration`); `untilResolved` (a tab that waits for Chromium) has no time of its own: it
+    /// stays, on every pane that shows the tab, until the person closes it or ``hideNotice(saying:)``.
     public func showNotice(_ text: String, action: (title: String, run: () -> Void)? = nil, untilResolved: Bool = false) {
         notice = (text, action, untilResolved)
-        chrome?.showNotice(text, action: action)
+        chrome?.showNotice(text, action: action, stays: untilResolved)
     }
 
     /// Takes the notice away, shown or waiting, while it still says `text` (a notice whose condition
@@ -212,7 +212,7 @@ struct BrowserChromeTabSwitch {
         }
         // The notice stays with the tab (`BrowserChromeTabState.notice`): one shown on the chrome alone is the tab's now.
         if let notice = chrome.currentNotice, !notice.isDismissing {
-            state.notice = (notice.text, notice.action, state.notice.map { $0.text == notice.text && $0.untilResolved } ?? false)
+            state.notice = (notice.text, notice.action, notice.stays)
             notice.stopTimer()  // its full time starts over when its tab shows again
             chrome.pageOverlays.remove(notice)
         }
