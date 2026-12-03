@@ -120,9 +120,13 @@ struct CmuxToastHostReportTests {
         let serial = try #require(host.shown.last).serial
         try await clock.waitForSleeper()
         center.pointer(onToast: serial, true)
-        // On the toast, its time is off: nothing is asleep on the clock, so no amount of time ends it.
-        #expect(clock.sleeperCount == 0)
-        clock.advance(by: .seconds(60))
+        // On the toast, its time ends without ending it: the host still finds the pointer there, so it starts again.
+        #expect(center.isHeld(serial: serial))
+        for _ in 0..<4 {
+            clock.advance(by: .milliseconds(150))
+            try await clock.waitForSleeper()
+        }
+        #expect(host.refreshes >= 1, "each time up asks the host where the pointer is now")
         #expect(!handle.isDismissed)
         #expect(center.toasts(in: window).count == 1)
         center.pointer(onToast: serial, false)
@@ -135,6 +139,68 @@ struct CmuxToastHostReportTests {
         #expect(handle.isDismissed)
         #expect(center.toasts(in: window).isEmpty)
         #expect(host.shown.isEmpty)
+    }
+
+    /// A hold whose exit never came ends with the toast's time (manaflow-ai/cmux#73296): the terminal's "Option or
+    /// Shift + drag selects text" hint shows mid-drag under the dragging pointer, the drag leaves with no exit
+    /// event (tracking areas send none during a drag from another view), and the hint stayed until closed. When its
+    /// time ends the host finds the pointer gone, and it ends.
+    @Test(.timeLimit(.minutes(1))) func aHoldWhoseExitNeverCameEndsWithTheToastsTime() async throws {
+        let host = KeepingToastHost()
+        let clock = ManualClock()
+        let center = CmuxToastCenter(clock: clock, host: host)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.borderless],
+                              backing: .buffered, defer: true)
+        defer { window.closeAfterTest() }
+        let handle = center.show(CmuxToast(id: "terminal.selectionHint", message: "Option or Shift + drag selects text"), in: window)
+        let dismissed = AsyncStream.makeStream(of: CmuxToastDismissReason.self)
+        handle.onDismiss = { dismissed.continuation.yield($0) }
+        #expect(handle.toast.offersNeverShow, "the hint is a notice that ends on its own")
+        let serial = try #require(host.shown.last).serial
+        try await clock.waitForSleeper()
+        center.pointer(onToast: serial, true)  // shown under the dragging pointer; no exit follows
+        host.pointerOn = []  // the pointer is elsewhere now
+        clock.advance(by: center.tuning.shownDuration(of: handle.toast))
+        for await reason in dismissed.stream {
+            #expect(reason == .timeout)
+            break
+        }
+        #expect(host.refreshes == 1)
+        #expect(center.toasts(in: window).isEmpty)
+    }
+
+    /// A toast the pointer really rests on stays past any number of its times, and leaving starts its full time.
+    @Test(.timeLimit(.minutes(1))) func aToastThePointerStaysOnHoldsAndLeavingStartsItsFullTime() async throws {
+        let host = KeepingToastHost()
+        let clock = ManualClock()
+        let center = CmuxToastCenter(clock: clock, host: host)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.borderless],
+                              backing: .buffered, defer: true)
+        defer { window.closeAfterTest() }
+        let handle = center.show(CmuxToast(id: "t", message: "Saved", duration: .seconds(5), keepsDuration: true), in: window)
+        let serial = try #require(host.shown.last).serial
+        try await clock.waitForSleeper()
+        clock.advance(by: .seconds(4))
+        center.pointer(onToast: serial, true)
+        host.pointerOn = [serial]
+        for _ in 0..<3 {
+            try await clock.waitForSleeper()
+            clock.advance(by: .seconds(5))
+        }
+        try await clock.waitForSleeper()
+        #expect(!handle.isDismissed, "still under the pointer, it stays")
+        host.pointerOn = []
+        center.pointer(onToast: serial, false)
+        try await clock.waitForSleeper()
+        clock.advance(by: .seconds(4))
+        #expect(!handle.isDismissed, "leaving starts its full five seconds")
+        let dismissed = AsyncStream.makeStream(of: CmuxToastDismissReason.self)
+        handle.onDismiss = { dismissed.continuation.yield($0) }
+        clock.advance(by: .seconds(1))
+        for await reason in dismissed.stream {
+            #expect(reason == .timeout)
+            break
+        }
     }
 
     /// A repeated toast (the same refusal again) takes the shown one's place: the host is given one
@@ -193,8 +259,19 @@ struct CmuxToastHostReportTests {
 private final class KeepingToastHost: CmuxToastHosting {
     private(set) var shown: [CmuxToastShown] = []
     private(set) var renders = 0
+    private(set) var refreshes = 0
+    /// What the pointer is found on when the center asks again (``refreshPointer(in:)``): nil keeps the last report.
+    var pointerOn: Set<Int>?
+    weak var center: CmuxToastCenter?
     func show(_ toasts: [CmuxToastShown], in window: NSWindow, center: CmuxToastCenter) {
         shown = toasts
         renders += 1
+        self.center = center
+    }
+
+    func refreshPointer(in window: NSWindow) {
+        refreshes += 1
+        guard let pointerOn else { return }
+        for toast in shown { center?.pointer(onToast: toast.serial, pointerOn.contains(toast.serial)) }
     }
 }

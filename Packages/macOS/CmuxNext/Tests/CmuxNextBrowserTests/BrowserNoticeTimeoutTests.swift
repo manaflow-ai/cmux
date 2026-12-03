@@ -54,28 +54,39 @@ import Testing
         #expect(timeouts == 1)
     }
 
-    @Test func thePointerOnTheNoticeHoldsItAndLeavingStartsItsFullTimeAgain() async throws {
+    @Test func leavingTheNoticeStartsItsFullTimeAgain() async throws {
         let clock = ManualClock()
         let notice = BrowserNoticeView(clock: clock)
         var timeouts = 0
         notice.onTimeout = { timeouts += 1 }
         notice.text = "Opened in WebKit"
         notice.restartTimer()
-        try await Self.advance(clock, by: .seconds(4))
+        try await Self.advance(clock, by: .seconds(3))
         notice.pointerChanged(true)
-        #expect(notice.isHeld && !notice.isTimerRunning, "hover holds the notice")
-        clock.advance(by: .seconds(60))
-        await Self.settle()
-        #expect(timeouts == 0, "a held notice never times out")
-        notice.restartTimer()
-        #expect(!notice.isTimerRunning, "shown again under the pointer, it still waits")
+        #expect(notice.isHeld)
         notice.pointerChanged(false)
-        #expect(notice.isTimerRunning)
         try await Self.advance(clock, by: .seconds(4))
-        #expect(timeouts == 0, "leaving starts the full five seconds, not the one left")
+        #expect(timeouts == 0, "leaving starts the full five seconds, not the two left")
         clock.advance(by: .seconds(1))
         await Self.settle()
         #expect(timeouts == 1)
+    }
+
+    /// A hold whose exit never came (the pointer left during a drag, which sends no exit) ends with the notice's
+    /// time: when it is up, the pointer is found again, and it is not on the notice.
+    @Test func aHoldWhoseExitNeverCameEndsWithTheNoticesTime() async throws {
+        let clock = ManualClock()
+        let notice = BrowserNoticeView(clock: clock)
+        var timeouts = 0
+        notice.onTimeout = { timeouts += 1 }
+        notice.text = "Opened in WebKit"
+        notice.restartTimer()
+        try await clock.waitForSleeper()
+        notice.pointerChanged(true)
+        #expect(notice.isHeld && notice.isTimerRunning, "the time keeps running under a hold")
+        try await Self.advance(clock, by: .seconds(5))
+        #expect(timeouts == 1, "no pointer is on it now: it ends")
+        #expect(!notice.isHeld && !notice.isTimerRunning)
     }
 
     @Test func aStoppedNoticeNeverTimesOut() async throws {
