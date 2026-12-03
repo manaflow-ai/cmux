@@ -8549,12 +8549,15 @@ export class AcpmuxDirectClient {
     if (this.newerLeft !== left || seq <= left.after) return this.loadThrough(seq);
     const generation = this.selectionGeneration;
     const kinds = ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])];
-    // A failed prior page only costs room above.
+    // A failed prior page only costs room above. Read a full OLDER_PAGE_BYTES page in parallel with
+    // the forward read so heavy coding turns still yield complete turns above `seq` in one RTT, and
+    // preserve any partial prefix in `olderCarry` so the next `fetchOlder` never re-reads `beforeSeq: seq`
+    // (Leo: "scroll rail clicking and fast scroll need to be able to respond quickly").
     const before = this.typed("_acpmux/events", {
       sessionId,
       beforeSeq: seq,
-      limit: OLDER_REST_PAGE_RECORDS,
-      maxBytes: OLDER_REST_PAGE_BYTES,
+      limit: OLDER_PAGE_RECORDS,
+      maxBytes: OLDER_PAGE_BYTES,
       kinds,
     }).catch(() => undefined);
     let result: any;
@@ -8575,22 +8578,33 @@ export class AcpmuxDirectClient {
       .filter((event) => event.seq >= seq)
       .sort((a, b) => a.seq - b.seq);
     if (page[0]?.seq !== seq) return false;
-    // Prior page from its first whole turn.
+    // Trim a partial forward page at its last complete turn start (matching `jumpWindow`) so forward
+    // reads (`loadNewer`) fold between turns instead of leaving a truncated turn at the window end.
+    const whole = result?.hasMore !== true;
+    let end = -1;
+    if (!whole) {
+      for (let at = newerCut(page, 1, () => Infinity); at > 0; at = newerCut(page, at + 1, () => Infinity)) end = at;
+    }
+    const window = !whole && end > 0 ? page.slice(0, end) : page;
+    // Prior page from its first whole turn (or all of it if it reached the start of the log).
     const older = records(prior?.events)
       .filter((event) => event.seq > 0 && event.seq < seq)
       .sort((a, b) => a.seq - b.seq);
-    const start = older.length === 0 ? -1 : startsTurn(older[0]!) ? 0 : newerCut(older, 0, () => Infinity);
+    const priorMore = prior?.hasMore === true;
+    const start =
+      older.length === 0 ? -1 : !priorMore || startsTurn(older[0]!) ? 0 : newerCut(older, 0, () => Infinity);
     const above = start >= 0 ? older.slice(start) : [];
+    const carryEvents = priorMore ? (start > 0 ? older.slice(0, start) : start < 0 ? older : []) : [];
     // The window's prompts stay on the rail as earlier ones.
     this.shedHeld(this.promptsHeldIn(-Infinity, Infinity));
-    const whole = result?.hasMore !== true;
-    left.prompts = left.prompts.filter((head) => head.seq > page.at(-1)!.seq);
+    const after = window.at(-1)!.seq;
+    left.prompts = left.prompts.filter((head) => head.seq > after);
     if (whole) this.newerLeft = undefined;
     else {
-      left.after = page.at(-1)!.seq;
+      left.after = after;
       left.fold = undefined;
     }
-    this.events = above.length > 0 ? [...above, ...page] : page;
+    this.events = above.length > 0 ? [...above, ...window] : window;
     this.turnOpener = undefined;
     this.historyExhausted = false;
     this.historyEpoch += 1;
@@ -8599,6 +8613,14 @@ export class AcpmuxDirectClient {
     this.clearIndexedHistory();
     this.windowReplaced = true;
     this.rebuildKeepingLiveState();
+    if (carryEvents.length > 0 && this.firstSeq !== undefined) {
+      this.olderCarry = {
+        key: this.olderKey(sessionId, this.olderPagingEpoch),
+        before: carryEvents[0]!.seq,
+        from: this.firstSeq,
+        events: carryEvents,
+      };
+    }
     this.emit("history");
     if (whole && left.live > this.lastSeq) this.readMissedAfterLag(sessionId, generation, this.lastSeq, 0);
     return true;
