@@ -2414,6 +2414,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: ./tests/test_setup_cmux_tui_rust_cargo_home.sh
 
+      - name: Validate every Linux job that builds Rust gives its runner slot its own CARGO_HOME first
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: bash tests/test_ci_rust_jobs_own_cargo_home.sh
+
       - name: Validate every self-hosted rust-cache step cleans only its runner's CARGO_HOME
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_rust_cache_runner_cargo_home.py
