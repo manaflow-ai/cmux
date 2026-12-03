@@ -746,7 +746,7 @@ sys.exit(0 if json.load(open(sys.argv[1])).get("until", 0) > time.time() else 1)
   done
   # Disk back from idle slots, at most every 30 min (reclaim_all).
   local rs="$base_root/logs/reclaim.stamp"
-  if [[ "${IOS_LIVE_RECLAIM:-1}" != 0 && -d "$base_root/slots" ]] && { [[ ! -f "$rs" ]] || (( $(date +%s) - $(stat -f %m "$rs" 2>/dev/null || stat -c %Y "$rs") >= ${IOS_LIVE_RECLAIM_EVERY:-1800} )); }; then
+  if [[ "${IOS_LIVE_RECLAIM:-1}" != 0 && -d "$base_root/slots" ]] && [[ -z "$(find "$rs" -mmin "-$(( ${IOS_LIVE_RECLAIM_EVERY:-1800} / 60 ))" 2>/dev/null)" ]]; then
     mkdir -p "$base_root/logs"; touch "$rs"; reclaim_all run >>"$base_root/logs/reclaim.log" 2>&1 || true
   fi
   warm_tick
