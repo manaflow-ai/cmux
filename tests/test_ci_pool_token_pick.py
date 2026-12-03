@@ -18,6 +18,8 @@ import unittest
 from pathlib import Path
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/pool-token-pick.sh"
 WORKFLOWS = ROOT / ".github/workflows"
@@ -67,23 +69,30 @@ class PoolTokenPickTest(unittest.TestCase):
         self.assertEqual(self.pick(" "), "")  # secrets unset in a fork: both expand empty
 
     def test_each_converted_mint_runs_only_when_the_pool_gave_nothing(self):
+        prefix = "Take a CI pool token over the routing App ("
         converted = 0
         for wf in sorted(WORKFLOWS.glob("*.yml")):
             text = wf.read_text()
-            for chunk in text.split("- name: Take a CI pool token over the routing App (")[1:]:
-                sid = chunk.split(")", 1)[0]
-                converted += 1
-                with self.subTest(workflow=wf.name, step=sid):
-                    step = chunk.split("- name:", 1)[0]
-                    # a job with no checkout before the step can't run the script, so it carries the picker inline,
-                    # masked like the script's output
-                    if "run: bash scripts/ci/pool-token-pick.sh" not in step:
-                        self.assertIn('echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"', step)
-                        self.assertIn('-gt "$POOL_FLOOR"', step)
-                    self.assertIn(f"steps.{sid}-pool.outputs.token == ''", text)
-                    self.assertIn(f"id: {sid}-mint", text)
-                    self.assertIn(f"MINT: ${{{{ steps.{sid}-mint.outputs.token }}}}", text)
-                    self.assertIn(f"id: {sid}\n", text)
+            if prefix not in text:
+                continue
+            for job, config in yaml.safe_load(text)["jobs"].items():
+                steps = config.get("steps", [])
+                by_id = {step.get("id"): step for step in steps}
+                for step in steps:
+                    name = step.get("name", "")
+                    if not name.startswith(prefix):
+                        continue
+                    sid = name[len(prefix):].split(")", 1)[0]
+                    converted += 1
+                    with self.subTest(workflow=wf.name, job=job, step=sid):
+                        self.assertEqual(step.get("id"), f"{sid}-pool")
+                        run = step["run"].strip()
+                        # A job without a checkout carries the picker in YAML, possibly via an alias.
+                        if run != "bash scripts/ci/pool-token-pick.sh":
+                            self.assertIn('echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"', run)
+                            self.assertIn('-gt "$POOL_FLOOR"', run)
+                        self.assertIn(f"steps.{sid}-pool.outputs.token == ''", by_id[f"{sid}-mint"]["if"])
+                        self.assertEqual(by_id[sid]["env"]["MINT"], f"${{{{ steps.{sid}-mint.outputs.token }}}}")
         self.assertGreaterEqual(converted, 8)
 
 
