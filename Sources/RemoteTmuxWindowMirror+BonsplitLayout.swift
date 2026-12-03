@@ -88,7 +88,7 @@ extension RemoteTmuxWindowMirror {
     /// Copies one changed pane's title metadata and refreshes only its tab.
     func updatePaneTitleMetadata(_ paneId: Int) {
         guard paneIndexByPaneId[paneId] != nil else { return }
-        let metadata = connection?.paneTitleMetadataByPane[paneId]
+        let metadata = connection?.paneTitleMetadata(paneId: paneId)
         if paneTitleMetadataByPane[paneId] != metadata {
             paneTitleMetadataByPane[paneId] = metadata
         }
