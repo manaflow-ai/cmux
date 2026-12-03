@@ -235,7 +235,7 @@ struct TabsToolbar: View {
                 PagedTabStrip(entries: strip.entries, activeID: strip.activeID, restToken: strip.restToken, frame: frame, screenWidth: size.width,
                               onMove: strip.onMove, onRelease: strip.onRelease, onActiveTap: {
                                   if features.contains(.addressEditing) { onBeginEditing() } else if features.contains(.pageMenu) { onMenu() }
-                              })
+                              }, newTabIsPage: strip.newTabIsPage)
                     .opacity(chrome.menuOpen ? 0.3 : 1)
                     .position(x: frame.midX, y: frame.midY)
             }
@@ -285,7 +285,7 @@ struct TabsToolbar: View {
     /// kit's page background.
     private func stripBand(_ strip: ToolbarStrip, layout: ToolbarLayout) -> some View {
         let bottom = layout.capsule.maxY + 14
-        let active = strip.entries.firstIndex { $0.id == strip.activeID } ?? 0
+        let active = strip.entries.firstIndex { $0.id == (strip.liveID ?? strip.activeID) } ?? 0
         let offset = chrome.swiping ? chrome.swipeOffset : 0
         let pages = strip.entries.enumerated().compactMap { index, entry -> (id: String, x: CGFloat, color: Color)? in
             let x = CGFloat(index - active) * size.width + offset
@@ -827,7 +827,12 @@ struct TabsToolbar: View {
 /// What the toolbar's paged strip shows and reports (`PagedTabStrip`).
 struct ToolbarStrip {
     var entries: [StripEntry]
+    /// The entry the strip rests on: the active tab, or New Tab while its page shows.
     var activeID: String?
+    /// The active tab, whose live page `ChromeState.swipeOffset` moves (the bands slide with it).
+    var liveID: String? = nil
+    /// New Tab is a page a swipe reaches (`TabsKitDevSwitch.newTabWarmKey`).
+    var newTabIsPage = false
     /// Bumped to send the strip back to the active chip (a New Tab that failed).
     var restToken: Int
     var onMove: (CGFloat) -> Void

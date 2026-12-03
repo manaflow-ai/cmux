@@ -59,3 +59,13 @@ struct StripLandingTests {
         #expect(cold.json.contains("\"landings\""))
     }
 }
+
+struct TabsKitDevSwitchTests {
+    @Test func onUnlessOff() {
+        #expect(TabsKitDevSwitch.isOn(""))
+        #expect(TabsKitDevSwitch.isOn("on"))
+        #expect(!TabsKitDevSwitch.isOn("off"))
+        #expect(TabsKitDevSwitch.liveNeighborsKey == "devswitch.tabs.liveNeighbors")
+        #expect(TabsKitDevSwitch.newTabWarmKey == "devswitch.tabs.newTabWarm")
+    }
+}

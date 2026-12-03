@@ -12,6 +12,8 @@ enum StripEntry: Hashable, Identifiable {
         case .newTab: PagedTabStrip.newTabID
         }
     }
+
+    var isNewTab: Bool { if case .newTab = self { true } else { false } }
 }
 
 /// Conductor's horizontal tabs (`TabsKitToolbarStyle.pagedTabs`): the active tab's pane's tabs as
@@ -38,6 +40,9 @@ struct PagedTabStrip: View {
     var onRelease: (Int) -> Void
     /// The active chip was tapped (the page menu, or the address field of a web page).
     var onActiveTap: () -> Void
+    /// New Tab is a page a swipe reaches (`TabsKitDevSwitch.newTabWarmKey`); else a swipe stops
+    /// at the last tab and the New Tab chip only takes a tap.
+    var newTabIsPage = false
 
     @Environment(\.tabsKitTheme) private var theme
     @State private var widths: [String: CGFloat] = [:]
@@ -153,11 +158,11 @@ struct PagedTabStrip: View {
         return d < 0 ? "\(abs(d)) to the left" : "\(d) to the right"
     }
 
-    /// The last page a drag reaches: the last tab. The New Tab chip after it shows, and a tap
-    /// on it makes a tab, but a swipe never pages onto a tab that does not exist.
+    /// The last page a drag reaches: New Tab's page after the last tab (`newTabIsPage`; Aziz,
+    /// 2026-12-01: "the new tab functionality comes up after the last tab"), else the last tab.
     private var lastDragPage: Int {
         let last = entries.count - 1
-        if last > 0, case .newTab = entries[last] { return last - 1 }
+        if !newTabIsPage, last > 0, case .newTab = entries[last] { return last - 1 }
         return max(0, last)
     }
 
@@ -180,7 +185,8 @@ struct PagedTabStrip: View {
         Button {
             guard dragBase == nil, Date().timeIntervalSince(dragEnded) > 0.25 else { return }
             if isActive {
-                onActiveTap()
+                // New Tab's page has no menu or address of its own.
+                if !entry.isNewTab { onActiveTap() }
             } else {
                 trace = "tap \(index) from \(activeIndex)"
                 go(to: index)
