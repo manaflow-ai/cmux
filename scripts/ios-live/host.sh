@@ -1204,12 +1204,6 @@ PLIST
     # then anyone may, and NAME's next take still wins once that lease ends. Exit 3: held or reserved.
     [[ -n "$pair" ]] || die "pair-take needs IOS_LIVE_PAIR"
     owner="${1:?pair-take OWNER [MIN]}"
-    # A pair that is not up (building, or its hold failing) is skipped like a held one, so `ios-live pair` goes on to
-    # one that answers (2026-12-01: it took aws-m4pro-7/1 mid-build while two pairs were up); your own lease renews.
-    if [[ "${IOS_LIVE_PAIR_TAKE_DOWN:-}" != 1 && "$(lease show | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("owner",""))' 2>/dev/null)" != "$owner" ]] \
-      && ! bash "$self" pair-status 2>/dev/null | grep -q '"up": true'; then
-      echo "ios-live: pair $pair is not up (building or restarting; ios-live pair list)" >&2; exit 3
-    fi
     if [[ -f "$root/reserved.json" ]]; then
       python3 -I -c 'import json, os, sys, time
 r = json.load(open(sys.argv[1])); name, idle_h = r["for"], float(r.get("idle_h", 4))
@@ -1282,26 +1276,16 @@ print(json.dumps({"pair": int(sys.argv[2]), "host": sys.argv[3], "up": up, "tag"
     "now": int(time.time())}))' "$root" "$pair" "$(hostname -s)" ;;
   pair-mac-shot)  # pair-mac-shot OUT.png: the pair's Mac app window (read-only)
     [[ -n "$pair" && -f "$root/pair.json" ]] || die "pair $pair is not up"
-    out="${1:-$root/mac-shot.png}"; [[ "$out" == /* ]] || out="$PWD/$out"  # the app resolves --out from its own cwd
-    # The app's own capture (`cmux window screenshot`, over its control socket): no Screen Recording grant, and it works
-    # from a reach (ssh) session, where screencapture has no WindowServer ("could not create image from window",
-    # cmux10s-mac-mini, 2026-12-01). Private areas come back masked grey, as for any agent.
-    sock="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("socket",""))' "$root/pair.json")"
-    mac_app="$(state_get mac_app)"; rm -f "$out"
-    env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin CMUX_NEXT_SOCKET_PATH="$sock" CMUX_QUIET=1 \
-      TMPDIR="$(getconf DARWIN_USER_TEMP_DIR)" "$mac_app/Contents/Resources/bin/cmux" window screenshot --out "$out" >/dev/null 2>&1 || true
-    if [[ ! -s "$out" ]]; then
-      pid="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["mac_pid"])' "$root/pair.json")"
-      # Else the app's largest normal window (CGWindowList), else the whole screen (a GUI session's own shell).
-      wid="$(swift -e 'import CoreGraphics
+    out="${1:-$root/mac-shot.png}"
+    pid="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["mac_pid"])' "$root/pair.json")"
+    # The app's largest normal window (CGWindowList), else the whole screen.
+    wid="$(swift -e 'import CoreGraphics
 let pid = Int(CommandLine.arguments[1])!
 let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
 func width(_ w: [String: Any]) -> Double { (w[kCGWindowBounds as String] as? [String: Double])?["Width"] ?? 0 }
 let mine = all.filter { ($0[kCGWindowOwnerPID as String] as? Int) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }
 print(mine.max { width($0) < width($1) }?[kCGWindowNumber as String] as? Int ?? 0)' "$pid" 2>/dev/null || echo 0)"
-      if [[ "$wid" =~ ^[1-9][0-9]*$ ]]; then screencapture -x -o -l "$wid" "$out"; else screencapture -x "$out"; fi
-    fi
-    [[ -s "$out" ]] || die "no Mac screenshot (the app's window screenshot and screencapture both failed)"
+    if [[ "$wid" =~ ^[1-9][0-9]*$ ]]; then screencapture -x -o -l "$wid" "$out"; else screencapture -x "$out"; fi
     echo "$out" ;;
 
   measure-start)  # measure-start [MAX_PHONES] [MAC_COPIES] [SAMPLE_S] [--keep]: start measure-slots.py in the background; prints ID

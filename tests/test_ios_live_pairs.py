@@ -59,7 +59,7 @@ class IosLivePairs(unittest.TestCase):
         self.env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", FAKE_HOST_HOME=str(self.host_home),
                         FAKE_MIRROR_DIR=str(mirror.parent), IOS_LIVE_REPO_URL="file:///nonexistent",
                         XDG_CACHE_HOME=str(self.tmp / "cache"), IOS_LIVE_PAIRS="fakehost/1,fakehost/2",
-                        IOS_LIVE_PAIR_WAIT="0", IOS_LIVE_SUPERVISE="0", IOS_LIVE_PAIR_TAKE_DOWN="1")
+                        IOS_LIVE_PAIR_WAIT="0", IOS_LIVE_SUPERVISE="0")
         self.checkouts = {}
         for name in ("a", "b", "c"):
             d = self.tmp / f"checkout-{name}"
@@ -91,19 +91,6 @@ class IosLivePairs(unittest.TestCase):
         self.assertEqual([(p["pair"], p["up"], bool(p["holder"])) for p in listed], [(1, False, True), (2, False, True)])
         self.ok("a", "pair", "release", "--keep")
         self.assertEqual(self.take("c").stdout.strip().splitlines()[-1], "fakehost/1")
-
-    def test_a_pair_that_is_not_up_is_skipped_for_one_that_is(self) -> None:
-        # fakehost/2 is up: its pair.json names a live process (this test's own); fakehost/1 has none (building).
-        two = self.host_home / "ios-live" / "pairs" / "2"
-        two.mkdir(parents=True, exist_ok=True)
-        (two / "pair.json").write_text(json.dumps({"mac_pid": os.getpid(), "paired_at": int(time.time())}))
-        self.assertEqual(self.ok("a", "pair", "take", IOS_LIVE_PAIR_TAKE_DOWN="").splitlines()[-1], "fakehost/2")
-        # The other agent gets neither: fakehost/2 is held, fakehost/1 is not up (and is not leased by the refusal).
-        none = self.take("b", IOS_LIVE_PAIR_TAKE_DOWN="")
-        self.assertNotEqual(none.returncode, 0)
-        listed = {p["pair"]: p for p in (json.loads(line) for line in self.ok("a", "pair", "list").splitlines()
-                                         if line.startswith("{"))}
-        self.assertFalse(listed[1]["holder"])
 
     def test_reserved_pair_takes_only_its_person_until_idle(self) -> None:
         self.ok("a", "pair", "reserve", "fakehost/1", "aziz", "4")
@@ -168,18 +155,6 @@ class StaleMirror(unittest.TestCase):
         body = body[:body.index("\n}\n")]
         self.assertIn('ls-remote "$repo_url" "refs/heads/$branch"', body)
         self.assertIn('fetch --no-recurse-submodules -q "$repo_url" "+refs/heads/$branch:refs/remotes/origin/$branch"', body)
-
-
-class MacShot(unittest.TestCase):
-    """host.sh pair-mac-shot: the app's own window screenshot first (it works over ssh), screencapture after."""
-
-    def test_the_app_capture_comes_first_with_an_absolute_path(self):
-        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
-        body = text[text.index("  pair-mac-shot)"):]
-        body = body[:body.index(";;")]
-        self.assertIn('[[ "$out" == /* ]] || out="$PWD/$out"', body)
-        self.assertLess(body.index("window screenshot --out"), body.index("screencapture -x"))
-        self.assertIn('die "no Mac screenshot', body)
 
 
 if __name__ == "__main__":
