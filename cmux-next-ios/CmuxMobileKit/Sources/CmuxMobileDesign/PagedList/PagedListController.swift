@@ -211,10 +211,6 @@ final class PagedListLayout: UICollectionViewCompositionalLayout {
     /// Each correction as it is made, with the row or section header it is for (the frame-shift
     /// measure tells it from a scroll).
     var corrected: ((CGFloat, UICollectionViewLayoutAttributes) -> Void)?
-    /// An item whose change of height keeps the rows below it in place though it starts at the
-    /// reader's top edge, not above it: a `.down` list's header at its newest end
-    /// (``PagedListController`` slides to the new top after).
-    var keepsRowsBelow: ((UICollectionViewLayoutAttributes) -> Bool)?
 
     override func invalidationContext(forPreferredLayoutAttributes preferred: UICollectionViewLayoutAttributes,
                                       withOriginalAttributes original: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutInvalidationContext {
@@ -230,7 +226,7 @@ final class PagedListLayout: UICollectionViewCompositionalLayout {
         // The row starts above the reader's top edge: everything the reader sees is below it and would
         // move by `delta`. Move the viewport with it.
         let readerTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
-        guard original.frame.minY < readerTop - 0.5 || keepsRowsBelow?(original) == true else { return context }
+        guard original.frame.minY < readerTop - 0.5 else { return context }
         context.contentOffsetAdjustment = CGPoint(x: 0, y: delta)
         corrections += 1
         corrected?(delta, preferred)
@@ -642,9 +638,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// The list's header has given the layout its size once (``rowSized(_:_:)``): a later change is a
     /// change of the header, not its first measure replacing the estimate.
     private var headerSized = false
-    /// The header's last size change slides (``slidesOverHeader()``): the layout keeps the rows below
-    /// it for that change.
-    private var headerSlides = false
+    /// The header changed height at the newest end (``slidesOverHeader()``): its bottom in the window
+    /// as drawn before (where the rows below it start), which the layout pass puts back
+    /// (``holdHeaderRows()``).
+    private var headerHold: CGFloat?
     private var bottomGap: CGFloat = 0
     private var readAheadQueued = false
     /// Where the reader is, from the end of the last layout pass: what the next pass puts back.
@@ -745,10 +742,6 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         collectionView = PagedListCollectionView(frame: .zero, collectionViewLayout: layout)
         super.init()
         box.section = { [weak self] index, environment in self?.layoutSection(index, environment) }
-        layout.keepsRowsBelow = { [weak self] attributes in
-            guard let self else { return false }
-            return self.headerSlides && self.isHeader(attributes)
-        }
         layout.corrected = { [weak self] delta, attributes in
             guard let self else { return }
             self.ledger.corrected(delta, item: self.ledgerKey(attributes))
@@ -1017,12 +1010,18 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         if isHeader(attributes) {
             header = headerSized && abs(delta) > 0.25 && slidesOverHeader()
             headerSized = true
-            // The layout's correction for this size (``PagedListLayout/keepsRowsBelow``) follows.
-            headerSlides = header
+            // Where the rows below it start, as drawn now: the pass puts them back there. Not the
+            // layout's offset adjustment: at the top a shrink's would take the offset past the
+            // content's start, and UIKit clamps it (the rows went up by the change). Read from the
+            // attributes in hand: no layout query from inside a cell's fit.
+            if header, headerHold == nil {
+                headerHold = collectionView.convert(CGPoint(x: 0, y: attributes.frame.maxY), to: nil).y
+            }
         }
         guard abs(delta) > 0.25 else { return }
-        let above = attributes.frame.minY < readerTop - 0.5 || header
-        ledger.sized(item: ledgerKey(attributes), by: delta, aboveReader: above)
+        // The header's change is paid by the list itself (``holdHeaderRows()``), not by UIKit.
+        let above = attributes.frame.minY < readerTop - 0.5
+        ledger.sized(item: ledgerKey(attributes), by: delta, aboveReader: above && !header)
         note(header ? "h" : above ? "m" : "m_", delta)
         // The rows stay put for this frame (the layout's correction), then slide to the new top as
         // they do for rows that arrive there.
@@ -1038,6 +1037,21 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private func slidesOverHeader() -> Bool {
         direction == .down && loaded && followsNewest && !collectionView.isTracking && !collectionView.isDecelerating
             && seek == nil && !scrollingToTop
+    }
+
+    /// The rows below a header that changed height at the newest end go back to where they were drawn
+    /// (a correction, in the pass that laid the new height out); the slide then takes the list to its
+    /// new top. For a shrink the offset sits past the content's start until the slide brings it back.
+    private func holdHeaderRows() {
+        guard let hold = headerHold else { return }
+        headerHold = nil
+        querying += 1
+        let now = dataSource.indexPath(for: .listHeader).flatMap { collectionView.layoutAttributesForItem(at: $0) }
+            .map { collectionView.convert(CGPoint(x: 0, y: $0.frame.maxY), to: nil).y }
+        querying -= 1
+        guard let now else { return }
+        let delta = now - hold
+        if abs(delta) > 0.25 { correctOffset(by: delta) }
     }
 
     /// The list's header: always the first item of the first section when the list has one.
@@ -1715,6 +1729,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 collectionView.contentInset.top += change
             }
         }
+        // A header that changed height at the newest end: its rows stay where they were drawn this
+        // frame (also inside an update's pass, which keeps no anchor while the list follows).
+        holdHeaderRows()
         guard places else { return }
         guard loaded, !collectionView.isTracking else {
             keepReader()

@@ -19,7 +19,7 @@ is `-cmux-mobile-paged-lab DIRECTION:SCENARIO` (`CmuxMobileShell/PagedListLabRoo
 | Bounded memory | Cells are reused (O(rows on screen) views). Row heights are kept per text size (three sizes) in an LRU table bounded by `heightCap(rows:)` (four times the rows held, at least 1000); a row that leaves keeps its height (and the value it was measured for) up to `absentHeightCap(rows:)` (as many as the rows held, at least 250), so a cleared filter measures nothing again ("Heights per text size"). With `memory: .window(N)` the model keeps about N row values in memory and the rest on disk ("Memory") | `testWindowedHugeListKeepsMemoryBounded`, `PagedListModelGuardTests` |
 | No layout shift in any frame, under load | The per-frame shift measure ("Stress bench") fails a frame where the row being read moved for a reason other than the scroll | `PagedListStressUITests` (direction × speed × load), the `ios-pagedlist` bench |
 | New rows at the newest end slide in | A critically damped spring on the display link ("New rows at the newest end") | `testUpStaysOnNewestThroughKeyboardAndSend`, `testDownNewRowSlidesInAtTheTop` (slide frames > 5) |
-| The top of a `.down` list holds still at its newest end | The list goes under the bars; at its newest end it rides its top edge (a search drawer, a banner, the refresh slot), and its header changing height there slides like rows arriving ("The top edge") | `PagedListTopEdgeTests` |
+| The top of a `.down` list holds still at its newest end | At its newest end it rides its top edge (a search drawer, a banner, the refresh slot, by the frame or the inset), and its header changing height there slides like rows arriving ("The top edge") | `PagedListTopEdgeTests` |
 | The rows ride a composer and the keyboard | `pagedBottomAccessory` pins any view to `keyboardLayoutGuide`; the list's bottom edge is its top ("Bottom edge", "Bottom accessory") | `testUpComposerRidesTheKeyboardMidList` |
 | Pages are read once | "Paging guards" | `PagedListModelGuardTests` |
 | Sections hold the reader too | A section, a section header or footer, or the list's header that comes, goes or resizes above the reader is kept like a row: the anchor, the restore and the shift measure place rows by their position in the list's flat order across sections ("Sections") | `PagedListSectionsTests`, the stress cases `STRESS-{down,up}-medium-sections` |
@@ -128,35 +128,36 @@ spinner or Try Again. `PagedListNewestPill` is a ready-made one; no screen uses 
 
 ## The top edge
 
-The top of a `.down` list is its newest end, and three rules keep it still while the reader rests
+The top of a `.down` list is its newest end, and two rules keep it still while the reader rests
 there (lib request I9-3: Home measured a 120 pt shift at its top, `trail=n+60.0 insetTop=0.0`).
 
-- **Under the bars.** The list's collection view goes under the top bars (`ignoresSafeArea(.container,
-  edges: .top)`, as the Feed's and Workspaces' lists and SwiftUI's `List`); UIKit insets the rows by
-  the bars. A navigation bar's search drawer that collapses or opens with the list (the screen names
-  the list its content scroll view) then changes the list's top inset, not its frame. Inside the safe
-  area, the drawer collapsing moved the whole list up 60 pt while `PullDownSearch`'s tuck, which
-  scrolls the list by the drawer's height, moved it another 60: the rows jumped 120 pt in one frame.
-- **Riding the top edge.** A `.down` list at its newest end (at rest: no finger, fling, slide or
-  screen scroll) keeps its newest rows right under its top edge when the edge moves, as an `.up`
-  list rides its bottom edge: a drawer, a banner, the refresh slot closing. The edge's move is the
-  rows' move (the measure explains it); the list puts the offset at the new top as a correction.
-  Mid-slide the edge's move is explained the same way (the bar opens its drawer as the slide scrolls
-  toward the top) and the slide retargets to the new top itself. A reader away from the newest end is
-  kept where they are instead (the anchor).
+- **Riding the top edge.** The list keeps the screen's top safe area (its bars, and a banner the
+  screen adds with `safeAreaInset`, which then covers no row). Its top edge is where the rows start
+  in the window: the list's frame plus its top inset. A navigation bar's search drawer, a banner or
+  the refresh slot moves that edge, by the frame (the safe area changes) or by the inset. A `.down`
+  list at its newest end keeps its newest rows right under the edge when it moves, as an `.up` list
+  rides its bottom edge: the edge's move is the rows' move (the measure explains it), and at rest
+  the list puts the offset at the new top (a correction). Mid-slide the edge's move is explained the
+  same way (the bar opens its drawer as the slide scrolls toward the top) and the slide retargets to
+  the new top itself. Home's 120 pt: `PullDownSearch`'s tuck scrolls the list by the drawer's height
+  (`n+60`) and the drawer then collapses, moving the list's frame up as far; nothing put the rows
+  back under the edge, so they went up twice the drawer's height. A reader away from the newest end
+  is kept where they are instead (the anchor).
 - **The header at the newest end.** The list's header (`pagedHeader`, Home's tiles growing or
   shrinking by a preview bubble) changing height while the list rests at its newest end is treated
-  as rows arriving there: the layout's correction keeps the rows below it still for the frame, then
-  the list slides to its new top on its spring (a jump with Reduce Motion). Without it the header,
-  which starts at the reader's top edge and not above it, pushed every row under it in one frame.
-  Under a finger or a fling it is a row like any other.
+  as rows arriving there: the layout pass puts the rows below it back where they were drawn (the
+  header's old bottom), then the list slides to its new top on its spring (a jump with Reduce
+  Motion). The list holds them itself rather than through the layout's offset adjustment: at the top
+  a shrink's adjustment would take the offset past the content's start, and UIKit clamps it. Without
+  this the header, which starts at the reader's top edge and not above it, pushed every row under it
+  in one frame. Under a finger or a fling it is a row like any other.
 
 A navigation bar whose search drawer collapses as the list scrolls under it can answer the list's own
 correction inside the same set of the offset, moving it again by the drawer's height (Home mid-slide:
 `r+71,c+71,c+60`, the rows 60 pt off). The restore reads the row again after it corrects and puts it
 back (at most three times, `r~` in the trail).
 
-The trail letter `h` is a header sized at the newest end (the slide follows).
+The trail letter `h` is a header sized at the newest end (the hold and the slide follow).
 
 ## Memory
 
