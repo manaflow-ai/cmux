@@ -63,6 +63,11 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     public private(set) var answered = 0
     /// Messages dropped because their sender context never answered the sender check (tests wait on it).
     public private(set) var unknownSenders = 0
+    /// Fire-and-forget messages whose sender never answered that the main frame's own state stood in for
+    /// (``recoverFromMainFrame(_:epoch:)``): a first paint read from the document, an input readiness asked again.
+    public private(set) var recoveredFromMainFrame = 0
+    /// The recoveries of each message name in the current document (``senderEpoch``), at most ``maximumRecoveries``.
+    private var recoveries: (epoch: Int, counts: [String: Int]) = (0, [:])
     /// The host's pushes into the page since it was made: scripts, `Runtime.evaluate` batches and their bytes, each
     /// batch JSON-parsed by Chromium on the main thread (`debug.page` state's `pushes`; the many-chats bench reads it).
     public private(set) var pushes = (scripts: 0, batches: 0, bytes: 0)
@@ -160,7 +165,7 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         runtimeEnabled = false
         switchRuntime(calls) { [weak self] in
             guard resendInputReadiness else { return }
-            self?.evaluate("globalThis.__cmuxInputReadyResend?.();")
+            self?.evaluate(Self.inputReadinessResend)
         }
     }
 
@@ -372,12 +377,14 @@ public final class ChromiumPageHostBridge: PageHostBridge {
 
     private func answer(_ message: ChromiumPageHostWire.Message, context: Int) async {
         guard let page else { return }
+        let epoch = senderEpoch
         guard let sender = await sender(of: context, keepsAsking: fireAndForget.contains(message.name)) else {
             // Answered as if from a subframe, the main frame's message was refused as untrusted and a
             // fire-and-forget one (input readiness) was lost without a word, so typing stayed held for
             // good. Dropped here instead; the page re-sends its readiness, and a call settles with null.
             unknownSenders += 1
             logger.error("page host message \(message.name, privacy: .public) dropped: its sender context \(context) did not answer the sender check")
+            if fireAndForget.contains(message.name) { await recoverFromMainFrame(message.name, epoch: epoch) }
             guard message.name == PageHostTrust.handlerName, handler != nil, let seq = message.seq else { return }
             let expression = ChromiumPageHostWire.resolveExpression(seq: seq, reply: nil)
             _ = try? await page.devTools("Runtime.evaluate", params: ["expression": expression, "contextId": context, "silent": true])
@@ -398,6 +405,46 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         _ = try? await page.devTools("Runtime.evaluate", params: ["expression": expression, "contextId": context, "silent": true])
         answered += 1
     }
+
+    /// The most times one message name is recovered from the main frame per document.
+    nonisolated static let maximumRecoveries = 3
+
+    /// A fire-and-forget message whose sender context never answered the sender check, stood in for by the main
+    /// frame's own state (asked with no context id, so in the main frame's main world, which no subframe can
+    /// answer for). Nightly 2026-12-02: every check of some chat pages' contexts failed with "Cannot find context
+    /// with specified id" (787 in about 5 h, most of them a fresh renderer's context 1), so their first-paint
+    /// report and input readiness were dropped, the pane counted the document as never drawn and the chat sat on
+    /// its loading cover ("chat-open not loaded in 10s ... document_drew=false"). The message itself stays
+    /// untrusted; only what the main frame says counts:
+    /// - the first paint: the paint probe marks `<html>` with `data-cmux-painted` before it posts
+    ///   (``PagePaintProbe``), so a set mark is the main frame's own first frame;
+    /// - input readiness: the main frame's page script is asked to post its state again
+    ///   (`__cmuxInputReadyResend`), which comes from a context that answers.
+    /// Nothing is recovered for a document that went since the message (`epoch`).
+    private func recoverFromMainFrame(_ name: String, epoch: Int) async {
+        guard let page, epoch == senderEpoch else { return }
+        if recoveries.epoch != epoch { recoveries = (epoch, [:]) }
+        guard recoveries.counts[name, default: 0] < Self.maximumRecoveries else { return }
+        switch name {
+        case PagePaintProbe.handlerName:
+            recoveries.counts[name, default: 0] += 1
+            guard let json = try? await page.devTools("Runtime.evaluate", params: [
+                "expression": ChromiumPageHostWire.paintedExpression, "returnByValue": true, "silent": true,
+            ]), epoch == senderEpoch, let painted = ChromiumPageHostWire.painted(evaluation: json) else { return }
+            recoveredFromMainFrame += 1
+            logger.notice("page host first paint read from the main frame after its report's sender check failed")
+            onMessage?(name, painted)
+        case PageInputReadiness.handlerName:
+            recoveries.counts[name, default: 0] += 1
+            recoveredFromMainFrame += 1
+            evaluate(Self.inputReadinessResend)
+        default:
+            break
+        }
+    }
+
+    /// Asks the page's input readiness script to post its current state again.
+    nonisolated static let inputReadinessResend = "globalThis.__cmuxInputReadyResend?.();"
 
     /// The sender of the messages of execution context `context`: kept from its first answer, else
     /// asked of the context (one ask at a time per context, ``askSender(of:)``). Before, every message
