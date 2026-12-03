@@ -818,8 +818,12 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         let wasCommitting = committing
         committing = true
         committedAt = CACurrentMediaTime()
+        // A fold line on screen near the end that took more rows (a page folded into it) is shown
+        // again as far as paging goes: it gets no willDisplay, and without this the list stops there.
+        var reshownNearEnd: Int?
         defer {
             committing = wasCommitting
+            if let row = reshownNearEnd { requestEdgePages(top: row, end: row) }
             // Once this update is over and the list rests, the edges are checked from where the reader
             // is (a request skipped meanwhile, or rows this commit brought on screen, ask then).
             if edgeSkipped, store.olderOnDisk > 0 || store.newerOnDisk > 0 { watchForRest() }
@@ -952,6 +956,15 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             _ = FeedListPlan.fresh(plan.inserted, seen: &everShown)
         }
         if !plan.inserted.isEmpty || !plan.reconfigure.isEmpty { scheduleWarmUp(plan.inserted + plan.reconfigure) }
+        if store.olderOnDisk > 0, collectionView.numberOfSections > 1 {
+            let rows = collectionView.numberOfRows(inSection: 1)
+            let folds = Set(plan.reconfigure.filter(FeedStacks.isFold))
+            if !folds.isEmpty {
+                reshownNearEnd = (collectionView.indexPathsForVisibleRows ?? [])
+                    .filter { $0.section == 1 && $0.row >= rows - Self.loadOlderLead }
+                    .first { path in dataSource.itemIdentifier(for: path).map { folds.contains($0) } ?? false }?.row
+            }
+        }
         scheduleSpare()
         // Rows that left the list: only when some did (an insert or a move removes none).
         if plan.orderChanged, previousOrder.count + plan.inserted.count != shownOrder.count {
@@ -2373,6 +2386,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // A page that grows the window without sliding it moves nothing above the reader: it loads
         // during a fling too, as before the cap.
         if nearEnd, store.olderOnDisk > 0, store.olderPageFits {
+            #if DEBUG
+            logEdge("grow old=\(store.olderOnDisk) atRest=\(atRest)")
+            #endif
             if !atRest { store.loadOlder() }
             return
         }
