@@ -37,6 +37,14 @@ final class ListStressRig: NSObject {
     /// its bottom) is logged, and a pass ends after 90 s either way.
     private var placed: CGFloat?
     private var fights = 0
+    /// A down pass at the list's current end: what the list held there (its row count and last
+    /// row), and frames waited for a page to land (a paged list reads on as the reader nears its
+    /// end; the pass goes on when it does). A windowed list drops rows above as it reads one, so its
+    /// content need not grow: the last row it holds is what moves.
+    private var edgeMark: String?
+    private var edgeFrames = 0
+    /// Frames a down pass waits at the end for the next page before it ends there.
+    private static let pageWaitFrames = 30
     /// `CMUX_MOBILE_LIST_PAN=1`: the passes pan sideways (the diff's unwrapped code).
     private var horizontal: Bool { settings.pans }
     private var live: Task<Void, Never>?
@@ -592,6 +600,8 @@ final class ListStressRig: NSObject {
         passStart = nil
         placed = nil
         fights = 0
+        edgeMark = nil
+        edgeFrames = 0
         let link = CADisplayLink(target: self, selector: #selector(step(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
@@ -623,7 +633,27 @@ final class ListStressRig: NSObject {
         // disk back): the end of what is drawn is not the list's end while more is coming, so the
         // pass waits there for it, as base's pass scrolled every row of its whole list.
         if reachedEnd, !timedOut, settings.screen == "home", HomeListProbeHook.shared.hasMore?(direction > 0) == true { return }
-        guard reachedEnd || timedOut else { return }
+        var atEnd = reachedEnd
+        if !reachedEnd {
+            // Room opened ahead: the next wait at the end starts over.
+            edgeMark = nil
+            edgeFrames = 0
+        } else if direction > 0, !horizontal, settings.screen == "workspaces" {
+            // The Workspaces list on PagedList reads its next page as the reader nears its end: the
+            // pass waits there a moment, goes on when the content grows, and ends when it does not.
+            // The old list (every row held) waits the same frames, once, so base and head match.
+            let mark = Self.edgeMark(scrollView)
+            if let edgeMark, mark != edgeMark {
+                self.edgeMark = mark
+                edgeFrames = 0
+                atEnd = false
+            } else {
+                if edgeMark == nil { edgeMark = mark }
+                edgeFrames += 1
+                atEnd = edgeFrames >= Self.pageWaitFrames
+            }
+        }
+        guard atEnd || timedOut else { return }
         link.invalidate()
         self.link = nil
         FrameIntervalLog.shared.end()
@@ -647,6 +677,16 @@ final class ListStressRig: NSObject {
         if direction < 0 { pass += 1 }
         direction = -direction
         if pass >= settings.passes { finish() } else { startPass() }
+    }
+
+    /// What a list holds at its end: the Workspaces list's rows (count and last) when it registered
+    /// them (``ListRowsLookup``), else its content height.
+    private static func edgeMark(_ scrollView: UIScrollView) -> String {
+        if let id = scrollView.accessibilityIdentifier, let rows = ListRowsLookup.byIdentifier[id] {
+            let ids = rows.ids()
+            return "\(ids.count) \(ids.last ?? "")"
+        }
+        return "\(Int(scrollView.contentSize.height))"
     }
 
     /// Resident memory (phys_footprint), as Xcode's memory gauge shows it.
