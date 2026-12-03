@@ -41,7 +41,7 @@ export default componentEntry<Props>({
   widths: { narrow: 360, normal: 520, wide: 720 },
   anchors: [{ selector: "[data-elevation-fixture]" }],
   covers: ["agent-session/acpmux/ElevationCard.tsx#ElevationCard"],
-  styles: () => import("./styles.css"),
+  styles: () => Promise.all([import("../shared/styles.css"), import("../../ui/controls.css"), import("./styles.css")]),
   load: async () => GalleryElevationCard,
   variants: {
     "fs-usage": {
@@ -79,6 +79,20 @@ export default componentEntry<Props>({
           ],
           "Read the kernel's sandbox denials from the last five minutes.",
           120,
+        ),
+      },
+    },
+    "shell-script": {
+      note: "A long sh -c script with a ten-minute limit: lines break between words, never at a flag's dash; the limit reads 10 min.",
+      props: {
+        ask: ask(
+          [
+            "/bin/sh",
+            "-c",
+            "rm -rf /tmp/phonelog.logarchive; /usr/bin/log collect --device-udid 00008140-000515991453001C --last 2h --output /tmp/phonelog.logarchive && chmod -R a+rX /tmp/phonelog.logarchive",
+          ],
+          "Collect the last 2 hours of your iPhone's system log over USB, to see which check stops the app from opening terminals (read-only; the archive is made readable so I can filter it).",
+          600,
         ),
       },
     },

@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { ElevationCard } from "./ElevationCard";
-import { commandLine } from "./elevationCommand";
+import { commandLine, commandWords, limitText } from "./elevationCommand";
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
@@ -82,6 +82,39 @@ test("the card shows the exact command, host and reason, and a password field", 
   expect(container.querySelector("input")!.type).toBe("password");
 });
 
+test("the header names the ask, the agent and the host, and the limit in its largest unit", async () => {
+  const container = await render(() => undefined);
+  const head = container.querySelector(".acpmux-elevation-card-head")!;
+  expect(head.textContent).toContain("Run as root");
+  expect(head.textContent).toContain("Claude");
+  expect(head.textContent).toContain("leos-mbp");
+  expect(head.textContent).toContain("Stops after 20 sec");
+  expect(container.querySelector("form")!.getAttribute("aria-label")).toBe(
+    "Claude asks to run this as root on leos-mbp",
+  );
+});
+
+test("Approve is the one primary action and stays off until a password is typed", async () => {
+  const container = await render(() => undefined);
+  const button = (name: string) => [...container.querySelectorAll("button")].find((b) => b.textContent === name)!;
+  expect(button("Approve").dataset.variant).toBe("solid");
+  expect(button("Deny").dataset.variant).toBe("subtle");
+  expect(button("Approve").disabled).toBe(true);
+  const field = container.querySelector<HTMLInputElement>("input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, "x");
+    field.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+  });
+  expect(button("Approve").disabled).toBe(false);
+});
+
+test("the command block has a Copy command button", async () => {
+  const container = await render(() => undefined);
+  expect(container.querySelector(".acpmux-elevation-card-command button")!.getAttribute("aria-label")).toBe(
+    "Copy command",
+  );
+});
+
 test("approve sends the password once, empties the field, and never draws it", async () => {
   const sent: (string | undefined)[] = [];
   const container = await render((value) => {
@@ -107,6 +140,29 @@ test("a password that could not be sent stays in the field and marks it", async 
   const field = await approve(await render(async () => Promise.reject(new Error("native.not_connected"))), "pw");
   expect(field.value).toBe("pw");
   expect(field.getAttribute("aria-invalid")).toBe("true");
+});
+
+test("commandWords splits only at spaces, so the joined words are the command line again", () => {
+  const line = commandLine(["/bin/sh", "-c", "log collect --device-udid 0000-1C --last 2h"]);
+  expect(commandWords(line)).toEqual([
+    "sudo",
+    "/bin/sh",
+    "-c",
+    "'log",
+    "collect",
+    "--device-udid",
+    "0000-1C",
+    "--last",
+    "2h'",
+  ]);
+  expect(commandWords(line).join(" ")).toBe(line);
+});
+
+test("limitText reads a limit in its largest whole unit", () => {
+  expect(limitText(600, "en")).toBe("10 min");
+  expect(limitText(20, "en")).toBe("20 sec");
+  expect(limitText(90, "en")).toBe("90 sec");
+  expect(limitText(7200, "en")).toBe("2 hr");
 });
 
 test("commandLine quotes only what needs it", () => {

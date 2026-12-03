@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "elevation.timeout" : {
-      "comment" : "Agent pane: sudo card: the command's time limit. {seconds} is a number.",
+    "elevation.title" : {
+      "comment" : "Agent pane: sudo card's title: an agent asks to run one command with sudo",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يتوقف بعد {seconds} ث"
+            "value" : "تشغيل بصلاحيات الجذر"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prekida se nakon {seconds} s"
+            "value" : "Pokreni kao root"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stopper efter {seconds} s"
+            "value" : "Kør som root"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stoppt nach {seconds} s"
+            "value" : "Als root ausführen"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stops after {seconds} s"
+            "value" : "Run as root"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Se detiene tras {seconds} s"
+            "value" : "Ejecutar como root"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "S’arrête après {seconds} s"
+            "value" : "Exécuter en root"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Si ferma dopo {seconds} s"
+            "value" : "Esegui come root"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{seconds} 秒で停止"
+            "value" : "root として実行"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ឈប់បន្ទាប់ពី {seconds} វិនាទី"
+            "value" : "ដំណើរការជា root"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{seconds}초 후 중지"
+            "value" : "root로 실행"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stopper etter {seconds} s"
+            "value" : "Kjør som root"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zatrzyma się po {seconds} s"
+            "value" : "Uruchom jako root"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Para após {seconds} s"
+            "value" : "Executar como root"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Остановится через {seconds} с"
+            "value" : "Запуск от root"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "หยุดหลัง {seconds} วินาที"
+            "value" : "เรียกใช้ในฐานะ root"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{seconds} sn sonra durur"
+            "value" : "Root olarak çalıştır"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Зупиниться через {seconds} с"
+            "value" : "Запуск від root"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dừng sau {seconds} giây"
+            "value" : "Chạy với quyền root"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{seconds} 秒后停止"
+            "value" : "以 root 身份运行"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{seconds} 秒後停止"
+            "value" : "以 root 身分執行"
           }
         }
       }
