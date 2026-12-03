@@ -83,6 +83,7 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         let first = app.buttons["setup.intro.dot.terminal"]
         XCTAssertTrue(first.isSelected, "the strip opens on its first page")
         XCTAssertTrue(app.buttons["setup.intro.skip"].waitForExistence(timeout: 5), "Skip shows on the first page")
+        let firstFrame = tour.frame
         tour.swipeLeft()
         let agent = app.buttons["setup.intro.dot.agent"]
         XCTAssertTrue(waitForSelected(agent), "a swipe moves to the second page")
@@ -98,6 +99,11 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         XCTAssertTrue(waitForSelected(app.buttons["setup.intro.dot.browser"]), "a dot moves to its page")
         XCTAssertNil(stripShows(app, page: "browser"))
         XCTAssertTrue(app.buttons["setup.intro.skip"].waitForNonExistence(timeout: 5), "Skip hides on the last page")
+        // Skip leaving the bar moves nothing: the strip keeps its top and height (it jumped up and
+        // grew when the empty bar collapsed, Aziz 2026-12-02).
+        if let moved = frameMoves(tour, from: firstFrame, within: 1.5) {
+            XCTFail("the strip moved when Skip left: \(firstFrame) on the first page, \(moved) on the last")
+        }
         attachShot(group: "flow", id: "intro-last-page", look: .dark, miss: nil)
         continueButton.tap()
         XCTAssertTrue(app.scrollViews["setup.teams.choose"].waitForExistence(timeout: 10),
@@ -261,6 +267,19 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         }
         let at = shot.exists ? "its middle is at x \(Int(shot.frame.midX)), not \(Int(middle))" : "it is not on screen"
         return "the strip does not show the \(page) page: \(at)"
+    }
+
+    /// The first frame `element` takes in the next `seconds` whose top or height is more than
+    /// half a point off `expected`, or nil if it holds still that long.
+    @MainActor
+    private func frameMoves(_ element: XCUIElement, from expected: CGRect, within seconds: TimeInterval) -> CGRect? {
+        let deadline = Date().addingTimeInterval(seconds)
+        repeat {
+            let now = element.frame
+            if abs(now.minY - expected.minY) > 0.5 || abs(now.height - expected.height) > 0.5 { return now }
+            Self.pause(0.1)
+        } while Date() < deadline
+        return nil
     }
 
     @MainActor
