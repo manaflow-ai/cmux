@@ -1008,9 +1008,10 @@ merged_head_checks() {
 # Compile GitHub's merge commit (this head merged with the current tip) on the build
 # fleet right before the merge. Each pull request's compile gates ran on its own
 # base: #73209 and #73303 were each green, and together they left CloudMoveCore with
-# two `pick` parameters (2026-12-03). scripts/ci/merged_compile_gate.py: exit 1 the
-# merge commit does not compile, 3 stale (the tip changed compile inputs; run
-# again), 75 no verdict (warn and go on: the post-merge check still runs).
+# two `pick` parameters (2026-12-03). When GitHub's merge commit is old it makes one
+# in the helper checkout. scripts/ci/merged_compile_gate.py: exit 1 the merge commit
+# does not compile (or does not merge), 3 stale (run again), 4 an unreviewed fork,
+# 75 no verdict (warn and go on: the post-merge check still runs).
 # GH_MERGE_GREEN_MERGED_COMPILE=0 turns it off; GH_MERGE_GREEN_CMUX_CI names the client.
 merged_compile_check() {
   [ "${GH_MERGE_GREEN_MERGED_COMPILE:-1}" != 0 ] || return 0
@@ -1022,7 +1023,9 @@ merged_compile_check() {
     trust=(--untrusted-fork)
   fi
   if verdict=$(printf '%s\n' "$changed" | python3 "$script_dir/ci/merged_compile_gate.py" --repo "$repo" --pr "$num" \
-      --head "$sha" --base "$base" --changed-files - --cmux-ci "${GH_MERGE_GREEN_CMUX_CI:-}" ${trust[@]+"${trust[@]}"}); then
+      --head "$sha" --base "$base" --changed-files - --cmux-ci "${GH_MERGE_GREEN_CMUX_CI:-}" \
+      --repo-dir "${GH_MERGE_GREEN_REPO_DIR:-$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || true)}" \
+      ${trust[@]+"${trust[@]}"}); then
     return 0
   else
     status=$?
@@ -1030,7 +1033,7 @@ merged_compile_check() {
   case "$status" in
     1)
       refuse \
-        "not merged: the merge commit of $ref with $base does not compile ($(jq -r '.merge' <<<"$verdict" 2>/dev/null))" \
+        "not merged: the merge commit of $ref with $base does not compile or merge: $(jq -r '.why' <<<"$verdict" 2>/dev/null)" \
         'fix the break on the pull request (merge the base in, build), push, and retry'
       ;;
     4)
@@ -1041,7 +1044,7 @@ merged_compile_check() {
     3)
       refuse \
         "not merged: the merge commit of $ref is stale: $(jq -r '.why' <<<"$verdict" 2>/dev/null)" \
-        'run gh-merge-green again: GitHub remakes the merge commit with the current tip'
+        'run gh-merge-green again on the current head and tip'
       ;;
     *)
       printf 'warning: the merge commit was not compiled (exit %s): %s\n' "$status" \

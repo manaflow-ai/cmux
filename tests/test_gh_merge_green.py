@@ -1683,7 +1683,7 @@ class MergedHeadChecksRegression(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(marker.exists())
             self.assertIn("invalid redeclaration of 'pick'", result.stderr)
-            self.assertIn(self.MERGE_73303, result.stderr)
+            self.assertIn(f"merge commit {self.MERGE_73303[:12]}", result.stderr)
             self.assertIn(f"--ref {self.MERGE_73303}", fleet)
 
     def test_a_merge_commit_that_compiles_merges(self):

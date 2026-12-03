@@ -88,8 +88,28 @@ class FakeFleet:
         return self.answers[ref]
 
 
-def check(gh, fleet, files=FILES_73303):
-    return mcg.check(REPO, 73303, HEAD, "feat-cmux-next", files, api=gh, compile_check=fleet)
+OWN = "5" * 40
+
+
+class FakeMerger:
+    """Makes OWN (or raises RAISE) for the tip and head it is asked for; records each merge and each dropped ref."""
+
+    def __init__(self, raise_=None):
+        self.raise_, self.made, self.dropped = raise_, [], []
+
+    def make(self, number, base, tip, head):
+        self.made.append((number, base, tip, head))
+        if self.raise_ is not None:
+            raise self.raise_
+        return OWN
+
+    def drop(self, number, commit):
+        self.dropped.append((number, commit))
+
+
+def check(gh, fleet, files=FILES_73303, merger=None):
+    return mcg.check(REPO, 73303, HEAD, "feat-cmux-next", files, api=gh, compile_check=fleet,
+                     merger=merger if merger is not None else FakeMerger())
 
 
 class Replay73303(unittest.TestCase):
@@ -139,24 +159,66 @@ class Routes(unittest.TestCase):
         self.assertNotIn("--no-cmux-tui", fleet.calls[0])
 
 
-class Stale(unittest.TestCase):
-    def test_a_merge_commit_made_on_an_older_tip_with_compile_changes_since_is_stale(self):
+class OldMergeCommit(unittest.TestCase):
+    """GitHub remakes a pull request's merge commit lazily: #73676's (74a1dc1b, 10:20:57Z) was 22 commits behind the
+    tip 2c2b9f39 at 10:5xZ on 2026-12-03, with acpmux compile inputs among them. Then the gate makes its own."""
+
+    def test_a_merge_commit_made_on_an_older_tip_with_compile_changes_since_is_remade_on_the_tip(self):
         older = "2" * 40
         gh = FakeGitHub(parents=(older, HEAD), compares={
-            f"{older}...{TIP}": {"status": "ahead", "files": [{"filename": FILES_73303[2]}]}})
-        fleet = FakeFleet({})
-        verdict = check(gh, fleet)
-        self.assertEqual(verdict["verdict"], "stale")
-        self.assertEqual(mcg.EXIT["stale"], 3)
-        self.assertEqual(fleet.calls, [])
+            f"{older}...{TIP}": {"status": "ahead", "files": [{"filename": "cmux-tui/crates/acpmux/src/hub/mod.rs"}]}})
+        merger, fleet = FakeMerger(), FakeFleet({OWN: (1, FLEET_73303)})
+        verdict = check(gh, fleet, merger=merger)
+        self.assertEqual((verdict["verdict"], verdict["merge"], verdict["made"]), ("fail", OWN, True))
+        self.assertEqual(merger.made, [(73303, "feat-cmux-next", TIP, HEAD)])
+        self.assertEqual(merger.dropped, [(73303, OWN)])  # the ref goes once the compile is done
+        self.assertTrue(all(c[c.index("--ref") + 1] == OWN for c in fleet.calls))
 
-    def test_an_older_tip_with_only_docs_since_still_compiles_the_merge(self):
+    def test_an_older_tip_with_only_docs_since_compiles_githubs_merge_commit(self):
         older = "2" * 40
         gh = FakeGitHub(parents=(older, HEAD), compares={
             f"{older}...{TIP}": {"status": "ahead", "files": [{"filename": "docs/a.md"}]}})
-        self.assertEqual(check(gh, FakeFleet({MERGE: (0, FLEET_PASS)}))["verdict"], "pass")
+        merger = FakeMerger()
+        self.assertEqual(check(gh, FakeFleet({MERGE: (0, FLEET_PASS)}), merger=merger)["verdict"], "pass")
+        self.assertEqual((merger.made, merger.dropped), ([], []))
 
-    def test_a_tip_that_gets_compile_changes_during_the_compile_is_stale(self):
+    def test_no_merge_commit_an_unclean_one_or_one_for_another_head_is_remade(self):
+        for gh in (FakeGitHub(merge=None), FakeGitHub(mergeable=False), FakeGitHub(mergeable=None),
+                   FakeGitHub(parents=(TIP, "4" * 40))):
+            with self.subTest(merge=gh.merge, mergeable=gh.mergeable, parents=gh.parents):
+                merger = FakeMerger()
+                verdict = check(gh, FakeFleet({OWN: (0, FLEET_PASS)}), merger=merger)
+                self.assertEqual((verdict["verdict"], verdict["merge"]), ("pass", OWN))
+                self.assertEqual(len(merger.made), 1)
+
+    def test_a_compare_past_the_file_cap_counts_as_a_compile_change(self):
+        older = "2" * 40
+        many = [{"filename": f"docs/{i}.md"} for i in range(300)]
+        gh = FakeGitHub(parents=(older, HEAD), compares={f"{older}...{TIP}": {"status": "ahead", "files": many}})
+        merger = FakeMerger()
+        self.assertEqual(check(gh, FakeFleet({OWN: (0, FLEET_PASS)}), merger=merger)["merge"], OWN)
+
+    def test_a_head_that_does_not_merge_cleanly_is_refused(self):
+        merger = FakeMerger(raise_=mcg.Conflict(["CONFLICT (content): Merge conflict in CloudMoveCore.swift"]))
+        fleet = FakeFleet({})
+        verdict = check(FakeGitHub(mergeable=False), fleet, merger=merger)
+        self.assertEqual(verdict["verdict"], "conflict")
+        self.assertEqual(mcg.EXIT["conflict"], 1)
+        self.assertEqual((fleet.calls, merger.dropped), ([], []))
+
+    def test_a_merge_that_cannot_be_made_is_no_verdict(self):
+        verdict = check(FakeGitHub(merge=None), FakeFleet({}), merger=FakeMerger(raise_=RuntimeError("push denied")))
+        self.assertEqual(verdict["verdict"], "unknown")
+        self.assertIn("push denied", verdict["why"])
+
+
+class Stale(unittest.TestCase):
+    def test_a_moved_head_is_stale(self):
+        merger = FakeMerger()
+        self.assertEqual(check(FakeGitHub(head="3" * 40), FakeFleet({}), merger=merger)["verdict"], "stale")
+        self.assertEqual(merger.made, [])
+
+    def test_a_tip_that_changes_this_prs_files_during_the_compile_is_stale(self):
         # the #73209 / #73303 race: another pull request lands while this one's merge compiles
         gh = FakeGitHub(tips=(TIP, LATER_TIP), compares={
             f"{TIP}...{LATER_TIP}": {"status": "ahead", "files": [{"filename": FILES_73303[2]}]}})
@@ -180,17 +242,59 @@ class Stale(unittest.TestCase):
             f"{TIP}...{LATER_TIP}": {"status": "ahead", "files": [{"filename": "docs/a.md"}]}})
         self.assertEqual(check(gh, FakeFleet({MERGE: (0, FLEET_PASS)}))["verdict"], "pass")
 
-    def test_a_moved_head_or_a_missing_merge_commit_is_stale(self):
-        for gh in (FakeGitHub(head="3" * 40), FakeGitHub(merge=None), FakeGitHub(mergeable=False),
-                   FakeGitHub(parents=(TIP, "4" * 40))):
-            with self.subTest(head=gh.head, merge=gh.merge, mergeable=gh.mergeable, parents=gh.parents):
-                self.assertEqual(check(gh, FakeFleet({}))["verdict"], "stale")
 
-    def test_a_compare_past_the_file_cap_counts_as_a_compile_change(self):
-        older = "2" * 40
-        many = [{"filename": f"docs/{i}.md"} for i in range(300)]
-        gh = FakeGitHub(parents=(older, HEAD), compares={f"{older}...{TIP}": {"status": "ahead", "files": many}})
-        self.assertEqual(check(gh, FakeFleet({}))["verdict"], "stale")
+class RealMerger(unittest.TestCase):
+    """Merger in a real clone with a bare origin: the merge commit is the tip and head merged, pushed to a custom
+    ref and dropped; a conflict raises Conflict."""
+
+    def git(self, *args, cwd):
+        return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+    def fixture(self, d, *, tip_b):
+        """Base a=1 b=1; the pull request sets b; the tip sets a=2, and b to TIP_B when given (a conflict)."""
+        origin, work = d / "origin.git", d / "work"
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "feat-cmux-next", str(work)], check=True)
+        for args in (("config", "user.email", "t@example.invalid"), ("config", "user.name", "t"),
+                     ("remote", "add", "origin", str(origin))):
+            self.git(*args, cwd=work)
+        (work / "a.swift").write_text("let a = 1\n")
+        (work / "b.swift").write_text("let b = 1\n")
+        self.git("add", "-A", cwd=work)
+        self.git("commit", "-qm", "base", cwd=work)
+        (work / "b.swift").write_text("let b = 1\nlet c = 1\n")
+        self.git("commit", "-qam", "pr", cwd=work)
+        head = self.git("rev-parse", "HEAD", cwd=work)
+        self.git("push", "-q", "origin", f"{head}:refs/pull/7/head", cwd=work)
+        self.git("checkout", "-q", "HEAD~1", cwd=work)
+        (work / "a.swift").write_text("let a = 2\n")
+        if tip_b is not None:
+            (work / "b.swift").write_text(tip_b)
+        self.git("commit", "-qam", "tip", cwd=work)
+        tip = self.git("rev-parse", "HEAD", cwd=work)
+        self.git("push", "-q", "origin", f"{tip}:refs/heads/feat-cmux-next", cwd=work)
+        return origin, work, tip, head
+
+    def test_the_merge_is_made_pushed_to_a_custom_ref_and_dropped(self):
+        with tempfile.TemporaryDirectory() as d:
+            origin, work, tip, head = self.fixture(pathlib.Path(d), tip_b=None)
+            merger = mcg.Merger(str(work))
+            made = merger.make(7, "feat-cmux-next", tip, head)
+            self.assertEqual(self.git("rev-list", "--parents", "-n1", made, cwd=work).split()[1:], [tip, head])
+            self.assertEqual(self.git("show", f"{made}:a.swift", cwd=work), "let a = 2")
+            self.assertEqual(self.git("show", f"{made}:b.swift", cwd=work), "let b = 1\nlet c = 1")
+            ref = f"refs/cmux-ci/merge-check/7/{made}"
+            self.assertIn(ref, self.git("ls-remote", str(origin), cwd=work))
+            self.assertEqual(merger.make(7, "feat-cmux-next", tip, head), made)  # same tip and head, same commit
+            merger.drop(7, made)
+            self.assertNotIn(ref, self.git("ls-remote", str(origin), cwd=work))
+
+    def test_a_conflict_raises_and_pushes_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            origin, work, tip, head = self.fixture(pathlib.Path(d), tip_b="let b = 3\n")
+            with self.assertRaises(mcg.Conflict):
+                mcg.Merger(str(work)).make(7, "feat-cmux-next", tip, head)
+            self.assertNotIn("merge-check", self.git("ls-remote", str(origin), cwd=work))
 
 
 class NoVerdict(unittest.TestCase):
@@ -200,6 +304,11 @@ class NoVerdict(unittest.TestCase):
                 verdict = check(FakeGitHub(), FakeFleet({MERGE: answer}))
                 self.assertEqual(verdict["verdict"], "unknown")
                 self.assertEqual(mcg.EXIT["unknown"], 75)
+
+    def test_an_old_merge_commit_with_no_checkout_is_unknown(self):
+        verdict = mcg.check(REPO, 73303, HEAD, "feat-cmux-next", FILES_73303, api=FakeGitHub(merge=None),
+                            compile_check=FakeFleet({}))
+        self.assertEqual(verdict["verdict"], "unknown")
 
     def test_a_failed_github_read_is_unknown(self):
         def broken(route):

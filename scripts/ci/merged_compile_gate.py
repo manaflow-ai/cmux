@@ -12,9 +12,11 @@ lander: scripts/gh-merge-green calls it right before `gh pr merge` (tests/test_m
 tests/test_gh_merge_green.py). It:
 
 1. Skips (exit 0) when no compile input changed (cmux_next_fast_gates' SWIFT_COMPILE_PATHS, RUST_COMPILE_PATHS).
-2. Reads GitHub's merge commit for the pull request (`pulls/N` merge_commit_sha: the head merged with the base). The
-   commit must merge the exact head; its first parent must be the tip, or the tip's commits since then must touch no
-   compile input. Otherwise the verdict is stale (exit 3: run again, GitHub remakes the merge commit when it is read).
+2. Takes GitHub's merge commit for the pull request (`pulls/N` merge_commit_sha) when it merges the exact head and
+   its first parent is the tip, or the tip's commits since then touch no compile input. GitHub remakes it lazily
+   (#73676's was 22 commits behind the tip, 2026-12-03), so otherwise it makes the merge itself in a cmux checkout
+   (`git merge-tree` of tip and head, fixed dates), pushes it to the custom ref refs/cmux-ci/merge-check/N/SHA (no
+   workflow runs on it; deleted after the compile) and uses that. A head that does not merge cleanly is exit 1.
 3. Compiles that commit on the build fleet: `cmux-ci compile-check --ref MERGE --app --release` (the app and every
    target it links, plus the cmux-tui crates it bundles), and for a Swift change `--package CmuxNext` beside it (the
    test targets). Both run at once.
@@ -22,7 +24,8 @@ tests/test_gh_merge_green.py). It:
    verdict stale (exit 3); other changes do not (the compile takes minutes, and the branch takes several Swift
    merges an hour).
 
-Exit 0 pass or skip, 1 the merge commit does not compile, 3 stale, 4 an unreviewed fork's compile inputs (the
+Exit 0 pass or skip, 1 the merge commit does not compile or the head does not merge, 3 stale (the head moved, or
+the tip changed this pull request's files during the compile: run it again), 4 an unreviewed fork's compile inputs (the
 lander refuses until the head is reviewed: compiling runs its code), 75 no verdict (GitHub or the fleet did not
 answer: the lander warns and goes on, the post-merge check scripts/ci/merged_before_compile.py still runs). The last
 stdout line is the verdict as JSON; the errors also go to stderr.
@@ -37,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -51,7 +55,7 @@ from cmux_next_fast_gates import RUST_COMPILE_PATHS, SWIFT_COMPILE_PATHS  # noqa
 
 SWIFT = re.compile(SWIFT_COMPILE_PATHS)
 RUST = re.compile(RUST_COMPILE_PATHS)
-EXIT = {"pass": 0, "skip": 0, "fail": 1, "stale": 3, "untrusted": 4, "unknown": 75}
+EXIT = {"pass": 0, "skip": 0, "fail": 1, "conflict": 1, "stale": 3, "untrusted": 4, "unknown": 75}
 # GitHub's compare lists at most 300 files: a full list may hide a compile input.
 COMPARE_FILE_CAP = 300
 FAILED_LINE = re.compile(r"^compile check \S+: failed\b", re.M)
@@ -105,37 +109,112 @@ def fleet_calls(merge: str, routes: Mapping[str, bool]) -> list[list[str]]:
     return calls
 
 
+class Conflict(Exception):
+    """The head does not merge cleanly with the tip."""
+
+
+class Merger:
+    """Makes the merge commit of a head with the tip when GitHub's is old, and shares it with the build fleet: a
+    custom ref (MERGE_REF, one per commit), which starts no workflow (workflows run on branch and tag pushes) and
+    needs no force push; `drop` deletes it after the compile. The commit has fixed dates, so the same tip and head
+    make the same commit, and a rerun finds the fleet's stored result for it."""
+
+    def __init__(self, repo_dir: str, remote: str = "origin"):
+        self.repo_dir, self.remote = repo_dir, remote
+
+    def git(self, *args: str, timeout: int = 300, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", self.repo_dir, *args], capture_output=True, text=True, timeout=timeout,
+                              stdin=subprocess.DEVNULL, env=env)
+
+    def make(self, number: int, base: str, tip: str, head: str) -> str:
+        if not self.repo_dir:
+            raise RuntimeError("no cmux checkout to make the merge commit in (--repo-dir)")
+        # Objects only: no ref or FETCH_HEAD is written, so landers in other worktrees of the same clone never race.
+        fetched = self.git("fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "-q", self.remote,
+                           f"refs/heads/{base}", f"refs/pull/{number}/head")
+        if fetched.returncode:
+            raise RuntimeError(f"git fetch {base} and #{number}: {fetched.stderr.strip()[:300]}")
+        for sha in (tip, head):
+            if self.git("cat-file", "-e", f"{sha}^{{commit}}").returncode:
+                raise RuntimeError(f"{sha[:12]} is not in {self.repo_dir} after the fetch")
+        tree = self.git("merge-tree", "--write-tree", tip, head)
+        if tree.returncode == 1:
+            raise Conflict(tree.stdout.strip().splitlines()[1:4] if tree.stdout else [])
+        if tree.returncode:
+            raise RuntimeError(f"git merge-tree: {tree.stderr.strip()[:300]}")
+        env = {**os.environ, "GIT_AUTHOR_NAME": "cmux merge check", "GIT_AUTHOR_EMAIL": "merge-check@cmux.invalid",
+               "GIT_COMMITTER_NAME": "cmux merge check", "GIT_COMMITTER_EMAIL": "merge-check@cmux.invalid",
+               "GIT_AUTHOR_DATE": "1700000000 +0000", "GIT_COMMITTER_DATE": "1700000000 +0000"}
+        made = self.git("commit-tree", tree.stdout.split()[0], "-p", tip, "-p", head, "-m",
+                        f"merge check: #{number} head {head[:12]} on {base} {tip[:12]}", env=env)
+        commit = made.stdout.strip()
+        if made.returncode or not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise RuntimeError(f"git commit-tree: {made.stderr.strip()[:300]}")
+        pushed = self.git("push", "-q", self.remote, f"{commit}:{MERGE_REF.format(n=number, sha=commit)}")
+        if pushed.returncode:
+            raise RuntimeError(f"git push of the merge commit: {pushed.stderr.strip()[:300]}")
+        return commit
+
+    def drop(self, number: int, commit: str) -> None:
+        self.git("push", "-q", self.remote, f":{MERGE_REF.format(n=number, sha=commit)}", timeout=120)
+
+
+MERGE_REF = "refs/cmux-ci/merge-check/{n}/{sha}"
+
+
 def check(repo: str, number: int, head: str, base: str, changed: Iterable[str], *, api: Api,
-          compile_check: Compile) -> dict[str, Any]:
+          compile_check: Compile, merger: Any = None) -> dict[str, Any]:
     """The verdict for merging HEAD of pull request NUMBER into BASE now."""
     changed = [p for p in changed if p]
     routes = compile_inputs(changed)
-    out: dict[str, Any] = {"pr": number, "head": head, "base": base, "merge": "", "tip": "", "errors": []}
+    out: dict[str, Any] = {"pr": number, "head": head, "base": base, "merge": "", "tip": "", "errors": [],
+                           "made": False}
     if not (routes["swift"] or routes["rust"]):
         return {**out, "verdict": "skip", "why": "no compile input changed"}
     try:
         pr = api(f"repos/{repo}/pulls/{number}") or {}
         if str((pr.get("head") or {}).get("sha") or "") != head:
             return {**out, "verdict": "stale", "why": f"the head moved from {head[:12]}"}
-        merge = str(pr.get("merge_commit_sha") or "")
-        if not merge or pr.get("mergeable") is False:
-            return {**out, "verdict": "stale",
-                    "why": "GitHub has no merge commit for this head yet, or the head does not merge cleanly"}
-        out["merge"] = merge
         tip = tip_of(api, repo, base)
         out["tip"] = tip
-        parents = [str(p.get("sha") or "") for p in (api(f"repos/{repo}/commits/{merge}") or {}).get("parents") or []]
-        if len(parents) != 2 or parents[1] != head:
-            return {**out, "verdict": "stale", "why": f"merge commit {merge[:12]} does not merge head {head[:12]}"}
-        if parents[0] != tip:
-            why = touches_compile(api, repo, parents[0], tip)
-            if why:
-                return {**out, "verdict": "stale",
-                        "why": f"merge commit {merge[:12]} was made on {parents[0][:12]}, and {why}"}
+        merge, old = str(pr.get("merge_commit_sha") or ""), ""
+        if not merge or pr.get("mergeable") is not True:
+            old = "GitHub has no clean merge commit for this head now"
+        else:
+            parents = [str(p.get("sha") or "") for p in (api(f"repos/{repo}/commits/{merge}") or {}).get("parents")
+                       or []]
+            if len(parents) != 2 or parents[1] != head:
+                old = f"GitHub's merge commit {merge[:12]} does not merge head {head[:12]}"
+            elif parents[0] != tip:
+                why = touches_compile(api, repo, parents[0], tip)
+                if why:
+                    old = f"GitHub's merge commit {merge[:12]} was made on {parents[0][:12]}, and {why}"
     except (RuntimeError, ValueError, TypeError, KeyError, AttributeError, OSError,
             subprocess.SubprocessError) as error:
         return {**out, "verdict": "unknown", "why": f"cannot read GitHub: {error}"}
+    if old:
+        # GitHub remakes a pull request's merge commit lazily: #73676's was 22 commits behind the tip (2026-12-03).
+        if merger is None:
+            return {**out, "verdict": "unknown", "why": f"{old}, and no checkout to make one in"}
+        try:
+            merge = merger.make(number, base, tip, head)
+        except Conflict as conflict:
+            return {**out, "verdict": "conflict", "errors": [str(x) for x in (conflict.args[0] if conflict.args
+                                                                                else [])],
+                    "why": f"head {head[:12]} does not merge cleanly with {base} {tip[:12]}"}
+        except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
+            return {**out, "verdict": "unknown", "why": f"{old}, and making one failed: {error}"}
+        out["made"] = True
+    out["merge"] = merge
+    try:
+        return finish(repo, base, head, changed, routes, merge, tip, out, api=api, compile_check=compile_check)
+    finally:
+        if out["made"]:
+            merger.drop(number, merge)
 
+
+def finish(repo: str, base: str, head: str, changed: list[str], routes: Mapping[str, bool], merge: str, tip: str,
+           out: dict[str, Any], *, api: Api, compile_check: Compile) -> dict[str, Any]:
     calls = fleet_calls(merge, routes)
     with ThreadPoolExecutor(max_workers=len(calls)) as pool:
         results = list(pool.map(compile_check, calls))
@@ -182,6 +261,15 @@ def fleet_runner(cmux_ci: str) -> Compile:
     return run
 
 
+def checkout(given: str | None) -> str:
+    """The clone to make merge commits in: GIVEN, else the checkout this script is in ("" when there is none)."""
+    if given is not None:
+        return given
+    top = subprocess.run(["git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "--show-toplevel"],
+                         capture_output=True, text=True, timeout=30)
+    return top.stdout.strip() if top.returncode == 0 else ""
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", required=True)
@@ -191,10 +279,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--changed-files", default="",
                     help="the pull request's changed paths, one per line (- stdin; default: read from GitHub)")
     ap.add_argument("--cmux-ci", default="", help="the cmux-ci client (default: cmux-ci on PATH)")
+    ap.add_argument("--repo-dir", default=None,
+                    help="a cmux clone whose origin is REPO, to make the merge commit in when GitHub's is old "
+                         "(default: this script's checkout)")
     ap.add_argument("--untrusted-fork", action="store_true",
                     help="the head is an unreviewed fork's: refuse (exit 4) rather than compile its code on the fleet")
     a = ap.parse_args(argv)
-    empty = {"pr": a.pr, "head": a.head, "base": a.base, "merge": "", "tip": "", "errors": []}
+    empty = {"pr": a.pr, "head": a.head, "base": a.base, "merge": "", "tip": "", "errors": [], "made": False}
     changed, unread = [], ""
     if a.changed_files:
         text = sys.stdin.read() if a.changed_files == "-" else Path(a.changed_files).read_text()
@@ -213,7 +304,8 @@ def main(argv: list[str] | None = None) -> int:
     elif needed and not cmux_ci:
         verdict = {**empty, "verdict": "unknown", "why": "no cmux-ci client on PATH"}
     else:
-        verdict = check(a.repo, a.pr, a.head, a.base, changed, api=gh_api, compile_check=fleet_runner(cmux_ci))
+        verdict = check(a.repo, a.pr, a.head, a.base, changed, api=gh_api, compile_check=fleet_runner(cmux_ci),
+                        merger=Merger(checkout(a.repo_dir)))
     print(f"merged compile: {verdict['verdict']}: {verdict['why']}", file=sys.stderr)
     for line in verdict["errors"]:
         print(f"  {line}", file=sys.stderr)
