@@ -39,6 +39,7 @@ enum IPhoneHostStrings {
     }
     /// The service says another account owns this Mac's device id, and registering a new one did not help.
     static var deviceIDTaken: String {
+        // retry-prompt-ok: a retry registers another device id on the account; the host already renewed it twice
         String(localized: "iphone.status.deviceIDTaken",
                defaultValue: "Another account already registered this Mac's iPhone connection, and a new one could not be set up. Turn iPhone connections off and on to try again.",
                table: "IPhone", bundle: .localizedModule)
