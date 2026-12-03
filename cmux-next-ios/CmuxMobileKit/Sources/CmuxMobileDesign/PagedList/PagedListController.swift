@@ -1342,7 +1342,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             // view, the place below is taken from them, and the next pass puts the reader back.
             var moved = abs(collectionView.contentOffset.y - placedFrom) > collectionView.bounds.height
             var passes = 0
-            while moved, passes < 3 {
+            while moved, passes < 0 {
                 passes += 1
                 landingSettles += 1
                 note("@s", 0)
