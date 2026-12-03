@@ -793,6 +793,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_build_only_keeps_tagged_app.sh
 
+      - name: Validate reload's /tmp compat link never fails a built reload
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: ./tests/test_reload_tmp_compat_link_best_effort.sh
+
       - name: Validate reload refuses DEV tags a shipped build owns
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_refuses_shipped_tags.sh
