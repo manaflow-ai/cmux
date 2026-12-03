@@ -188,6 +188,10 @@ class CheapGateTests(unittest.TestCase):
                     # Never on a pull request, whatever the fast gates said; another event keeps the gate's escape.
                     for result in ("success", "skipped", "cancelled", "", "failure"):
                         self.assertFalse(self.ev(cond, result), result)
+                    # No pull request escape re-opens it: a fork, full-ci, the switch off.
+                    self.assertFalse(self.ev(cond, "failure", fork=True))
+                    self.assertFalse(self.ev(cond, "failure", labels=("full-ci",)))
+                    self.assertFalse(self.ev(cond, "failure", switch="0"))
                     self.assertTrue(self.ev(cond, "failure", event="push"))
                     continue
                 self.assertFalse(self.ev(cond, "failure"))
