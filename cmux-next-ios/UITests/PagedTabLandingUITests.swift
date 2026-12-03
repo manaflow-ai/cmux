@@ -37,7 +37,7 @@ final class PagedTabLandingUITests: XCTestCase {
     /// chat existed is sent to it (`CMUX_NEWTAB_NOW_BUFFER`).
     @MainActor
     private func newTabNow(appearance a: String) throws {
-        let app = open(appearance: a, extra: ["-cmux-mobile-mock-create-delay", "3"])
+        let app = open(appearance: a, extra: ["-cmux-mobile-mock-create-delay", "\(Int(Self.createDelay))"])
         let strip = app.descendants(matching: .any)["tabs.strip"]
         XCTAssertTrue(strip.waitForExistence(timeout: 15), "strip\n\(app.debugDescription)")
         pause(1.5)
@@ -52,43 +52,59 @@ final class PagedTabLandingUITests: XCTestCase {
                 XCTFail("the New Tab menu did not open for \(option)")
                 continue
             }
+            let picks = probePicks(app).count
             let tapped = Date()
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: row.frame.midX, dy: row.frame.midY)).tap()
-            // Usable: the new tab is the active one and its input has the keyboard.
-            var usableMs: Int?
-            var localID: String?
-            while usableMs == nil, Date().timeIntervalSince(tapped) < 3 {
-                if let id = activeID(app), id.hasPrefix("pending-"), focused(app) {
-                    localID = id
-                    usableMs = Int(Date().timeIntervalSince(tapped) * 1000)
-                } else {
-                    pause(0.02)
-                }
-            }
-            shot(app, "\(a)-newtab-\(n)-\(option)-local")
-            // Frames until the Mac's tab takes over, and 1.2 s after.
-            var frames: [(ms: Int, bound: Bool, pixels: [UInt8])] = []
-            var boundMs: Int?
-            var realID: String?
-            while Date().timeIntervalSince(tapped) < 9 {
+            // Screenshots only (no element queries, which take hundreds of ms each) until the
+            // Mac's tab is due, then the app's own clock says when its tab opened and bound.
+            var frames: [(ms: Int, pixels: [UInt8])] = []
+            var firstShot: UIImage?
+            while Date().timeIntervalSince(tapped) < Self.createDelay + 2.5 {
                 let image = XCUIScreen.main.screenshot().image
-                let id = activeID(app)
                 let ms = Int(Date().timeIntervalSince(tapped) * 1000)
-                let bound = id.map { !$0.hasPrefix("pending-") } ?? false
-                if bound, boundMs == nil { boundMs = ms; realID = id }
-                frames.append((ms, bound, gray(image, region: page)))
-                if let boundMs, ms - boundMs > 1200 { break }
+                if firstShot == nil, ms > 700 { firstShot = image }
+                frames.append((ms, gray(image, region: page)))
             }
-            let lastLocal = frames.last { !$0.bound }
-            let after = frames.filter(\.bound)
-            let moved = lastLocal.map { local in after.map { difference($0.pixels, local.pixels) }.max() ?? 1 } ?? 1
-            let samples = frames.suffix(12).map { "\($0.ms)\($0.bound ? "b" : "l"):\(String(format: "%.3f", lastLocal.map { l in difference($0.pixels, l.pixels) } ?? 1))" }
-            record("CMUX_NEWTAB_NOW appearance=\(a) option=\(option) local=\(localID ?? "none") usableMs=\(usableMs ?? -1) real=\(realID ?? "none") boundMs=\(boundMs ?? -1) movedAtBind=\(String(format: "%.3f", moved)) focusedAfter=\(focused(app)) samples=\(samples.joined(separator: ","))")
+            let typing = app.keyboards.count > 0
+            var pick: [String: Any]?
+            let waited = Date()
+            while pick?["bound"] == nil, Date().timeIntervalSince(waited) < 8 {
+                let all = probePicks(app)
+                if all.count > picks { pick = all.last }
+                if pick?["bound"] == nil { pause(0.3) }
+            }
+            let local = pick?["opened"] as? String
+            let real = pick?["bound"] as? String
+            let activeMs = pick?["activeMs"] as? Double
+            let mountedMs = pick?["mountedMs"] as? Double
+            let boundMs = pick?["boundMs"] as? Double
+            let rebuilt = pick?["pageRebuilt"] as? Bool
+            // Frames well before and well after the bind (the app's clock and the test's differ by
+            // the tap's delivery, tens of ms).
+            let bindAt = Int(boundMs ?? 1e9)
+            let before = frames.last { $0.ms < bindAt - 80 }
+            let after = frames.filter { $0.ms > bindAt + 80 && $0.ms < bindAt + 1500 }
+            let moved = before.map { b in after.map { frame in difference(frame.pixels, b.pixels) }.max() ?? 1 } ?? 1
+            let around = frames.filter { abs($0.ms - bindAt) < 700 }.map { frame -> String in
+                let d = before.map { b in difference(frame.pixels, b.pixels) } ?? 1
+                return "\(frame.ms):\(String(format: "%.3f", d))"
+            }
+            let f = { (v: Double?) in v.map { String(format: "%.0f", $0) } ?? "-" }
+            record("CMUX_NEWTAB_NOW appearance=\(a) option=\(option) local=\(local ?? "none") activeMs=\(f(activeMs)) pageMs=\(f(mountedMs)) keyboard=\(typing) real=\(real ?? "none") boundMs=\(f(boundMs)) pageRebuilt=\(rebuilt.map { "\($0)" } ?? "-") movedAtBind=\(String(format: "%.3f", moved)) frames=\(frames.count) around=\(around.joined(separator: ","))")
+            if let firstShot {
+                let shotA = XCTAttachment(image: firstShot)
+                shotA.name = "landing-\(a)-newtab-\(n)-\(option)-local"
+                shotA.lifetime = .keepAlways
+                add(shotA)
+            }
             shot(app, "\(a)-newtab-\(n)-\(option)-bound")
-            XCTAssertNotNil(usableMs, "\(option): its tab opened here, ready to type")
-            XCTAssertLessThanOrEqual(usableMs ?? 9999, 1000, "\(option): usable within a second of the tap")
-            XCTAssertNotNil(boundMs, "\(option): the Mac's tab took the local tab's place")
-            XCTAssertGreaterThanOrEqual(boundMs ?? 0, 2500, "\(option): the Mac's tab came after the held create")
+            XCTAssertTrue(local?.hasPrefix("pending-") ?? false, "\(option): its tab opened here at once")
+            XCTAssertLessThanOrEqual(activeMs ?? 9999, 500, "\(option): the new tab was active within 0.5 s of the pick")
+            XCTAssertLessThanOrEqual(max(activeMs ?? 9999, mountedMs ?? 9999), 500, "\(option): its page was up within 0.5 s")
+            XCTAssertTrue(typing, "\(option): ready to type (the keyboard is up)")
+            XCTAssertNotNil(real, "\(option): the Mac's tab took the local tab's place")
+            XCTAssertGreaterThanOrEqual(boundMs ?? 0, Self.createDelay * 1000 - 100, "\(option): the Mac's tab came after the held create")
+            XCTAssertEqual(rebuilt, false, "\(option): the page was not rebuilt when the Mac's tab took over")
             // The mock terminal plays a scripted shell; its page changes with its output either way.
             if option != "terminal" {
                 XCTAssertLessThanOrEqual(moved, 0.02, "\(option): nothing on screen moved when the Mac's tab took over")
@@ -99,32 +115,40 @@ final class PagedTabLandingUITests: XCTestCase {
 
         // A chat prompt sent before the Mac's chat existed goes to it.
         guard rollToMenu(app, center: center, menu: menu) else { return XCTFail("menu for the buffered prompt") }
+        let picks = probePicks(app).count
         let tapped = Date()
         app.buttons["tabs.newTabMenu.agent"].tap()
-        let field = app.descendants(matching: .any)["chat.composer.field"]
+        let field = app.textViews["chat.composer.field"]
         XCTAssertTrue(field.waitForExistence(timeout: 2), "the new chat's composer")
         let prompt = "typed before the Mac made this chat"
         field.typeText(prompt)
-        let typedMs = Int(Date().timeIntervalSince(tapped) * 1000)
-        let send = app.buttons.matching(NSPredicate(format: "identifier ENDSWITH 'composer.send'")).firstMatch
-        if send.exists { send.tap() } else { field.typeText("\n") }
-        let sentLocal = activeID(app)?.hasPrefix("pending-") ?? false
+        let send = app.buttons["Send"].firstMatch
+        let sendable = send.waitForExistence(timeout: 2) && send.isEnabled
+        if sendable { send.tap() }
+        let sentMs = Int(Date().timeIntervalSince(tapped) * 1000)
         pause(0.4)
         shot(app, "\(a)-newtab-buffer-queued")
-        var bound = false
-        while !bound, Date().timeIntervalSince(tapped) < 9 {
-            bound = activeID(app).map { !$0.hasPrefix("pending-") } ?? false
-            if !bound { pause(0.1) }
+        var pick: [String: Any]?
+        while pick?["bound"] == nil, Date().timeIntervalSince(tapped) < Self.createDelay + 8 {
+            let all = probePicks(app)
+            if all.count > picks { pick = all.last }
+            if pick?["bound"] == nil { pause(0.3) }
         }
+        let boundMs = pick?["boundMs"] as? Double
         pause(1.5)
-        let shown = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", prompt)).count > 0
-            || app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", prompt)).count > 0
-        record("CMUX_NEWTAB_NOW_BUFFER appearance=\(a) typedMs=\(typedMs) sentWhileLocal=\(sentLocal) bound=\(bound) promptShown=\(shown) active=\(activeID(app) ?? "none")")
+        let shown = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", prompt)).count > 0
+        let sentWhileLocal = boundMs.map { Double(sentMs) < $0 } ?? false
+        record("CMUX_NEWTAB_NOW_BUFFER appearance=\(a) sendable=\(sendable) sentMs=\(sentMs) boundMs=\(boundMs.map { String(format: "%.0f", $0) } ?? "-") sentWhileLocal=\(sentWhileLocal) promptShown=\(shown) bound=\(pick?["bound"] as? String ?? "none")")
         shot(app, "\(a)-newtab-buffer-sent")
-        XCTAssertTrue(sentLocal, "the prompt was sent before the Mac's chat existed")
-        XCTAssertTrue(bound, "the Mac's chat took over")
+        XCTAssertTrue(sendable, "the new chat's Send")
+        XCTAssertTrue(sentWhileLocal, "the prompt was sent before the Mac's chat existed")
+        XCTAssertNotNil(boundMs, "the Mac's chat took over")
         XCTAssertTrue(shown, "the prompt is in the Mac's chat")
     }
+
+    /// How long the mock Mac takes to make a tab in the New Tab tests: long enough to type into
+    /// the new tab before it exists on the Mac.
+    private static let createDelay: TimeInterval = 6
 
     /// The Mac refuses the new tab (`-cmux-mobile-mock-tab-fail`): the tab says so on itself with
     /// Try Again; Try Again asks again and the Mac's tab takes over.
@@ -171,11 +195,6 @@ final class PagedTabLandingUITests: XCTestCase {
             tries += 1
         }
         return menu.exists
-    }
-
-    /// Something has the keyboard (a composer, a terminal, the address field).
-    private func focused(_ app: XCUIApplication) -> Bool {
-        app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).count > 0
     }
 
     private func dismissKeyboard(_ app: XCUIApplication) {
@@ -283,18 +302,24 @@ final class PagedTabLandingUITests: XCTestCase {
                 XCTFail("the New Tab menu did not open for \(option)")
                 continue
             }
-            let chips = chipIDs(app)
             let from = activeID(app)
-            let tapped = Date()
+            let picks = probePicks(app).count
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: row.frame.midX, dy: row.frame.midY)).tap()
-            var opened: String?
-            while opened == nil, Date().timeIntervalSince(tapped) < 10 {
-                if let id = activeID(app), !chips.contains(id) { opened = id } else { pause(0.05) }
+            // The app's own clock (the probe): XCUI queries take hundreds of ms each on the fleet.
+            var pick: [String: Any]?
+            let tapped = Date()
+            while Date().timeIntervalSince(tapped) < 10 {
+                let all = probePicks(app)
+                if all.count > picks, let last = all.last, last["opened"] != nil { pick = last; break }
+                pause(0.2)
             }
-            let ms = Int(Date().timeIntervalSince(tapped) * 1000)
+            let opened = pick?["opened"] as? String
+            let ms = (pick?["activeMs"] as? Double).map { Int($0) } ?? -1
             pause(0.9)
             record("CMUX_STRIP_NEWTAB_OPTION appearance=\(a) option=\(option) from=\(from ?? "none") opened=\(opened ?? "none") ms=\(ms) menuClosed=\(!menu.exists)")
             shot(app, "\(a)-08-\(n)-picked-\(option)")
+            // A new browser tab opens with its address field up; off it before the next roll.
+            dismissKeyboard(app)
             XCTAssertFalse(menu.exists, "picking \(option) closes the menu")
             if direct.contains(option) {
                 XCTAssertNotNil(opened, "\(option) made its tab and it is the active one")
@@ -417,9 +442,11 @@ final class PagedTabLandingUITests: XCTestCase {
         return landings.last
     }
 
-    private func chipIDs(_ app: XCUIApplication) -> [String] {
-        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
-            .map { $0.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "") }
+    /// The New Tab picks the app's probe timed (`StripLandingLog.Pick`).
+    private func probePicks(_ app: XCUIApplication) -> [[String: Any]] {
+        guard let data = probeText(app).data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        return object["picks"] as? [[String: Any]] ?? []
     }
 
     private func activeID(_ app: XCUIApplication) -> String? {
