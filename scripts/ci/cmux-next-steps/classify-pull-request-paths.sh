@@ -93,16 +93,20 @@ elif [[ "$EVENT_NAME" == workflow_dispatch && "$TIP_SWIFT_SUITE" == true ]]; the
   if [[ "${TIP_PRIORITY_SUITES:-}" =~ $names_re ]]; then
     IFS=, read -ra names <<< "$TIP_PRIORITY_SUITES"
     for name in "${names[@]}"; do
-      # swift-test-package-tests.sh runs these in steps of their own after the broad pass, never in one process
-      # with other suites (CloudBringBackTests runs each case in a fresh process). The dispatcher leaves them out,
-      # and the control target's suites, by path.
+      # The broad pass (swift-test-package-tests.sh) skips these, and the swift-test job runs them after it in
+      # steps of their own (cmux-next.yml's "Run CloudBringBack cases in fresh processes", "Run the commit-boundary
+      # audit in its own process", "Run CLI parity tests" and "Run state-resource regressions";
+      # swift-test-fleet-step.sh on the fleet route), never in one process with other suites
+      # (swift-test-cloud-bring-back.sh runs each CloudBringBack case in a fresh one). The dispatcher leaves them
+      # out, and the control target's suites, by path.
       case "$name" in
         BranchStateResourcesTests | CLISurfaceParityTests | CloudBringBackTests | CommitBoundaryAppKitTests) continue ;;
       esac
       # The fleet step takes an env value of at most 1024 bytes (cmux-ci's ciStepMaxEnvValue); the filter's
       # brackets add 10. A suite left out still runs in the broad pass.
-      if (( ${#kept} + 1 + ${#name} + 10 > 1024 )); then cut=$((cut + 1)); continue; fi
-      kept="${kept:+$kept|}$name"
+      candidate="${kept:+$kept|}$name"
+      if (( ${#candidate} + 10 > 1024 )); then cut=$((cut + 1)); continue; fi
+      kept="$candidate"
     done
     [[ -z "$kept" ]] || priority="[./](${kept})[./]"
     (( cut == 0 )) ||

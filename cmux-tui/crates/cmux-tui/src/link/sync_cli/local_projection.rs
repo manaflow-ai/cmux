@@ -12,7 +12,8 @@ use super::{
     holdable, note_ignored, place, plain_ignores, skips, walk_plain_in,
 };
 
-fn harness(path: &str) -> bool {
+/// Whether `path` is in a harness folder (`.claude`, ...), which a head lists whole.
+pub(in super::super) fn harness(path: &str) -> bool {
     matches!(
         path.split('/').next(),
         Some(".claude" | ".codex" | ".cursor" | ".gemini" | ".github" | ".vscode")

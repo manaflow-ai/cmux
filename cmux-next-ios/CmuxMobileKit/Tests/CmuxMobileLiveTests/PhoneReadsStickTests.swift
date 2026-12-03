@@ -62,7 +62,7 @@ import Testing
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
         for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
-        await sync.bind(try await mac.link().openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
+        await sync.bind(try await mac.link().openChannel(service: "daemon", args: [:]), macID: "m")
         let backend = LiveWorkspaceCreationBackend(sync: sync, link: controller)
         // Short spacings: a busy test runner must not stretch the real ones past the waits below.
         backend.reads.pause = { _ in try? await Task.sleep(for: .milliseconds(10)) }
@@ -80,10 +80,10 @@ import Testing
     func restart(_ mac: Mac, _ sync: WorkspaceSync, sent command: String) async throws {
         await Self.waitUntil { mac.commands.contains(command) }
         await sync.daemon?.close()
-        await sync.unbind()
+        await sync.bind(nil, macID: "m")
         try await Task.sleep(for: .milliseconds(300))
         mac.isQuiet = false
-        await sync.bind(try await mac.link().openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
+        await sync.bind(try await mac.link().openChannel(service: "daemon", args: [:]), macID: "m")
     }
 
     @Test func markAsReadMadeWhileTheDaemonRestartsReachesItOnceItIsBack() async throws {
@@ -126,10 +126,10 @@ import Testing
         let mac = Mac()
         let (backend, sync) = try await connected(mac)
         await sync.daemon?.close()
-        await sync.unbind()
+        await sync.bind(nil, macID: "m")
         #expect(backend.canMarkAllNotificationsRead(on: "m"))
         #expect(try await backend.markAllNotificationsRead(on: "m") == 1)
-        await sync.bind(try await mac.link().openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
+        await sync.bind(try await mac.link().openChannel(service: "daemon", args: [:]), macID: "m")
         await Self.waitUntil { mac.commands.contains("ack-tab-notifications") }
         #expect(mac.mutations.filter { $0["cmd"] as? String == "ack-tab-notifications" }.map { $0["surface"] as? Int } == [5])
     }

@@ -7,7 +7,7 @@ import Testing
 /// window's first responder only for the person's input aimed at it, a focus-model move to its pane, a routed move
 /// naming it, or cmux's own grant. Chromium focusing its page by itself is refused. A fake page (a container with a
 /// view inside, as Chromium's `RenderWidgetHostViewCocoa` sits in the fork's `WebContentsViewCocoa`) stands in.
-@MainActor @Suite(.closesItsWindows, .serialized) struct InTreePageFocusTests {
+@MainActor @Suite(.closesItsWindows, .serialized, .inTreePagesHeld) struct InTreePageFocusTests {
     /// The page container, as `CEFInTreePageView` is to the browser.
     /// It names no pane (the browser cannot); the window's `paneOf` says where it shows, as the app reads it from its
     /// view tree.
@@ -138,13 +138,11 @@ import Testing
         #expect(InTreePageFocus.containers(in: f.window).map { ObjectIdentifier($0) } == [ObjectIdentifier(f.container)])
     }
 
-    @Test func theSwitchFollowsEnvironmentThenFileThenTag() {
-        #expect(InTreePages.decide(fileOverride: false, tag: "in-tree-pages", environment: ["CMUX_IN_TREE_PAGES": "1"]) == (true, "environment"))
-        #expect(InTreePages.decide(fileOverride: true, tag: nil, environment: ["CMUX_IN_TREE_PAGES": "0"]) == (false, "environment"))
-        #expect(InTreePages.decide(fileOverride: false, tag: "in-tree-pages", environment: [:]) == (false, "file"))
-        #expect(InTreePages.decide(fileOverride: nil, tag: "in-tree-pages-2", environment: [:]) == (true, "tag"))
-        #expect(InTreePages.decide(fileOverride: nil, tag: "other", environment: [:]) == (false, "default"))
-        #expect(InTreePages.decide(fileOverride: nil, tag: nil, environment: [:]) == (false, "default"))
+    @Test func theSwitchFollowsEnvironmentThenFileThenIsOn() {
+        #expect(InTreePages.decide(fileOverride: false, environment: ["CMUX_IN_TREE_PAGES": "1"]) == (true, "environment"))
+        #expect(InTreePages.decide(fileOverride: true, environment: ["CMUX_IN_TREE_PAGES": "0"]) == (false, "environment"))
+        #expect(InTreePages.decide(fileOverride: false, environment: [:]) == (false, "file"))
+        #expect(InTreePages.decide(fileOverride: nil, environment: [:]) == (true, "default"))
     }
 
     @Test func anEngineWithoutTheCallsTurnsTheModeOff() {

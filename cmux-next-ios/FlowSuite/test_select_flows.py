@@ -24,6 +24,12 @@ class ManifestTests(unittest.TestCase):
         for n in list(range(1, 13)) + [21]:
             self.assertIn(f"regression:{n}", rows)
 
+    def test_check_covers_every_numbered_readme_row(self):
+        rows = fs.readme_regression_rows((HERE / "README.md").read_text())
+        self.assertTrue({21, 24, 25, 26} <= rows)
+        trimmed = {**MANIFEST, "flows": [f for f in MANIFEST["flows"] if "regression:26" not in f["source"]]}
+        self.assertIn("regression row 26 has no flow", fs.check(trimmed))
+
     def test_composer_layout_change_runs_its_tests(self):
         r = fs.select(MANIFEST, ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalComposer.swift"])
         self.assertIn("composer-grow-and-controls", [f["id"] if isinstance(f, dict) else f for f in r["flows"]])
