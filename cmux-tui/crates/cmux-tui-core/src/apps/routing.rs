@@ -109,6 +109,13 @@ impl OpRouter for MuxRouter {
         });
     }
 
+    /// The person typed with an app listening: arm the mux's signal (`server/activity/input_signal.rs`).
+    fn input_demand(&self, publish: crate::server::activity::input_signal::Publish) {
+        if let Some(mux) = self.mux.upgrade() {
+            mux.activity.input.arm(|| publish);
+        }
+    }
+
     /// `github.changed` is live while the Cloud pushes GitHub changes on the feed socket.
     fn stream_live(&self, stream: &str) -> Option<bool> {
         if !GITHUB_STREAMS.contains(&stream) {
@@ -215,6 +222,10 @@ const CHAT_STREAMS: &[&str] = &["chat.changed", "agent_chat.changed"];
 /// The stream a Cloud-pushed GitHub change invalidates (feed_client.rs, the Cloud's webhooks).
 const GITHUB_STREAMS: &[&str] = &["github.changed"];
 
+/// The stream an app window's record invalidates (`window_record.put|delete`): its selected tab per
+/// pane and focused pane, so an extension follows the window's focus (state-ownership.md 3).
+const WINDOW_RECORD_STREAMS: &[&str] = &["window_record.changed"];
+
 /// The stream every settings change invalidates (`settings-v1`; `mux/settings.rs`).
 const SETTINGS_STREAMS: &[&str] = &["settings.changed"];
 /// The streams a settings change that touches the theme invalidates.
@@ -253,6 +264,7 @@ fn streams(event: &MuxEvent) -> &'static [&'static str] {
         }
         MuxEvent::SettingsChanged(_) => SETTINGS_STREAMS,
         MuxEvent::GitHubChanged { .. } => GITHUB_STREAMS,
+        MuxEvent::WindowRecordsChanged => WINDOW_RECORD_STREAMS,
         _ => &[],
     }
 }

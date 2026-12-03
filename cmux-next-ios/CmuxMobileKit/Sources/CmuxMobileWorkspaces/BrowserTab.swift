@@ -222,6 +222,23 @@ public final class BrowserTabModel: BrowserTabState {
         personNavigated?()
         _ = webView.goForward()
     }
+
+    /// The page's back or forward list, nearest first: a title (the host when the page
+    /// had none) and the short address.
+    public func historyEntries(_ direction: TabsKitHistoryDirection) -> [(title: String, subtitle: String)] {
+        let list = direction == .back ? webView.backForwardList.backList.reversed() : webView.backForwardList.forwardList
+        return list.map { item in
+            let label = TabsKitAddress.displayLabel(for: item.url)
+            return (item.title.flatMap { $0.isEmpty ? nil : $0 } ?? label, label)
+        }
+    }
+
+    /// Jumps `steps` entries through the history (negative: back).
+    public func go(steps: Int) {
+        guard steps != 0, let item = webView.backForwardList.item(at: steps) else { return }
+        personNavigated?()
+        _ = webView.go(to: item)
+    }
     public func reloadOrStop() {
         if isLoading {
             if let read = macFileRead {
