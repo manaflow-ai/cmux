@@ -1446,8 +1446,8 @@ impl Terminal {
 
     /// Plain text of the newest block of shell input on the primary screen:
     /// the cells OSC 133 marks as input (after `B`, until `C`), in the
-    /// contiguous rows that hold input nearest above or at the cursor,
-    /// scanning at most `max_rows` rows up. Ghostty assigns the semantic as
+    /// contiguous rows that hold input nearest above or at the cursor, up to
+    /// the first row of their prompt, scanning at most `max_rows` rows up. Ghostty assigns the semantic as
     /// it parses each byte, so the result does not depend on how output was
     /// chunked (typeahead, redraws) and survives reflow. `None` on the
     /// alternate screen or when no input cell is found.
@@ -1473,6 +1473,16 @@ impl Terminal {
                 (Some((start, _)), Some(_)) => first = Some((start, row)),
                 (None, Some(_)) => break,
                 (None, None) => {}
+            }
+            // A prompt's first row (`A`, not a continuation) starts the
+            // command: the input rows above it belong to an earlier command
+            // (no output between them, or a `clear` that moved the screen
+            // into the scrollback right above this prompt).
+            if last.is_some()
+                && self.row_prompt_semantic(sys::GHOSTTY_POINT_TAG_SCREEN, row)
+                    == Some(sys::GHOSTTY_ROW_SEMANTIC_PROMPT)
+            {
+                break;
             }
             if row <= lowest {
                 break;
