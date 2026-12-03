@@ -9950,7 +9950,11 @@ def called_push_check(repo: str, base: str, file: str, name: str, github) -> tup
             return None
         try:
             if (WORKFLOWS / callee).is_file():
-                doc = excuse_yaml_load((WORKFLOWS / callee).read_text())
+                yaml = yaml_module()
+                try:
+                    doc = yaml.safe_load((WORKFLOWS / callee).read_text())
+                except yaml.YAMLError:
+                    doc = None
             elif github is not None and hasattr(github, "blob"):
                 doc = workflow_doc(repo, base, f".github/workflows/{callee}", github)
             else:
@@ -9965,15 +9969,6 @@ def called_push_check(repo: str, base: str, file: str, name: str, github) -> tup
             return callee, name.removeprefix(prefix)
         return None
     return None
-
-
-def excuse_yaml_load(text: str) -> object:
-    """TEXT parsed as YAML; None when it is not YAML."""
-    yaml = yaml_module()
-    try:
-        return yaml.safe_load(text)
-    except yaml.YAMLError:
-        return None
 
 
 def base_caller(repo: str, base: str, run: dict, name: str, github=None) -> tuple[str, str] | None:

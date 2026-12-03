@@ -4363,6 +4363,7 @@ class RoutedCalleeBaseGitHub(PipelineLinuxBaseGitHub):
         super().__init__(names=(IOS_FFI_PR, IOS_FFI_BASE), **kw)
 
     def json(self, route, *, paginate=False):
+        self.asked = [*getattr(self, "asked", []), route]
         route = route.replace("/actions/workflows/ios-link-ffi-linux.yml/runs?",
                               "/actions/workflows/cmux-next-base-linux.yml/runs?")
         return super().json(route, paginate=paginate)
@@ -4391,7 +4392,7 @@ class RoutedCalleeIsItsOwnBase(unittest.TestCase):
         text = self.judge(gh)
         self.assertIn(f"excused '{IOS_FFI_PR}'", text)
         self.assertIn("run 40", text)
-        self.assertTrue([route for route in gh.routes if "ios-link-ffi-linux.yml" in route], gh.routes)
+        self.assertTrue([route for route in gh.asked if "ios-link-ffi-linux.yml" in route], gh.asked)
 
     def test_a_green_callee_base_push_run_blocks(self):
         with self.assertRaisesRegex(excuse.Refused, "is not red on feat-cmux-next run 40 \\(success\\)"):
