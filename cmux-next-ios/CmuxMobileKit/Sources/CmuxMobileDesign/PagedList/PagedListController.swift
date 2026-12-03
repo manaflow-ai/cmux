@@ -630,8 +630,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// The last frame ``sizeAhead(_:)`` saw (its `timestamp`), and what a row has cost so far (s).
     private var sizingLastFrame: CFTimeInterval = 0
     private var sizingRowCost: CFTimeInterval = 0
-    /// Frames in a row with time to spare but less than a row's cost: after a few, one row anyway,
-    /// so rows dearer than any frame's spare time still get sized.
+    /// Frames in a row that sized nothing (too little time to spare for a row): after a few, one
+    /// row anyway, so rows dearer than any frame's spare time still get sized.
     private var sizingStarved = 0
     /// Frames ``premeasure(_:done:)`` has waited for a row on screen to take the width from.
     private var sizingWaits = 0
@@ -1029,7 +1029,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         guard sizesAhead, !rows.isEmpty else {
             stopSizing()
             // The run loop's next turn (also in a nested run of it, where the main queue waits).
-            RunLoop.main.perform { MainActor.assumeIsolated { done(false) } }
+            RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { done(false) } }
             return
         }
         sizingQueue = rows
@@ -1092,20 +1092,27 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             return
         }
         var sized = 0
+        let table = HeightTable(size: textSize, narrowed: false)
         while sizingNext < sizingQueue.count {
+            // Rows kept already cost nothing: skipped whatever the budget (the model asks again for
+            // all the rows ahead, most of them sized).
+            if keepHeight(of: sizingQueue[sizingNext], table: table, width: sizingWidth) {
+                sizingNext += 1
+                continue
+            }
             let spent = CACurrentMediaTime() - start
             // A row expected to overrun the budget waits for a frame with more to spare. One row goes
-            // anyway after a few frames with some to spare but less than a row, or about half a
-            // second of frames with none: rows dearer than any frame's spare time still get sized.
-            let starved = sized == 0 && (budget > 0 && sizingStarved >= 8 || sizingStarved >= 30)
+            // anyway after 3 frames with some to spare but less than a row, or about half a second of
+            // frames with none: rows dearer than any frame's spare time still get sized.
+            let starved = sized == 0 && (budget > 0 && sizingStarved >= 3 || sizingStarved >= 30)
             if spent + sizingRowCost > budget, !starved { break }
             let rowStart = CACurrentMediaTime()
             let item = sizingQueue[sizingNext]
             sizingNext += 1
             measureAhead(item, width: sizingWidth, textSize: textSize)
             let cost = CACurrentMediaTime() - rowStart
-            // The cost of a row lately (rows already kept cost nothing and don't count).
-            if cost > 0.0001 { sizingRowCost = sizingRowCost == 0 ? cost : sizingRowCost * 0.75 + cost * 0.25 }
+            // The cost of a row lately.
+            sizingRowCost = sizingRowCost == 0 ? cost : sizingRowCost * 0.75 + cost * 0.25
             sized += 1
         }
         sizingStarved = sized == 0 ? sizingStarved + 1 : 0
@@ -1126,6 +1133,23 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         return min(sizingSlice, max(0, deadline - now - sizingReserve))
     }
 
+    /// Whether `item`'s height at `width` is kept already; if so it is now recently used, so the
+    /// move's update still finds it kept.
+    private func keepHeight(of item: Item, table: HeightTable, width: CGFloat) -> Bool {
+        guard let known = heights[table]?[item.id], known.width == width, known.item == item else { return false }
+        heightClock += 1
+        heights[table]?[item.id]?.used = heightClock
+        return true
+    }
+
+    /// Stops sizing ahead for a model the list no longer sizes for: its answer would go nowhere.
+    func cancelSizing() {
+        stopSizing()
+        sizingQueue = []
+        sizingNext = 0
+        sizingDone = nil
+    }
+
     private func finishSizing(_ sized: Bool) {
         stopSizing()
         sizingQueue = []
@@ -1139,12 +1163,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// the height for that value, unless it is kept already.
     private func measureAhead(_ item: Item, width: CGFloat, textSize: UIContentSizeCategory) {
         let table = HeightTable(size: textSize, narrowed: false)
-        if let known = heights[table]?[item.id], known.width == width, known.item == item {
-            // Kept already: now recently used, so the move's update finds it still kept.
-            heightClock += 1
-            heights[table]?[item.id]?.used = heightClock
-            return
-        }
+        if keepHeight(of: item, table: table, width: width) { return }
         let cell = sizingCell
         let traits = collectionView.traitCollection
         cell.traitOverrides.preferredContentSizeCategory = textSize
