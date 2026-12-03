@@ -107,6 +107,34 @@ import Testing
         }
     }
 
+    #if canImport(Darwin)
+    static let appleUserDefaults = true
+    #else
+    static let appleUserDefaults = false
+    #endif
+
+    /// A launch argument's switch is stored and leaves the argument domain, so a later link or pick
+    /// is not hidden behind it. Apple's argument domain only (as DeveloperOptionsTests' seeding test).
+    @Test(.enabled(if: Self.appleUserDefaults)) func launchArgumentIsStoredNotPinned() throws {
+        try withDefaults { defaults in
+            let key = "devswitch.tests.\(UUID().uuidString.prefix(8))"
+            let original = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+            defer {
+                defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
+                defaults.setVolatileDomain(original, forName: UserDefaults.argumentDomain)
+            }
+            var arguments = original
+            arguments[key] = "b"
+            defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
+            defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+            DevSwitches.prepareAtLaunch(defaults)
+            #expect(defaults.volatileDomain(forName: UserDefaults.argumentDomain)[key] == nil)
+            #expect(defaults.string(forKey: key) == "b")
+            defaults.set("c", forKey: key)
+            #expect(defaults.string(forKey: key) == "c")
+        }
+    }
+
     @Test func launchMovesTheOldTabHistoryKeyIntoItsSwitch() throws {
         try withDefaults { defaults in
             defaults.set("split", forKey: "tabs-history-style")

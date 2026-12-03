@@ -24,6 +24,7 @@ public struct TabHistoryDemoRoot: View {
         ProcessInfo.processInfo.arguments.contains("-cmux-mobile-tab-history")
     }
 
+    private static var seededStyle = false
     @State private var fixture: TabHistoryDemoFixture
     @State private var showingOverview = false
 
@@ -31,8 +32,12 @@ public struct TabHistoryDemoRoot: View {
         func value(_ flag: String) -> String? {
             arguments.firstIndex(of: flag).flatMap { i in arguments.indices.contains(i + 1) ? arguments[i + 1] : nil }
         }
-        let style = TabsKitHistoryStyle.named(value("-cmux-mobile-tab-history"))
-        UserDefaults.standard.set(style.rawValue, forKey: TabsKitHistoryStyle.defaultsKey)
+        // Once per process: a later init (the scene redrawing) must not undo a switch the link flipped.
+        if !Self.seededStyle {
+            Self.seededStyle = true
+            let style = TabsKitHistoryStyle.named(value("-cmux-mobile-tab-history"))
+            UserDefaults.standard.set(style.rawValue, forKey: TabsKitHistoryStyle.defaultsKey)
+        }
         _fixture = State(initialValue: TabHistoryDemoFixture(
             steps: Int(value("-cmux-mobile-tab-history-steps") ?? "") ?? 0,
             back: Int(value("-cmux-mobile-tab-history-back") ?? "") ?? 0,

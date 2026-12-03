@@ -186,16 +186,28 @@ if [[ -n "$sim" ]]; then
     list) py list "$read_plist" "$last" ;;
     get) py get "$read_plist" "$last" "$1" ;;
     set|reset)
+      # Whether the stored values already are what the command asks for.
+      reached() {
+        local now
+        now="$(py stored "$read_plist" 2>/dev/null || true)"
+        case "$cmd" in
+          set) grep -qxF "$1=$2" <<<"$now" ;;
+          reset) if [[ $# -eq 1 ]]; then ! grep -q "^$1=" <<<"$now"; else [[ -z "$now" ]]; fi ;;
+        esac
+      }
+      already=0
+      reached "$@" && already=1
       xcrun simctl openurl "$sim" "$link"
+      if ((already)); then
+        if [[ "$cmd" == set ]]; then py remember "$last" "$1" "$2"; else py remember "$last" "${1:-*}" -; fi
+        echo "$bundle on simulator $sim: ${link#cmux-dev://switch?} (unchanged: it already was; delivery not checked)"
+        exit 0
+      fi
       # The app stores it on the main thread; its preferences file follows within a moment.
       landed=0
       for _ in $(seq 1 20); do
-        now="$(py stored "$plist" 2>/dev/null || true)"
-        case "$cmd" in
-          set) grep -qxF "$1=$2" <<<"$now" && landed=1 ;;
-          reset) if [[ $# -eq 1 ]]; then grep -q "^$1=" <<<"$now" || landed=1; else [[ -z "$now" ]] && landed=1; fi ;;
-        esac
-        ((landed)) && break
+        [[ -f "$plist" ]] && read_plist="$plist"
+        if reached "$@"; then landed=1; break; fi
         sleep 0.5
       done
       if ((!landed)); then

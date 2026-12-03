@@ -144,6 +144,8 @@ public enum DevSwitches {
         let launched = arguments.filter { $0.key.hasPrefix(keyPrefix) }
         guard !launched.isEmpty else { return }
         for key in launched.keys { arguments.removeValue(forKey: key) }
+        // A volatile domain is replaced whole: setting a name that is already set is refused.
+        defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
         defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
         for (key, value) in launched {
             if let value = value as? String { defaults.set(value, forKey: key) }

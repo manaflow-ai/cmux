@@ -1,6 +1,7 @@
 #if os(iOS) && DEBUG
 import CmuxMobileDesign
 import CmuxMobileModel
+import Combine
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -53,7 +54,9 @@ struct DevSwitchesPage: View {
         }
         .settingsPage("Switches")
         .onAppear(perform: refresh)
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in refresh() }
+        // Posted on the writer's thread; the page reads it on the main thread.
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: UserDefaults.standard)
+            .receive(on: DispatchQueue.main)) { _ in refresh() }
     }
 
     private func refresh() {
