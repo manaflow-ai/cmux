@@ -69,10 +69,23 @@ done
 #    wrapper. A list of scripts (5.) missed the DMG's signature in scripts/ci/notarize-nightly-dmg.sh: nightly-next
 #    run 46975378741 (2026-12-02) lost it to one failed timestamp after its app had been signed on the second try.
 # timestamp_outside_wrapper TREE: each line of TREE's scripts and workflows that asks for a timestamp outside the wrapper.
+# Two forms. On the command line, --timestamp is outside unless that line runs the wrapper. In a list (an assignment:
+# flags+=(--timestamp), TS_FLAG=(--timestamp), ts=--timestamp), it is passed on later, maybe through another list
+# (COMMON=("${TS_FLAG[@]}" ...)): it is outside when its file runs codesign itself to sign anywhere, so a file that
+# builds one signs only through the wrapper. Comments and tests/ are not read.
+TS_LIST='[A-Za-z_][A-Za-z0-9_]*\+?=(\([^)]*)?--timestamp([[:space:])};]|$)'
+SIGNS_ITSELF='(^|[;&|({ ]|then |do )(/usr/bin/)?codesign[[:space:]]+("\$|\$|--force|--sign|-s[[:space:]])'
 timestamp_outside_wrapper() {
-  (cd "$1" && grep -rnE --include='*.sh' --include='*.yml' -e '--timestamp([[:space:]]|\\|"|$)' scripts .github/workflows \
-    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | grep -vE '^[^:]*/tests/' \
-    | grep -vE 'codesign-retry\.sh|"\$CODESIGN_RETRY_TOOL"') || true
+  local lines file
+  lines="$(cd "$1" && grep -rnE --include='*.sh' --include='*.yml' -e '--timestamp' scripts .github/workflows \
+    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | grep -vE '^[^:]*/tests/' || true)"
+  grep -E -e '--timestamp([[:space:]]|\\|"|$)' <<<"$lines" | grep -vE "^[^:]+:[0-9]+:.*$TS_LIST" \
+    | grep -vE 'codesign-retry\.sh|"\$CODESIGN_RETRY_TOOL"' || true
+  grep -E "^[^:]+:[0-9]+:.*$TS_LIST" <<<"$lines" | cut -d: -f1 | sort -u | while read -r file; do
+    if (cd "$1" && grep -nE "^[^#]*$SIGNS_ITSELF" "$file" >/dev/null); then
+      grep -E "^$file:[0-9]+:.*$TS_LIST" <<<"$lines" | sed 's/$/  (a list its file passes to codesign itself)/'
+    fi
+  done
 }
 bad="$(timestamp_outside_wrapper "$ROOT")"
 [[ -z "$bad" ]] || fail "these ask for a timestamp outside scripts/codesign-retry.sh, so one failed timestamp fails them:

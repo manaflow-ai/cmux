@@ -579,6 +579,10 @@ class HeadCompileReadsTheClient(unittest.TestCase):
         self.assertIn('step "cargo check --workspace --all-targets --locked (cmux-tui)"', head_check)
         self.assertIn("/^feat-parity-check: RED /", reader)
         self.assertIn("/^stale: ([^ ]*\\/)?Cargo\\.lock: does not match its manifests/", reader)
+        # A lock-only red outside HEAD_COMPILE_LOCKS passes only when every other row of finish's summary passed.
+        self.assertIn('echo "=== feat-parity-check summary (mode $mode', script)
+        self.assertIn("/^=== feat-parity-check summary /", reader)
+        self.assertIn("!/^every Cargo\\.lock matches its manifests /", reader)
         self.assertIn("""print(f"stale: {root + '/' if root else ''}Cargo.lock: does not match its manifests ({why})")""",
                       (ROOT / "scripts/cmux-next/cargo-locks.py").read_text())
         retry = (ROOT / "scripts/ci/cmux_tui_linux_retry_plan.py").read_text()
