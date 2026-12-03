@@ -75,7 +75,11 @@ check "a miss is not fatal" '[[ $rc == 0 ]]'
 
 : > "$log"; CARGO_HOME="$work/runner-cargo" CMUX_CLIPPY_SEED_CARGO_HOME="$work/fleet-cargo" bash "$work/repo/scripts/ci/clippy-base-seed.sh" restore "$work/cold4" >/dev/null 2>&1; rc=$?
 check "another CARGO_HOME than the seed's skips the restore" '[[ $rc == 0 && ! -s "$log" ]]'
-check "cargo-home defaults to a path inside the checkout, one string for writer and reader on every pool runner" '[[ "$(env -u CMUX_CLIPPY_SEED_CARGO_HOME bash "$work/repo/scripts/ci/clippy-base-seed.sh" cargo-home)" == "$work/repo/.build/clippy-seed-cargo-home" ]]'
+check "cargo-home defaults to one fixed path outside the checkout, one string for writer and reader on every runner" '[[ "$(env -u CMUX_CLIPPY_SEED_CARGO_HOME bash "$work/repo/scripts/ci/clippy-base-seed.sh" cargo-home)" == /var/tmp/cmux-clippy-seed-cargo-home ]]'
+warm() { CMUX_CLIPPY_SEED_CARGO_HOME="$1" bash "$work/repo/scripts/ci/clippy-base-seed.sh" registry-warm; }
+check "registry-warm is false for a CARGO_HOME with no registry sources" '[[ "$(warm "$work/nohome")" == false ]]'
+mkdir -p "$work/warmhome/registry/src/index.crates.io-x/serde-1.0.0"
+check "registry-warm is true once registry sources are unpacked" '[[ "$(warm "$work/warmhome")" == true ]]'
 check "cargo-home prints the seed's CARGO_HOME" '[[ "$(CMUX_CLIPPY_SEED_CARGO_HOME=/x/cargo bash "$work/repo/scripts/ci/clippy-base-seed.sh" cargo-home)" == /x/cargo ]]'
 
 # A seed built under another CARGO_HOME rebuilds every registry crate for its readers (PathToSourceChanged), so the

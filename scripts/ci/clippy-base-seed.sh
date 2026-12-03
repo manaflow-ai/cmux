@@ -5,6 +5,7 @@
 #   clippy-base-seed.sh cargo-home          the CARGO_HOME the seed is built with and read under (the fleet step's)
 #   clippy-base-seed.sh cargo-home-prepare  make that CARGO_HOME usable by this user and every runner user on the box;
 #                                           prints it, or exits 1 with the reason on stderr
+#   clippy-base-seed.sh registry-warm       true when that CARGO_HOME already holds registry sources (skip the R2 restore)
 #   clippy-base-seed.sh restore TARGET      seed an empty TARGET from the base's build; any failure is a miss, exit 0
 #   clippy-base-seed.sh verdict DIR BASE    the newest recorded whole-workspace clippy verdict at or before BASE into
 #                                           DIR/verdict.json (else the newest); any failure is a miss, exit 0
@@ -34,14 +35,19 @@ set -uo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 here="$repo/scripts/ci"
 mode="${1:-}"
-# The CARGO_HOME the seed is built and read under: inside the checkout, so every pool runner can create it. It was the
-# build-fleet worker's /srv/cmux-ci/cache/cargo, which a cmux-runner-pool slot cannot write: the seed writer on such a
-# slot built under /home/runner/.cargo (workflow warning "is not writable here") while a reader on a slot where /srv was
-# writable built under /srv, and a reader on one where it was not skipped the seed. Either way Cargo saw every registry
-# crate "dirty: PathToSourceChanged" and the fast-gates cmux-tui compile rebuilt 834 units from serde_core up, to its
-# 25-minute limit (jobs 141577308359, 141584831249). A checkout path is one string on every pool runner (the target
-# dir, which holds path crates, already depends on that). CMUX_CLIPPY_SEED_CARGO_HOME overrides it.
-seed_cargo_home="${CMUX_CLIPPY_SEED_CARGO_HOME:-$repo/.build/clippy-seed-cargo-home}"
+# The CARGO_HOME the seed is built and read under: one fixed absolute path on every Linux runner, never one inside
+# the checkout. It was the build-fleet worker's /srv/cmux-ci/cache/cargo (a cmux-runner-pool slot cannot write it), then
+# $checkout/.build/clippy-seed-cargo-home, which is one string only where the checkout is /home/runner/work/cmux/cmux.
+# cmux-linux also schedules on elastic runner slots, whose checkout is /cache/work/elastic/wN/work/cmux/cmux:
+# such a reader's key missed, the prefix fallback handed it a seed built under another path, and Cargo saw every
+# registry crate "dirty: PathToSourceChanged". Fast-gates compile job 143940268756 (an elastic slot, 2026-12-03): seed
+# "hit" with 3,913 fingerprints, then 822 units rebuilt, 1,339 s; 33 of 107 compile steps in 24 h ran on such slots
+# (mean 1,098 s against 705 s on the pool). The seed writer runs on cmux-linux too, so a write from an elastic slot
+# moved the prefix's latest pointer to that slot's path for every reader. Cargo checks a workspace member by its path
+# relative to the workspace root, so a checkout at another path with this CARGO_HOME stays Fresh (cargo 1.95 on a fleet host:
+# the same workspace and target copied to a new path, every unit Fresh). The path is shared by the box's runner slots
+# and users (prepare_cargo_home); Cargo locks its package cache for concurrent use. CMUX_CLIPPY_SEED_CARGO_HOME overrides it.
+seed_cargo_home="${CMUX_CLIPPY_SEED_CARGO_HOME:-/var/tmp/cmux-clippy-seed-cargo-home}"
 
 # A box with several runner users (the Hetzner pool: runner, runner2..runner16, skills/infra/linux-runner-pool/pool.sh)
 # shares one /srv. The old step made the path with sudo and chowned it to the first slot's user, so every other slot
@@ -211,11 +217,19 @@ verdict() {
   return 0
 }
 
+# Whether the seed's CARGO_HOME already holds unpacked registry sources. The path is shared by every slot on the box, so
+# a job whose R2 registry restore swapped registry/ (r2-cache.sh moves the old directory aside) under another slot's
+# running cargo could pull sources out from under it; a warm registry is used as it is and cargo fetches what it lacks.
+registry_warm() {
+  if [[ -n "$(find "${seed_cargo_home%/}/registry/src" -mindepth 2 -maxdepth 2 -print -quit 2>/dev/null)" ]]; then echo true; else echo false; fi
+}
+
 case "$mode" in
   inputs) seed_inputs ;;
+  registry-warm) registry_warm ;;
   cargo-home) echo "$seed_cargo_home" ;;
   cargo-home-prepare) prepare_cargo_home ;;
   restore) shift; restore "$@" ;;
   verdict) shift; verdict "$@" ;;
-  *) echo "usage: $0 inputs | cargo-home | cargo-home-prepare | restore TARGET | verdict DIR BASE" >&2; exit 2 ;;
+  *) echo "usage: $0 inputs | cargo-home | cargo-home-prepare | registry-warm | restore TARGET | verdict DIR BASE" >&2; exit 2 ;;
 esac
