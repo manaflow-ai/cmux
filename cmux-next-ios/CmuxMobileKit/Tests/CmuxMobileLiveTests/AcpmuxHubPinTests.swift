@@ -1,11 +1,11 @@
 import CmuxMobileAgentChat
+import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileTransport
 import Foundation
 import Testing
 @testable import CmuxMobileLive
 #if os(iOS)
-import CmuxMobileFeed
 @testable import CmuxMobileWorkspaces
 #endif
 
@@ -144,6 +144,29 @@ import CmuxMobileFeed
         mac.notify("_acpmux/session_changed", #"{"session":\#(Mac.row(599, pending: false, updated: Mac.epoch + 900_000)),"kind":"updated"}"#)
         await AcpmuxDeltaTests.waitUntil { hub.sessions["s599"] != nil }
         #expect(hub.changedSessions(since: start + 600) == ["s599"])
+    }
+
+    /// The Feed's pull to refresh on a capped Mac whose list it cannot follow reads the newest
+    /// rows and the pending set, never the whole list, and reads the open asks of a waiting chat
+    /// far past the newest rows.
+    @Test func feedRefreshReadsThePendingSetNotTheWholeList() async throws {
+        let mac = Mac(count: 5_000, pendingEvery: 2_500, capabilities: Self.capped)
+        let hub = AcpmuxHub()
+        await AcpmuxHubMemCapTests.load(hub, mac)
+        let store = FeedStore(items: [])
+        let feed = LiveFeed(store: store, hub: hub, place: { _ in nil })
+        store.actions = feed
+        let watches = mac.calls("_acpmux/watch").count
+        await store.refresh()
+        #expect(store.refreshError == nil)
+        #expect(mac.calls("_acpmux/watch").count == watches, "the refresh read the whole list")
+        #expect(mac.calls("_acpmux/sessions").last { $0["pendingOnly"] as? Bool == true } != nil)
+        #expect(mac.calls("_acpmux/sessions").contains { ($0["limit"] as? Int) == AcpmuxSessionCap.newestRows && $0["cursor"] == nil })
+        // s4999 waits on an ask, far past the newest rows: the refresh read its open asks.
+        #expect(mac.calls("_acpmux/events").contains { $0["sessionId"] as? String == "s4999" },
+                "the asks of a waiting chat past the newest rows were not read")
+        #expect(store.item(id: "turn-s0-t0") != nil, "the newest chat's turn has no card")
+        #expect(hub.sessions.count <= AcpmuxSessionCap.limit)
     }
 
     #if os(iOS)

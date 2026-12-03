@@ -60,9 +60,14 @@ extension AcpmuxHub {
             for id in toldSinceWatch where next[id] == nil { next[id] = sessions[id] }
         }
         sessions = next
-        listWhole = whole
-        // Whole: every row is current to the list's position, so the next watch follows from it.
+        if listWhole != whole { listWhole = whole }
+        // Whole: every row is current to the list's position, so the next watch follows from it,
+        // and a kept chat it does not list is gone (the cap may trim the rows, never the answer).
         listCurrent = whole
+        if whole {
+            let gone = kept.filter { next[$0] == nil && !missingIDs.contains($0) }
+            if !gone.isEmpty { missingIDs.formUnion(gone) }
+        }
         capSessions()
         pruneHeard()
         return (ids, sessions != previous)
@@ -143,8 +148,9 @@ extension AcpmuxHub {
                 listed.formUnion(rows.map(\.id))
             }
         } else if !droppedSinceWatch {
-            // The whole list: a pinned chat it did not list is gone.
-            missingIDs.formUnion(pins.ids.subtracting(listed).filter { sessions[$0] == nil })
+            // The whole list: a kept chat it did not list is gone.
+            let gone = kept.subtracting(listed).filter { sessions[$0] == nil && !missingIDs.contains($0) }
+            if !gone.isEmpty { missingIDs.formUnion(gone) }
         }
         // A dropped notice may have been about a chat that moved above the cursor: none is let go.
         if !droppedSinceWatch {
@@ -152,7 +158,8 @@ extension AcpmuxHub {
             if current.count != sessions.count { sessions = current }
             pruneHeard()
         }
-        listWhole = next == nil && !listed.contains { sessions[$0] == nil && !purgedSinceWatch.contains($0) }
+        let whole = next == nil && !listed.contains { sessions[$0] == nil && !purgedSinceWatch.contains($0) }
+        if listWhole != whole { listWhole = whole }
         listCurrent = true
         readingRest = false
         log.info("acpmux list \(read, privacy: .public), \(self.sessions.count, privacy: .public) sessions held of \(listed.count, privacy: .public) read in \(pages + 1, privacy: .public) pages")

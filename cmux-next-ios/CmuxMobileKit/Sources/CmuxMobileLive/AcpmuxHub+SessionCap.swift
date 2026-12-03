@@ -139,8 +139,11 @@ extension AcpmuxHub {
     /// The Mac said it has no chat `id` (an `{ids}` read, or the whole list read without it).
     public func isMissing(_ id: String) -> Bool { missingIDs.contains(id) }
 
-    /// A pinned chat `id` is being read by id.
-    public func isResolving(_ id: String) -> Bool { resolvingIDs.contains(id) }
+    /// A kept chat `id` the hub does not hold yet is being read: by id now, or by the end of the
+    /// list read under way on this connection, which reads the kept chats it did not list.
+    public func isResolving(_ id: String) -> Bool {
+        resolvingIDs.contains(id) || (readingRest && sessions[id] == nil && kept.contains(id))
+    }
 
     /// Whether this Mac's chat list is read capped (``AcpmuxSessionCap``): the newest pages, the
     /// pending set and pinned chats by id, not every page.
@@ -169,7 +172,7 @@ extension AcpmuxHub {
         sessions = next
         evicting = false
         pruneHeard()
-        listWhole = false
+        if listWhole { listWhole = false }
         evictedCount &+= drop.count
         if pending > 0 {
             log.error("acpmux cap let go \(pending, privacy: .public) chats that wait on an ask")

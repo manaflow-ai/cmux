@@ -529,7 +529,8 @@ public final class AcpmuxHub {
         // Cut short, the rows are not known current: the next connection reads the list from its
         // first page.
         listCurrent = !more
-        listWhole = !more && wasWhole && evictedCount == evictedBefore
+        let whole = !more && wasWhole && evictedCount == evictedBefore
+        if listWhole != whole { listWhole = whole }
         isReady = true
         lastError = nil
         let waiters = readyWaiters
