@@ -109,7 +109,7 @@ extension CEFSparePageSuites {
             #expect(tab.isLoadingSettled && Self.freezes == ["freeze 20 devtools"])
         }
 
-        @Test func adoptionBeforeTheQueuedFreezeDoesNotFreezeTheNewPage() throws {
+        @Test func adoptionBeforeTheQueuedFreezeDoesNotFreezeTheNewPage() async throws {
             let (runtime, root) = try Rig.runtime()
             defer { Self.tearDown(runtime, root) }
             let (pool, blank, turns) = try Self.placeholder(runtime, offTheRecord: true)
@@ -119,10 +119,12 @@ extension CEFSparePageSuites {
             tab.load(Rig.address)
             host.add(tab)
             #expect(host.adoptPlaceholder(tab) == 20)
-            #expect(SpareSpy.loads.map(\.url) == [Rig.address.absoluteString])
+            #expect(SpareSpy.loads.isEmpty, "the adopted page waits for Chromium's thaw reply")
             #expect(blank.browserID == nil && !tab.isLoadingSettled)
             turns.run()
             #expect(Self.freezes.isEmpty, "the old placeholder callback cannot freeze the adopted browser")
+            await CEFPageSpareWindowTests.thawAnswers(runtime, 20)
+            #expect(SpareSpy.loads.map(\.url) == [Rig.address.absoluteString])
             runtime.handle(.loadingState(browser: 20, loading: true, canGoBack: false, canGoForward: false))
             runtime.handle(.loadingState(browser: 20, loading: false, canGoBack: false, canGoForward: false))
             #expect(tab.isLoadingSettled && Self.freezes.isEmpty)
