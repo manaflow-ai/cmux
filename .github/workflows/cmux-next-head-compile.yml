@@ -54,7 +54,7 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  compile:
+  compile-fleet:
     name: cmux-next head compile
     if: ${{ github.repository == 'manaflow-ai/cmux' && (github.ref == 'refs/heads/feat-cmux-next' || inputs.head != '') && vars.CI_COMPILE_CHECK_GATEWAY != '' && vars.CI_HEAD_COMPILE == 'on' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_COMPILE_CHECK_GATEWAY (#54437)
@@ -139,8 +139,8 @@ jobs:
 
   report:
     name: cmux-next head compile report
-    needs: compile
-    if: ${{ !cancelled() && inputs.head == '' && needs.compile.outputs.verdict != '' }}
+    needs: compile-fleet
+    if: ${{ !cancelled() && inputs.head == '' && needs.compile-fleet.outputs.verdict != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     permissions:
       issues: write
@@ -152,10 +152,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERDICT: ${{ needs.compile.outputs.verdict }}
-          REPORT: ${{ needs.compile.outputs.report }}
-          PR: ${{ needs.compile.outputs.culprit_pr }}
-          HEAD_SHA: ${{ needs.compile.outputs.head }}
+          VERDICT: ${{ needs.compile-fleet.outputs.verdict }}
+          REPORT: ${{ needs.compile-fleet.outputs.report }}
+          PR: ${{ needs.compile-fleet.outputs.culprit_pr }}
+          HEAD_SHA: ${{ needs.compile-fleet.outputs.head }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail

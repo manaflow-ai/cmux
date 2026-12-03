@@ -92,7 +92,7 @@ grep -q '^curl' "$calls" && die "sudo refused: fetched the DMG anyway"
 
 # The default root is outside the step's HOME (a fleet step's HOME is removed when the step ends).
 set +e; out="$(LB_ROOT='' FAKE_SUDO_REFUSE=1 bash "$script" phase=before reboot=1)"; set -e
-grep -q "^LB host .* root=/Users/Shared/cmux-launch-reboot$" <<<"$out" || die "default root: $out"
+grep -q "^LB host .* root=/Users/Shared/cmux-launch-reboot-$(id -u)$" <<<"$out" || die "default root: $out"
 
 # Before: installs the copy (reboot=1), primes it, exits 0, then the detached shutdown.
 : >"$calls"

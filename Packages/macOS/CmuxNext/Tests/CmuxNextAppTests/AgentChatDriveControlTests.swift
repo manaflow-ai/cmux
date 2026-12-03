@@ -1,4 +1,4 @@
-import CmuxNextAgentPane
+@testable import CmuxNextAgentPane
 import CmuxNextControl
 import CmuxNextSettings
 import Foundation
@@ -9,6 +9,23 @@ import Testing
 /// build), and it takes only the params it names, each in its range: a test id is a name, never a selector.
 @Suite struct AgentChatDriveControlTests {
     typealias Params = AgentChatDriveControl.Params
+
+    @Test @MainActor func anUnloadedPagePreservesItsDiagnosticStamps() async throws {
+        do {
+            _ = try await AgentChatDriveControl.run(["tab": "tab_x"]) { _ in .notLoadedStamped(["created", "discarded"]) }
+            Issue.record("An unloaded page cannot be driven")
+        } catch let error as ControlError {
+            #expect(error.code == "unavailable")
+            #expect(error.data == .object(["page_stamps": .array([.string("created"), .string("discarded")])]))
+        }
+    }
+
+    @Test func pageReportsRequireAnObject() async {
+        #expect(await AgentChatDriveControl.decodeReport(#"{"held":true}"#) == ["held": .bool(true)])
+        #expect(await AgentChatDriveControl.decodeReport("{}") == [:])
+        #expect(await AgentChatDriveControl.decodeReport("[]") == nil)
+        #expect(await AgentChatDriveControl.decodeReport("invalid") == nil)
+    }
 
     /// AppControl registers it with `agent.chat.perf` (``AgentChatPerfControl/controlMethods()``), whose
     /// own test checks that registration is outside every `#if`.

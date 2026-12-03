@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a";
+inline constexpr std::string_view kProtocolIrSha256 = "92b7293ac6a562399452fd3771491bc6d14bdf1533034662bcc0b9cd9267c580";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -148,6 +148,8 @@ struct PaneSurfaceResult;
 struct PhoneLinkOfferResult;
 struct PingResult;
 struct ProcessInfoResult;
+struct ProgramResumeRecord;
+struct ProgramResumeRecordsResult;
 enum class ProgramStatusState;
 struct ProviderWorkspaceMutationResult;
 struct ReadScreenResult;
@@ -532,6 +534,7 @@ struct PinWorkspaceRequest;
 struct PingRequest;
 struct ProcessCensusRequest;
 struct ProcessInfoRequest;
+struct ProgramResumeRecordsRequest;
 struct PutBlobRequest;
 struct PutFrontendProjectionRequest;
 struct PutSessionRequest;
@@ -4851,6 +4854,28 @@ struct ProcessInfoResult {
     friend bool operator==(const ProcessInfoResult&, const ProcessInfoResult&) = default;
 };
 
+struct ProgramResumeRecord {
+    std::uint64_t accepted_at_ms{};
+    std::vector<std::string> argv{};
+    std::optional<std::string> cwd{};
+    bool cwd_from_key{};
+    std::optional<std::uint64_t> exited_at_ms{};
+    std::uint32_t owner_pid{};
+    std::string state{};
+    std::string terminal_id{};
+    friend bool operator==(const ProgramResumeRecord&, const ProgramResumeRecord&) = default;
+};
+
+struct ProgramResumeRecordsRequest {
+    Field<std::string> terminal_id{};
+    friend bool operator==(const ProgramResumeRecordsRequest&, const ProgramResumeRecordsRequest&) = default;
+};
+
+struct ProgramResumeRecordsResult {
+    std::vector<ProgramResumeRecord> records{};
+    friend bool operator==(const ProgramResumeRecordsResult&, const ProgramResumeRecordsResult&) = default;
+};
+
 struct ProgramStatusChangedEvent {
     std::optional<ShownProgramStatus> program_status{};
     Id surface{};
@@ -6848,6 +6873,7 @@ struct UpdateBrowserProfileRequest {
 };
 
 struct UpdateFrontendBrowserTabRequest {
+    Field<std::string> engine{};
     Field<std::string> favicon_url{};
     Field<std::string> owner{};
     Field<std::string> profile_id{};
@@ -7893,6 +7919,18 @@ template <>
 struct Codec<ProcessInfoResult> {
     static Result<Json> encode(const ProcessInfoResult& value);
     static Result<ProcessInfoResult> decode(const Json& value);
+};
+
+template <>
+struct Codec<ProgramResumeRecord> {
+    static Result<Json> encode(const ProgramResumeRecord& value);
+    static Result<ProgramResumeRecord> decode(const Json& value);
+};
+
+template <>
+struct Codec<ProgramResumeRecordsResult> {
+    static Result<Json> encode(const ProgramResumeRecordsResult& value);
+    static Result<ProgramResumeRecordsResult> decode(const Json& value);
 };
 
 template <>
@@ -10197,6 +10235,12 @@ template <>
 struct Codec<ProcessInfoRequest> {
     static Result<Json> encode(const ProcessInfoRequest& value);
     static Result<ProcessInfoRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<ProgramResumeRecordsRequest> {
+    static Result<Json> encode(const ProgramResumeRecordsRequest& value);
+    static Result<ProgramResumeRecordsRequest> decode(const Json& value);
 };
 
 template <>

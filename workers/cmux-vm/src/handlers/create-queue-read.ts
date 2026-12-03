@@ -8,6 +8,9 @@
  * platform's own services. Sessions, API keys and team keys get 404, so the route says nothing to them. No scope is
  * added or granted for it: it reuses the trust those keys already hold, which is wider than this read.
  *
+ * `last_hour`: the queue's answers of the last hour, counted (limits/create-tally.ts): admitted, admitted after a
+ * wait, refused by reason, and the peak in flight, queued and wait. Memory only: `since_ms` is when the counts start.
+ *
  * Queue off (PROVIDER_CREATE_CONCURRENCY "none"): { enabled: false }.
  *
  * `admission`: "fixed" or "adaptive" (PROVIDER_CREATE_ADMISSION). Adaptive adds `limit` (the learned limit now; `cap`
@@ -25,6 +28,7 @@ import { Effect } from "effect";
 import { hashApiKey, isApiKeyShaped } from "../auth/credentials.ts";
 import type { ServiceKey } from "../auth/service-keys.ts";
 import type { AddressCensus } from "../upstream/address-census.ts";
+import type { CreateQueueLastHour } from "../limits/create-tally.ts";
 import { backgroundCap, CreateQueueSnapshot, type CreateAdmissionSettings } from "../limits/create-admission.ts";
 
 export const CREATE_QUEUE_READ_PATH = "/v1/internal/create-queue";
@@ -69,6 +73,18 @@ export const addressCounts = (census: AddressCensus | null) =>
       alerts: census.alerts.length,
     };
 
+/** The queue's last hour (limits/create-tally.ts), counts only, in the read's snake_case. */
+export const lastHourOf = (h: CreateQueueLastHour) => ({
+  window_ms: h.windowMs,
+  since_ms: h.sinceMs,
+  admitted: h.admitted,
+  admitted_after_wait: h.admittedAfterWait,
+  refused: h.refused,
+  peak_in_flight: h.peakInFlight,
+  peak_queued: h.peakQueued,
+  max_wait_ms: h.maxWaitMs,
+});
+
 export const handleCreateQueueRead = async (request: Request, deps: CreateQueueReadDeps): Promise<Response> => {
   if (request.method !== "GET") return notFound();
   const key = await platformServiceKey(request.headers.get("authorization"), deps.serviceKeys);
@@ -105,6 +121,7 @@ export const handleCreateQueueRead = async (request: Request, deps: CreateQueueR
       in_slow_lane: snapshot.adaptive.inSlowLane, slow_lane: snapshot.adaptive.slowLane, soft_ms: snapshot.adaptive.softMs,
       base_slow: snapshot.adaptive.baseSlow, held_under: snapshot.adaptive.heldUnder,
     }),
+    ...(snapshot.lastHour === undefined ? {} : { last_hour: lastHourOf(snapshot.lastHour) }),
   };
   console.log(JSON.stringify({ event: "cmux_vm_create_queue_read", reader: key.id, ...body }));
   return json({ ...body, addresses }, 200);

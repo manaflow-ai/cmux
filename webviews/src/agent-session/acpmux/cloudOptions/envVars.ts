@@ -3,8 +3,8 @@
 /// - `folder`: names the chat's local folder sets in `.env` / `.env.local`. The page only ever sees
 ///   names (`cloud.folderEnv.read`, CmuxNextAgentPane AgentPaneCloudFolderEnv.swift); a pick is sent
 ///   as `{name, scope: "folder", secretRef: "folder:<file>#<NAME>"}` with no value, and the app reads
-///   the value from that file when it delivers it sealed to the chat's machine
-///   (CloudHandlers+FolderEnv.swift).
+///   the value from that file when it delivers it (CmuxNextAccounts CloudChatEnv.swift): a plain one
+///   sealed to the chat's machine, a secret into the vault, sent only to its hosts, never on the machine.
 /// - `dependency`: the plain variables of another repository's Cloud environment (`cloud.environment.list`,
 ///   cmux-platform `/v1/cloud-environments`), already stored on the platform; sent with their value and
 ///   `secretRef: "env:<environment id>"`. That environment's secrets are never variables: the edge
@@ -15,8 +15,9 @@ import { sendableEnvVars } from "./cloudOptionsModel";
 
 export type CloudEnvVar = NonNullable<CloudOptionsState["envVars"]>[number];
 
-/// One name the folder sets, as `cloud.folderEnv.read` answers it.
-export type FolderEnvVariable = { name: string; file: string; secret: boolean };
+/// One name the folder sets, as `cloud.folderEnv.read` answers it. A `secret` goes only to its `hosts` (the vault
+/// adds it to requests toward them; the machine gets a placeholder); one with no hosts can't be sent.
+export type FolderEnvVariable = { name: string; file: string; secret: boolean; hosts?: string[] };
 export type FolderEnvAnswer = { files: string[]; variables: FolderEnvVariable[] };
 
 export const FOLDER_ENV_METHOD = "cloud.folderEnv.read";
@@ -28,10 +29,15 @@ export async function readFolderEnv(post: Post, cwd: string): Promise<FolderEnvA
   const answer = (await post(FOLDER_ENV_METHOD, { cwd })) as Partial<FolderEnvAnswer> | null | undefined;
   const files = Array.isArray(answer?.files) ? answer.files.filter((f): f is string => typeof f === "string") : [];
   const variables = Array.isArray(answer?.variables)
-    ? answer.variables.filter(
-        (v): v is FolderEnvVariable =>
-          !!v && typeof v.name === "string" && typeof v.file === "string" && typeof v.secret === "boolean",
-      )
+    ? answer.variables
+        .filter(
+          (v): v is FolderEnvVariable =>
+            !!v && typeof v.name === "string" && typeof v.file === "string" && typeof v.secret === "boolean",
+        )
+        .map((v) => ({
+          ...v,
+          hosts: Array.isArray(v.hosts) ? v.hosts.filter((h): h is string => typeof h === "string") : [],
+        }))
     : [];
   return { files, variables };
 }
@@ -39,24 +45,41 @@ export async function readFolderEnv(post: Post, cwd: string): Promise<FolderEnvA
 export const folderRef = (file: string, name: string) => `folder:${file}#${name}`;
 export const dependencyRef = (environment: string) => `env:${environment}`;
 
+/// Mirrors cmux-platform `Secrets.ts` `keyShapedName`: credential-shaped names belong in a Saved Cloud
+/// Environment's Vault secrets (with host pins), never in plaintext on the VM's disk.
+const SECRET_ENV_NAME = /(^|_)(API_KEY|APIKEY|TOKEN|SECRET|SECRET_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD|PASSWD)$/i;
+
+export function isSecretEnvName(name: string): boolean {
+  return SECRET_ENV_NAME.test(name.trim());
+}
+
+export function isFolderSecret(variable: Pick<FolderEnvVariable, "name" | "secret">): boolean {
+  return variable.secret || isSecretEnvName(variable.name);
+}
+
 /// Whether `name` is picked from the folder.
 export function folderPicked(vars: readonly CloudEnvVar[] | undefined, name: string): boolean {
   return !!vars?.some((v) => v.scope === "folder" && v.name === name);
 }
 
-/// `vars` with the folder's `variable` picked or not. A folder entry never carries a value.
+/// `vars` with the folder's `variable` picked or not. A secret-shaped one is picked only with a host the vault sends
+/// it to (the app grants it there, never as a value on the machine); one with no host never is.
 export function withFolder(
   vars: readonly CloudEnvVar[] | undefined,
   variable: FolderEnvVariable,
   on: boolean,
 ): CloudEnvVar[] {
   const rest = (vars ?? []).filter((v) => !(v.scope === "folder" && v.name === variable.name));
-  return on
-    ? [...rest, { name: variable.name, scope: "folder", secretRef: folderRef(variable.file, variable.name) }]
-    : rest;
+  if (!on || !folderSendable(variable)) return rest;
+  return [...rest, { name: variable.name, scope: "folder", secretRef: folderRef(variable.file, variable.name) }];
 }
 
-/// `vars` with every one of the folder's `variables` picked, or none of them.
+/// Whether `variable` can reach a Cloud machine: a plain value, or a secret with a host to send it to.
+export function folderSendable(variable: FolderEnvVariable): boolean {
+  return !isFolderSecret(variable) || (variable.hosts?.length ?? 0) > 0;
+}
+
+/// `vars` with every one of the folder's sendable `variables` picked, or none of them.
 export function withAllFolder(
   vars: readonly CloudEnvVar[] | undefined,
   variables: readonly FolderEnvVariable[],

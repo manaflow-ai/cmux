@@ -12,6 +12,14 @@ import WebKit
 @MainActor
 @Suite(.closesItsWindows, .serialized, .timeLimit(.minutes(2)))
 struct AgentChatDriveInputTests {
+    @Test func engineMetricsKeepOnlyNumericLayoutCounters() async {
+        let response = #"{"metrics":[{"name":"LayoutCount","value":3},{"name":"RecalcStyleDuration","value":0.25},{"name":"Other","value":9},{"name":"LayoutDuration","value":"invalid"}]}"#
+        #expect(await AgentChatDriveInput.decodeMetrics(response) == ["LayoutCount": 3, "RecalcStyleDuration": 0.25])
+        #expect(await AgentChatDriveInput.decodeMetrics(#"{"metrics":[]}"#) == [:])
+        #expect(await AgentChatDriveInput.decodeMetrics("invalid") == nil)
+        #expect(await AgentChatDriveInput.decodeMetrics(#"{"metrics":null}"#) == nil)
+    }
+
     static let html = """
     <!doctype html><html><head><style>
       body { margin: 0; font: 14px sans-serif; }
