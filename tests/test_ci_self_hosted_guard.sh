@@ -2104,8 +2104,10 @@ import yaml
 
 # Compile admission may take the pinned labels of admission-placement (this
 # attempt's) or pr_admission_runner (attempt 1's), a JSON array; the env
-# restates the first, the root label.
-WARM_RUNS_ON = ("fromJSON(needs.admission-placement.outputs.runner)", "fromJSON(inputs.pr_admission_runner)")
+# restates the first, the root label. The side lane's capability array
+# (CI_SIDE_LANE_LABELS) restates its first too, the side pool label.
+WARM_RUNS_ON = ("fromJSON(needs.admission-placement.outputs.runner)", "fromJSON(inputs.pr_admission_runner)",
+                "fromJSON(vars.CI_SIDE_LANE_LABELS)")
 
 
 def restated(value):
