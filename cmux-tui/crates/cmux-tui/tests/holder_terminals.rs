@@ -1467,3 +1467,5 @@ mod holder_late_start;
 mod quick_terminal;
 #[path = "holder_terminals/scale.rs"]
 mod scale;
+#[path = "holder_terminals/reboot_scrollback.rs"]
+mod reboot_scrollback;
