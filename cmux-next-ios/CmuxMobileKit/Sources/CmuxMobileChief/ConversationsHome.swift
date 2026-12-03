@@ -289,7 +289,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let tiles = pinnedTiles(list, chiefs: chiefs)
         let rows = items(list, chiefs: chiefs, stamp: stamp)
-        let model = rowsList.model(for: HomeRowsList.Key(macID: homeMacID, query: searching ? query : ""), items: rows)
+        let model = rowsList.model(for: HomeRowsList.Key(macID: homeMacID, query: searching ? query : "", macListIn: feed.rows != nil), items: rows)
         let footer = footerContent(searching: searching, hasTiles: !tiles.isEmpty, hasRows: !rows.isEmpty)
         homeList(model, tiles: tiles, searching: searching, footer: footer, rowsShown: !rows.isEmpty)
         // Each change of the rows is told to the list (in place, a slide in at the top, or the pill).

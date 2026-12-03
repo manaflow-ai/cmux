@@ -1,6 +1,7 @@
 #if os(iOS)
 @testable import CmuxMobileChief
 import CmuxMobileDesign
+import Darwin
 import Foundation
 import Testing
 
@@ -131,6 +132,81 @@ import Testing
         #expect(model.edge == .end)
         #expect(model.total == 10_000, "every conversation is known once")
         #expect(model.valuesInMemory <= window + 120)
+    }
+
+    /// The app's resident footprint (phys_footprint, what Xcode's memory gauge and jetsam read), MB.
+    static func footprintMB() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
+    }
+
+    /// MEM-CAP, resident memory: reading 10,000 conversations to the end and back to the top holds the
+    /// footprint flat (the rows away from the reader are on disk, not in memory). The source's own
+    /// copy of the Mac's reply is the same before and after, so any growth is the model's.
+    @Test func tenThousandConversationsKeepTheFootprintFlat() async throws {
+        let list = HomeRowsList()
+        let rows = (0 ..< 10_000).map { Self.item($0, preview: String(repeating: "Preview text of a long message. ", count: 8)) }
+        let model = list.model(for: .init(macID: "m", query: ""), items: rows)
+        await model.loadMore()
+        try await settle()
+        let start = Self.footprintMB()
+        var reads = 0
+        var peak = start
+        var held = 0
+        while model.edge != .end, reads < 400 {
+            if let last = model.items.last { model.reading(last.id) }
+            await model.loadMore()
+            try await settle()
+            reads += 1
+            peak = max(peak, Self.footprintMB())
+            held = max(held, model.valuesInMemory)
+        }
+        // Back to the top, as a reader scrolling up does.
+        if let first = model.items.first { model.reading(first.id) }
+        try await settle()
+        let end = Self.footprintMB()
+        Attachment.record("start \(start) MB, peak \(peak) MB, end \(end) MB, max rows held \(held) of \(model.total)",
+                          named: "home-10000-footprint.txt")
+        print("HOME-MEMCAP rows=\(model.total) held_max=\(held) cap=\(HomeRowsList.window + 120) footprint_start_mb=\(start) footprint_peak_mb=\(peak) footprint_end_mb=\(end)")
+        #expect(model.total == 10_000)
+        #expect(held <= HomeRowsList.window + 120, "rows held \(held)")
+        // 10,000 rows of ~300 bytes each held at once would be several MB of values plus their
+        // strings; a window holds 200. The bound leaves room for the allocator and the spill file's
+        // page cache, not for the list.
+        #expect(peak - start < 24, "footprint grew \(peak - start) MB reading 10,000 conversations")
+    }
+
+    // MARK: A list's first rows draw in the frame they come in
+
+    @Test func aListsFirstRowsMakeItsModelAndLaterChangesDoNot() {
+        let list = HomeRowsList()
+        let empty = list.model(for: .init(macID: "m", query: "x"), items: [])
+        #expect(empty.items.isEmpty)
+        let rows = (0 ..< 30).map { Self.item($0) }
+        let model = list.model(for: .init(macID: "m", query: "x"), items: rows)
+        #expect(model !== empty, "an empty list's first rows are a new list")
+        #expect(model.items == rows, "drawn at once, from the source's first page")
+        var more = rows
+        more.insert(Self.item(99), at: 0)
+        #expect(list.model(for: .init(macID: "m", query: "x"), items: more) === model, "a list with rows keeps its model")
+        #expect(list.made == 2)
+    }
+
+    @Test func theMacsListArrivingIsANewList() {
+        let list = HomeRowsList()
+        let standIn = [HomeListItem(id: "mac-chief", kind: .macChief, title: "Chief", avatar: "C")]
+        let before = list.model(for: .init(macID: "m", query: "", macListIn: false), items: standIn)
+        #expect(before.items.map(\.id) == ["mac-chief"])
+        let rows = (0 ..< 40).map { Self.item($0) }
+        let after = list.model(for: .init(macID: "m", query: "", macListIn: true), items: rows)
+        #expect(after !== before)
+        #expect(after.items == rows, "the Mac's kept rows draw in the frame they come in")
     }
 
     // MARK: A model that read only the top pages keeps its rows when rows arrive above them

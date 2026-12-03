@@ -219,10 +219,11 @@ final class HomeRowsSource: PagedListSource {
     private(set) var told: [HomeListItem]
     /// How many rows from the top the model holds (as ids, in memory or on disk).
     private(set) var known = 0
-    /// The newest list published (told unless the model is gone).
+    /// The newest list published.
     private var latest: [HomeListItem]
-    private let continuation: AsyncStream<[PagedListChange<HomeListItem>]>.Continuation
-    private var stream: AsyncStream<[PagedListChange<HomeListItem>]>?
+    /// Where the changes go: the model's ``PagedListModel/receive(_:)``, called in line, so every
+    /// change published before a frame is one apply (HOME-14) and none waits on a stream's hop.
+    var deliver: (@MainActor ([PagedListChange<HomeListItem>]) -> Void)?
     private var cursors = 0
     /// Change batches told (tests).
     private(set) var batches = 0
@@ -231,13 +232,10 @@ final class HomeRowsSource: PagedListSource {
         self.pageSize = max(1, pageSize)
         told = items
         latest = items
-        let made = AsyncStream<[PagedListChange<HomeListItem>]>.makeStream()
-        stream = made.stream
-        continuation = made.continuation
     }
 
     /// The model is gone: nothing more is told.
-    func finish() { continuation.finish() }
+    func finish() { deliver = nil }
 
     private func nextCursor() -> String? {
         guard known < told.count else { return nil }
@@ -261,15 +259,6 @@ final class HomeRowsSource: PagedListSource {
         return PagedListPage(items: page, nextCursor: nextCursor())
     }
 
-    /// The changes, told once to the one model that reads this source (``HomeRowsList`` listens for
-    /// the model's whole life, so nothing told is lost to a listener that stopped). Changes published
-    /// before the model listens wait in the stream.
-    func changes() -> AsyncStream<[PagedListChange<HomeListItem>]> {
-        guard let stream else { return AsyncStream { $0.finish() } }
-        self.stream = nil
-        return stream
-    }
-
     /// Home's rows now: the model is told the change.
     func publish(_ items: [HomeListItem]) {
         latest = items
@@ -281,7 +270,8 @@ final class HomeRowsSource: PagedListSource {
         let target = Self.knownCount(told: told, known: known, latest: latest, pageSize: pageSize)
         let changes = Self.changes(from: Array(told.prefix(known)), to: Array(latest.prefix(target)))
         if !changes.isEmpty {
-            guard case .enqueued = continuation.yield(changes) else { return }
+            guard let deliver else { return }
+            deliver(changes)
             batches += 1
         }
         told = latest
@@ -386,8 +376,10 @@ final class HomeRowsSource: PagedListSource {
 /// Home's rows on a ``PagedListModel`` that holds at most ``window`` rows in memory (MEM-CAP: the
 /// rest are ids, their values on disk), and the source it reads (the model holds its source weakly).
 /// A new list (another Mac's Home, a search typed or cleared) gets a new model: its rows are not
-/// arrivals, and it opens at the top. The model follows its source for its whole life (not the
-/// screen's appearance), so no change told to it is lost. Made empty (a view's `@State` default is
+/// arrivals, and it opens at the top. So does a list that had no rows when its first rows come (the
+/// kept rows read back after a launch, the Mac's first reply): they draw in the frame they come in,
+/// not one turn later as arrivals. The source tells the model each change in line (no listener
+/// task), so no change is lost and a burst is one apply. Made empty (a view's `@State` default is
 /// made on every init of the view): the first ``model(for:items:)`` makes the model.
 @MainActor
 final class HomeRowsList {
@@ -398,6 +390,9 @@ final class HomeRowsList {
     struct Key: Hashable {
         var macID: String?
         var query: String
+        /// The Mac's list (kept or live) is in: before it, the list is the Mac Chief's stand-in row,
+        /// and the Mac's rows replace it as a new list, drawn in the frame they come in.
+        var macListIn = true
     }
 
     private(set) var key: Key?
@@ -405,30 +400,35 @@ final class HomeRowsList {
     private(set) var model: PagedListModel<HomeListItem>?
     private let window: Int
     private let pageSize: Int
-    // task-owner: the model's change listener; cancelled when the model is replaced or the list goes
-    private var listening: Task<Void, Never>?
+    /// Models made (tests: a list's first rows make one, a change of rows does not).
+    private(set) var made = 0
 
     init(window: Int = HomeRowsList.window, pageSize: Int = HomeRowsSource.pageSize) {
         self.window = window
         self.pageSize = pageSize
     }
 
-    isolated deinit {
-        listening?.cancel()
-        source?.finish()
+    /// The model for `key`, made anew (from `items`) when the key changed, or when the model has no
+    /// rows and `items` has some.
+    func model(for key: Key, items: @autoclosure () -> [HomeListItem]) -> PagedListModel<HomeListItem> {
+        if key == self.key, let model, let source {
+            if !source.told.isEmpty || model.total > 0 { return model }
+            let rows = items()
+            if rows.isEmpty { return model }
+            return make(key, rows)
+        }
+        return make(key, items())
     }
 
-    /// The model for `key`, made anew (from `items`) when the key changed.
-    func model(for key: Key, items: @autoclosure () -> [HomeListItem]) -> PagedListModel<HomeListItem> {
-        if key == self.key, let model { return model }
+    private func make(_ key: Key, _ items: [HomeListItem]) -> PagedListModel<HomeListItem> {
         self.key = key
-        listening?.cancel()
         source?.finish()
-        let source = HomeRowsSource(items: items(), pageSize: pageSize)
+        let source = HomeRowsSource(items: items, pageSize: pageSize)
         let model = PagedListModel(direction: .down, source: source, memory: .window(window))
+        source.deliver = { [weak model] in model?.receive($0) }
         self.source = source
         self.model = model
-        listening = Task { await model.listen() }
+        made += 1
         #if DEBUG
         HomeListProbeHook.shared.memory = { [weak model] in (model?.valuesInMemory ?? 0, model?.total ?? 0) }
         #endif
