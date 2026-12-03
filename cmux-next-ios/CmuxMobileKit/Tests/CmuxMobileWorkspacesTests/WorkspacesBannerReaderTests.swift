@@ -58,13 +58,14 @@ import UIKit
         window.rootViewController = controller
         window.makeKeyAndVisible()
         settle()
-        let list = try #require(Self.find(WorkspacesCollectionView.self, in: window), "no Workspaces list in the page")
+        let list = try #require(Self.find(UICollectionView.self, in: window) { $0.accessibilityIdentifier == "workspaces.list" },
+                                "no Workspaces list in the page")
         return Host(window: window, list: list, banner: banner)
     }
 
-    private static func find<V: UIView>(_ type: V.Type, in view: UIView) -> V? {
-        if let match = view as? V { return match }
-        for sub in view.subviews { if let match = find(type, in: sub) { return match } }
+    private static func find<V: UIView>(_ type: V.Type, in view: UIView, where match: (V) -> Bool = { _ in true }) -> V? {
+        if let found = view as? V, match(found) { return found }
+        for sub in view.subviews { if let found = find(type, in: sub, where: match) { return found } }
         return nil
     }
 
@@ -80,7 +81,7 @@ import UIKit
     }
 
     /// The first visible item's index path whose top is at or below `y` (window coordinates).
-    private func reader(_ tops: [IndexPath: CGFloat], below y: CGFloat) -> IndexPath? {
+    private func readingRow(_ tops: [IndexPath: CGFloat], below y: CGFloat) -> IndexPath? {
         tops.filter { $0.value >= y - 0.5 }.min { $0.value < $1.value }?.key
     }
 
@@ -95,7 +96,7 @@ import UIKit
         defer { host.window.isHidden = true }
         let before = tops(host)
         let barBottom = host.list.adjustedContentInset.top
-        let reader = try #require(reader(before, below: barBottom), "no row under the bars: \(before)")
+        let reader = try #require(readingRow(before, below: barBottom), "no row under the bars: \(before)")
         let top = try #require(before[reader])
         host.banner.state = .offline
         settle()
@@ -111,7 +112,7 @@ import UIKit
         host.list.contentOffset.y = 1200
         settle(0.2)
         let before = tops(host)
-        let reader = try #require(reader(before, below: host.list.adjustedContentInset.top + 120), "no row on screen: \(before)")
+        let reader = try #require(readingRow(before, below: host.list.adjustedContentInset.top + 120), "no row on screen: \(before)")
         let top = try #require(before[reader])
         host.banner.state = .offline
         settle()

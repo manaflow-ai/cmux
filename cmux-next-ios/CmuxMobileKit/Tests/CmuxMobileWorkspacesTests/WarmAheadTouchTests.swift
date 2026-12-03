@@ -45,21 +45,31 @@ import UIKit
         #expect(terminal.letGo == 1)
     }
 
-    @Test func theListTellsItsOwnerWhenAFingerStartsScrolling() {
-        var began = 0
-        let list = WorkspacesListController(control: WorkspacesListControl())
-        let view = list.makeView()
-        let actions = WorkspacesCollectionActions(
-            row: { _ in fatalError("no rows") },
-            content: { _, _ in AnyView(EmptyView()) },
-            menu: { _, _ in nil },
-            swipe: { _, _ in nil },
-            refresh: nil,
-            scrollBegan: { began += 1 }
-        )
-        list.update(model: WorkspacesListModel(), actions: actions, animated: false, membershipKey: 0)
-        list.scrollViewWillBeginDragging(view)
-        #expect(began == 1)
+    /// The Workspaces list on PagedList, hosted as the shell hosts it: a finger that begins to drag
+    /// the list (its delegate's scrollViewWillBeginDragging) lets the pressed row's warm ahead go.
+    @Test func theListTellsItsOwnerWhenAFingerStartsScrolling() throws {
+        let (store, _) = Self.store()
+        let terminal = RecordingTerminal()
+        let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+        let page = NavigationStack {
+            WorkspacesList(store: store, creator: creator, terminal: terminal, open: { _ in })
+        }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = UIHostingController(rootView: page)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        let list = try #require(Self.find(in: window) { ($0 as? UICollectionView)?.accessibilityIdentifier == "workspaces.list" } as? UICollectionView,
+                                "no Workspaces list in the page")
+        let delegate = try #require(list.delegate)
+        delegate.scrollViewWillBeginDragging?(list)
+        #expect(terminal.letGo == 1)
+    }
+
+    private static func find(in view: UIView, _ match: (UIView) -> Bool) -> UIView? {
+        if match(view) { return view }
+        for sub in view.subviews { if let hit = find(in: sub, match) { return hit } }
+        return nil
     }
 
     @Test func aTabCardOrSwipeWarmsOnlyTerminalTabs() {
