@@ -43,6 +43,17 @@ for dirpath, dirnames, filenames in os.walk(src_root):
         if rel + name in exceptions or name == ".DS_Store" or os.path.splitext(name)[1] in sources:
             continue
         copied.append((rel + name, os.path.join(dirpath, name)))
+# The phase copies (and compiles) every member by its file name alone, so two members with one name are two
+# outputs at one path: Xcode stops the build ("Cannot have multiple InfoPlist.xcstrings files in same target").
+# A file under Resources/ that only a script reads (a helper's own catalog) is a membership exception by its path.
+by_name = {}
+for rel, _ in copied:
+    by_name.setdefault(os.path.basename(rel), []).append(rel)
+clashes = {name: rels for name, rels in by_name.items() if len(rels) > 1}
+for name, rels in sorted(clashes.items()):
+    print(f"FAIL: the cmux-next target copies {len(rels)} resources named {name} ({', '.join(rels)}); add all but one to its membership exceptions in cmux.xcodeproj", file=sys.stderr)
+if clashes:
+    sys.exit(1)
 os.makedirs(dest, exist_ok=True)
 for rel, path in sorted(copied):
     target = os.path.join(dest, os.path.basename(rel))
@@ -82,7 +93,7 @@ check() {  # <order> <Contents/Resources>
 
 # Xcode: the Resources phase, then the script phase.
 xcode="$TMP/xcode"
-flat_copy "$xcode/app.app/Contents/Resources" 2>"$TMP/xcode-flat.log"
+flat_copy "$xcode/app.app/Contents/Resources" 2>"$TMP/xcode-flat.log" || { cat "$TMP/xcode-flat.log" >&2; exit 1; }
 phase "$xcode"
 check "Resources phase first" "$xcode/app.app/Contents/Resources"
 
