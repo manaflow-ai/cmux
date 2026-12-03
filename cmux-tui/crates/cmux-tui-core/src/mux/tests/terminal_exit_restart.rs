@@ -797,7 +797,13 @@ fn output_read_projects_a_live_reconnect_snapshot_at_the_same_cursor() {
     let repeated = mux
         .terminal_output_read_with_recovery(&terminal, Some(prefix_end), 1 << 20, Some(""))
         .unwrap();
-    assert_eq!(repeated, recovered);
+    // The same cut; only end_offset (the stream's end now) moved on.
+    let cut = |read: &Value| {
+        let mut read = read.clone();
+        read.as_object_mut().unwrap().remove("end_offset");
+        read
+    };
+    assert_eq!(cut(&repeated), cut(&recovered));
     let suffix = mux
         .terminal_output_read_with_recovery(&terminal, Some(prefix_end), 1 << 20, Some(token))
         .unwrap();
@@ -859,6 +865,9 @@ fn output_recovery_idle_adoption_resets_a_cursor_beyond_persisted_end() {
         assert_eq!(drained["complete"], true);
         let legacy = mux.terminal_output_read(terminal, Some(0), 1 << 20).unwrap();
         assert_eq!(legacy["complete"], false, "a numeric cursor cannot acknowledge recovery");
+        // `gap` says why, so a reader without recovery stops at end_offset.
+        assert_eq!(legacy["gap"], true, "{legacy}");
+        assert!(legacy["end_offset"].is_string(), "{legacy}");
     });
 }
 

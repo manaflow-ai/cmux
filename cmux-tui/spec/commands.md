@@ -2961,6 +2961,14 @@ service workers, permissions), which loads the URL again. The profile is named
 by its id or exact name and must exist; an unknown or ambiguous one changes
 nothing.
 
+With capability `frontend-browser-tab-engine-v1`, `engine` (`webkit` or `cef`)
+moves the tab to that engine in place: the surface, tab id, position, URL,
+title and profile stay, the record's `engine` changes, and `tab-changed`
+carries the new `browser_engine`. The hosting app then re-makes the page on
+that engine at the same address (cmux-next moves a Chromium tab whose
+protected media cannot play to WebKit this way). Any other engine changes
+nothing and fails.
+
 Params:
 
 | Name | JSON type | Required/default | Constraints |
@@ -2971,11 +2979,12 @@ Params:
 | `favicon_url` | string or null | optional | As `url`; null clears |
 | `profile_id` | string or null | optional | As in `new-frontend-browser-tab`; null clears |
 | `owner` | string | optional | As in `new-frontend-browser-tab` |
+| `engine` | string | optional | `webkit` or `cef` (`frontend-browser-tab-engine-v1`) |
 
 Result:
 
 ```text
-object{surface:Id, url:string, title:string|null, favicon_url:string|null, profile_id:string|null, owner:string|null, changed:bool}
+object{surface:Id, url:string, title:string|null, favicon_url:string|null, profile_id:string|null, engine:string, owner:string|null, changed:bool}
 ```
 
 ### restart-tab

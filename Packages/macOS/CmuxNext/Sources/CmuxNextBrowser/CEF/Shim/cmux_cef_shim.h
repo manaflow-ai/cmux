@@ -386,6 +386,10 @@ CMUX_SHIM_EXPORT void* cmux_shim_browser_set_in_tree_hosting(int browser_id, voi
 CMUX_SHIM_EXPORT void* cmux_shim_browser_in_tree_content_view(int browser_id);
 // 0: the headless widget's compositor is stopped (expected); 1: it still draws; -1: not in tree.
 CMUX_SHIM_EXPORT int cmux_shim_browser_in_tree_widget_drawing(int browser_id);
+// Fork API 40: after a layout resized an in-tree page, its compositor's frame at that size starts now instead of
+// at its next BeginFrame. Never waits: 1 it began one, 0 it declined (a frame unacked, nothing to commit), -1 not
+// in tree, off the UI thread or no such call.
+CMUX_SHIM_EXPORT int cmux_shim_browser_in_tree_draw_now(int browser_id);
 // The key state of a detached page (page focus without a key window).
 CMUX_SHIM_EXPORT int cmux_shim_browser_set_embedder_active(int browser_id, int active);
 // Fork API 35: draw on input. With `enabled`, each key event the browser's page
