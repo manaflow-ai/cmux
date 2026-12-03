@@ -1501,6 +1501,9 @@ pub struct Hub {
     pub(super) resumes: tokio::sync::watch::Sender<u64>,
     /// When a person last prompted a chat here, Unix ms, 0 for never (`person_prompt_at.rs`).
     pub(super) person_prompts: tokio::sync::watch::Sender<u64>,
+    /// The reviewed, root-owned list of presets whose spawn env needs no person
+    /// (`hub/person/approved_presets.rs`). Always the system path, but in unit tests.
+    pub(crate) approved_presets: std::sync::Mutex<person::approved_presets::Source>,
     /// Tool calls whose wait is handed to the platform (`parked_wait.rs`).
     pub parked: crate::parked_wait::Parked,
     /// Paused machines' replicas and write journals, when `writeJournal.enabled` (`paused_fs.rs`).
@@ -2048,6 +2051,7 @@ impl Hub {
             resume_watch: resume::new_watch(),
             resumes: tokio::sync::watch::channel(0).0,
             person_prompts: tokio::sync::watch::channel(0).0,
+            approved_presets: std::sync::Mutex::new(person::approved_presets::Source::system()),
             parked: crate::parked_wait::Parked::default(),
             paused_fs,
             stopping: AtomicBool::new(false),
