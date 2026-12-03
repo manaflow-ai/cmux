@@ -1,14 +1,10 @@
 import CmuxAgentQuestion
-import CmuxMobileArtifacts
 public import CmuxMobileDesign
 import CmuxMobileDiff
 import CmuxMobileMarkdown
 import CmuxMobileModel
 import Foundation
 import Observation
-#if DEBUG && os(iOS)
-import QuartzCore
-#endif
 
 /// One prompt and everything the agent did for it.
 public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
@@ -126,6 +122,7 @@ public enum TurnItem: Hashable, Sendable, Codable, Identifiable {
     case message(id: String, markdown: String)
     case thought(id: String, text: String)
     case tool(ACPToolCall)
+    case plan(id: String, entries: [ACPPlanEntry])
     case permission(PermissionRecord)
     case question(AgentQuestion)
     /// Subagents started together (ids into `AgentChatStore.subagents`).
@@ -140,6 +137,7 @@ public enum TurnItem: Hashable, Sendable, Codable, Identifiable {
         case .message(let id, _): "m-\(id)"
         case .thought(let id, _): "t-\(id)"
         case .tool(let call): "c-\(call.id)"
+        case .plan(let id, _): "p-\(id)"
         case .permission(let record): "r-\(record.request.id)"
         case .question(let question): "q-\(question.id)"
         }
@@ -204,9 +202,6 @@ public final class AgentChatStore {
     private var fullAccess = false
     public private(set) var currentModeID: String?
     public private(set) var usage: (used: Int, size: Int)?
-    /// The session's quiet metadata as acpmux decides it (`composerStatus.facts`, RFD 0130): the
-    /// composer's counters and Session card (``ComposerFooterFactsMode``).
-    public private(set) var footerFacts = AgentFooterFacts()
     /// The chat opened on its newest history only: older records stay on the Mac, so the
     /// first turn shown is not where the session started (``AgentSessionEvent/earlierHistory(_:)``).
     public private(set) var hasEarlierHistory = false
@@ -264,18 +259,6 @@ public final class AgentChatStore {
 
     public nonisolated static let untitledName = "New session"
 
-    /// The composer's placeholder for a started chat: "Reply to <the chat's title>", else
-    /// "Reply…". Only a title the agent or acpmux gave the chat (`sessionTitle`, from the
-    /// harness's `session_info_update` or acpmux's `AcpmuxSession.chatName`), never the tab's
-    /// title or the session's name, which are the first prompt until the chat is named: the
-    /// field read "Reply to Take over https://github.com/manaflow-…" (issue 51331).
-    public var replyPlaceholder: String { Self.replyPlaceholder(sessionTitle: sessionTitle) }
-
-    public nonisolated static func replyPlaceholder(sessionTitle: String?) -> String {
-        guard let title = sessionTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return "Reply…" }
-        return "Reply to \(title)"
-    }
-
     public nonisolated static func chatTitle(sessionTitle: String?, name: String, firstPrompt: String?) -> String {
         if let sessionTitle, !sessionTitle.isEmpty { return sessionTitle }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -291,55 +274,6 @@ public final class AgentChatStore {
     }
     /// Every subagent seen, nested ones included, in start order.
     public private(set) var subagents: [AgentSubagent] = []
-    /// Every file, folder, link and image the session referenced (`SessionArtifacts.collect`),
-    /// built once per change of what it reads. The collection scans every turn's text, tool
-    /// input and output; the artifacts sheet's body and the composer's `@` picker read it on
-    /// every pass (each streamed chunk, each key typed after `@`), which made each pass
-    /// linear in the chat's length. Reading it observes `turns`, `subagents` and `summary`, so
-    /// a view still updates when they change; an unchanged chat costs three array identity
-    /// checks (Array `==` returns at once for the same storage).
-    public var artifacts: SessionArtifacts {
-        let input = ArtifactsInput(turns: turns, subagents: subagents, cwd: summary.cwd)
-        if let artifactsCache, artifactsCache.input == input { return artifactsCache.value }
-        let value = SessionArtifacts.collect(turns: input.turns, subagents: input.subagents, cwd: input.cwd)
-        artifactsCache = (input, value)
-        return value
-    }
-    private struct ArtifactsInput: Equatable {
-        let turns: [AgentTurn]
-        let subagents: [AgentSubagent]
-        let cwd: String
-    }
-    @ObservationIgnored private var artifactsCache: (input: ArtifactsInput, value: SessionArtifacts)?
-
-    /// The composer's `@` candidates, read without observing the transcript. `artifacts`
-    /// observes `turns`, so the composer re-rendered, and rescanned the whole transcript, on
-    /// every streamed frame while a mention was typed: typing felt the Mac's output. This
-    /// reads the backing storage, untracked, and rescans at most once per
-    /// `mentionRefresh` while the transcript changes; the picker shows the new candidates
-    /// on the next key. `generation` changes whenever `artifacts` does.
-    func mentionArtifacts(now: ContinuousClock.Instant = .now) -> (generation: Int, artifacts: [TerminalArtifact]) {
-        let key = MentionKey(revision: _revision, turns: _turns.count, subagents: _subagents.count, cwd: _summary.cwd)
-        if let cache = mentionCache, cache.key == key || now - cache.at < Self.mentionRefresh {
-            return (cache.generation, cache.artifacts)
-        }
-        #if DEBUG && os(iOS)
-        InputLatencyTrace.shared?.note("mention_scan")
-        #endif
-        let artifacts = SessionArtifacts.collect(turns: _turns, subagents: _subagents, cwd: _summary.cwd).artifacts
-        let generation = (mentionCache?.generation ?? 0) &+ 1
-        mentionCache = (key, now, generation, artifacts)
-        return (generation, artifacts)
-    }
-    /// The longest the `@` candidates lag a changing transcript.
-    static let mentionRefresh: Duration = .seconds(1)
-    private struct MentionKey: Equatable {
-        let revision: Int
-        let turns: Int
-        let subagents: Int
-        let cwd: String
-    }
-    @ObservationIgnored private var mentionCache: (key: MentionKey, at: ContinuousClock.Instant, generation: Int, artifacts: [TerminalArtifact])?
     /// The newest refused intent, shown over the composer until the next send.
     public var clientError: String?
     /// What the chat says when the Mac refused a send for this phone's Full-access setting
@@ -397,9 +331,6 @@ public final class AgentChatStore {
     /// The newest change was a replayed batch: views that animate on a value change
     /// (the permission bar, the queue) draw it in place.
     @ObservationIgnored public private(set) var lastChangeWasReplay = false
-    /// The same attach replay can be delivered again after a reconnect. Equal batches do not
-    /// change the transcript, so they must not bump ``revision`` or redraw its rows.
-    @ObservationIgnored private var lastReplayBatch: [AgentSessionEvent]?
     /// Set by the composer when it took its place without motion (the chat opened on its
     /// history): the bottom stack's next height lands at once too (then cleared).
     @ObservationIgnored var placeBottomStackInstantly = false
@@ -411,10 +342,6 @@ public final class AgentChatStore {
     /// The steer the latest `userMessage` put into a running turn: the one a `promptFrom` may mark.
     @ObservationIgnored private var steeredPrompt: (turnID: String, promptID: String)?
     private var task: Task<Void, Never>?
-    #if DEBUG
-    /// The offline duress player's records for this chat (`AgentChatDuress`; nil unless `CmuxMobileDuress` is set).
-    @ObservationIgnored private var duressPlayback: AnyObject?
-    #endif
     /// The chat's edit diffs, computed once each off the main thread (the transcript, its
     /// grid card and the subagent screens share them).
     @ObservationIgnored public let diffs = ChatDiffCache()
@@ -433,10 +360,9 @@ public final class AgentChatStore {
         return isLoadingHistory ? "Updating…" : nil
     }
 
-    /// Feeds ``quietStatus`` from the link and history state: the session's own status, a source
-    /// that can't reach its Mac, or a history still loading.
+    /// Feeds ``quietStatus`` from the link and history state.
     private func updateQuietStatus() {
-        quietStatus.update(down: summary.status == .disconnected || source.isOffline || isLoadingHistory)
+        quietStatus.update(down: summary.status == .disconnected || isLoadingHistory)
     }
 
     public init(source: any AgentSessionSource, quietStatus: QuietStatusGate = QuietStatusGate()) {
@@ -445,27 +371,20 @@ public final class AgentChatStore {
         self.isLoadingHistory = source.loadsHistory
         self.isStarting = source.isStarting
         self.quietStatus = quietStatus
-        quietStatus.update(down: source.summary.status == .disconnected || source.isOffline || source.loadsHistory)
-        // What the source already holds (a kept transcript) goes in now, so the chat's first
-        // frame draws it; the rest streams in.
-        let (head, stream) = source.eventsWithHead()
-        for event in head { receive(event) }
+        quietStatus.update(down: source.summary.status == .disconnected || source.loadsHistory)
+        let stream = source.events()
         task = Task { [weak self] in
             for await event in stream {
                 guard let self else { return }
                 self.receive(event)
             }
         }
-        #if DEBUG
-        duressPlayback = AgentChatDuress.attach? { [weak self] event in self?.receive(event) }
-        #endif
     }
 
     isolated deinit {
         task?.cancel()
         chunkFlush?.cancel()
         spill?.discard()
-        for window in subagentSpills.values { window.rows.discard() }
     }
 
     // MARK: Derived state
@@ -490,6 +409,8 @@ public final class AgentChatStore {
     public private(set) var pendingElevation: AgentElevationAsk?
     /// The sudo card's Approve is being signed and sent.
     public private(set) var sendingElevation = false
+    /// The running turn's latest plan.
+    public private(set) var runningPlanEntries: [ACPPlanEntry]?
     /// Turns before the newest that hold an edit (counted once per new turn).
     @ObservationIgnored private var editsBeforeLast: (count: Int, any: Bool) = (0, false)
 
@@ -501,6 +422,7 @@ public final class AgentChatStore {
         assign(\.firstPrompt, spilledFirstPrompt ?? turns.first?.prompt)
         assign(\.pendingPermission, last.flatMap(Self.openPermission))
         assign(\.pendingQuestion, last.flatMap(Self.openQuestion))
+        assign(\.runningPlanEntries, last?.status == .running ? last.flatMap(Self.latestPlan) : nil)
         let earlier = max(turns.count - 1, 0)
         if editsBeforeLast.count != earlier || (!lastTurnOnly && !editsBeforeLast.any) {
             editsBeforeLast = (earlier, turns.dropLast().contains(where: \.hasEdits))
@@ -510,13 +432,6 @@ public final class AgentChatStore {
 
     private func assign<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<AgentChatStore, Value>, _ value: Value) {
         if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
-    }
-
-    /// The session's status, written only when it changes: every reader of `summary`
-    /// (the composer's placeholder and harness name among them) re-renders on a write,
-    /// and the daemon re-sends the same status with each turn event (ask-4a87599079).
-    private func setStatus(_ status: AgentSessionSummary.Status) {
-        if summary.status != status { summary.status = status }
     }
 
     nonisolated static func openPermission(_ turn: AgentTurn) -> PermissionRecord? {
@@ -529,6 +444,13 @@ public final class AgentChatStore {
     nonisolated static func openQuestion(_ turn: AgentTurn) -> AgentQuestion? {
         for case .question(let question) in turn.items.reversed() where question.isPending {
             return question
+        }
+        return nil
+    }
+
+    nonisolated static func latestPlan(_ turn: AgentTurn) -> [ACPPlanEntry]? {
+        for item in turn.items.reversed() {
+            if case .plan(_, let entries) = item { return entries }
         }
         return nil
     }
@@ -567,7 +489,6 @@ public final class AgentChatStore {
         let chunks = pendingChunks
         pendingChunks = []
         chunkFlushes += 1
-        lastReplayBatch = nil
         for chunk in Self.merged(chunks) { applyEvent(chunk) }
         refreshDerived(lastTurnOnly: true)
         updateQuietStatus()
@@ -612,11 +533,6 @@ public final class AgentChatStore {
 
     // MARK: Intents
 
-    /// The composer's attachments changed: the source may start sending files ahead of Send.
-    public func composerAttachmentsChanged(_ attachments: [AgentAttachment]) {
-        source.prestageAttachments(attachments)
-    }
-
     /// `denyingPermission`: the message is "Reply instead" for the pending
     /// permission (SPEC 6.5): deny it so the agent goes on, and send the
     /// message as guidance. A plain message while a permission waits queues.
@@ -638,17 +554,9 @@ public final class AgentChatStore {
         keepSent(attachments, promptID: promptID)
         // One of the agent's own slash commands waits for the turn and runs as its own.
         let steers = steer && !Self.commandWaitsForTurn(text, harness: summary.harness, commands: availableCommands)
-        #if DEBUG && os(iOS)
-        if InputLatencyTrace.isEnabled { sendStarts[promptID] = CACurrentMediaTime() }
-        #endif
         source.send(.prompt(text: text, attachments: attachments, steer: steers,
                             promptID: promptID, resend: resend != nil))
     }
-
-    #if DEBUG && os(iOS)
-    /// When each prompt was sent (`InputLatencyTrace`: `chat_send_acked`, `chat_send_visible`).
-    private var sendStarts: [String: CFTimeInterval] = [:]
-    #endif
 
     /// Whether `text` is one of a Claude agent's own slash commands (`commands`, its
     /// `available_commands_update`: built-ins, skills, plugin commands such as `/loop`), the Mac's
@@ -997,9 +905,6 @@ public final class AgentChatStore {
     }
 
     func apply(_ event: AgentSessionEvent) {
-        // Anything applied since a replay (a refused Full-access switch, a mode pick) may have
-        // moved the state that replay sets, so the next equal replay applies again.
-        if case .batch = event {} else { lastReplayBatch = nil }
         applyEvent(event)
         spillIfOffScreen()
         refreshDerived()
@@ -1009,20 +914,9 @@ public final class AgentChatStore {
 
     private func applyEvent(_ event: AgentSessionEvent) {
         if !spilledTurnIDs.isEmpty, replaysSpilledTurn(event) { return }
-        if case .batch(let events) = event {
-            guard events != lastReplayBatch else { return }
-            lastReplayBatch = events
-        }
         revision &+= 1
-        // News about the link, not the chat (the catch-up's end right after its history batch,
-        // a status): the opening batch stays the last change. Cleared here, the composer read a
-        // chat opening on its history as a person's change and animated its collapse, the stack
-        // moving 35 pt over a dozen frames (#59189, slow-history-chat; the live source sends
-        // `.historyLoading(false)` right after the batch too).
-        if !event.isLinkState {
-            lastChangeWasReplay = false
-            placeBottomStackInstantly = false
-        }
+        lastChangeWasReplay = false
+        placeBottomStackInstantly = false
         if gapFiller != nil { noteNewer(event) }
         switch event {
         case .turnRetried(let previousTurnID, let turnID):
@@ -1044,13 +938,6 @@ public final class AgentChatStore {
             currentMessageID = nil
             startsNewAttempt = true
         case .userMessage(let text, let promptId, let turnId, let attachments, let at):
-            #if DEBUG && os(iOS)
-            if let start = sendStarts.removeValue(forKey: promptId), let trace = InputLatencyTrace.shared {
-                // The Mac's echo of the prompt is its ack; the turn draws in the next frame.
-                trace.sample("chat_send_acked", since: start)
-                trace.sampleAtNextFrame("chat_send_visible", since: start)
-            }
-            #endif
             retryRequested = false
             currentMessageID = nil
             reached(promptId)
@@ -1107,7 +994,7 @@ public final class AgentChatStore {
                 $0.startedAt = at
                 $0.status = .running
             }
-            setStatus(.running)
+            summary.status = .running
         case .retrying(let attempt, let maxAttempts, let status):
             guard let index = turns.indices.last, turns[index].status == .running else { return }
             turns[index].retry = AgentTurn.Retry(attempt: attempt, maxAttempts: maxAttempts, status: status)
@@ -1159,7 +1046,7 @@ public final class AgentChatStore {
                 }
             }
             currentMessageID = nil
-            setStatus(.idle)
+            summary.status = .idle
         case .update(let update):
             // The model answered: the retry is over.
             switch update {
@@ -1172,11 +1059,11 @@ public final class AgentChatStore {
         case .permissionRequest(let request):
             guard takeOpenAsk(request.id) else { return }
             appendItem(.permission(PermissionRecord(request: request)))
-            setStatus(.waiting)
+            summary.status = .waiting
         case .question(let question):
             guard takeOpenAsk(question.id) else { return }
             appendItem(.question(question))
-            setStatus(.waiting)
+            summary.status = .waiting
         case .permissionDecision(let permissionId, let optionId, let answers):
             approvingOptionID = nil
             decidedAsks.insert(permissionId)
@@ -1205,16 +1092,16 @@ public final class AgentChatStore {
                 }
                 return .permission(record)
             }
-            setStatus(turns.last?.status == .running ? .running : .idle)
+            summary.status = turns.last?.status == .running ? .running : .idle
         case .elevationRequest(let ask):
             pendingElevation = ask
             sendingElevation = false
-            setStatus(.waiting)
+            summary.status = .waiting
         case .elevationDecision(let id):
             guard pendingElevation?.id == id else { break }
             pendingElevation = nil
             sendingElevation = false
-            setStatus(turns.last?.status == .running ? .running : .idle)
+            summary.status = turns.last?.status == .running ? .running : .idle
         case .questionAnswered(let questionId, let answer):
             decidedAsks.insert(questionId)
             updateItems { item in
@@ -1222,16 +1109,14 @@ public final class AgentChatStore {
                 question.state = .answered(answer)
                 return .question(question)
             }
-            setStatus(turns.last?.status == .running ? .running : .idle)
-        // The daemon re-sends these with every attach and turn; a write of the same value
-        // still re-renders every reader (the composer's model and mode menus).
+            summary.status = turns.last?.status == .running ? .running : .idle
         case .modelsAvailable(let models, let current):
-            assign(\.models, models)
-            assign(\.currentModelID, current)
+            self.models = models
+            currentModelID = current
         case .modesAvailable(let modes, let current):
-            assign(\.offeredModes, modes)
-            assign(\.modes, ACPMode.phoneChoices(modes, current: current, fullAccess: fullAccess))
-            assign(\.currentModeID, current)
+            offeredModes = modes
+            self.modes = ACPMode.phoneChoices(modes, current: current, fullAccess: fullAccess)
+            currentModeID = current
         case .earlierHistory(let earlier):
             sourceHasEarlier = earlier
             refreshEarlierHistory()
@@ -1249,14 +1134,12 @@ public final class AgentChatStore {
         case .gapPage(let events, let done):
             fillGap(events, done: done)
         case .fullAccess(let on):
-            assign(\.fullAccess, on)
+            fullAccess = on
             // The refusal said Full access was off; a connection that says it is on ends it.
             if on, clientError == Self.fullAccessOffNotice || clientError == Self.fullAccessOffPromptNotice { clientError = nil }
-            assign(\.modes, ACPMode.phoneChoices(offeredModes, current: currentModeID, fullAccess: on))
-        case .footerFacts(let next):
-            assign(\.footerFacts, footerFacts.updated(with: next))
+            modes = ACPMode.phoneChoices(offeredModes, current: currentModeID, fullAccess: on)
         case .status(let status):
-            setStatus(status)
+            summary.status = status
             if status != .disconnected, wantsBookmarks { loadBookmarks() }
             // A dropped link can lose the request before the daemon accepts it, with
             // no error or retry record to clear the in-flight tap on reattach.
@@ -1296,18 +1179,9 @@ public final class AgentChatStore {
 
         case .subagentUpdate(let id, let update):
             guard let index = subagents.firstIndex(where: { $0.id == id }) else { return }
-            // A record that replays an item on disk is not added again at the end.
-            if let window = subagentSpills[id], Self.replaysSpilledItem(update, window.ids) { return }
             subagents[index].items.apply(update)
             if case .toolCall(let call) = update { subagents[index].action = call.title }
             if case .toolCallUpdate(let call) = update, let title = call.title { subagents[index].action = title }
-            // Past the window, the oldest rows go to disk. A trim that could not cut (a reader holds
-            // the window, a running call near the top) is tried again a page of items later, not
-            // per token: each try reads the rows.
-            if let limit = subagentWindowLimit, subagents[index].items.count > max(limit, subagentNextTrim[id] ?? 0) {
-                let count = subagents[index].items.count
-                subagentNextTrim[id] = trimSubagentWindow(id) > 0 ? nil : count + SubagentWindow.pageRows
-            }
         }
     }
 
@@ -1347,141 +1221,6 @@ public final class AgentChatStore {
         guard let spill, turnsOnDisk > 0, !isLoadingEarlier else { return }
         isLoadingEarlier = true
         restoreSpilled(await spill.pop())
-    }
-
-    // MARK: Subagent windows (SubagentWindow)
-
-    /// The most items a subagent holds in memory while nobody reads its older rows; nil holds
-    /// every item (tests that measure a transcript wholly in memory).
-    @ObservationIgnored var subagentWindowLimit: Int? = SubagentWindow.limit
-
-    /// Subagent `id` holds more items than its window.
-    func subagentOverWindow(_ id: String) -> Bool {
-        guard let limit = subagentWindowLimit, let agent = subagent(id) else { return false }
-        return agent.items.count > limit
-    }
-
-    /// A store that builds a page of history (or a gap's records) to move into this one. It keeps
-    /// every subagent item: a window there would put items in a spill that goes with that store.
-    private static func scratch(summary: AgentSessionSummary) -> AgentChatStore {
-        let store = AgentChatStore(source: EarlierHistorySource(summary: summary))
-        store.subagentWindowLimit = nil
-        return store
-    }
-
-    /// The item count at which a subagent's next streamed trim is tried, after one that cut nothing.
-    @ObservationIgnored private var subagentNextTrim: [String: Int] = [:]
-
-    /// Each subagent's older items on disk, made on its first trim.
-    @ObservationIgnored private var subagentSpills: [String: SubagentSpill] = [:]
-    /// Makes a subagent's spill (tests put it in their own folder).
-    @ObservationIgnored var makeSubagentSpill: @MainActor (String) -> RowSpill<[TurnItem]> = { _ in
-        // Rows are small next to turns; the cap is far above any subagent, so the spill never
-        // drops a page the reader could scroll back to.
-        .forThisRun("agent-subagent", scope: UUID().uuidString, pageSize: SubagentWindow.pageRows, maxRows: 100_000)
-    }
-
-    /// Items of subagent `id` on disk (none: its whole transcript is in memory).
-    func subagentItemsOnDisk(_ id: String) -> Int { subagentSpills[id]?.items ?? 0 }
-
-    /// Whether older items of subagent `id` wait on disk, none is on its way back, and a reader
-    /// away from its end holds the window. A reader on the end reads nothing older: a page brought
-    /// back under them would go to disk again at once (a transcript shorter than the read-ahead
-    /// would bring a page back and trim it on every pass).
-    func subagentCanLoadEarlier(_ id: String) -> Bool {
-        guard let window = subagentSpills[id], window.items > 0, !window.loading else { return false }
-        return subagentWindowHeld(id)
-    }
-
-    /// Subagent `id`'s older edge as a paged list draws it (``PagedListEdge``): `.more` while older
-    /// items wait on disk, `.loading` while a page of them is on its way back, `.end` once its first
-    /// item is in memory. The seam a ``PagedList`` `.up` transcript reads with
-    /// ``loadEarlierSubagentItems(_:)`` as its `loadMore`. Reading the spill never fails (a page it
-    /// cannot give back ends the edge), so there is no `.failed`.
-    func subagentOlderEdge(_ id: String) -> PagedListEdge {
-        guard let window = subagentSpills[id], window.items > 0 else { return .end }
-        return window.loading ? .loading : .more
-    }
-
-    private func subagentWindowHeld(_ id: String) -> Bool {
-        subagentHolders[id]?.contains { $0.owner != nil } == true
-    }
-
-    /// A transcript showing subagent `id` holds its window while the reader is away from its end:
-    /// they read its older rows, so none go to disk under them. Released (`holds` false, or the
-    /// owner gone), the window trims again.
-    func holdSubagentWindow(_ id: String, by owner: AnyObject, _ holds: Bool) {
-        var holders = subagentHolders[id] ?? []
-        holders.removeAll { $0.owner == nil || $0.owner === owner }
-        if holds { holders.append(WeakViewer(owner: owner)) }
-        subagentHolders[id] = holders.isEmpty ? nil : holders
-    }
-    /// The transcripts holding each subagent's window, weakly: one that goes stops holding.
-    @ObservationIgnored private var subagentHolders: [String: [WeakViewer]] = [:]
-
-    /// Moves the oldest items of subagent `id` to disk past ``SubagentWindow/limit``, keeping
-    /// `keeping` (whole rows; never a running call or an open ask, nor anything after it), unless a
-    /// reader holds its window or a page is on its way back.
-    @discardableResult
-    func trimSubagentWindow(_ id: String, keeping: Int = SubagentWindow.keep) -> Int {
-        guard subagentWindowLimit != nil, let index = subagents.firstIndex(where: { $0.id == id }), subagents[index].items.count > keeping else { return 0 }
-        if subagentWindowHeld(id) { return 0 }
-        if subagentSpills[id]?.loading == true { return 0 }
-        let items = subagents[index].items
-        let cut = SubagentWindow.cut(items, keeping: keeping)
-        guard cut > 0 else { return 0 }
-        let window = subagentSpills[id] ?? SubagentSpill(rows: makeSubagentSpill(id))
-        subagentSpills[id] = window
-        let rows = SubagentWindow.rows(items, cut: cut)
-        window.rows.push(rows.reversed())
-        window.items += cut
-        window.ids.formUnion(items[0..<cut].map(\.id))
-        subagents[index].items.removeFirst(cut)
-        return cut
-    }
-
-    /// The reader neared the oldest row of subagent `id` shown: the newest page on disk goes back
-    /// in front of it (the transcript keeps the reader's rows in place as it lands).
-    func loadEarlierSubagentItems(_ id: String) {
-        guard let window = subagentSpills[id], window.items > 0, !window.loading else { return }
-        window.loading = true
-        Task { @MainActor [weak self] in
-            let page = await window.rows.pop()
-            self?.restoreSubagentItems(id, page)
-        }
-    }
-
-    /// `loadEarlierSubagentItems`, returning once the page is in (tests).
-    func loadEarlierSubagentItemsNow(_ id: String) async {
-        guard let window = subagentSpills[id], window.items > 0, !window.loading else { return }
-        window.loading = true
-        restoreSubagentItems(id, await window.rows.pop())
-    }
-
-    /// A page of rows (newest first) goes back in front of the subagent's items.
-    private func restoreSubagentItems(_ id: String, _ page: [[TurnItem]]) {
-        guard let window = subagentSpills[id] else { return }
-        window.loading = false
-        let back = page.reversed().flatMap { $0 }
-        window.items = page.isEmpty ? 0 : max(0, window.items - back.count)
-        window.ids.subtract(back.map(\.id))
-        if window.items == 0 { window.ids = [] }
-        guard let index = subagents.firstIndex(where: { $0.id == id }) else { return }
-        let shown = Set(subagents[index].items.map(\.id))
-        let added = back.filter { !shown.contains($0.id) }
-        guard !added.isEmpty else { return }
-        subagents[index].items.insert(contentsOf: added, at: 0)
-    }
-
-    /// Whether `update` brings again an item that is on disk (a replay of the chat's log).
-    private static func replaysSpilledItem(_ update: ACPSessionUpdate, _ ids: Set<String>) -> Bool {
-        guard !ids.isEmpty else { return false }
-        switch update {
-        case .toolCall(let call): return ids.contains(TurnItem.tool(call).id)
-        case .toolCallUpdate(let call): return ids.contains("c-\(call.toolCallId)")
-        case .agentMessageChunk(_, let messageId?): return ids.contains("m-\(messageId)")
-        default: return false
-        }
     }
 
     // MARK: Spill
@@ -1671,7 +1410,7 @@ public final class AgentChatStore {
     /// history.
     private func prependEarlier(_ events: [AgentSessionEvent]) {
         guard !events.isEmpty else { return }
-        let older = AgentChatStore.scratch(summary: summary)
+        let older = AgentChatStore(source: EarlierHistorySource(summary: summary))
         older.nextFrame = nil
         older.apply(.batch(events))
         turnSeqs.merge(older.turnSeqs) { current, _ in current }
@@ -1743,7 +1482,7 @@ public final class AgentChatStore {
 
     private func openGap(before turnID: String) {
         if gapFiller != nil { closeGap() }
-        let filler = AgentChatStore.scratch(summary: summary)
+        let filler = AgentChatStore(source: EarlierHistorySource(summary: summary))
         filler.nextFrame = nil
         if let last = turns.last {
             // The gap's first records may continue this turn (its answer, its result).
@@ -1852,7 +1591,7 @@ public final class AgentChatStore {
                 let firstNewer = subagents.firstIndex { agent in agent.turnID.map { newer.contains($0) } ?? false } ?? subagents.count
                 var rebuiltAgents = filler.subagents
                 if !gapNewerAgentEvents.isEmpty, !rebuiltAgents.isEmpty {
-                    let rebuilt = AgentChatStore.scratch(summary: summary)
+                    let rebuilt = AgentChatStore(source: EarlierHistorySource(summary: summary))
                     rebuilt.nextFrame = nil
                     rebuilt.subagents = rebuiltAgents
                     for event in gapNewerAgentEvents { rebuilt.applyEvent(event) }
@@ -1975,11 +1714,7 @@ public final class AgentChatStore {
                 markdown += text
                 turns[last].items[item] = .message(id: id, markdown: markdown)
             } else {
-                // The same message going on after a row of its own between (an image it sent)
-                // takes a new id: two rows never share one.
-                var id = messageId ?? UUID().uuidString
-                if turns[last].items.contains(where: { $0.id == "m-\(id)" }) { id += "-#\(turns[last].items.count)" }
-                turns[last].items.append(.message(id: id, markdown: text))
+                turns[last].items.append(.message(id: messageId ?? UUID().uuidString, markdown: text))
             }
             currentMessageID = messageId
             startsNewAttempt = false
@@ -2007,17 +1742,29 @@ public final class AgentChatStore {
                 if !call.isRunning, call.endedAt == nil { call.endedAt = Date() }
                 return call
             }
+        case .plan(let entries):
+            guard var turn = turns.last else { return }
+            if let index = turn.items.firstIndex(where: { if case .plan = $0 { return true }; return false }) {
+                if entries.isEmpty {
+                    turn.items.remove(at: index)
+                } else if case .plan(let id, _) = turn.items[index] {
+                    turn.items[index] = .plan(id: id, entries: entries)
+                }
+            } else if !entries.isEmpty {
+                turn.items.append(.plan(id: UUID().uuidString, entries: entries))
+            }
+            turns[turns.count - 1] = turn
         case .availableCommands(let commands):
-            assign(\.availableCommands, commands)
+            availableCommands = commands
         case .currentMode(let mode):
-            assign(\.currentModeID, mode)
-            assign(\.modes, ACPMode.phoneChoices(offeredModes, current: mode, fullAccess: fullAccess))
+            currentModeID = mode
+            modes = ACPMode.phoneChoices(offeredModes, current: mode, fullAccess: fullAccess)
         case .configOptions(let options):
-            assign(\.configOptions, options)
+            configOptions = options
         case .usage(let used, let size):
-            if usage?.used != used || usage?.size != size { usage = (used, size) }
+            usage = (used, size)
         case .sessionInfo(let title):
-            if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty, title != sessionTitle { sessionTitle = title }
+            if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { sessionTitle = title }
         }
     }
 
@@ -2093,14 +1840,7 @@ extension AgentChatStore {
         if summary.status == .disconnected || isOffline && !awaitsFirstPrompt {
             return "Connecting to \(summary.macName)…"
         }
-        return showsStarting ? Self.startingText(summary) : "Loading chat…"
-    }
-
-    /// A start in progress: its first send still going, or a start whose Mac is reachable. A start
-    /// whose send is over while its Mac is unreachable loads like any chat, never "Starting <agent>…"
-    /// for good (live run 12: a task that never left the phone).
-    var showsStarting: Bool {
-        awaitsFirstPrompt || isStarting && !isOffline && summary.status != .disconnected
+        return isStarting || awaitsFirstPrompt ? Self.startingText(summary) : "Loading chat…"
     }
 
     /// "Starting Claude…"; the Mac's default agent, not named yet, is "Starting chat…".

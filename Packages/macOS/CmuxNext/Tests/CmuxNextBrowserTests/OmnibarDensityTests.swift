@@ -48,7 +48,7 @@ import Testing
         // 28 pt buttons (Lucas 2026-11-18: Compact's padding).
         let bar: CGFloat = preset == .cozy ? 34 : (28 / 0.9 * t * 2).rounded() / 2
         #expect(metrics.barHeight == bar && metrics.buttonSize == (preset == .cozy ? 28 : bar), "\(preset)")
-        let font = preset == .cozy ? 14 : CGFloat((10 - 0.31) / 0.70459 / 0.9) * t // Default: Chrome's 14 px
+        let font = preset == .cozy ? CGFloat((11 - 0.31) / 0.70459) : CGFloat((10 - 0.31) / 0.70459 / 0.9) * t
         #expect(abs(metrics.fontSize - font) < 0.000_001, "\(preset): the omnibar font is \(metrics.fontSize), want \(font)")
     }
 
@@ -57,7 +57,7 @@ import Testing
     @Test func defaultsOmnibarIsCompacts() {
         var compact = OmnibarMetrics(tokens: DensityPreset.compact.tokens)
         compact.barHeight = 34
-        compact.fontSize = 14 // Chrome 156's URL text (Chrome parity 2026-12-02)
+        compact.fontSize = CGFloat((11 - 0.31) / 0.70459)
         // Its star is 16 pt of ink on a 28 pt side, on a 28 pt plate: Compact's padding (Lucas 2026-11-18).
         compact.starIconSize = 28
         compact.starPlateSize = 28

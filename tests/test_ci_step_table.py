@@ -46,6 +46,14 @@ import ci_steps  # noqa: E402
 import crate_results  # noqa: E402
 from test_ci_post_merge_checks import BASE, branch_matches, load_workflows, triggers  # noqa: E402
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 
 class WebTestsLandGateTest(unittest.TestCase):
     """The four web test shards are tier 2 (cmuxterm-hq RFD 0200 rollback rule): a landing head whose change reaches
@@ -579,10 +587,12 @@ class NightlyGateTest(unittest.TestCase):
         # (ci/shell-guard-reads.txt, its `inputs_from`).
         self.assertEqual(only, ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
                                 "ios-link-echo-budget", "shell-guards-reading-changes", "phone-speed-icount"])
-        # A .sh file also routes two land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh) and
-        # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script).
+        # A .sh file also routes three land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh),
+        # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script) and, for one under
+        # scripts/, shell-no-here-strings (inputs scripts/**/*.sh).
         start, why, (jobs, only) = self.landing(["scripts/cmux-next/generate-third-party-notices.sh"])
-        gates = ["next-state-roots", "web-lint-hook-tests", "rust-notices", "bash32-scripts", "shell-guards-reading-changes"]
+        gates = ["next-state-roots", "web-lint-hook-tests", "rust-notices", "bash32-scripts", "shell-guards-reading-changes",
+                 "shell-no-here-strings"]
         self.assertIn(f"nightly gate: runs only {', '.join(gates)}", why["pr-pipeline.yml"])
         self.assertEqual((jobs, only), (["linux"], gates))
 
@@ -2880,14 +2890,24 @@ class MacJobTest(unittest.TestCase):
 
     def test_each_step_asks_the_router_first(self) -> None:
         table = ci_steps.load()
-        mac_steps = [s for s in table.steps.values() if s.job == "mac"]
-        steps = [s for s in mac_steps if s.klass == "pr"]
-        named = [s for s in mac_steps if s.klass == "named"]
-        self.assertEqual(sorted(s.name for s in steps), ["mac-fast-tier"])
-        self.assertLessEqual({"chat-renderer-placement", "lifecycle-accounts-walk"}, {s.name for s in named})
+        mac_steps = [step for step in table.steps.values() if step.job == "mac"]
+        steps = [step for step in mac_steps if step.klass == "pr"]
+        named = [step for step in mac_steps if step.klass == "named"]
+        self.assertLessEqual({"chat-renderer-placement", "lifecycle-accounts-walk"}, {step.name for step in named})
+        # The accounts walk (#70592) checks the published NIGHTLY, not the change: it runs only by name (`ci/run step`
+        # sets CI_STEP_NAMED), so a routed mac job (a pipeline change, an unknown diff) skips it on its first line.
         first = table.steps["lifecycle-accounts-walk"].run.strip().splitlines()[0]
         self.assertTrue(first.startswith('[ "${CI_STEP_NAMED:-}" = lifecycle-accounts-walk ] || '), first)
         self.assertTrue(first.endswith("exit 0; }"), first)
+        # head-compile.sh's verdict tests on macOS awk (the compile-check-fleet job reads verdicts on a Mac): routed by
+        # their own named files alone, no glob and no Swift tier, so the router has nothing to narrow.
+        own_file_step = table.steps["head-compile-verdicts-macos"]
+        self.assertEqual(sorted(step.name for step in steps), [own_file_step.name, "mac-fast-tier"])
+        self.assertTrue(own_file_step.inputs and own_file_step.blocks)
+        for path in own_file_step.inputs:
+            self.assertTrue((ROOT / path).is_file(), path)
+        self.assertNotIn("mac_tiers.py", own_file_step.run)
+        steps = [step for step in steps if step.name != own_file_step.name]
         canary = table.steps["swift-canary"]
         for step in steps + [canary]:
             with self.subTest(step=step.name):
@@ -3192,8 +3212,9 @@ class EnsureBun(unittest.TestCase):
         (self.dist / "SHASUMS256.txt").write_text(f"{'f' * 64}  other.zip\n{digest}  {name}.zip\n")
 
     def run_script(self) -> subprocess.CompletedProcess[str]:
-        env = {"PATH": f"{self.path_bin}:/usr/bin:/bin", "HOME": str(self.tmp), "RUNNER_TOOL_CACHE": str(self.cache),
-               "ENSURE_BUN_DIST": (self.tmp / "dist").as_uri()}
+        env = git_fixture_env.fixture_env({"PATH": f"{self.path_bin}:/usr/bin:/bin", "HOME": str(self.tmp),
+                                           "RUNNER_TOOL_CACHE": str(self.cache),
+                                           "ENSURE_BUN_DIST": (self.tmp / "dist").as_uri()})
         return subprocess.run(["bash", str(BUN_SCRIPT), BUN_VERSION, str(self.bin)], env=env, text=True,
                               capture_output=True, timeout=60)
 

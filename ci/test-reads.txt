@@ -311,7 +311,6 @@ Packages/iOS/CmuxConversation/Sources/**
 Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift
 Packages/iOS/CmuxMobileBilling/Sources/**
 Packages/iOS/CmuxMobileBilling/Sources/CmuxMobileBilling/BillingModel.swift
-Packages/iOS/CmuxMobileBilling/Sources/CmuxMobileBilling/BillingPurchaseAvailability.swift
 Packages/iOS/CmuxMobileBilling/Sources/CmuxMobileBilling/LiveStoreKitClient.swift
 Packages/iOS/CmuxMobileBilling/Sources/CmuxMobileBillingUI/MobilePlansView.swift
 Packages/iOS/CmuxMobileBilling/StoreKitTests/project.yml
@@ -476,7 +475,6 @@ backend/catalog/cloud-operations.json
 backend/catalog/cloud-relay-operations.json
 backend/chief-opencode/image/Dockerfile
 backend/db/migrations/0001_init.sql
-backend/packages/**
 ci/proof-record/schema.json
 ci/run
 ci/steps.d/**
@@ -488,7 +486,6 @@ cmux-next-ios/App/CmuxMobileApp-Production.entitlements
 cmux-next-ios/App/CmuxMobileApp-TestFlight-Links.entitlements
 cmux-next-ios/App/CmuxMobileApp-TestFlight.entitlements
 cmux-next-ios/App/CmuxMobileApp.swift
-cmux-next-ios/App/Localizable.xcstrings
 cmux-next-ios/App/PrivacyInfo.xcprivacy
 cmux-next-ios/AppStoreReview/**
 cmux-next-ios/AppStoreReview/known-blockers.json
@@ -514,6 +511,7 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsPages.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/BillingDemo.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RecoveryGalleryRoot.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift
+cmux-next-ios/CmuxMobileKit/Tests/**
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/LiveTests.swift
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/WorkspaceGroupTests.swift
 cmux-next-ios/FlowSuite/flows.json
@@ -541,13 +539,11 @@ cmux-next-ios/rust/crates/cmux-mobile-host/tests/host.rs
 cmux-next-ios/rust/crates/cmux-mobile-link-ffi/**
 cmux-next-ios/rust/crates/cmux-mobile-link-ffi/Cargo.toml
 cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/lib.rs
-cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json
 cmux-next-ios/rust/crates/cmux-mobile-link/**
 cmux-next-ios/rust/crates/cmux-mobile-link/Cargo.toml
 cmux-next-ios/rust/crates/cmux-mobile-link/src/dial/mod.rs
 cmux-next-ios/rust/crates/cmux-mobile-link/src/lib.rs
 cmux-next-ios/rust/crates/cmux-mobile-link/src/link.rs
-cmux-next-ios/rust/crates/cmux-mobile-link/tests/https_relay.rs
 cmux-next-ios/rust/crates/cmux-mobile-link/tests/roaming.rs
 cmux-next-ios/rust/scripts/build-xcframework.sh
 cmux-next-ios/rust/scripts/restore-ios-patch-lock.sh
@@ -576,6 +572,7 @@ cmux-tui/Cargo.toml
 cmux-tui/README.md
 cmux-tui/bindings/RELEASING.md
 cmux-tui/bindings/cpp/CMakeLists.txt
+cmux-tui/bindings/examples/rust-agent-screen-detection/Cargo.lock
 cmux-tui/bindings/go/raw/client.go
 cmux-tui/bindings/go/raw/generated_types.go
 cmux-tui/bindings/java/src/com/cmux/raw/AckTabNotificationsRequest.java
@@ -628,6 +625,7 @@ cmux-tui/crates/acpmux/src/hub/remote_table_bench.rs
 cmux-tui/crates/acpmux/src/hub/transfer_out.rs
 cmux-tui/crates/acpmux/src/lib.rs
 cmux-tui/crates/acpmux/src/peer.rs
+cmux-tui/crates/acpmux/src/qos.rs
 cmux-tui/crates/acpmux/src/rpc.rs
 cmux-tui/crates/acpmux/src/server/outbound_queue_tests/flood_bulk.rs
 cmux-tui/crates/acpmux/src/server/remote_guard.rs
@@ -724,6 +722,7 @@ cmux-tui/crates/cmux-terminal-projection/src/lib.rs
 cmux-tui/crates/cmux-transport/**
 cmux-tui/crates/cmux-transport/Cargo.toml
 cmux-tui/crates/cmux-tui-core/Cargo.toml
+cmux-tui/crates/cmux-tui-core/src/apps/supervisor.rs
 cmux-tui/crates/cmux-tui-core/src/browser.rs
 cmux-tui/crates/cmux-tui-core/src/journal_ingress.rs
 cmux-tui/crates/cmux-tui-core/src/lib.rs
