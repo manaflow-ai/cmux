@@ -1292,6 +1292,14 @@ fn browser_repl_tools_come_from_the_browser_host_catalog() {
     for name in &names {
         assert!(v2_tools::find(name).is_none(), "{name} collides with a daemon tool");
     }
+    // A Cloud machine serves its own browser host: cmux#71871's scope refused these as
+    // cloud.not_available and the image roll's agent tools probe went red.
+    for name in &names {
+        assert!(
+            cmux_host::cloud::agent_scope::mcp_allows(name),
+            "{name} is missing from cmux-host cloud/agent_scope.rs VERBS"
+        );
+    }
     let eval = browser_tools::find("browser_repl_eval").expect("eval").input_schema();
     assert_eq!(eval["required"], json!(["code"]));
     assert_eq!(eval["properties"]["timeoutMs"]["maximum"], 300000);

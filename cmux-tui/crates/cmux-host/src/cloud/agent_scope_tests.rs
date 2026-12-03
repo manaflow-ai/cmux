@@ -97,6 +97,7 @@ fn the_named_verbs_are_all_there() {
         "rename-workspace",
         "preview",
         "message-agent",
+        "browser",
     ] {
         assert!(VERBS.iter().any(|v| v.id == id), "{id}");
     }

@@ -144,10 +144,13 @@ harness's /rename); the person sees the new title.",
 server listening on PORT here, for one day; anyone with the link opens it.",
         cli: &["machine preview"],
         mcp: &["machine_preview"],
-        socket: &["machine_preview"],
+        // `preview` is cmux-host `cloud/preview.rs`'s share request (`cmux cloud preview`).
+        socket: &["machine_preview", "preview"],
         platform: &[
             "POST /v1/cloud/machines/{machine}/previews/refresh",
             "POST /v1/cloud/machines/{machine}/previews/{port}/links",
+            "PUT /v1/cloud/machines/{machine}/previews/{port}/grants",
+            "/v1/cloud/machines/{machine}/previews/{port}",
         ],
         state: State::Works,
     },
@@ -167,6 +170,26 @@ inbox) reach chats on this machine.",
 in the app.",
         cli: &["link access request"],
         mcp: &[],
+        socket: &[],
+        platform: &[],
+        state: State::Works,
+    },
+    Verb {
+        id: "browser",
+        line: "Browse from this machine: the browser_repl_* tools (browser_repl_open, \
+browser_repl_eval, browser_repl_close) open and drive a headless browser on this Cloud machine; \
+pages reach servers running here.",
+        cli: &[],
+        // The browser host's catalog (`spec/browser-host-operations.json`); cmux-tui's
+        // `cli::mcp::tests` checks every catalog tool is listed here.
+        mcp: &[
+            "browser_repl_open",
+            "browser_repl_eval",
+            "browser_repl_close",
+            "browser_repl_reset",
+            "browser_repl_list",
+            "browser_repl_guide",
+        ],
         socket: &[],
         platform: &[],
         state: State::Works,
