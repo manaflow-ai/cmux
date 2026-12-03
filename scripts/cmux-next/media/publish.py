@@ -204,10 +204,20 @@ def make_video(directory: Path, manifest: dict[str, Any], into: Path, pr_media: 
     # The rate is known, so nothing is probed: a native recording runs at the display's rate (a variable-rate
     # capture's average undercounts it, and must not cap the gif below 30), the still fallback at its measured one.
     source_rate = float(VIDEO_FPS) if native is not None else float(input_framerate(manifest))
-    for fps, width in pr_media.gif_attempts(GIF_WIDTHS, None, source_rate):
-        done = run(pr_media.gif_argv(mp4, gif, fps, width), capture_output=True, text=True, env=env)
-        if done.returncode == 0 and gif.is_file() and gif.stat().st_size <= pr_media.INLINE_MAX_BYTES - 512 * 1024:
-            return mp4, gif
+    # pr-media.py's two passes (the palette into a file, then the frames): memory stays flat however long the tour.
+    palette = into / ".tour.palette.png"
+    try:
+        for fps, width in pr_media.gif_attempts(GIF_WIDTHS, None, source_rate):
+            done = None
+            for argv in pr_media.gif_passes(mp4, palette, gif, fps, width):
+                done = run(argv, capture_output=True, text=True, env=env)
+                if done.returncode != 0:
+                    break
+            if done.returncode == 0 and gif.is_file() \
+                    and gif.stat().st_size <= pr_media.INLINE_MAX_BYTES - 512 * 1024:
+                return mp4, gif
+    finally:
+        palette.unlink(missing_ok=True)
     return mp4, None
 
 

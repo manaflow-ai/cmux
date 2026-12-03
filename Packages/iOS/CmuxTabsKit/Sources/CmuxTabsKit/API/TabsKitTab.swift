@@ -88,13 +88,8 @@ public struct TabsKitNavigationState: Hashable, Sendable {
     /// The content is zoomed in past its minimum zoom. A slow pinch-in then
     /// zooms the content instead of opening the tab grid.
     public var isZoomedIn: Bool
-    /// The page itself has back history (`canGoBack` may also mean Back leaves the tab).
-    /// The history-style prototypes (`TabsKitHistoryStyle`) read it.
-    public var canGoBackInPage: Bool
 
-    public init(canGoBack: Bool = false, canGoForward: Bool = false, isLoading: Bool = false, progress: Double = 1, isZoomedIn: Bool = false,
-                canGoBackInPage: Bool? = nil) {
-        self.canGoBackInPage = canGoBackInPage ?? canGoBack
+    public init(canGoBack: Bool = false, canGoForward: Bool = false, isLoading: Bool = false, progress: Double = 1, isZoomedIn: Bool = false) {
         self.canGoBack = canGoBack
         self.canGoForward = canGoForward
         self.isLoading = isLoading
@@ -151,24 +146,18 @@ public struct TabsKitMenuItem: Identifiable {
     public var id: String
     public var title: String
     public var systemImage: String
-    /// Nil: `systemImage` is an SF Symbol. Set: `systemImage` names a custom symbol in this
-    /// bundle's asset catalog (a drawing of the app's own, e.g. its fork glyph).
-    public var symbolBundle: Bundle?
     public var isEnabled: Bool
     public var isDestructive: Bool
-    public var isSelected: Bool
     /// Runs after the menu starts closing.
     public var action: @MainActor () -> Void
 
-    public init(id: String? = nil, title: String, systemImage: String, symbolBundle: Bundle? = nil, isEnabled: Bool = true,
-                isDestructive: Bool = false, isSelected: Bool = false, action: @escaping @MainActor () -> Void) {
+    public init(id: String? = nil, title: String, systemImage: String, isEnabled: Bool = true, isDestructive: Bool = false,
+                action: @escaping @MainActor () -> Void) {
         self.id = id ?? title
         self.title = title
         self.systemImage = systemImage
-        self.symbolBundle = symbolBundle
         self.isEnabled = isEnabled
         self.isDestructive = isDestructive
-        self.isSelected = isSelected
         self.action = action
     }
 }

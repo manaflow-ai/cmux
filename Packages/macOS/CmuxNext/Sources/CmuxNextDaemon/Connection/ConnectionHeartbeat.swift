@@ -22,6 +22,13 @@ import CmuxNextCompat
 /// bridged connection, whose daemon this Mac cannot see, still closes after its
 /// misses, which emits `.disconnected` and reconnects.
 ///
+/// A local connection asks only while a request waits on a reply (cmux20-bench, 2026-12-02: an idle app asked
+/// `identify` every ~10.3 s and woke its reader and the daemon's two connection threads each time). A daemon
+/// that exits closes its socket, and EOF ends the connection with no ask; a stopped or wedged one matters only
+/// to a request that waits on it, and the first such request starts the asks (``LineTransport/onFirstPending(_:)``).
+/// Once nothing waits and the daemon answers, the asks stop. A bridged connection (`idleAsks`) always asks:
+/// its lost server sends no EOF for 10 minutes.
+///
 /// The counting is Rust's (`cmux_heartbeat_*`, cmux-daemon-conn-core src/heartbeat.rs); the timer, the ask
 /// and the observer stay here.
 final class ConnectionHeartbeat: Sendable {
@@ -32,6 +39,18 @@ final class ConnectionHeartbeat: Sendable {
     private let observer = Mutex<(@Sendable (Bool) -> Void)?>(nil)
     /// The waits ``untilSilent(_:)`` ends at the next not-answering verdict, by id.
     private let silentWaits = Mutex<(next: UInt64, ends: [UInt64: @Sendable () -> Void])>((0, [:]))
+    /// The current run of a local connection that rests while idle: its transport, interval, misses and run.
+    /// Nil while the run asks every interval (bridged), and once it ended.
+    private let resting = Mutex<Resting?>(nil)
+    /// True while the heartbeat's own `identify` waits: that wait starts no asks (``requestWaits(run:)``).
+    private let asking = Mutex(false)
+
+    private struct Resting: Sendable {
+        let transport: LineTransport
+        let interval: Duration
+        let misses: Int
+        let run: UInt64
+    }
 
     init(clock: any Clock<Duration> = ContinuousClock()) {
         // An ask may go up to 5 s early on a wake that already happened (``WakeCoalescer``): at idle the
@@ -87,22 +106,41 @@ final class ConnectionHeartbeat: Sendable {
         for end in ends { end() }
     }
 
-    /// Starts asking on `transport`; a later start (a reconnect) or `stop`
-    /// ends the earlier run, and a closed transport ends it after its misses.
-    func start(_ transport: LineTransport, every interval: Duration, misses limit: Int) {
+    /// Starts watching `transport`; a later start (a reconnect) or `stop` ends the earlier run, and a closed
+    /// transport ends it after its misses. With `idleAsks` (a bridged connection) it asks every interval; without,
+    /// only while a request waits on a reply.
+    func start(_ transport: LineTransport, every interval: Duration, misses limit: Int, idleAsks: Bool = false) {
         let (run, told) = state.withLock { beat -> (UInt64, Bool) in
             var told = false
             let run = cmux_heartbeat_start(&beat, &told)
             return (run, told)
         }
         if told { tell(true) }
-        schedule(transport, every: interval, misses: limit, run: run)
+        guard !idleAsks else {
+            resting.store(nil)
+            transport.onFirstPending(nil)
+            schedule(transport, every: interval, misses: limit, run: run)
+            return
+        }
+        timer.cancel()
+        resting.store(Resting(transport: transport, interval: interval, misses: limit, run: run))
+        transport.onFirstPending { [weak self] in self?.requestWaits(run: run) }
+        if transport.pendingWaiterCount > 0 { schedule(transport, every: interval, misses: limit, run: run) }
     }
 
     func stop() {
         let told = state.withLock { cmux_heartbeat_stop(&$0) }
+        if let rest = resting.withLock({ rest -> Resting? in defer { rest = nil }; return rest }) {
+            rest.transport.onFirstPending(nil)
+        }
         timer.cancel()
         if told { tell(true) }
+    }
+
+    /// A request started waiting on an idle local connection: ask from now on, unless asks already run.
+    private func requestWaits(run: UInt64) {
+        guard !asking.load(), let rest = resting.load(), rest.run == run, !timer.isScheduled else { return }
+        schedule(rest.transport, every: rest.interval, misses: rest.misses, run: run)
     }
 
     private func schedule(_ transport: LineTransport, every interval: Duration, misses limit: Int, run: UInt64) {
@@ -113,9 +151,11 @@ final class ConnectionHeartbeat: Sendable {
 
     private func tick(_ transport: LineTransport, every interval: Duration, misses limit: Int, run: UInt64) async {
         guard !transport.isClosed else { return }
+        asking.store(true)
         let answered = (try? await transport.request(cmd: IdentifyRequest.command, timeout: interval) { id in
             try WireCoding.encodeRequest(IdentifyRequest(), id: id)
         }) != nil
+        asking.store(false)
         let peerAlive = transport.peerProcessIsAlive
         let step = state.withLock { cmux_heartbeat_tick(&$0, run, answered, Int64(clamping: limit), peerAlive) }
         switch step.action {
@@ -124,6 +164,9 @@ final class ConnectionHeartbeat: Sendable {
         case 2:
             if step.tell { tell(step.answering) }
             if !step.answering { endSilentWaits() }
+            // A resting local connection whose daemon answers and on which nothing waits stops asking; the next
+            // request that waits starts the asks again (``requestWaits(run:)``).
+            if step.answering, transport.pendingWaiterCount == 0, resting.load()?.run == run { return }
             schedule(transport, every: interval, misses: limit, run: run)
         default: // a later start or a stop ended the run
             return

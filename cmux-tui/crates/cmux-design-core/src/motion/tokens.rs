@@ -240,7 +240,7 @@ pub const OTHER_TUNABLES: [(&str, f64); 18] = [
     ("panelCloseScale", 0.98),
     ("popupOpenScale", 0.95),
     ("popupCloseScale", 0.97),
-    ("agentCursorGlideScale", 0.5),
+    ("agentCursorGlideScale", 1.0),
     ("agentCursorGlideMax", 0.24),
     ("launchMarkDelay", 0.15),
     ("launchTextDelay", 1.2),

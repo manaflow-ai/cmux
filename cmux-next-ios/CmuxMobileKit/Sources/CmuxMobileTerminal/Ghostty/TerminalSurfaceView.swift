@@ -68,8 +68,8 @@ final class TerminalSurfaceView: UIView {
     private(set) var draws = 0
     /// The last row given to `scroll(toRow:)`.
     private var pinnedRow: Int?
-    /// The font size the surface was built with or last set to (``wantedFontSize()``).
-    private(set) var fontSize = Double(CmuxMobilePreferences.terminalFontSize())
+    /// The font size the surface was built with or last set to (Settings → Terminal).
+    private var fontSize = CmuxMobilePreferences.terminalFontSize()
     private var defaultsObserver: (any NSObjectProtocol)?
     /// Predictive local echo (`TerminalSurfacePrediction`), made with the surface.
     private(set) var prediction: TerminalSurfacePrediction?
@@ -82,19 +82,6 @@ final class TerminalSurfaceView: UIView {
     private(set) var hostTheme: CmuxMobileTerminalTheme?
     /// The theme given to Ghostty last (the surface may not exist when ``hostTheme`` changes).
     private var surfaceTheme: CmuxMobileTerminalTheme?
-    /// Whether ``surfaceTheme`` went to Ghostty see-through.
-    private var surfaceSeeThrough = false
-    /// Whether the page under the terminal shows its Mac's wallpaper (``CmuxMobileMacTheme/wallpaper``):
-    /// the default background is then transparent, so the picture and its tint show behind the
-    /// cells, as on the Mac. The page paints the ground (`TerminalGroundView`); the cells keep their colors.
-    var seeThrough = false {
-        didSet {
-            guard seeThrough != oldValue else { return }
-            isOpaque = !seeThrough
-            if let hostTheme { backgroundColor = seeThrough ? .clear : hostTheme.backgroundColor }
-            applyHostTheme()
-        }
-    }
     /// The shown theme changed: the page around the surface repaints with it.
     var onHostTheme: ((CmuxMobileTerminalTheme) -> Void)?
     private var themeObserver: (any NSObjectProtocol)?
@@ -106,28 +93,6 @@ final class TerminalSurfaceView: UIView {
         isAccessibilityElement = true
         accessibilityLabel = "Terminal"
         accessibilityTraits = .allowsDirectInteraction
-    }
-
-    /// The surface spans the whole scroll document (scrollback plus a held host grid),
-    /// so its own frame runs far above the screen: a 2416 pt surface read back at
-    /// y = -1624 on a 874 pt phone. VoiceOver then aims its activation point at the
-    /// frame's centre, off screen, and frame-filtered walks drop the element. The
-    /// element is the part a person can see: the bounds clipped by every clipping
-    /// ancestor and the window.
-    override var accessibilityFrame: CGRect {
-        get {
-            guard let window else { return super.accessibilityFrame }
-            var visible = bounds
-            var ancestor = superview
-            while let clip = ancestor {
-                if clip.clipsToBounds { visible = visible.intersection(clip.convert(clip.bounds, to: self)) }
-                ancestor = clip.superview
-            }
-            visible = visible.intersection(convert(window.bounds, from: window))
-            guard !visible.isNull, !visible.isEmpty else { return super.accessibilityFrame }
-            return UIAccessibility.convertToScreenCoordinates(visible, in: self)
-        }
-        set { super.accessibilityFrame = newValue }
     }
 
     @available(*, unavailable)
@@ -183,7 +148,7 @@ final class TerminalSurfaceView: UIView {
         config.platform = ghostty_platform_u(ios: ghostty_platform_ios_s(uiview: Unmanaged.passUnretained(self).toOpaque()))
         config.userdata = Unmanaged.passUnretained(box).toOpaque()
         config.scale_factor = Double(renderScale)
-        fontSize = wantedFontSize()
+        fontSize = CmuxMobilePreferences.terminalFontSize()
         config.font_size = Float(fontSize)
         config.io_mode = GHOSTTY_SURFACE_IO_MANUAL_MIRROR
         config.io_write_userdata = Unmanaged.passUnretained(box).toOpaque()
@@ -256,12 +221,7 @@ final class TerminalSurfaceView: UIView {
         ghostty_surface_set_focus(surface, visible)
         // Seen again: a frame of what was parsed while hidden (no batch asks
         // for one then, `setNeedsTerminalDraw`).
-        if visible {
-            ghostty_surface_refresh(surface)
-            #if DEBUG
-            ResumeMarks.shared?.note("surface_shown")
-            #endif
-        }
+        if visible { ghostty_surface_refresh(surface) }
     }
 
     private func observeAppState() {
@@ -295,8 +255,7 @@ final class TerminalSurfaceView: UIView {
         ) { [weak self] note in
             let macID = note.userInfo?[CmuxMobileTerminalThemes.macIDKey] as? String
             MainActor.assumeIsolated {
-                // No Mac id: Match Mac theme flipped, so every terminal recolors.
-                guard let self, macID == nil || macID == self.themeMacID || self.themeMacID == nil else { return }
+                guard let self, macID == self.themeMacID || self.themeMacID == nil else { return }
                 self.applyHostTheme()
             }
         }
@@ -309,19 +268,13 @@ final class TerminalSurfaceView: UIView {
         guard let theme = CmuxMobileTerminalThemes.shared.theme(for: themeMacID) else { return }
         if theme != hostTheme {
             hostTheme = theme
-            backgroundColor = seeThrough ? .clear : theme.backgroundColor
+            backgroundColor = theme.backgroundColor
             prediction?.setColors(background: theme.backgroundColor, foreground: theme.foregroundColor)
             onHostTheme?(theme)
-            // The Mac's terminal font size came with it: resize first (which applies the theme).
-            if surface != nil, wantedFontSize() != fontSize {
-                applyFontSize()
-                return
-            }
         }
-        guard theme != surfaceTheme || seeThrough != surfaceSeeThrough, let surface, let app,
-              let config = app.themedConfig(theme, fontSize: fontSize, seeThrough: seeThrough) else { return }
+        guard theme != surfaceTheme, let surface, let app,
+              let config = app.themedConfig(theme, fontSize: Double(fontSize)) else { return }
         surfaceTheme = theme
-        surfaceSeeThrough = seeThrough
         let ref = SurfaceRef(surface)
         let themed = ConfigRef(config)
         outputQueue.async {
@@ -340,15 +293,8 @@ final class TerminalSurfaceView: UIView {
         }
     }
 
-    /// The size the terminals draw at: the Mac's (`look.terminal_font.size`) while its theme
-    /// shows, else the phone's own Settings → Terminal size.
-    func wantedFontSize() -> Double {
-        CmuxMobileTerminalThemes.shared.theme(for: themeMacID)?.fontSize
-            ?? Double(CmuxMobilePreferences.terminalFontSize())
-    }
-
     private func applyFontSize() {
-        let size = wantedFontSize()
+        let size = CmuxMobilePreferences.terminalFontSize()
         guard let surface, size != fontSize else { return }
         fontSize = size
         viewportEpoch += 1
@@ -811,13 +757,7 @@ final class TerminalSurfaceView: UIView {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.presents += 1
-                #if DEBUG
-                TerminalModel.debugPresentsTotal += 1
-                #endif
                 self.presentPending = true
-                #if DEBUG
-                ResumeMarks.shared?.note("terminal_contents")
-                #endif
                 self.observeCommits()
             }
         }

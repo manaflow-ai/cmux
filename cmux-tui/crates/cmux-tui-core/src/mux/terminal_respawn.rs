@@ -656,6 +656,9 @@ impl Mux {
         if self.shutting_down.load(Ordering::Acquire) {
             return Ok(None);
         }
+        // Owners that exited before this moment (past the exit grace) are
+        // not resumed; a new shell's prompt may note the lost ones after it.
+        let started_ms = program_resume::now_ms();
         let old_runtime = plan.old_runtime.take();
         // A user restart may replace a runtime whose host still runs (a
         // process end kept by `on_exit` keep keeps its host until the last
@@ -680,7 +683,9 @@ impl Mux {
         // first shell starts as a new tab's does, with no marker line.
         let never_started = self.lazy_never_started(&plan.terminal_id);
         let seed_source = if never_started { None } else { self.previous_screen(&plan) };
-        let mut launch = self.respawn_launch(&plan, record.as_ref(), seed_source, geometry);
+        let program = self.program_resume_candidate(&plan.terminal_id, started_ms);
+        let mut launch =
+            self.respawn_launch(&plan, record.as_ref(), program.as_ref(), seed_source, geometry);
         if never_started {
             launch.seed.clear();
             // From its first start on it is an ordinary terminal.
@@ -803,8 +808,19 @@ impl Mux {
             &plan.terminal_id,
             record.as_ref(),
             crate::user_settings::resume_agents(),
+            program.as_ref().filter(|_| crate::user_settings::resume_agents()),
             freed_last,
         );
+        if let Some(program) = program.as_ref() {
+            let kind = prefill.as_ref().map(|prefill| prefill.kind);
+            eprintln!(
+                "cmux-tui: terminal {} has a program resume record; respawn prefills {kind:?}",
+                plan.terminal_id
+            );
+            if kind == Some(Prefilled::Program) {
+                self.mark_program_resuming(&plan.terminal_id, program.owner_pid);
+            }
+        }
         Ok(Some((surface, prefill)))
     }
 

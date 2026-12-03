@@ -302,7 +302,7 @@ test("a plan refusal shows the pricing card: cmux NEXT Plus, Pro and Max with Su
   expect(html).toContain("Machines up to 8 vCPU and 32 GB memory");
   expect(html).toContain("cmux NEXT Max");
   expect(html).toContain("$200 / month");
-  expect(html).toContain("Machines up to 16 vCPU and 64 GB memory");
+  expect(html).toContain("Machines up to 32 vCPU and 64 GB memory");
   // The first plan's Subscribe leads, and only it.
   expect(html).toMatch(
     /data-action="subscribe" data-plan="next_plus"[^>]*data-role="default"[^>]*>Subscribe<\/button>/,

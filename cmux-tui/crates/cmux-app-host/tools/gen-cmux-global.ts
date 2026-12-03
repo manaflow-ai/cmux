@@ -204,6 +204,13 @@ function tsType(t: TypeIR | undefined, depth = 0): string {
     case "map": return `Record<string, ${tsType(t.values as TypeIR, depth + 1)}>`
     case "nullable": return `${tsType((t.value as TypeIR) ?? (t.inner as TypeIR), depth + 1)} | null`
     case "enum": return (t.values as string[]).map((v) => JSON.stringify(v)).join(" | ") || "string"
+    case "union": {
+      // A union of wire strings (a decimal offset or "end") is that string union; any other
+      // union stays unknown here.
+      const variants = (t.variants as TypeIR[]) ?? []
+      const text = (v: TypeIR) => v.kind === "enum" || (v.kind === "primitive" && tsType(v, depth + 1) === "string")
+      return variants.length && variants.every(text) ? variants.map((v) => tsType(v, depth + 1)).join(" | ") : "unknown"
+    }
     case "object": return objectType(t.fields as Record<string, Field> | undefined, depth)
     case "apply": return `Cmux.${t.name as string}<${((t.arguments as TypeIR[]) ?? []).map((a) => tsType(a, depth + 1)).join(", ")}>`
     case "parameter": case "generic": case "param": return (t.name as string) ?? "unknown"

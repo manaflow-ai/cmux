@@ -1,13 +1,14 @@
 /// `browser.links` in cmux.json: what modified link clicks do in browser
-/// tabs of both engines. Chrome's defaults, except Command-click, which opens
-/// the link where `layout.linkPlacement` puts every link (`linkPlacement`:
-/// by default the pane right of the page, else a new split there; user
-/// 2026-10-20: "cmd click on links needs to always open in the right"):
+/// tabs of both engines. Chrome's defaults: Command-click and middle click
+/// open a background tab right after the page, Shift-Command-click a selected
+/// one (user 2026-12-01: "we need to match chrome's behavior"; from
+/// 2026-10-20 to then Command-click defaulted to `linkPlacement`, where
+/// `layout.linkPlacement` puts every link, which is still a choice):
 ///
 /// ```jsonc
 /// "browser": {
 ///   "links": {
-///     "cmdClick": "linkPlacement",
+///     "cmdClick": "backgroundTab",
 ///     "cmdShiftClick": "foregroundTab",
 ///     "shiftClick": "newWindow",
 ///     "optionClick": "download",
