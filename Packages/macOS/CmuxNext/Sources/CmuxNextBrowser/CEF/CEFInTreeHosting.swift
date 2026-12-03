@@ -86,10 +86,13 @@ final class CEFInTreeHosting {
     weak var view: CEFHostView?
     /// The page container, made on the first request and kept for the host's life.
     private(set) var container: CEFInTreePageView?
-    /// The page's view as the fork returned it (its `WebContentsViewCocoa`); nil while not in tree.
-    private(set) var page: NSView?
+    /// The page's view as the fork returned it (its `WebContentsViewCocoa`); nil while not in tree, and then the container
+    /// covers nothing (``willPresent(browser:)``).
+    private(set) var page: NSView? {
+        didSet { if page == nil { container?.cover(nil) } }
+    }
     private(set) var browser: Int32?
-    private var calls: CEFInTreeCalls?
+    private(set) var calls: CEFInTreeCalls?
     private var retryArmed = false
     private var scheduled = false
     /// The fork refused this host's page twice: the page went back to its own window (layer hosting).
@@ -118,6 +121,11 @@ final class CEFInTreeHosting {
     /// Whether the page is in the tree now.
     var isInTree: Bool { page != nil }
 
+    /// Whether in-tree hosting owns the page window: from ``pageWindowCreated(browser:calls:)`` (before its request
+    /// runs, and through a refusal's retry) until a fallback or ``stop()``. The fork never orders an owned page window
+    /// in over the host view (``CEFHostView/cmuxHoldsPageWindow()``).
+    var holdsPageWindow: Bool { calls != nil }
+
     /// A new page window over the view; `calls` nil: the engine has no in-tree calls.
     /// - Returns: Whether in-tree hosting owns this page window (the caller then gives layer hosting no fork).
     @discardableResult
@@ -135,6 +143,8 @@ final class CEFInTreeHosting {
     /// A tab of the page window shows: an armed retry runs; a page whose content view left the container (a tab
     /// activation moved Chromium's contents view) is put back.
     func pageShown(browser: Int32) { // perf-hot: 10ms tab-switch (every Chromium tab show)
+        // First, before any return: the presented tab's page shows, so a cover of the page before it ends.
+        container?.cover(nil)
         guard let calls else { return }
         let shownBefore = self.browser
         self.browser = browser
@@ -400,6 +410,11 @@ final class CEFInTreeHosting {
 }
 
 extension CEFHostView {
+    /// Read by the fork (`-cmuxHoldsPageWindow`, cef#82) on each window-path update: never order the page window in
+    /// while in-tree hosting holds it (an empty page window showed for a frame at each page creation, as the request
+    /// runs at the end of that turn, and when in-tree hosting ended). An engine without cef#82 never asks.
+    @objc func cmuxHoldsPageWindow() -> Bool { inTree.holdsPageWindow }
+
     /// A new page window over this view (a pane's Chromium window, a docked DevTools): in the tree when in-tree pages
     /// are on and the engine has the calls (no layer hosting, detached hosting or resize sync for it), else hosted in
     /// the window's layers as before. A page the fork refuses twice goes back to layer hosting.
@@ -412,6 +427,8 @@ extension CEFHostView {
         inTree.fallBack = { [weak self] in
             guard let self else { return }
             self.layerHosting.pageWindowCreated(browser: self.inTree.browser ?? browser, fork: fork)
+            // The fork kept the page window out while in-tree hosting held it (`cmuxHoldsPageWindow`): it shows now.
+            self.postGeometryChange()
         }
     }
 }

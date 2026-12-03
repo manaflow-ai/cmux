@@ -10,7 +10,7 @@ import Testing
 /// to its own window (`CEFInTreeHosting.fellBack`). The window's overlay layer must serve it as with the mode off (the
 /// planes and the presented overlays in the panel above it, the divider catchers on), not force the in-window placement
 /// under it; and it counts the window once (`InTreeRetiredGuards.dividerCatchers`) and names it in `debug.layers`.
-@MainActor @Suite(.serialized, .closesItsWindows) struct InTreePageWindowPlacementTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesHeld) struct InTreePageWindowPlacementTests {
     private func window() -> ShellWindow {
         _ = NSApplication.shared
         let window = ShellWindow(contentRect: CGRect(x: 200, y: 200, width: 800, height: 500), styleMask: [.titled, .resizable],

@@ -519,7 +519,7 @@ jobs:
               echo "::warning::No last successful push run of $workflow_file on $BRANCH; running everything."
               run_everything
             fi
-            if ! git fetch --no-tags --depth=1 --filter=blob:none origin "$last" \
+            if ! git fetch --no-tags --no-recurse-submodules --depth=1 --filter=blob:none origin "$last" \
                 || ! git diff --name-only --no-renames "$last" HEAD > "${RUNNER_TEMP}/changed-files.txt"; then
               echo "::warning::Could not diff $last..HEAD; running everything."
               run_everything

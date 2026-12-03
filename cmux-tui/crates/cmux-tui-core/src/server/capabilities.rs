@@ -302,6 +302,7 @@ pub fn build_capabilities() -> Vec<&'static str> {
             && *capability != crate::blob_fetch::BLOB_FETCH_CAPABILITY
             && *capability != crate::projection::PROJECTION_CAPABILITY
             && *capability != crate::projection::PROJECTION_EXTEND_CAPABILITY
+            && *capability != crate::projection::PROJECTION_HEAD_ONLY_CAPABILITY
             && *capability != crate::live_sync::CAPABILITY
             && *capability != BROWSER_RUNTIME_CAPABILITY
     });
@@ -437,6 +438,7 @@ pub(super) fn advertised_capabilities(
         FRONTEND_BROWSER_TABS_CAPABILITY,
         FRONTEND_BROWSER_HISTORY_CAPABILITY,
         FRONTEND_BROWSER_TAB_PROFILE_CAPABILITY,
+        frontend_browser_history::FRONTEND_BROWSER_TAB_ENGINE_CAPABILITY,
         TAB_DRAG_CAPABILITY,
         TAB_WORKSPACE_NAME_CAPABILITY,
         WORKSPACE_NAME_SOURCE_CAPABILITY,

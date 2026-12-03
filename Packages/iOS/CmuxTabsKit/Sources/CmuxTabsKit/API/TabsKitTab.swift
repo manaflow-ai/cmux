@@ -88,13 +88,8 @@ public struct TabsKitNavigationState: Hashable, Sendable {
     /// The content is zoomed in past its minimum zoom. A slow pinch-in then
     /// zooms the content instead of opening the tab grid.
     public var isZoomedIn: Bool
-    /// The page itself has back history (`canGoBack` may also mean Back leaves the tab).
-    /// The history-style prototypes (`TabsKitHistoryStyle`) read it.
-    public var canGoBackInPage: Bool
 
-    public init(canGoBack: Bool = false, canGoForward: Bool = false, isLoading: Bool = false, progress: Double = 1, isZoomedIn: Bool = false,
-                canGoBackInPage: Bool? = nil) {
-        self.canGoBackInPage = canGoBackInPage ?? canGoBack
+    public init(canGoBack: Bool = false, canGoForward: Bool = false, isLoading: Bool = false, progress: Double = 1, isZoomedIn: Bool = false) {
         self.canGoBack = canGoBack
         self.canGoForward = canGoForward
         self.isLoading = isLoading

@@ -343,9 +343,12 @@ final class CEFHostView: NSView {
         // A page parked away comes back when its view does (`CEFLayerHosting.isParkedAway`): its geometry no fork reads.
         if layerHosting.isParkedAway { layerHosting.placementChanged() }
         // In tree the page is this view's own subview: the fork's update of it (`-updateDetached`) reads no occlusion or
-        // clip, and it already runs on every frame notice of this view and its ancestors and on the window's move,
-        // resize and screen notices, which the fork observes itself. A post here only repeated that update (a headless
-        // window frame and a Views layout of the hidden Browser view) once more per page per motion frame. A show
+        // clip, and the fork already observes the frame notices of this view and its ancestors and the window's move,
+        // resize and screen notices itself. Since cef-157.0.0-cmux.59 it queues that update to one pass per run-loop
+        // turn, before the Core Animation commit, and moves the hidden Browser's headless widget only once the rect
+        // has rested 100 ms (at least every 500 ms; input, the end of a live resize, page focus and the active call
+        // bring it up to date first: the fork's CMUX.md G5). A post here only queued that update (a headless window
+        // frame and a Views layout of the hidden Browser view) once more per page per motion frame. A show
         // (`CEFPaneHost.showBrowser`) and a spring's landing (`paneMotionSettled`) still post.
         if inTree.isInTree, !force {
             Self.trackerStats.inTreeGeometrySkips += 1
@@ -372,8 +375,9 @@ final class CEFHostView: NSView {
             return
         }
         postGeometryChange()
-        // The fork updates inside the post; a hidden or not yet created page reads nothing
-        // there, so what it was told is recorded here (a still hidden page has nothing new).
+        // The post hands the fork its update, which it applies in the turn's pass before the Core Animation commit
+        // (cef-157.0.0-cmux.59, CMUX.md G5); a hidden or not yet created page reads nothing then, so what it was
+        // told is recorded here (a still hidden page has nothing new).
         readGeometry = now
         readPlacement = key
     }
