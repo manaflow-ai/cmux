@@ -378,6 +378,7 @@
         "!webviews/src/**/*.test.ts",
         "!webviews/src/**/*.test.tsx",
         "!webviews/src/**/*.md",
+        "!webviews/src/pages/settings/testDom.ts",
         "webviews/src/gallery/fixtures/**",
         "webviews/dev-server/**",
         "webviews/scripts/gallery/entries.ts",
