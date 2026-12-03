@@ -13,7 +13,7 @@ extension CMUXCLI {
         mappedPID: Int?,
         inferredPID: Int?
     ) -> Int? {
-        agentName == "codex"
+        agentName == "codex" || agentName == "antigravity"
             ? inferredPID ?? mappedPID
             : mappedPID ?? inferredPID
     }
