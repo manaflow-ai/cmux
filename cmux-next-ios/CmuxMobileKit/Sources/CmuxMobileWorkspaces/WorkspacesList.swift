@@ -77,6 +77,8 @@ public struct WorkspacesList: View {
     /// The rows' status gutter (32 pt at Large): the separators, section
     /// titles, group titles and Mac lines start after it, at the text column.
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// Room the floating New Task button needs under the last row.
+    @Environment(\.cmuxMobileFloatingBottomRoom) private var bottomRoom
     private var gutter: CGFloat { CmuxMobileListColumn.plain(typeSize).text }
     /// Scrolls the list and reads its visible area (unfolding scrolls when the first new row would
     /// open below it, Reveal in List, the close popover at accessibility sizes).
@@ -751,6 +753,9 @@ public struct WorkspacesList: View {
         // The list stays a list with no rows (the page's own empty state draws over it), so the
         // search drawer, pull to refresh and the reader's place live through an empty search.
         .pagedHeader { Color.clear.frame(height: 0) }
+        // Room under the last row for the New Task button that floats over the list's bottom, so the
+        // last rows scroll clear of it (the old list's bottom inset).
+        .pagedFooter { Color.clear.frame(height: bottomRoom).accessibilityHidden(true) }
         .pagedSectionSpacing(Self.sectionSpacing)
         // Close and Rename, trailing only (a rightward swipe from the leading edge is the team
         // sidebar's); a full swipe does nothing, as before.
@@ -763,15 +768,15 @@ public struct WorkspacesList: View {
         .pagedProbe(listProbe)
         .pagedRefreshIfLive(refresh)
         .pagedIdentifier("workspaces.list")
+        // The screen's content scroll view, so the search drawer, the navigation bar's scroll edge and
+        // the tab bar's minimize on scroll follow the list (lib request I7-3 would do this in PagedList).
+        .background { ContentScrollViewClaim(identifier: "workspaces.list") }
         .onChange(of: searching) { _, now in
             if now {
                 feeds.startSearch(reading: feeds.main.readingRow(listControl, probe: listProbe))
             } else if let row = feeds.endSearch() {
                 // The list where it was before the search (WS-5, WS-PAGE-29), once its rows are back.
-                Task { @MainActor in
-                    await Task.yield()
-                    listControl.scrollTo(row, at: .top, animated: false)
-                }
+                host.scrollWhenHeld(row, at: .top, animated: false)
             }
         }
     }
@@ -908,16 +913,32 @@ public struct WorkspacesList: View {
             // The list applies a filter or fold change on the next turn; the row exists then. A row
             // far from the reader is read into the list's window first.
             await Task.yield()
-            await feeds.main.bringIntoWindow(id)
-            for _ in 0..<30 where listControl.frame(of: id) == nil { try? await Task.sleep(for: .milliseconds(16)) }
+            feeds.main.bringIntoWindow(id)
             // Reduce Motion: the list jumps there. The fill is a fade, not motion: kept either way.
-            listControl.scrollTo(id, at: .center, animated: !UIAccessibility.isReduceMotionEnabled) { result in
+            scrollWhenHeld(id, at: .center, animated: !UIAccessibility.isReduceMotionEnabled) { result in
                 guard result == .arrived else { return }
                 revealFlash = ws.id
                 Task { @MainActor in
+                    // The fill holds a moment, then fades (the row's own fade).
                     try? await Task.sleep(for: .milliseconds(400))
                     revealFlash = nil
                 }
+            }
+        }
+    }
+
+    /// Scrolls the list to row `id` once the list holds it: a row just read into the model's window
+    /// reaches the list a run-loop turn or two later (the model applies once per turn, then the list
+    /// draws it), so a `notHeld` asks again on the next turns, a few times, never on a timer.
+    func scrollWhenHeld(_ id: String, at position: PagedListScrollPosition, animated: Bool, tries: Int = 8,
+                        completion: ((PagedListScrollResult) -> Void)? = nil) {
+        listControl.scrollTo(id, at: position, animated: animated) { result in
+            guard result == .notHeld, tries > 1 else {
+                completion?(result)
+                return
+            }
+            DispatchQueue.main.async {
+                scrollWhenHeld(id, at: position, animated: animated, tries: tries - 1, completion: completion)
             }
         }
     }

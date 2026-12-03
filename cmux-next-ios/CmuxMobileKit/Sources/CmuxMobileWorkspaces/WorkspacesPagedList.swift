@@ -34,11 +34,13 @@ struct WorkspacesListEntry: Identifiable, Hashable, Codable, Sendable {
 /// Where the Workspaces list reads (``PagedListSource``): today, the whole list the Mac sends
 /// (`list-workspaces`), as the phone models it (``WorkspacesListModel``), a page at a time. When the
 /// Mac pages (`list-workspaces {window}`, paging-design.md §3.2) and the phone core's `paged_window`
-/// lands, this is the one type that changes: its pages come from the Mac.
+/// lands, this is the one type that changes: its pages come from the Mac, the cursor and has-more
+/// (`nextCursor`) are the Mac's, and ``publish(_:changed:)`` becomes the Mac's window edits.
 ///
 /// The rows the list has read are always a run from the top of the current order: a change
 /// (``publish(_:changed:)``) inserts, moves, redraws and removes inside that run, and a row past
-/// it waits for its page (the picker's rule, ``WorkspacePickerSource``).
+/// it waits for its page (the picker's rule, ``WorkspacePickerSource``). A page reads on from the
+/// run's last row, wherever a change left it.
 @MainActor
 final class WorkspacesListSource: PagedListSource {
     typealias Item = WorkspacesListEntry
@@ -52,10 +54,8 @@ final class WorkspacesListSource: PagedListSource {
     /// The rows the list holds, in its order (ids only), and each one's hash (a change changes it).
     private var listed = IDOrder()
     private var hashes: [String: Int] = [:]
-    /// Every row the last look saw: one not among them is new. Nil before the first read.
-    private var seen: Set<String>?
-    /// Where the last page ended: its last row's id and place.
-    private var lastPage: (id: String, index: Int)?
+    /// The list has read (a first page was asked for since the last restart).
+    private var reading = false
     /// The last page read was the list's last (the model's edge is the end): a row added after the
     /// rows held is appended, since no page will read it.
     private(set) var complete = false
@@ -71,18 +71,16 @@ final class WorkspacesListSource: PagedListSource {
 
     func page(after cursor: String?) async throws -> PagedListPage<WorkspacesListEntry> { read(after: cursor) }
 
+    /// A first page (no cursor) reads from the top; a later one from just past the run the list
+    /// holds (the run is a prefix of the order, so its last row's place is where the next page
+    /// starts, even after a change moved or removed the row the last page ended on).
     private func read(after cursor: String?) -> PagedListPage<WorkspacesListEntry> {
-        if seen == nil { seen = Set(places.keys) }
+        reading = true
         var start = 0
-        if let cursor {
-            if let lastPage, lastPage.id == cursor, all.indices.contains(lastPage.index), all[lastPage.index].id == cursor {
-                start = lastPage.index + 1
-            } else if let at = places[cursor] {
-                start = at + 1
-            } else if let lastPage {
-                // The row the last page ended on is gone: read on from where it was.
-                start = min(lastPage.index, all.count)
-            }
+        if cursor != nil, let last = listed.last, let at = places[last] {
+            start = at + 1
+        } else if cursor != nil {
+            start = min(listed.count, all.count)
         }
         let end = min(all.count, start + pageSize)
         let rows = Array(all[start..<end])
@@ -90,7 +88,6 @@ final class WorkspacesListSource: PagedListSource {
             listed.append(row.id)
             hashes[row.id] = row.hashValue
         }
-        if let last = rows.last { lastPage = (last.id, end - 1) }
         let next = end < all.count ? rows.last?.id : nil
         complete = next == nil
         return PagedListPage(items: rows, nextCursor: next)
@@ -104,14 +101,42 @@ final class WorkspacesListSource: PagedListSource {
         published += 1
         all = rows
         places = Dictionary(rows.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
-        guard seen != nil else { return [] }
+        guard reading else { return [] }
         return diff(changed: changed)
     }
 
-    /// What changed for the rows the list holds since the last look: rows gone; then, top to
-    /// bottom, each row out of its place put after the row before it (a new row the same way), and
-    /// each changed row's new value. A row the list hasn't read ends the run: a held row past it is
-    /// taken out (its page lists it again where it is), and a new row past it waits for its page.
+    /// A patched model's rows changed in place, nothing moved, came or went (``WorkspacesListModel``
+    /// `patchedItems` with no `patchedMoves`): the changed rows the list holds are redrawn, and
+    /// nothing else is walked. Returns nil when a row named is not where the last list had it (the
+    /// caller publishes the whole list then).
+    func publishInPlace(_ rows: [WorkspacesListEntry]) -> [PagedListChange<WorkspacesListEntry>]? {
+        for row in rows {
+            guard let at = places[row.id], all.indices.contains(at), all[at].id == row.id,
+                  all[at].section == row.section else { return nil }
+        }
+        var updates: [WorkspacesListEntry] = []
+        published += 1
+        for row in rows {
+            guard let at = places[row.id] else { continue }
+            all[at] = row
+            guard listed.contains(row.id) else { continue }
+            rehashed += 1
+            let hash = row.hashValue
+            if hashes[row.id] != hash {
+                hashes[row.id] = hash
+                updates.append(row)
+            }
+        }
+        return updates.isEmpty ? [] : [.update(updates)]
+    }
+
+    /// What changed for the rows the list holds since the last look, as one walk down the order:
+    /// rows gone; then each held row out of its place put after the row before it, each changed
+    /// row's new value, and the rows not held that sit between held rows inserted (a new row, or one
+    /// that moved up into the run: a row into Needs You). The run ends at its last held row; the rows
+    /// after it wait for their pages (all of them inserted when the list was read to its end). A gap
+    /// of more than a page of rows not held (a held row moved far down) ends the run there: the held
+    /// rows past it are taken out, and their pages list them again where they are.
     private func diff(changed: Set<String>?) -> [PagedListChange<WorkspacesListEntry>] {
         var changes: [PagedListChange<WorkspacesListEntry>] = []
         let gone = listed.all().filter { places[$0] == nil }
@@ -122,24 +147,32 @@ final class WorkspacesListSource: PagedListSource {
         var prior: String?
         var past = false
         var leaving: [String] = []
-        // Held rows not met yet: once all are placed, a new row is past the run (unless complete).
-        var remaining = listed.count
+        var gap: [WorkspacesListEntry] = []
+        func place(_ row: WorkspacesListEntry) {
+            changes.append(prior.map { .insert([row], after: $0) } ?? .newest([row]))
+            listed.insert(row.id, after: prior)
+            hashes[row.id] = row.hashValue
+            rehashed += 1
+            prior = row.id
+        }
         for row in all {
             let id = row.id
-            if remaining == 0, !complete { past = true }
-            if listed.contains(id) {
-                remaining -= 1
-                if past {
-                    leaving.append(id)
-                    forget(id)
-                    continue
-                }
-                if listed.before(id) != prior {
-                    changes.append(prior.map { .insert([row], after: $0) } ?? .newest([row]))
-                    listed.insert(id, after: prior)
-                    hashes[id] = row.hashValue
-                    rehashed += 1
-                } else if changed?.contains(id) ?? true {
+            guard listed.contains(id) else {
+                if !past { gap.append(row) }
+                continue
+            }
+            if past || gap.count > pageSize {
+                past = true
+                leaving.append(id)
+                forget(id)
+                continue
+            }
+            for waiting in gap { place(waiting) }
+            gap.removeAll(keepingCapacity: true)
+            if listed.before(id) != prior {
+                place(row)
+            } else {
+                if changed?.contains(id) ?? true {
                     let hash = row.hashValue
                     rehashed += 1
                     if hashes[id] != hash {
@@ -148,18 +181,11 @@ final class WorkspacesListSource: PagedListSource {
                     }
                 }
                 prior = id
-            } else if seen?.contains(id) == true {
-                past = true
-            } else if !past {
-                changes.append(prior.map { .insert([row], after: $0) } ?? .newest([row]))
-                listed.insert(id, after: prior)
-                hashes[id] = row.hashValue
-                rehashed += 1
-                prior = id
             }
         }
+        if !past, complete { for waiting in gap { place(waiting) } }
+        if past { complete = false }
         if !leaving.isEmpty { changes.append(.remove(leaving)) }
-        seen = Set(places.keys)
         return changes
     }
 
@@ -172,15 +198,39 @@ final class WorkspacesListSource: PagedListSource {
     func restart() {
         listed = IDOrder()
         hashes = [:]
-        seen = nil
-        lastPage = nil
+        reading = false
         complete = false
+    }
+
+    /// The section row `id` is in, in the list the source has now.
+    func section(of id: String) -> String? {
+        guard let at = places[id], all.indices.contains(at) else { return nil }
+        return all[at].section
     }
 
     /// The rows the list holds, in order (tests), and how many.
     var listedIDs: [String] { listed.all() }
     var heldCount: Int { listed.count }
     func holds(_ id: String) -> Bool { listed.contains(id) }
+
+    /// Reads on until row `id` is among the rows held (Reveal in List, a row far down the list): the
+    /// rows read, which go to the list after `after` (the run's last row before; nil: the run was
+    /// empty). Nil when the list has no such row.
+    func readThrough(_ id: String) -> (rows: [WorkspacesListEntry], after: String?)? {
+        guard let target = places[id] else { return nil }
+        guard !listed.contains(id) else { return ([], nil) }
+        let after = listed.last
+        let start = after.flatMap { places[$0] }.map { $0 + 1 } ?? 0
+        guard target >= start else { return nil }
+        let end = min(all.count, max(target + 1, start + pageSize))
+        let rows = Array(all[start..<end])
+        for row in rows where !listed.contains(row.id) {
+            listed.append(row.id)
+            hashes[row.id] = row.hashValue
+        }
+        complete = end >= all.count
+        return (rows, after)
+    }
 }
 
 /// One list of the Workspaces tab on ``PagedList``: a windowed ``PagedListModel`` over a
@@ -220,6 +270,13 @@ final class WorkspacesListFeed {
         let changed: Set<String>? = list.patchedFrom != nil && list.patchedFrom == shownVersion ? list.patchedItems : nil
         shownStamp = stamp
         shownVersion = list.version
+        // Rows changed in place and nothing moved (a status, a title): only those rows are looked at,
+        // not the whole list (O(changed), WS-9), unless one is not where the list had it.
+        if let changed, list.patchedMoves.isEmpty, source.heldCount > 0,
+           let inPlace = inPlaceEntries(list, changed), let changes = source.publishInPlace(inPlace) {
+            send(changes)
+            return
+        }
         let rows = entries(list)
         if source.heldCount == 0, !rows.isEmpty {
             // The list held nothing (a first load, or every row had gone): these rows are read as a
@@ -230,14 +287,28 @@ final class WorkspacesListFeed {
             models += 1
             return
         }
-        let changes = source.publish(rows, changed: changed)
-        if !changes.isEmpty {
-            changesSent += changes.count
-            model.receive(changes)
-            #if DEBUG
-            noteApply()
-            #endif
+        send(source.publish(rows, changed: changed))
+    }
+
+    private func send(_ changes: [PagedListChange<WorkspacesListEntry>]) {
+        guard !changes.isEmpty else { return }
+        changesSent += changes.count
+        model.receive(changes)
+        #if DEBUG
+        noteApply()
+        #endif
+    }
+
+    /// The patched rows of `list` as entries in the sections the source has them in; nil when one
+    /// is not a workspace row or not in the list the source has.
+    private func inPlaceEntries(_ list: WorkspacesListModel, _ changed: Set<String>) -> [WorkspacesListEntry]? {
+        var rows: [WorkspacesListEntry] = []
+        rows.reserveCapacity(changed.count)
+        for id in changed {
+            guard case .row(let row)? = list.items[id], let section = source.section(of: id) else { return nil }
+            rows.append(WorkspacesListEntry(id: id, section: section, kind: .row(row)))
         }
+        return rows
     }
 
     #if DEBUG
@@ -306,19 +377,20 @@ final class WorkspacesListFeed {
 
     /// Brings row `id` into the model's window, reading the pages down to it first (Reveal in
     /// List, a row the reader is far from). False when the list has no such row.
-    func bringIntoWindow(_ id: String) async -> Bool {
-        guard source.all.contains(where: { $0.id == id }) else { return false }
-        var reads = 0
-        while !source.holds(id), model.edge == .more, reads < 200 {
-            await model.loadMore()
-            reads += 1
+    @discardableResult
+    func bringIntoWindow(_ id: String) -> Bool {
+        guard let read = source.readThrough(id) else { return false }
+        // The rows down to it are read as one change after the run's last row (a page the list did
+        // not ask for); then the row becomes the one read, and the rebuild that change runs centers
+        // the window on it, its value read back from disk if the window had left it. The library has
+        // no focus call (lib request I7-1); this is the same move with what it exposes.
+        var changes: [PagedListChange<WorkspacesListEntry>] = []
+        if !read.rows.isEmpty {
+            changes.append(read.after.map { .insert(read.rows, after: $0) } ?? .newest(read.rows))
         }
-        // The list's own reader rule, through the model's public API: the row becomes the one read,
-        // and the next rebuild (a change applied, here an empty one) centers the window on it, its
-        // value read back from disk if the window had left it. The library has no focus call
-        // (lib request I7-1); this is the same move with what it exposes.
         model.reading(id)
-        model.receive([.update([])])
+        changes.append(.update([]))
+        send(changes)
         return true
     }
 

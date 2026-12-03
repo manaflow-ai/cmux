@@ -298,6 +298,8 @@ struct IDOrder {
     func contains(_ id: String) -> Bool { members.contains(id) }
     func before(_ id: String) -> String? { prev[id] }
     var count: Int { members.count }
+    /// The last id, nil when empty.
+    var last: String? { tail }
 
     func all() -> [String] {
         var out: [String] = []

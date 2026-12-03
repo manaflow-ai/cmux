@@ -100,6 +100,70 @@ import UIKit
         #expect(sections[0].items.count == 2)
     }
 
+    /// Review of #73366 (High): a row from a page not read yet that moves into Needs You lands
+    /// there with its title, and the page read stays (it was all removed).
+    @Test func aRowFromAPageNotReadYetIntoNeedsYouKeepsThePageRead() async {
+        let feed = WorkspacesListFeed(window: 1000, pageSize: 40)
+        feed.publish(Self.model(200), stamp: 1)
+        #expect(feed.model.items.count == 40)
+        feed.publish(Self.model(200, needs: [150], version: 2), stamp: 2)
+        await settle()
+        let shown = ids(feed)
+        #expect(Array(shown.prefix(3)) == ["title.needs", WorkspacesListModel.rowID("w150"), WorkspacesListModel.rowID("w0")])
+        #expect(shown.count == 42)
+        #expect(feed.source.listedIDs == shown)
+        // The next page reads on from the run's last row: w40 onward, each row once.
+        await feed.model.loadMore()
+        await settle()
+        #expect(ids(feed).count == 82)
+        #expect(ids(feed).last == WorkspacesListModel.rowID("w79"))
+        #expect(Set(ids(feed)).count == ids(feed).count)
+    }
+
+    /// A row from an unread page that moves into the middle of the rows read lands there; the rows
+    /// around it stay.
+    @Test func aRowFromAPageNotReadYetIntoTheMiddleLandsThere() async {
+        let feed = WorkspacesListFeed(window: 1000, pageSize: 40)
+        feed.publish(Self.model(200), stamp: 1)
+        let order = Array(0..<20) + [150] + Array(20..<150) + Array(151..<200)
+        feed.publish(Self.model(200, order: order, version: 2), stamp: 2)
+        await settle()
+        let shown = ids(feed)
+        #expect(shown.count == 41)
+        #expect(shown[20] == WorkspacesListModel.rowID("w150"))
+        #expect(shown.last == WorkspacesListModel.rowID("w39"))
+    }
+
+    /// A held row that moves far down (past more than a page of rows not read) leaves the rows
+    /// held; the rows above it stay, and its page lists it again where it is.
+    @Test func aHeldRowMovedFarDownWaitsForItsPage() async {
+        let feed = WorkspacesListFeed(window: 1000, pageSize: 40)
+        feed.publish(Self.model(200), stamp: 1)
+        let order = Array(0..<5) + Array(6..<180) + [5] + Array(180..<200)
+        feed.publish(Self.model(200, order: order, version: 2), stamp: 2)
+        await settle()
+        let shown = ids(feed)
+        #expect(!shown.contains(WorkspacesListModel.rowID("w5")))
+        #expect(shown.first == WorkspacesListModel.rowID("w0"))
+        while feed.model.edge == .more { await feed.model.loadMore() }
+        #expect(ids(feed) == order.map { WorkspacesListModel.rowID("w\($0)") })
+    }
+
+    /// Review of #73366 (High): Reveal in List of a row on a page not read yet, with the reader at
+    /// the top: the pages down to it are read and the window centers on it.
+    @Test func bringingAFarRowIntoTheWindowReadsDownToIt() async {
+        let feed = WorkspacesListFeed(window: 200, pageSize: 40)
+        feed.publish(Self.model(5000), stamp: 1)
+        feed.model.reading(WorkspacesListModel.rowID("w0"))
+        let target = WorkspacesListModel.rowID("w3000")
+        #expect(feed.bringIntoWindow(target))
+        await settle()
+        #expect(feed.source.holds(target))
+        #expect(ids(feed).contains(target))
+        #expect(feed.model.valuesInMemory <= 200 + 40)
+        #expect(!feed.bringIntoWindow("no-such-row"))
+    }
+
     // MARK: O(changed) and bursts
 
     @Test func aPatchedModelHashesOnlyItsChangedRows() async {
@@ -192,7 +256,7 @@ import UIKit
         model.items[WorkspacesListModel.rowID("w3")] = Self.row(3, title: "renamed while away")
         feed.publish(model, stamp: 2)
         await settle()
-        #expect(await feed.bringIntoWindow(WorkspacesListModel.rowID("w3")))
+        #expect(feed.bringIntoWindow(WorkspacesListModel.rowID("w3")))
         await settle()
         let back = feed.model.items.first { $0.id == WorkspacesListModel.rowID("w3") }
         if case .row(let row)? = back?.kind {
