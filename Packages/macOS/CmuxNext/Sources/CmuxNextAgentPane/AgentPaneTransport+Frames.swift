@@ -341,7 +341,6 @@ extension AgentPaneTransport {
     /// posted one under their grant too) ends the hold.
     private func automationSeedHolds(_ facts: Facts, personSent: @autoclosure () -> Bool) -> Bool {
         guard facts.method == "session/prompt", gestures.automationSeedWaits else { return false }
-        // Logged: a post-relaunch Send that never became a turn (connection-reconnect-chat) says whether this hold kept it.
         guard personSent() || gestures.consumePosted(for: "session/prompt") else { Self.logger.error("agent pane transport held prompt: automation seed waits for the person's Send session=\(facts.sessionId ?? "-", privacy: .public)"); return true }
         gestures.releaseAutomationSeed()
         return false
