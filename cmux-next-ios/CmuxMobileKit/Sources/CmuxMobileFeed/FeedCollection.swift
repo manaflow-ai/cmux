@@ -1298,15 +1298,17 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// (applyPending), the rest when they scroll in; the top row stays put and nothing counts as new.
     private func relayoutAll() {
         guard width > 0 else { return }
-        // Heights measured ahead were for the old width or text size: dropped, with any still on their way
-        // (``measuredAhead`` checks the geometry), so the rows are measured again at the new one. A row's own web
-        // view reports its height again as it lays out at the new width.
+        // Every web body height was for the old width or text size. A row the table shows keeps its own until its
+        // web view, laid out at the new width, reports again (no row on screen falls back to an estimate). Every
+        // other row's is dropped, as are every held height and any measure or held batch still on its way (both
+        // check the geometry), so the row is measured again at the new geometry before it scrolls in.
         webGeometry &+= 1
-        for (id, state) in states where state.webAhead {
+        let mounted = mountedIDs()
+        for (id, state) in states where state.webHeight != nil && !mounted.contains(id) {
             states[id]?.webHeight = nil
             states[id]?.webAhead = false
         }
-        heldHeights = heldHeights.filter { !$0.value.ahead }
+        heldHeights.removeAll()
         pending = pending ?? shownOrder.compactMap { items[$0] }
         relayingOut = !shownOrder.isEmpty
         // Off the layout pass (this runs from layoutSubviews and trait changes).
@@ -2193,13 +2195,16 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         guard !keys.isEmpty else { return apply() }
         heldBatchBuilding = true
         rowsLaidOut += keys.count
-        let styles = styles, scale = scale
+        let styles = styles, scale = scale, geometry = webGeometry
         queue.async { [weak self, heights] in
             let built = keys.map { FeedRowLayout.make($0, styles: styles, scale: scale) }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.heldBatchBuilding = false
+                    // The width or text size changed while the batch was built: its heights are the old geometry's.
+                    // The rows on screen report again at the new one (``relayoutAll``).
+                    guard geometry == self.webGeometry else { return self.applyHeldHeights() }
                     for layout in built { self.layouts.store(layout, for: layout.key) }
                     // Moving again meanwhile: the rows keep their heights until the next settle (their layouts
                     // are ready by then). A newer height for a row wins.

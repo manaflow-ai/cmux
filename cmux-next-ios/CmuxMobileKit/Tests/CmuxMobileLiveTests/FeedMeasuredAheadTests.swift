@@ -88,6 +88,25 @@ import UIKit
         #expect(rig.list.webHeightState(item.id).height != 33, "a height measured ahead at the old width stayed after the width changed")
     }
 
+    /// A drawn height of a row off screen was for the old width too: a width change drops it, so the row is measured
+    /// again before it scrolls in (#73159's review).
+    @Test func aDrawnHeightOffScreenIsDroppedAtANewWidth() async throws {
+        let rig = await Self.rig()
+        defer { rig.window.isHidden = true }
+        let item = try #require(rig.items.last)
+        rig.list.rowWebHeight(item.id, 41)
+        await FeedReaderStaysTests.Rig.endUpdates(rig.window)
+        let drawn = rig.list.webHeightState(item.id)
+        try #require(drawn.height == 41 && !drawn.ahead, "the drawn height did not go in (\(drawn))")
+        let geometry = rig.list.webGeometry
+        rig.window.frame.size.width = 874
+        rig.window.layoutIfNeeded()
+        for _ in 0 ..< 10 where rig.list.webGeometry == geometry {
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+        #expect(rig.list.webHeightState(item.id).height != 41, "a row off screen kept the height drawn at the old width")
+    }
+
     /// A row's own web view draws the height it was measured at: the row gives back the room it kept for the stand-in.
     @Test func theDrawingTakesBackTheStandInsRoom() async throws {
         let rig = await Self.rig()
