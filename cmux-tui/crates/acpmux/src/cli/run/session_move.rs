@@ -865,13 +865,16 @@ async fn prepare(
     o: &mut Outcome,
 ) -> Result<(Value, bool)> {
     let checkout = checkout_unless_named(cwd, args, source).await?;
+    // `--all-idle` of a chat in `/` or `/tmp/...`: the target's home, as if `--cwd` named it.
+    let homeless = plan::homeless(cwd, home, checkout.as_ref(), args.all_idle, args.cwd.as_deref());
+    let named = args.cwd.is_some() || homeless;
     let mut folder = plan::plan_folder(
         cwd,
         home,
         checkout.as_ref(),
         &remote.home,
         args.leave_dirty || args.carry_changes,
-        args.cwd.as_deref(),
+        args.cwd.as_deref().or(homeless.then_some(remote.home.as_str())),
     )
     .map_err(|e| anyhow!(e))?;
     let mut record = json!({"host": target.name});
@@ -897,7 +900,7 @@ async fn prepare(
         base = Some((read.0.clone(), *dirty, c.top.clone()));
         bundle = Some(read);
     }
-    if let (Folder::Plain { .. }, None, None) = (&folder, &checkout, &args.cwd) {
+    if let (Folder::Plain { .. }, None, false) = (&folder, &checkout, named) {
         // Not in a git checkout, and the folder is not named on the target: its files go too
         // (never the home folder itself).
         if cwd != home {
@@ -1023,7 +1026,10 @@ async fn prepare(
     }
     o.cwd = Some(there.clone());
     record.set("cwd", json!(there));
-    let same = plan::same_folder(&folder, args.cwd.is_some(), packed_files, args.carry_changes);
+    if homeless {
+        record.set("cwdFrom", json!(cwd.to_string_lossy()));
+    }
+    let same = plan::same_folder(&folder, named, packed_files, args.carry_changes);
     Ok((record, same))
 }
 

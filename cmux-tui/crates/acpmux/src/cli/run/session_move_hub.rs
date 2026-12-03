@@ -329,13 +329,16 @@ async fn steps(
     let checkout = checkout?;
     // Planned with this machine's home standing for the target's: a plain folder goes as its
     // path under the home folder, which the target joins to its own.
+    // `--all-idle` of a chat in `/` or `/tmp/...`: the target's home (`{"home": ""}`), fresh.
+    let homeless =
+        plan::homeless(&cwd, &home, checkout.as_ref(), args.all_idle, args.cwd.as_deref());
     let planned = plan::plan_folder(
         &cwd,
         &home,
         checkout.as_ref(),
         &home_text,
         leave_dirty,
-        args.cwd.as_deref(),
+        args.cwd.as_deref().or(homeless.then_some(home_text.as_str())),
     )
     .map_err(|e| anyhow!(e))?;
     // Refused before anything is frozen, and in a dry run too.
@@ -618,13 +621,15 @@ impl Moving<'_> {
             // Read again now that the chat is frozen: its branch and changes may have moved
             // before the freeze (two git calls, not the whole read).
             let checkout = frozen_checkout(before).await?;
+            let homeless =
+                plan::homeless(cwd, home, checkout.as_ref(), args.all_idle, args.cwd.as_deref());
             let mut folder = plan::plan_folder(
                 cwd,
                 home,
                 checkout.as_ref(),
                 home_text,
                 leave_dirty,
-                args.cwd.as_deref(),
+                args.cwd.as_deref().or(homeless.then_some(home_text)),
             )
             .map_err(|e| anyhow!(e))?;
             // The target lists the chat on the mesh after this commits (`listAfter`): the

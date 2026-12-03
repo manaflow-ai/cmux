@@ -237,6 +237,21 @@ pub(crate) fn same_folder(folder: &Folder, named: bool, files_go: bool, changes_
     }
 }
 
+/// Whether `--all-idle` (`all_idle`) runs the chat in `cwd` in the target's home, made there fresh
+/// with none of its files: a folder that is in no checkout and outside this machine's home
+/// (`home`), such as `/` or a scratch folder under `/tmp`. A one-chat move still refuses it and
+/// asks for `--cwd`; a drain of every idle chat has no one to ask. Leo, 2026-11-30: "so we can
+/// move things around. so that just works".
+pub(crate) fn homeless(
+    cwd: &Path,
+    home: &Path,
+    checkout: Option<&Checkout>,
+    all_idle: bool,
+    target_cwd: Option<&str>,
+) -> bool {
+    all_idle && target_cwd.is_none() && checkout.is_none() && under(cwd, home).is_none()
+}
+
 /// The path `path` here (under `home`) has under the target's home `target_home`; refused when it
 /// is outside the home or not plain.
 fn same_under_home(path: &Path, home: &Path, target_home: &str) -> Result<String, String> {

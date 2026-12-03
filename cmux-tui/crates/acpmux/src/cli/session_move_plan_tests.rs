@@ -60,6 +60,31 @@ fn a_folder_outside_home_or_a_relative_target_home_is_refused() {
 }
 
 #[test]
+fn all_idle_runs_a_chat_in_root_or_tmp_in_the_targets_home_with_no_files() {
+    // gcp-agent-lane-21: three fix-red chats in `/` and one in /tmp/acpmux-peer-scratch refused
+    // the whole drain with "/ is outside this machine's home: pass --cwd for the target".
+    let home = Path::new("/home/leo");
+    for cwd in ["/", "/tmp/acpmux-peer-scratch/x"] {
+        let cwd = Path::new(cwd);
+        assert!(homeless(cwd, home, None, true, None), "{cwd:?}");
+        let there = homeless(cwd, home, None, true, None).then_some("/home/cmux");
+        let f = plan_folder(cwd, home, None, "/home/cmux", false, there).unwrap();
+        assert_eq!(f, Folder::Plain { cwd: "/home/cmux".into() });
+        // Planned as `--cwd` names it: the folder there is not the chat's own, and nothing packs.
+        assert!(!same_folder(&f, true, false, false));
+    }
+    let root = Path::new("/");
+    assert!(!homeless(root, home, None, false, None), "a one-chat move still asks for --cwd");
+    assert!(!homeless(root, home, None, true, Some("/srv")), "--cwd wins");
+    assert!(!homeless(Path::new("/home/leo/x"), home, None, true, None), "under home: as before");
+    let c = checkout("/opt/repo", Some("b"), false);
+    assert!(
+        !homeless(Path::new("/opt/repo"), home, Some(&c), true, None),
+        "a checkout moves as one"
+    );
+}
+
+#[test]
 fn a_detached_or_dirty_checkout_is_refused() {
     let home = Path::new("/Users/me");
     let cwd = Path::new("/Users/me/w");

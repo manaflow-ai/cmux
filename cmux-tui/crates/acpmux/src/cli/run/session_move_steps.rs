@@ -121,7 +121,9 @@ pub(super) async fn move_steps(
     if let Some(why) = remote.lacks(&harness) {
         bail!("{} cannot take it: {why}", target.name);
     }
-    let target_cwd = args.cwd.as_deref();
+    let homeless =
+        plan::homeless(&cwd, &home, checkout.as_ref(), args.all_idle, args.cwd.as_deref());
+    let target_cwd = args.cwd.as_deref().or(homeless.then_some(remote.home.as_str()));
     let planned = plan::plan_folder(
         &cwd,
         &home,
