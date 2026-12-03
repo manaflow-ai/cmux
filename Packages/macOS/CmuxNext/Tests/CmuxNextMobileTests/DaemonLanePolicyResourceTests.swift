@@ -40,6 +40,8 @@ struct DaemonLanePolicyResourceTests {
         let ask = resource("workspace.agent_start.get", current.merging(["workspace": "ws_b2c3483ae996a3f7f8f21c42d17f407e"]) { a, _ in a })
         guard case .rewrite(let sent) = policy.evaluate(ask) else { Issue.record("refused the start-folder read"); return }
         #expect(sent == ask)
+        let keyed = resource("workspace.agent_start.get", current.merging(["workspace": "ws_1"]) { a, _ in a }, key: "k")
+        guard case .refuse = policy.evaluate(keyed) else { Issue.record("forwarded a keyed read"); return }
         for extra: [String: Any] in [["workspace": "ws_1", "cwd": "/Users/me/.ssh"], ["workspace": "current"], [:]] {
             guard case .refuse = policy.evaluate(resource("workspace.agent_start.get", current.merging(extra) { a, _ in a })) else {
                 Issue.record("forwarded \(extra)")

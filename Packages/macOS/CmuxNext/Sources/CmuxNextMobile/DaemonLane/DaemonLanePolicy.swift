@@ -110,6 +110,9 @@ public struct DaemonLanePolicy: Sendable {
         "notification.clear": ["machine", "session"],
         "sidebar_layout.get": ["machine", "session"],
         "sidebar.get": ["machine", "session"],
+        // Where a workspace's new agent chat starts (the daemon's answer): a read, never a `cwd`
+        // seed (``agentStartRefusal(_:)``, policy.rs `agent_start_refusal`).
+        "workspace.agent_start.get": ["machine", "session", "workspace"],
         "sidebar.pin": ["machine", "session", "items"],
         "sidebar.unpin": ["machine", "session", "items"],
         "sidebar_layout.update": ["machine", "session", "op"],
@@ -117,12 +120,7 @@ public struct DaemonLanePolicy: Sendable {
         "workspace_group.update": ["machine", "session", "workspace_group", "name", "color", "collapsed"],
         "workspace_group.delete": ["machine", "session", "workspace_group"],
         "workspace.place": ["machine", "session", "workspace", "group"],
-        // Where a workspace's new agent chat starts (the daemon's answer): a read, never a `cwd` seed.
-        "workspace.agent_start.get": ["machine", "session", "workspace"],
     ]
-
-    /// The reads among ``allowedResourceOperations``: they change nothing, so they carry no idempotency key.
-    static let resourceReads: Set<String> = ["sidebar_layout.get", "sidebar.get", "workspace.agent_start.get"]
 
     /// The group colors the Mac's menus offer (`GroupColor`).
     static let groupColors: Set<String> = ["grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"]
@@ -347,6 +345,7 @@ public struct DaemonLanePolicy: Sendable {
             return "only cmux.protocol/2 requests"
         }
         let operation = object["operation"] as? String ?? ""
+        if operation == "workspace.agent_start.get" { return agentStartRefusal(object) }
         guard let allowed = allowedResourceOperations[operation] else { return "\(operation) is not available to a phone" }
         guard let params = object["params"] as? [String: Any] else { return "params is not an object" }
         if let key = params.keys.sorted().first(where: { !allowed.contains($0) }) {
@@ -356,7 +355,7 @@ public struct DaemonLanePolicy: Sendable {
             guard let value = params.first(where: { $0.key == key })?.value, value as? String != "current" else { continue }
             return "\(key) must be current"
         }
-        if !resourceReads.contains(operation) {
+        if operation != "sidebar_layout.get", operation != "sidebar.get" {
             let key = object["idempotency_key"] as? String ?? ""
             guard (1...128).contains(key.utf8.count), !key.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
                 return "\(operation) needs an idempotency_key"
@@ -365,16 +364,30 @@ public struct DaemonLanePolicy: Sendable {
         if operation.hasPrefix("workspace_group.") || operation == "workspace.place", let why = groupRefusal(operation, params) {
             return why
         }
-        if operation == "workspace.agent_start.get" {
-            guard let workspace = params["workspace"] as? String, workspace.hasPrefix("ws_"), shortID(workspace, max: 128) else {
-                return "workspace.agent_start.get needs a workspace of this Mac"
-            }
-        }
         if operation == "sidebar_layout.update" {
             guard let op = params["op"] as? [String: Any], op.count == 2, op["kind"] as? String == "item.remove",
                   let id = op["id"] as? String, mintedItem(id) else {
                 return "a phone may only unpin a workspace from the sidebar"
             }
+        }
+        return nil
+    }
+
+    /// Why a phone's `workspace.agent_start.get` is refused, or nil: the current machine and session,
+    /// one workspace id (`ws_…`) and nothing else, no idempotency key (a read).
+    static func agentStartRefusal(_ object: [String: Any]) -> String? {
+        let operation = "workspace.agent_start.get"
+        guard let params = object["params"] as? [String: Any] else { return "params is not an object" }
+        if let key = params.keys.sorted().first(where: { !["machine", "session", "workspace"].contains($0) }) {
+            return "\(operation) does not take \(key) from a phone"
+        }
+        for key in ["machine", "session"] {
+            guard let value = params[key], value as? String != "current" else { continue }
+            return "\(key) must be current"
+        }
+        if object["idempotency_key"] != nil { return "\(operation) takes no idempotency_key" }
+        guard let workspace = params["workspace"] as? String, workspace.hasPrefix("ws_"), shortID(workspace, max: 128) else {
+            return "\(operation) needs a workspace of this Mac"
         }
         return nil
     }
