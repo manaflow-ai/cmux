@@ -6,6 +6,7 @@ import { environmentForStart } from "../cloudEnvironmentChoice";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
 import { LockIcon } from "../GitHubIcons";
 import { useT } from "../i18n";
+import { settingsLink } from "../links";
 import { Icon } from "../icons/Icon";
 import { postNative } from "../native";
 import { OnNewTab } from "../newTabComposer";
@@ -70,7 +71,7 @@ export function CloudOptionsMenu({
   const openSettings = (path: string) => {
     setOpen(false);
     const link = document.createElement("a");
-    link.href = `cmux://settings/${path}`;
+    link.href = settingsLink(path);
     link.click();
   };
 
@@ -79,7 +80,7 @@ export function CloudOptionsMenu({
     setMcpSettingsOpener(() => {
       setOpen(false);
       const link = document.createElement("a");
-      link.href = "cmux://settings/connections";
+      link.href = settingsLink("connections");
       link.click();
     });
     return () => setMcpSettingsOpener(undefined);
