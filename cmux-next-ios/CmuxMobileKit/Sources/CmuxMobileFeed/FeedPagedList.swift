@@ -192,6 +192,21 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
         return states[id] ?? FeedRowState()
     }
 
+    // MARK: Older events (paging)
+
+    /// The list's older edge: whether there are older events to read (has-more) and whether a read is under
+    /// way. The one place the list learns it, so the switch to the Mac's pages (FEED-PAGE-*, `list-notifications
+    /// {window}` with its cursor and `more`, paging-design.md 3.3) changes only this and ``loadOlder()``. Today the
+    /// older events are the ones the store's window spilled to disk this run (`FeedStore.olderOnDisk`).
+    var olderEdge: PagedListEdge {
+        guard store.olderOnDisk > 0 else { return .end }
+        return store.isLoadingOlder ? .loading : .more
+    }
+
+    /// Reads the next older page (PagedList asks as the reader nears the end, and on Try Again): today the
+    /// store's disk spill; with the Mac's pages, the page after the cursor the last one ended at.
+    func loadOlder() { store.loadOlder() }
+
     // MARK: Layouts
 
     private var styles: NativeTextStyles { NativeTextStyles(category: UIContentSizeCategory(rawValue: textSize)) }

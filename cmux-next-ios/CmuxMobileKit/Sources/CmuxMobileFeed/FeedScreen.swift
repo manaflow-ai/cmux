@@ -112,8 +112,8 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
     /// thread (verify/feed-perf-20261022.md), the chips and states above them, older events read back
     /// from disk as the reader nears the end.
     private var list: some View {
-        PagedList(direction: .down, items: model.rows, phase: .loaded, edge: olderEdge,
-                  loadMore: { [store] in store.loadOlder() }, retry: { [store] in store.loadOlder() }) { _ in EmptyView() }
+        PagedList(direction: .down, items: model.rows, phase: .loaded, edge: model.olderEdge,
+                  loadMore: { [model] in model.loadOlder() }, retry: { [model] in model.loadOlder() }) { _ in EmptyView() }
         .pagedUIKitRows({ [model] row in FeedRowContent(row: row, model: model) },
                         height: { [model] row, width in model.layout(for: row, width: width).height })
         .pagedPrefetch { [model] rows in model.layOutAhead(rows) }
@@ -126,12 +126,6 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
         .pagedProbe(probe)
         .pagedIdentifier("feed.list")
         .ignoresSafeArea(.keyboard)
-    }
-
-    /// Older events wait on disk while the store keeps its window (`FeedStore.loadOlder`).
-    private var olderEdge: PagedListEdge {
-        guard store.olderOnDisk > 0 else { return .end }
-        return store.isLoadingOlder ? .loading : .more
     }
 
     private func open(_ item: FeedItem) {
