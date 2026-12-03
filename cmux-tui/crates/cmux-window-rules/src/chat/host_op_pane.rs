@@ -17,7 +17,7 @@ pub const MAXIMUM_SHELL_LINE: usize = 4096;
 pub const MAXIMUM_WARM_BYTES: usize = 512 * 1024;
 
 /// The methods this file decodes.
-pub const PANE_METHODS: [&str; 35] = [
+pub const PANE_METHODS: [&str; 36] = [
     "ready",
     "chat.missing",
     "chat.persistSession",
