@@ -35,6 +35,7 @@ and footer the list layout's supplementaries: they scroll with the rows (PagedLi
 | `.pagedAppearance(.insetGrouped, minRowHeight:)` | The system's grouped rows, as a SwiftUI `Form` or a Settings page: list cells (rounded groups, system separators, the grouped cell background and its tap highlight), the system's row margins and a 44 pt minimum height, grouped header and footer text. The screen draws `bgGrouped` behind the list. `.plain` (the default) keeps the app's own rows: edge to edge, separators drawn by the row |
 | `.pagedSectionHeader { head in }` / `.pagedSectionFooter { head in }` | The screen's own views for headers and footers (default: the system's text for the list's look). A header is drawn again when its text or `info` changes; its height is kept like a row's |
 | `.pagedHeader { }` / `.pagedFooter { }` | A view above every section (Home's pinned tiles, an intro) or below them. Drawn again on each update; a height change above the reader moves nothing they read |
+| `.pagedHeader(id:) { }` / `.pagedFooter(id:) { }` | The same, with `id` saying what it draws (its input or a version): an update with the same `id` (a window move, a page) neither draws nor measures it again; its height is kept per `id`, width and text size (I9-4: Home's header measured 18 ms inside each window move) |
 | `.pagedSectionSpacing(pt)` | The gap above each section but the first (Workspaces: 4 pt) |
 | `.pagedOnSelect(selectable:) { item in }` | A tap selects a row (system highlight, then the action). `selectable` leaves out rows holding their own control (a Toggle, a Menu, a Picker). Rows get no environment from the screen, so a `NavigationLink` inside one doesn't push: push from the action with `navigationDestination(item:)` or a path |
 | `.pagedSwipeActions(allowsFullSwipe:) { item in [...] }` | Trailing swipe in any section; `[]` for a row with none. `PagedListAction(isEnabled: false)` shows grey and does nothing; a disabled first action is never the full swipe's. Never a leading swipe (the team sidebar's) |
@@ -130,7 +131,11 @@ the reader, off the main thread, and held unshown; the list shows the rest (150 
 their middle. When the reader is as far from that middle as the rows read ahead reach, the rows shown
 move by that much (50 rows), taking the rows read ahead from memory: the rows that leave and the rows
 that come land in one update, with no disk read and no second update between, once per 50 rows read
-(I9-4; it was two updates per 50, the trim and then the rows read back). At most N values are in memory,
+(I9-4; it was two updates per 50, the trim and then the rows read back). Under a `PagedList(model)` the
+list sizes the rows read ahead into its height cache once they land, about 4 ms of main-thread time per
+frame, and a move that is due waits until they are all sized, so its update lays them out at known heights
+with no SwiftUI sizing inside it; a reader within a quarter of the read-ahead of the window's end (12 rows
+of 200) moves it at once, sized or not, and a move never shifts by more than the rows read ahead. At most N values are in memory,
 the rows read ahead included. Values that leave go to the list's spill file (`PagedListSpill`, one append-only
 file in Caches, an index in memory, one serial queue off the main thread), or stay as read-ahead rows
 when the reader turns back toward them. The list shows the contiguous run in memory and an edge (spinner) at a side still

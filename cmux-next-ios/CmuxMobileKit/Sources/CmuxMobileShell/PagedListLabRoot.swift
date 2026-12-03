@@ -112,8 +112,9 @@ public struct PagedListLabRoot: View {
             })
         }, row: row, empty: empty)
         .pagedAppearance(grouped ? .insetGrouped : .plain)
-        .pagedHeader {
-            // Tiles above every section, as Home's pinned grid: their height changes as the reader scrolls.
+        .pagedHeader(id: tilesHeight) {
+            // Tiles above every section, as Home's pinned grid: their height changes as the reader
+            // scrolls. Drawn and measured again only when it does (its id).
             RoundedRectangle(cornerRadius: 12).fill(Color.accentColor.opacity(0.25))
                 .frame(height: tilesHeight)
                 .padding(.horizontal, 16).padding(.vertical, 8)
@@ -181,6 +182,8 @@ public struct PagedListLabRoot: View {
                 hud.maxInMemory = max(hud.maxInMemory, model.valuesInMemory)
                 hud.total = model.total
                 hud.windowMoves = model.windowMoves
+                hud.preparedMoves = model.preparedMoves
+                hud.unpreparedMoves = model.unpreparedMoves
                 hud.windowWorkMs = model.windowWorkMs
                 hud.windowWorkMaxMs = model.windowWorkMaxMs
                 model.spillStats { [hud] onDisk, _, bytes in
@@ -482,6 +485,8 @@ final class PagedLabHUD {
     var total = 0
     /// The window's moves and the model's own main-thread time for them (ms, in all and at most).
     var windowMoves = 0
+    var preparedMoves = 0
+    var unpreparedMoves = 0
     var windowWorkMs: Double = 0
     var windowWorkMaxMs: Double = 0
     /// Updates that changed the rows shown, their main-thread time (ms) in all and at most, the
@@ -586,7 +591,7 @@ final class PagedLabHUD {
         let costsText = costs.sorted { $0.key < $1.key }.map { key, entry in
             String(format: "%@=%.0f/%d/%.1f", key, entry.ms, entry.count, entry.max)
         }.joined(separator: " ")
-        return #"{"edge":"\#(edge)","newer":"\#(newer)","rows":\#(rows),"landings":\#(landings),"maxShift":\#(maxShift),"frameShift":\#(frameShift),"samples":\#(samples),"shiftedFrames":\#(shiftedFrames),"frames":\#(frames),"hitches":\#(hitches),"dropped":\#(dropped),"worstMs":\#(worstMs),"hitchMsPerS":\#(ratio),"changes":\#(changes),"flushes":\#(flushes),"inMemory":\#(inMemory),"total":\#(total),"onDisk":\#(onDisk),"diskBytes":\#(diskBytes),"slides":\#(slides),"slideFrames":\#(slideFrames),"held":\#(heldRows),"worstShift":"\#(worstShift)","worstLanding":"\#(worstLanding)","maxInMemory":\#(maxInMemory),"windowMoves":\#(windowMoves),"windowWorkMs":\#(windowWorkMs),"windowWorkMaxMs":\#(windowWorkMaxMs),"applies":\#(applies),"applyMs":\#(applyMs),"applyMaxMs":\#(applyMaxMs),"slowApplies":\#(slowApplies),"worstApply":"\#(worstApply)","applyPartsMs":"\#(partsText)","costs":"\#(costsText)"}"#
+        return #"{"edge":"\#(edge)","newer":"\#(newer)","rows":\#(rows),"landings":\#(landings),"maxShift":\#(maxShift),"frameShift":\#(frameShift),"samples":\#(samples),"shiftedFrames":\#(shiftedFrames),"frames":\#(frames),"hitches":\#(hitches),"dropped":\#(dropped),"worstMs":\#(worstMs),"hitchMsPerS":\#(ratio),"changes":\#(changes),"flushes":\#(flushes),"inMemory":\#(inMemory),"total":\#(total),"onDisk":\#(onDisk),"diskBytes":\#(diskBytes),"slides":\#(slides),"slideFrames":\#(slideFrames),"held":\#(heldRows),"worstShift":"\#(worstShift)","worstLanding":"\#(worstLanding)","maxInMemory":\#(maxInMemory),"windowMoves":\#(windowMoves),"preparedMoves":\#(preparedMoves),"unpreparedMoves":\#(unpreparedMoves),"windowWorkMs":\#(windowWorkMs),"windowWorkMaxMs":\#(windowWorkMaxMs),"applies":\#(applies),"applyMs":\#(applyMs),"applyMaxMs":\#(applyMaxMs),"slowApplies":\#(slowApplies),"worstApply":"\#(worstApply)","applyPartsMs":"\#(partsText)","costs":"\#(costsText)"}"#
     }
 }
 
