@@ -133,7 +133,7 @@ import {
 import { initializeParams } from "./initializeParams";
 export { SETTLED_ATTACH_CAPABILITY, attachedDetail, settledAttachFailed } from "./attachParams";
 import { ChatSource, HOLD_ATTACH_CAPABILITY } from "./rows/chatSource";
-import { holdAttach, holdAttachRefused, holdReads } from "./rows/holdKinds";
+import { HOLD_RECORDS_PER_KIND, holdAttach, holdAttachRefused, holdReads } from "./rows/holdKinds";
 import {
   forgetTail,
   keptEvents,
@@ -292,6 +292,7 @@ import {
 } from "./conversation/promptCoach";
 import { promptCoachDismissed, rememberPromptCoachDismissed } from "./conversation/promptCoachDismissed";
 import { promptCoachEnabled } from "./chatDisplay";
+import { showsChatSnapshot } from "./chatSnapshot/live";
 import { keyFrame } from "./schedule/keyFrame";
 import { afterNextPaint } from "./afterNextPaint";
 import { PromptHeads, REPLY_HEAD_CHARS, type PromptHead } from "./promptHeads";
@@ -917,6 +918,9 @@ function strayedFrom(watch: AttachWatch, replyOf?: unknown): boolean {
 /// 2026-10-29: "I can't fucking scroll up past the current fucking turn after restarting").
 /// `readOlderAhead` serves repeats; `readWindow` lands whole.
 const OLDER_PAGES_PER_ASK = 1;
+/// The most big pages (OLDER_PAGE_BYTES) an older ask reads to bring a cut turn whole (`fetchOlder`):
+/// past it the turn draws a page at a time, as any other.
+const CUT_TURN_PAGES = 8;
 /// Older Claude Code turns: acpmux pages them before `native_history`'s `before`
 /// (transcript byte offset; hub/native_history.rs).
 const NATIVE_HISTORY_KIND = "native_history";
@@ -2736,6 +2740,8 @@ export class AcpmuxDirectClient {
           throw browserDeviceError();
         this.browserDeviceReady = true;
       }
+      // A new connection's daemon may grant the row store one before it refused (rows/chatSource.ts).
+      this.chatRows.connecting();
       // Progress threshold: a mute daemon gets `armDaemonLiveness`, not a stuck handshake.
       const initializing = this.request(
         "initialize",
@@ -3713,6 +3719,11 @@ export class AcpmuxDirectClient {
       this.peerCopy !== undefined
     )
       return;
+    // A chat kept while running, over the last launch's copy: the copy draws it working (its live line at the
+    // bottom), and these rows cannot yet. Drawn, they took the copy's place at the handshake and dropped the live line
+    // until the attach said the turn still runs, bringing it back a frame or two later (the settled-page bench's
+    // restart.stream). The copy stays; the open draws the kept tail once the list says what the chat is doing.
+    if (held.summary?.status === "running" && showsChatSnapshot()) return;
     const { status: _status, retry: _retry, queue: _queue, ...past } = held.summary ?? {};
     const through = this.drawKeptTail(sessionId, { ...held, summary: held.summary && past, queue: [] });
     if (through === 0) return;
@@ -7669,6 +7680,10 @@ export class AcpmuxDirectClient {
   /// A replay, which can seek, keeps every one.
   private holdLive(event: EventRecord): void {
     this.events.push(event);
+    // A chat on the hold streams page state only, never a row or a turn's end, so no shed ever runs for
+    // it: the newest few of each kind stay (`HOLD_RECORDS_PER_KIND`).
+    if (event.sessionId && this.replayThrough === undefined && this.chatRows.holds(event.sessionId))
+      return this.keepNewestOfKind(event.sessionId, event.kind);
     // A prompt or turn start/end ends prior calls: unfinished ones stop being tracked; a reused id is a new call.
     if (endsStreamedCalls(event)) this.streamedOutputs.clear();
     const callId = this.replayThrough === undefined ? streamedCallKey(event) : undefined;
@@ -7692,6 +7707,19 @@ export class AcpmuxDirectClient {
       call.last = event.seq;
     }
     if (update?.status === "completed" || update?.status === "failed") this.streamedOutputs.delete(callId);
+  }
+
+  /// Lets go of the held chat's oldest record of `kind` once more than `HOLD_RECORDS_PER_KIND` are held.
+  /// The record just held is the only one over, so one walk from the newest finds the one to drop; another
+  /// chat's records of the same kind are never counted or dropped.
+  private keepNewestOfKind(sessionId: string, kind: string): void {
+    let seen = 0;
+    for (let index = this.events.length - 1; index >= 0; index -= 1) {
+      const held = this.events[index]!;
+      if (held.sessionId !== sessionId || held.kind !== kind || ++seen <= HOLD_RECORDS_PER_KIND) continue;
+      this.events.splice(index, 1);
+      return;
+    }
   }
 
   /// The newest record the selected chat's stream brought (`streamGap`), whatever the page did with it.
@@ -17578,6 +17606,14 @@ export class AcpmuxDirectClient {
     }
     return { pages, before, more };
   }
+  /// The seq of the prompt of the turn the held rows open inside (an open's first page cut it, and
+  /// the open drew the prompt from `turnOpener`), else undefined.
+  private cutTurnOpener(): number | undefined {
+    const opener = this.turnOpener;
+    const first = this.events[0];
+    if (!opener || !first || this.firstSeq === undefined || opener.seq >= this.firstSeq || startsTurn(first)) return;
+    return opener.seq;
+  }
   private canPageOlder(epoch = this.olderPagingEpoch): boolean {
     return !this.closed && epoch === this.olderPagingEpoch && this.socket?.readyState === WebSocket.OPEN;
   }
@@ -17692,6 +17728,41 @@ export class AcpmuxDirectClient {
       before = window.before;
       more = window.more;
       publish(window.pages.reverse().flat(), more);
+    }
+    // The held rows open inside a turn whose prompt the open drew (`turnOpener`): read back to that
+    // prompt before drawing, so the turn lands whole in one step. A page at a time, each of the backfill's
+    // 256 KB pages of a turn of big edits drew its own part of the turn's edited-files card above the
+    // reader: five cards that counted up to the whole one over 1.6 s (a 3 MB turn of 300 KB edit records).
+    // Only under drawn rows: the open's read before its first paint (no transcript tail yet) waits on
+    // this ask, and must not wait on a whole turn.
+    const cutAt = through === undefined && !carried && this.hasTranscriptTail() ? this.cutTurnOpener() : undefined;
+    if (cutAt !== undefined && before > cutAt) {
+      const read: EventRecord[][] = [];
+      for (let pages = 0; more && before > cutAt && pages < CUT_TURN_PAGES; pages++) {
+        if (!this.canPageOlder(pagingEpoch)) return;
+        // Bounded at the prompt: the read holds the cut turn alone, never older turns.
+        const result = await this.typed("_acpmux/events", {
+          sessionId,
+          afterSeq: cutAt - 1,
+          beforeSeq: before,
+          limit: OLDER_PAGE_RECORDS,
+          maxBytes: OLDER_PAGE_BYTES,
+          kinds: ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])],
+        });
+        if (stale()) return;
+        const page = records(result?.events).filter((event) => event.seq < before && event.seq >= cutAt);
+        if (page.length === 0) break;
+        read.push(page);
+        before = page[0]!.seq;
+        // The bound ends a read at the prompt: what lies under it is the next ask's.
+        if (result?.hasMore !== true) before = Math.min(before, cutAt);
+        more = before > cutAt || cutAt > 1;
+      }
+      if (read.length > 0) {
+        publish(read.reverse().flat(), more);
+        windowed = true;
+        foundThrough = before <= cutAt;
+      }
     }
     // Reader asked: big page and read-ahead.
     const reading = rising || through !== undefined;
