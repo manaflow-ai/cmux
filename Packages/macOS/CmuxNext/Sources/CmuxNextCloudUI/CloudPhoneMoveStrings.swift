@@ -3,7 +3,8 @@ public import Foundation
 
 /// What a phone's chat move says when this Mac does not start it (`CloudPlacePhoneMoveReasons`).
 /// Keys live in Resources/Cloud.xcstrings with every app locale.
-public enum CloudPhoneMoveStrings {
+public struct CloudPhoneMoveStrings {
+    public init() {}
     public static var noTab: String {
         String(localized: "cloud.phoneMove.noTab", defaultValue: "Open this chat on the Mac or the phone first: it has no tab on this Mac.",
                table: "Cloud", bundle: .localizedModule)

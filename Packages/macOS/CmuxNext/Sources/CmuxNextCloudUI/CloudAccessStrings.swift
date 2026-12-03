@@ -1,7 +1,8 @@
 public import Foundation
 
 /// A Cloud chat's file and secret ask cards' text (the App's `CloudAccessAsks`). Keys live in Resources/Cloud.xcstrings.
-public enum CloudAccessStrings {
+public struct CloudAccessStrings {
+    public init() {}
     public static func ask(_ machine: String, _ path: String) -> String {
         String(format: String(localized: "cloud.access.ask", defaultValue: "An agent on %1$@ asks for %2$@ from this Mac.", table: "Cloud", bundle: .localizedModule),
                machine, path)
