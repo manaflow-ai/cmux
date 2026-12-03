@@ -202,3 +202,36 @@ test("a first letter draws the Chief Pet card only once the Chief category comes
     globalThis.IntersectionObserver = saved;
   }
 });
+
+test("a key that narrows the search draws no category whose matches stay", async () => {
+  // Every matching category drew again on each key (its title and children were new props): a
+  // Chromium profile of typed words counted 11.6 category draws a key. An observer that never
+  // reports: the categories past the first rows stay boxes, whose draws change no DOM.
+  const saved = globalThis.IntersectionObserver;
+  globalThis.IntersectionObserver = class {
+    readonly root = null;
+    readonly rootMargin = "";
+    readonly thresholds = [];
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    takeRecords() {
+      return [];
+    }
+  } as unknown as typeof IntersectionObserver;
+  try {
+    page = await renderPage({ path: "/settings/general" });
+    await changeValue(field(), "fon");
+    await settle();
+    const boxes = page.container.querySelectorAll("[data-search-results] [data-category-sketch]").length;
+    expect(boxes).toBeGreaterThan(0);
+    // Each box is charged when its category draws (its style is a new object); a drawn category's
+    // marked texts draw for the new query, by design (Highlight).
+    const renders = rowRenders();
+    renders.begin(page.container, "[data-search-results] [data-category-sketch]");
+    await changeValue(field(), "font");
+    expect(renders.end()).toMatchObject({ rerendered: 0 });
+  } finally {
+    globalThis.IntersectionObserver = saved;
+  }
+});
