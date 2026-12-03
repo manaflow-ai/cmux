@@ -59,7 +59,9 @@ jobs:
         continue-on-error: true
         timeout-minutes: 3
         run: |
-          (apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates) >/dev/null 2>&1 || true
+          # Before the checkout, so not the apt-retry script: each apt-get is bounded at 40 s and a failed try (a mirror
+          # mid-sync) updates again, so both tries fit the step's 3 minutes (tests/test_ci_workflow_apt_mirror_sync.py).
+          for try in 1 2; do timeout 40 apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 40 apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git ca-certificates && break; [ "$try" = 2 ] || sleep 10; done >/dev/null 2>&1 || true
           git config --global --add safe.directory '*' 2>/dev/null || true
 
       - name: Checkout
@@ -132,7 +134,9 @@ jobs:
         continue-on-error: true
         timeout-minutes: 3
         run: |
-          (apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates) >/dev/null 2>&1 || true
+          # Before the checkout, so not the apt-retry script: each apt-get is bounded at 40 s and a failed try (a mirror
+          # mid-sync) updates again, so both tries fit the step's 3 minutes (tests/test_ci_workflow_apt_mirror_sync.py).
+          for try in 1 2; do timeout 40 apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 40 apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git ca-certificates && break; [ "$try" = 2 ] || sleep 10; done >/dev/null 2>&1 || true
           git config --global --add safe.directory '*' 2>/dev/null || true
 
       - name: Checkout
