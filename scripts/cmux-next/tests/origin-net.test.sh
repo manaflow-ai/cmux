@@ -40,7 +40,7 @@ run 0 "$tag"
 # The remote does not answer twice, then does: the tag is found, nothing is missing.
 run 2 "$tag"
 [[ $status == 0 && $out == "$tag" && $calls == 3 ]] || fail "answered on try 3: status=$status calls=$calls out=$out"
-grep -q "try 1 of 4" <<<"$err" || fail "a retry names its try: $err"
+grep -q "try 1 of 4" < <(printf '%s\n' "$err") || fail "a retry names its try: $err"
 
 # The remote answers that it has no such tag: success with no lines (the caller says it is missing).
 run 0 ""
@@ -49,7 +49,7 @@ run 0 ""
 # The remote never answers: a failure that names the network, never an empty answer.
 run 9 "$tag"
 [[ $status == 128 && -z $out && $calls == 4 ]] || fail "never answered: status=$status calls=$calls out=$out"
-grep -q "the remote did not answer" <<<"$err" || fail "names the network: $err"
+grep -q "the remote did not answer" < <(printf '%s\n' "$err") || fail "names the network: $err"
 
 # The notices script reads origin only through these helpers.
 notices="$ROOT/scripts/cmux-next/generate-third-party-notices.sh"
@@ -79,7 +79,7 @@ out=$(rbh_fetch_source "$r/full" "$r/a.git" "$old" "file://$r/gone" 2>&1) || fai
 [[ $(git -C "$r/a.git" rev-parse FETCH_HEAD) == "$old" && $(git -C "$r/a.git" rev-parse FETCH_HEAD:cmux-tui/crates/host/lib.rs) ]] || fail "in checkout: FETCH_HEAD"
 # Newer than the checkout: fetched beside it; the big unchanged file stays lent, not sent.
 out=$(rbh_fetch_source "$r/full" "$r/b.git" "$new" "file://$r/remote" 2>&1) || fail "beside: $out"
-grep -q "beside this checkout's objects" <<<"$out" || fail "beside: $out"
+grep -q "beside this checkout's objects" < <(printf '%s\n' "$out") || fail "beside: $out"
 [[ $(git -C "$r/b.git" rev-parse FETCH_HEAD) == "$new" ]] || fail "beside: FETCH_HEAD"
 git -C "$r/b.git" archive FETCH_HEAD cmux-tui/Cargo.toml cmux-tui/crates | tar -t | grep -q crates/host/lib.rs || fail "beside: archive"
 mv "$(git -C "$r/b.git" rev-parse --path-format=absolute --git-path objects/info/alternates)" "$r/alternates.off"
@@ -92,7 +92,7 @@ out=$(rbh_fetch_source "$r/shallow" "$r/c.git" "$third" "file://$r/remote" 2>&1)
 [[ ! -s "$(git -C "$r/c.git" rev-parse --path-format=absolute --git-path objects/info/alternates)" && $(git -C "$r/c.git" rev-parse FETCH_HEAD) == "$third" ]] || fail "shallow: lone fetch"
 # A failed lent fetch falls back to the lone fetch (here it fails too, and says so).
 out=$(ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/full" "$r/d.git" "$third" "file://$r/gone" 2>&1) && fail "gone remote succeeded"
-grep -q "fetching it alone" <<<"$out" || fail "fallback: $out"
+grep -q "fetching it alone" < <(printf '%s\n' "$out") || fail "fallback: $out"
 
 # No script reads a remote and swallows its failure (code, not a comment that names the pattern).
 swallowed="$(git -C "$ROOT" ls-files -z -- '*.sh' | (cd "$ROOT" && xargs -0 grep -nE '^[^#]*ls-remote[^#]*(\|\| *true|2> */dev/null *\|)') || true)"

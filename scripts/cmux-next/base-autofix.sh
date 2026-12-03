@@ -312,7 +312,7 @@ if (( sdk )); then
       else
         echo "fixed: regenerated $rel"
       fi
-    done <<<"$changed"
+    done < <(printf '%s\n' "$changed")
   fi
 fi
 
@@ -363,7 +363,7 @@ if (( docs_shortcuts )) && [[ -f "$repo/web/scripts/export-next-docs.ts" ]]; the
       else
         echo "fixed: regenerated $rel"
       fi
-    done <<<"$changed"
+    done < <(printf '%s\n' "$changed")
   fi
 fi
 
@@ -409,7 +409,7 @@ if (( app_host )) && [[ -f "$repo/$app_host_gen" ]]; then
       else
         echo "fixed: regenerated $rel"
       fi
-    done <<<"$changed"
+    done < <(printf '%s\n' "$changed")
   fi
   # The copies the app bundles (sync-app-runtime.sh): app platform checks them against generated/,
   # and a regeneration without them left it red on base (f2a158b55281, f7fd559f9).
@@ -425,7 +425,7 @@ if (( app_host )) && [[ -f "$repo/$app_host_gen" ]]; then
         else
           echo "fixed: synced $rel"
         fi
-      done <<<"$changed"
+      done < <(printf '%s\n' "$changed")
     fi
   fi
 fi
@@ -518,7 +518,7 @@ if (( cloud_clients )) && [[ -f "$repo/$protocol/scripts/export-rust-client.ts" 
     else
       echo "fixed: regenerated $rel"
     fi
-  done <<<"$(sort -u <<<"$changed")"
+  done < <(printf '%s\n' "$(sort -u < <(printf '%s\n' "$changed"))")
 fi
 
 # 1h. Webviews formatting and the inspector page, from the read-only job's patch.
@@ -559,7 +559,7 @@ missing=""
 (( cargo_only )) || missing="$(python3 -I "$script_dir/../ci/check_cmux_tui_tree_inputs.py" --root "$repo" 2>&1 >/dev/null | grep -E '^(blob|tree) ' || true)"
 while IFS= read -r entry; do
   [[ -n "$entry" ]] && echo "left: cmux-tui tree input $entry (add it to scripts/cmux-next/cmux-tui-tree-inputs.txt by hand)"
-done <<<"$missing"
+done < <(printf '%s\n' "$missing")
 
 # 3. The app FFI pin (reported only: Package.swift is frozen).
 if (( !cargo_only )) && [[ -f "$repo/Packages/macOS/CmuxNext/Package.swift" && -x "$repo/scripts/cmux-next/check-app-ffi-pin.sh" ]]; then
@@ -755,7 +755,7 @@ if (( ios_ffi )) && [[ -f "$repo/scripts/ios-ffi-bindings.sh" ]]; then
   else
     ffi_log="$(mktemp)"
     if out="$(bash "$repo/scripts/ios-ffi-bindings.sh" 2>"$ffi_log")"; then
-      grep '^fixed: ' <<<"$out" || true
+      grep '^fixed: ' < <(printf '%s\n' "$out") || true
     else
       echo "left: scripts/ios-ffi-bindings.sh failed: $(tail -n 1 "$ffi_log")"
     fi
@@ -769,9 +769,9 @@ fi
 # routers ourselves."
 if (( job_inputs )) && [[ -f "$script_dir/../ci/job_inputs.py" ]]; then
   if out="$(python3 -I "$script_dir/../ci/job_inputs.py" --root "$repo" fix 2>&1)"; then
-    sed -n 's/^added: \(.*\)/fixed: recorded \1 as runs-always in scripts\/ci\/job-inputs-always.json/p; s/^dropped: \(.*\)/fixed: dropped \1 from scripts\/ci\/job-inputs-always.json/p' <<<"$out"
+    sed -n 's/^added: \(.*\)/fixed: recorded \1 as runs-always in scripts\/ci\/job-inputs-always.json/p; s/^dropped: \(.*\)/fixed: dropped \1 from scripts\/ci\/job-inputs-always.json/p' < <(printf '%s\n' "$out")
   else
-    echo "left: job_inputs.py fix failed: $(tail -n 1 <<<"$out")"
+    echo "left: job_inputs.py fix failed: $(tail -n 1 < <(printf '%s\n' "$out"))"
   fi
 fi
 exit 0
