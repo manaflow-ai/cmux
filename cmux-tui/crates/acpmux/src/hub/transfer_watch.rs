@@ -198,15 +198,21 @@ pub(super) fn note_activity(dir: &Path, eof_of: Option<&str>) {
     }
 }
 
-/// A unix socket this user owns: the source connects to the target it names.
+/// A unix socket this user owns: the source connects to the target it names. A link to one
+/// counts when this user owns the link too: a forward of the target's socket may hand back a
+/// link to it rather than a socket of its own, and a stalled move's ask refused there answered
+/// "cannot say", leaving the chat frozen for the whole lease.
 #[cfg(unix)]
 fn own_socket(path: &Path) -> bool {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let me = unsafe { libc::getuid() };
+    let Ok(link) = std::fs::symlink_metadata(path) else { return false };
+    let target =
+        if link.file_type().is_symlink() { std::fs::metadata(path) } else { Ok(link.clone()) };
     path.is_absolute()
-        && std::fs::symlink_metadata(path).is_ok_and(|m| {
-            // SAFETY: getuid has no preconditions and cannot fail.
-            m.file_type().is_socket() && m.uid() == unsafe { libc::getuid() }
-        })
+        && link.uid() == me
+        && target.is_ok_and(|m| m.file_type().is_socket() && m.uid() == me)
 }
 #[cfg(not(unix))]
 fn own_socket(_path: &Path) -> bool {
@@ -785,7 +791,26 @@ mod deleted_target_tests;
 
 #[cfg(all(test, acpmux_tests_hub))]
 mod tests {
-    use super::{marker_is_uncommitted, takeover_allowed};
+    use super::{marker_is_uncommitted, own_socket, takeover_allowed};
+
+    #[test]
+    fn a_link_to_an_own_socket_is_asked_like_the_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("d.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let link = dir.path().join("fwd.sock");
+        std::os::unix::fs::symlink(&socket, &link).unwrap();
+        assert!(own_socket(&socket));
+        assert!(own_socket(&link));
+        let file = dir.path().join("plain");
+        std::fs::write(&file, "").unwrap();
+        let to_file = dir.path().join("to-file");
+        std::os::unix::fs::symlink(&file, &to_file).unwrap();
+        assert!(!own_socket(&file));
+        assert!(!own_socket(&to_file));
+        assert!(!own_socket(&dir.path().join("dangling")));
+        assert!(!own_socket(std::path::Path::new("d.sock")));
+    }
 
     #[test]
     fn marker_ahead_of_durable_epoch_is_not_resumed() {
