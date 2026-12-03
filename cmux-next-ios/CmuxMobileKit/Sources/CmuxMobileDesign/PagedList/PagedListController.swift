@@ -763,7 +763,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// The shapes whose height a second row was measured against, per table, and the height
     /// expected for a shape being checked now (debug only: a shape function that promises one height
     /// for rows that draw another shows in the test logs, at no cost in release).
-    private var shapesChecked: [HeightTable: Set<AnyHashable>] = [:]
+    private var shapesChecked: [HeightTable: Set<ShapeAtWidth>] = [:]
+    private struct ShapeAtWidth: Hashable {
+        let shape: AnyHashable
+        let width: CGFloat
+    }
     private var shapeChecks: [HeightTable: [AnyHashable: (width: CGFloat, height: CGFloat)]] = [:]
     /// ``redrawStaleCells()`` asks rows' heights and measures without ``PagedListSizing/measured``:
     /// a shape's check waits for a layout pass's measure.
@@ -1154,7 +1158,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 guard let shape = self.heightShape?(item, size), let known = self.shapeHeights[table]?[shape],
                       known.width == width else { return nil }
                 #if DEBUG
-                if !self.sizingStaleCells, self.shapesChecked[table, default: []].insert(shape).inserted {
+                if !self.sizingStaleCells,
+                   self.shapesChecked[table, default: []].insert(ShapeAtWidth(shape: shape, width: width)).inserted {
                     // The second row of this shape is measured, and checked against it (`measured`).
                     self.shapeChecks[table, default: [:]][shape] = known
                     return nil
@@ -1186,6 +1191,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 #endif
                 if self.shapeHeights[table, default: [:]].count >= Self.shapeCap, self.shapeHeights[table]?[shape] == nil {
                     self.shapeHeights[table] = [:]
+                    #if DEBUG
+                    self.shapesChecked[table] = nil
+                    self.shapeChecks[table] = nil
+                    #endif
                 }
                 self.shapeHeights[table, default: [:]][shape] = (width, height)
             }

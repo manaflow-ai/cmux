@@ -110,6 +110,8 @@ import UIKit
         let one = try #require(host.frame(1)?.height)
         let two = try #require(host.frame(0)?.height)
         try #require(two > one + 8, "a two-line row is \(two) pt, a one-line row \(one) pt")
+        // The first screen has two rows of each shape (rows 0, 3 two lines; 1, 2 one), so each shape's
+        // debug check is spent before this point and the jump below measures none.
         let measures = host.controller.rowMeasures
         let hits = host.controller.shapeHits
         host.place(150)
