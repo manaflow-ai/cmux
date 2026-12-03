@@ -5,6 +5,9 @@ import CmuxNextIcons
 public import CmuxNextRemoteView
 import Foundation
 import Observation
+import os
+
+nonisolated private let remoteViewConnectLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "remote-view.connect")
 
 /// A `remote_view` tab (plans/cmux-next/remote-desktop.md 7): the browser
 /// tab record `cmux://remote-view?host=…&target=…&mode=…` shown as the
@@ -75,13 +78,17 @@ public final class RemoteViewPageTab: BrowserTab {
             let target = gateTarget(record)
             let notice = RemoteViewUnavailableView(content: .confirmTarget(target))
             // Connect starts view mode; control is the toolbar toggle.
-            notice.onConnect = { connect(record.url) }
+            notice.onConnect = {
+                remoteViewConnectLogger.notice("remote view Connect pressed")
+                connect(record.url)
+            }
             contentView = notice
         case let .unavailable(reason):
             session = nil
             contentView = RemoteViewUnavailableView(content: .unavailable(reason))
         }
         Self.live.add(self)
+        remoteViewConnectLogger.notice("remote view page created: awaiting confirmation=\(debugConnect != nil, privacy: .public), session=\(streams, privacy: .public)")
     }
 
     /// Every live remote view tab, for `remote_view.*` and `debug.remote_view` (weak).
