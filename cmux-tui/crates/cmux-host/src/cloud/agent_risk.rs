@@ -69,6 +69,12 @@ pub const ACTIONS: &[Action] = &[
         what: "Open a preview link for you",
     },
     Action {
+        id: "browser-here",
+        verb: Some("browser-here"),
+        class: Class::Free,
+        what: "Browse in this machine's browser",
+    },
+    Action {
         id: "message-own-agents",
         verb: Some("message-agent"),
         class: Class::Free,

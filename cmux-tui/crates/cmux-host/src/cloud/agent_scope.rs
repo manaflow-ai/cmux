@@ -180,6 +180,26 @@ in the app.",
         platform: &["/v1/cloud/apps"],
         state: State::Works,
     },
+    // The browser host runs on the machine itself (socket-activated in the Cloud image), so its
+    // tools need nothing from the person's Mac. The image bake's agent tools probe calls
+    // browser_repl_eval from an agent chat there and fails when this verb is missing.
+    Verb {
+        id: "browser-here",
+        line: "Browse: the browser_repl_open and browser_repl_eval tools drive a headless browser \
+on this machine (page.goto, page.title, screenshot()); browser_repl_guide says what it can do.",
+        cli: &[],
+        mcp: &[
+            "browser_repl_open",
+            "browser_repl_eval",
+            "browser_repl_close",
+            "browser_repl_reset",
+            "browser_repl_list",
+            "browser_repl_guide",
+        ],
+        socket: &[],
+        platform: &[],
+        state: State::Works,
+    },
 ];
 
 /// What the machine's own software runs in the agent's processes.

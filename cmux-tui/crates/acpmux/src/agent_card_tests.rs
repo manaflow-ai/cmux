@@ -91,8 +91,10 @@ fn a_cloud_card_says_edits_sync_back_and_the_machine_grows_and_ends_with_its_num
     );
     assert!(!text.contains("cmux vm resize"), "{text}");
     assert!(text.contains("`cmux link access request PATH`"), "{text}");
-    // The browser pane is the `cmux` server's own tools, which a Cloud machine does not offer.
+    // The browser pane is in the person's cmux window, which a Cloud machine cannot open; the
+    // machine's own headless browser (the browser host's tools) is what it names instead.
     assert!(!text.contains("browser pane"), "{text}");
+    assert!(text.contains("browser_repl_eval"), "{text}");
     assert!(text.contains("GitHub repository"), "{text}");
     assert!(text.contains("details: `cmux capabilities`"), "{text}");
     let numbers = "This machine now: 4 vCPU, 8.2 GB RAM, 64 GB disk, no GPU. Tools on PATH: git, node, cargo.";
@@ -140,6 +142,7 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
         "message-agent",
         "folders",
         "apps",
+        "browser-here",
     ];
     assert_eq!(ids(Place::Cloud, &[]), verbs);
     let local =
