@@ -259,8 +259,14 @@ import UIKit
             let first = 30 - (page + 1) * 10
             transcript.store.apply(.earlierPage((first ..< first + 10).flatMap { SmoothChatTests.turn($0) }, hasEarlier: page < 2))
             await transcript.settle()
-            let after = try #require(transcript.controller.transcriptList.cell(for: before.id), "the row being read left the list")
-            worst = max(worst, abs((after.frame.minY - transcript.scroll.contentOffset.y) - before.y))
+            let list = transcript.controller.transcriptList
+            let top = try #require(list.layout.top(of: before.id),
+                                   "page \(page): the row being read left the list (turns \(transcript.store.turns.first?.id ?? "-")...\(transcript.store.turns.last?.id ?? "-"), shown \(list.visibleRowIDs.prefix(3)), offset \(transcript.scroll.contentOffset.y) of \(transcript.scroll.contentSize.height))")
+            let moved = abs((top - transcript.scroll.contentOffset.y) - before.y)
+            if moved > 0.5 {
+                Attachment.record("page \(page): moved \(moved) pt; shown \(list.visibleRowIDs.prefix(3)); offset \(transcript.scroll.contentOffset.y) of \(transcript.scroll.contentSize.height); following \(transcript.surface.following); turns \(transcript.store.turns.first?.id ?? "-")...\(transcript.store.turns.last?.id ?? "-")", named: "stream-prepend-\(page).txt")
+            }
+            worst = max(worst, moved)
         }
         #expect(transcript.store.turns.first?.id == "t0")
         #expect(worst <= 0.5, "an older page while a turn streamed moved the row being read \(worst) pt")
