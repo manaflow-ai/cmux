@@ -24,7 +24,7 @@ nonisolated extension SidebarSection {
     /// order, every other section equal, and in the one that changed the same shell and the same nodes but the one.
     /// Nil for any other change. One compare per node, no layout.
     static func looseInsertion(_ pair: RustSidebarSections.Pair) -> (section: Int, node: Int)? {
-        pair.call("loose_insertion", as: RustSidebarSections.Place.self).map { ($0.section, $0.node) }
+        pair.call("loose_insertion", as: RustSectionsPlace.self).map { ($0.section, $0.node) }
     }
 }
 
@@ -52,7 +52,7 @@ nonisolated extension SidebarSection {
     /// Where `new` takes one loose workspace node out of `old` with nothing else changed (`looseInsertion` the other
     /// way): its section and node index in `old`. Nil for any other change. One compare per node, no layout.
     static func looseRemoval(_ pair: RustSidebarSections.Pair) -> (section: Int, node: Int)? {
-        pair.call("loose_removal", as: RustSidebarSections.Place.self).map { ($0.section, $0.node) }
+        pair.call("loose_removal", as: RustSectionsPlace.self).map { ($0.section, $0.node) }
     }
 
     /// Where `new` moves one loose workspace node of `old` (in its section or to another), with nothing else changed:
