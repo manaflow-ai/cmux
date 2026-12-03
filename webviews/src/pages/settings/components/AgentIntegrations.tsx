@@ -10,11 +10,17 @@
 // Claude Code and the Codex desktop app (`acpmux desktop link`), with Connect, Reconnect (an entry
 // another cmux build wrote) and Disconnect. Leo, 2026-11-09: someone who keeps another desktop app
 // should still want cmux running, as "a good transport between everybody".
+//
+// "Ask to turn on resume" (`sessions.askAgentResume`) and each hook row's Ask switch
+// (`sessions.agentResumeNeverAsk`) are the choices of the toast an agent CLI without hooks raises
+// when it starts ("Turn on resume for Antigravity?"): Don't ask for any agent, and Never for one.
+// Claude Code and Codex have no Ask switch: cmux's shims hook every session they start.
 import { useCallback, useId, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { agentDisplayName } from "../../../agent-session/acpmux/agents";
 import { AgentMark } from "../../../agent-session/shared/AgentMark";
-import { useStore } from "../context";
+import { useRowState, useStore } from "../context";
+import { Switch } from "../editors/ToggleEditor";
 import type { IntegrationRow, IntegrationsRun, IntegrationsState } from "../ops";
 import { t } from "../strings";
 
@@ -49,6 +55,23 @@ function gestureLabel(gesture: Gesture, link: boolean): string {
   return t(`settingsWindow.agentIntegrations.links.${word}`);
 }
 
+/** The settings of the resume offer. */
+const ASK_ALL = "sessions.askAgentResume";
+const NEVER_ASK = "sessions.agentResumeNeverAsk";
+/** Agents whose cmux shims hook every session: never asked about. */
+const SHIMMED = new Set(["claude", "codex"]);
+
+/** The ids in a `sessions.agentResumeNeverAsk` value. */
+function neverList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+}
+
+/** The never list with `id` asked about again (`ask`) or never. */
+export function withAsk(never: readonly string[], id: string, ask: boolean): string[] {
+  const rest = never.filter((entry) => entry !== id);
+  return ask ? rest : [...rest, id];
+}
+
 /** What a row offers: Install when absent, Repair and Remove when partial, Remove when installed. */
 function gestures(row: IntegrationRow): Gesture[] {
   switch (row.state) {
@@ -69,14 +92,18 @@ function Row({
   busy,
   onRun,
   onCopy,
+  ask,
 }: {
   row: IntegrationRow;
   command: string;
   busy: boolean;
   onRun: (gesture: Gesture) => void;
   onCopy: (text: string) => void;
+  /** The row's Ask switch (a hook row of an agent the toast can name); none for a link row. */
+  ask?: { on: boolean; disabled: boolean; onToggle: (next: boolean) => void };
 }) {
   const titleId = useId();
+  const askId = useId();
   const app = linkApp(row.id);
   const link = app !== null;
   const blocked = row.state === "conflict" || row.state === "unavailable";
@@ -118,6 +145,14 @@ function Row({
           )}
         </div>
         <div className="row-control">
+          {ask && (
+            <span className="flex items-center gap-1.5" data-integration-ask={ask.on ? "on" : "off"}>
+              <span className="row-help m-0" id={askId}>
+                {t("settingsWindow.agentIntegrations.offer.ask")}
+              </span>
+              <Switch checked={ask.on} disabled={ask.disabled} labelId={askId} onToggle={ask.onToggle} />
+            </span>
+          )}
           <span
             className={blocked || row.state === "partial" ? "badge badge-warning" : "badge"}
             data-integration-badge=""
@@ -184,6 +219,9 @@ export function AgentIntegrations({ focus }: { focus: string | null }) {
     },
     [store],
   );
+  const askAll = useRowState(ASK_ALL).value !== false;
+  const never = neverList(useRowState(NEVER_ASK).value);
+  const askAllId = useId();
   const command = state?.command ?? "cmux agent hook install";
   const providers = state?.providers ?? [];
   const links = providers.filter((entry) => linkApp(entry.id) !== null);
@@ -196,6 +234,15 @@ export function AgentIntegrations({ focus }: { focus: string | null }) {
       busy={busy !== null}
       onRun={(gesture) => void run(entry.id, gesture)}
       onCopy={(text) => void store.copy(text)}
+      ask={
+        linkApp(entry.id) === null && !SHIMMED.has(entry.id)
+          ? {
+              on: !never.includes(entry.id),
+              disabled: !askAll,
+              onToggle: (next) => void store.set(NEVER_ASK, withAsk(never, entry.id, next)),
+            }
+          : undefined
+      }
     />
   );
   return (
@@ -245,7 +292,24 @@ export function AgentIntegrations({ focus }: { focus: string | null }) {
             <div className="row-help">{t("settingsWindow.agentIntegrations.links.restart")}</div>
           </div>
         )}
-        {hooks.length > 0 && <div className="rows">{hooks.map(row)}</div>}
+        {hooks.length > 0 && (
+          <div className="rows">
+            <div className="row" data-integrations-offer="">
+              <div className="row-main">
+                <div className="row-label">
+                  <div className="row-title" id={askAllId}>
+                    {t("settingsWindow.agentIntegrations.offer.title")}
+                  </div>
+                  <div className="row-help">{t("settingsWindow.agentIntegrations.offer.help")}</div>
+                </div>
+                <div className="row-control">
+                  <Switch checked={askAll} disabled={false} labelId={askAllId} onToggle={(next) => void store.set(ASK_ALL, next)} />
+                </div>
+              </div>
+            </div>
+            {hooks.map(row)}
+          </div>
+        )}
         <div className="row-help">{t("settingsWindow.agentIntegrations.restart")}</div>
         <div className="row-help">{t("settingsWindow.agentIntegrations.manual")}</div>
         <div className="row-help selectable flex items-center gap-2">
