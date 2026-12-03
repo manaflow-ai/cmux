@@ -54,7 +54,8 @@ import UIKit
         shown(list).map { id in
             guard let row = list.row(id) else { return "\(id)|missing" }
             let held = withoutRunValues(String(reflecting: row.kind)) + " gap \(row.gap)"
-            return "\(id)|\(row.hostedReuseKey)|\(fnv(held + " drawn " + drawnTimes(row.kind)))"
+            // A thought's id is random per run: its row id says "uuid" in its place.
+            return "\(withoutRunValues(id))|\(row.hostedReuseKey)|\(fnv(held + " drawn " + drawnTimes(row.kind)))"
         }.joined(separator: ";")
     }
 
@@ -109,12 +110,12 @@ import UIKit
         #expect(shown == Self.golden["window"], "CMUX_CHAT_ROWS window=\(store.turns.count) turns \(shown)")
     }
 
-    /// Read from the list by these same tests at the base (the pre-seam PR head 33ed6799,
-    /// feat-cmux-next 0ddeae6e), equal row for row to the seam's c45eb3c6. An actions row hashes
-    /// its whole turn, and this tree's `AgentTurn` has neither `localSend` nor `localKey` (later
-    /// work), so the `actions` rows are as this tree's list reads them (the replay of #47189 on a
-    /// simulator): every one of them differed from 0ddeae6e's, and nothing else did. Every other
-    /// row, and every row's id, kind and order, is as it was at 0ddeae6e.
+    /// Read from the list by these same tests at the base, before the source seam: this file on
+    /// the 11-22 tree without #47189's list changes, on a simulator. This tree folds no finished
+    /// turn's work under "Worked for", so a finished turn's edit, thought and tool rows are rows of
+    /// their own (a thought's random id reads "uuid"); an actions row hashes its whole turn as this
+    /// tree's `AgentTurn` holds it. The `window` chat (turns with no work to fold) reads as it did
+    /// at feat-cmux-next 0ddeae6e apart from those actions rows.
     static let golden: [String: String] = [
         "open": [
             "session-start|other|1c4218c70a24b51c",
@@ -127,7 +128,7 @@ import UIKit
             "m-m1#0|block|fdce16b5b0a09c17",
             "m-m1#1|block|a729456754b4ac01",
             "m-m1#2|block|2a80a48cdb204d7b",
-            "wk-t1|worked|892794efa0b3eb42",
+            "e-c1|edit|dabafd77786ea175",
             "a-t1|actions|2a41f28352166525",
             "u-t2|prompt|13af67ce73347557",
             "m-m2#0|block|6ff6902577470b91",
@@ -135,7 +136,8 @@ import UIKit
             "m-m2#2|block|1c3ed6bfe689c82f",
             "a-t2|actions|e7bd6006878a4a32",
             "u-t3|prompt|f5319198ea837374",
-            "wk-t3|worked|26a8ea390a4b8617",
+            "t-uuid|thought|5e36d51df2569806",
+            "c-c3a|tool|d52c467a58243bab",
             "x-t3|failed|85237c66ad111166",
             "u-t4|prompt|ef5c62eedfb47df7",
             "c-c4a|tool|2a0b043869026af4",
@@ -152,7 +154,7 @@ import UIKit
             "m-m1#0|block|fdce16b5b0a09c17",
             "m-m1#1|block|a729456754b4ac01",
             "m-m1#2|block|2a80a48cdb204d7b",
-            "wk-t1|worked|892794efa0b3eb42",
+            "e-c1|edit|dabafd77786ea175",
             "a-t1|actions|2a41f28352166525",
             "u-t2|prompt|13af67ce73347557",
             "m-m2#0|block|6ff6902577470b91",
@@ -160,7 +162,8 @@ import UIKit
             "m-m2#2|block|1c3ed6bfe689c82f",
             "a-t2|actions|e7bd6006878a4a32",
             "u-t3|prompt|f5319198ea837374",
-            "wk-t3|worked|26a8ea390a4b8617",
+            "t-uuid|thought|5e36d51df2569806",
+            "c-c3a|tool|d52c467a58243bab",
             "x-t3|failed|85237c66ad111166",
             "u-t4|prompt|ef5c62eedfb47df7",
             "c-c4a|tool|2a0b043869026af4",
