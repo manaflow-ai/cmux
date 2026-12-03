@@ -130,6 +130,11 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// content needs (a terminal's attach) so it is ready when the tab shows.
     /// Called again for the same tab; keep it cheap and bounded. Default: nothing.
     func warmAhead(_ id: TabsKitTab.ID)
+    /// `id` stopped being the tab on screen while its page may still be drawn beside it (a live
+    /// neighbour of the paged strip): retake what its card shows, so the quick slide's frozen
+    /// preview of it (`QuickSlidePreviewStore`) is the page as it was left. Cheap; off the main
+    /// thread where it can be. Default: nothing.
+    func refreshCardStill(for id: TabsKitTab.ID)
     /// The touch that warmed a card became a scroll of the overview: let go of
     /// what ``warmAhead(_:)`` started. Default: nothing.
     func letGoWarmAhead()
@@ -207,6 +212,7 @@ extension TabsDataSource {
     public func isContentReady(_ id: TabsKitTab.ID) -> Bool { true }
     public func takeAddressEditingRequest(for id: TabsKitTab.ID) -> Bool { false }
     public func warmAhead(_ id: TabsKitTab.ID) {}
+    public func refreshCardStill(for id: TabsKitTab.ID) {}
     public func letGoWarmAhead() {}
     public func cardMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
     public var supportsReordering: Bool { false }
@@ -233,6 +239,9 @@ extension EnvironmentValues {
     /// The host moves the whole screen in a navigation transition (a swipe back): the accessory
     /// keeps the keyboard height it last rode until this goes false, so it slides with the page.
     @Entry public var tabsKitHoldsKeyboard: Bool = false
+    /// The card is drawn as the quick slide's frozen preview (`QuickSlidePreviewStore`): show the
+    /// page's own last frame where there is one, as the page looked, rather than a stand-in.
+    @Entry public var tabsKitFrozenPreview: Bool = false
     /// Whether the grid groups a stack's tabs (`TabsDataSource.stack(of:)`) into one card. Off:
     /// every tab is its own card, as without stacks.
     @Entry public var tabsKitStacksEnabled: Bool = true

@@ -241,10 +241,16 @@ extension TerminalTabPage {
 public struct TerminalTabCard: View {
     let model: TerminalModel
     let insets: EdgeInsets
+    /// A frozen preview (the quick slide's dock): the page's own last frame wins over the Mac's
+    /// screen as text, and text with no frame is drawn at the page's font size, so the preview is
+    /// the page at its real scale (Aziz, 2026-12-03: a 120-column Mac screen fitted to the phone's
+    /// width drew the terminal tiny in the card's corner).
+    let prefersFrame: Bool
 
-    public init(model: TerminalModel, insets: EdgeInsets) {
+    public init(model: TerminalModel, insets: EdgeInsets, prefersFrame: Bool = false) {
         self.model = model
         self.insets = insets
+        self.prefersFrame = prefersFrame
     }
 
     public var body: some View {
@@ -256,10 +262,11 @@ public struct TerminalTabCard: View {
     /// What the card draws.
     public var content: TerminalCardContent {
         let started = model.controller?.started == true
-        return TerminalCardContent.choose(sessionStarted: started,
-                                          connecting: model.connectionState.cardShowsConnecting(sessionStarted: started),
-                                          hasSnapshot: model.snapshot != nil, screenText: model.cardScreenText,
-                                          screenTextIsNewer: model.cardScreenTextIsNewer)
+        let content = TerminalCardContent.choose(sessionStarted: started,
+                                                 connecting: model.connectionState.cardShowsConnecting(sessionStarted: started),
+                                                 hasSnapshot: model.snapshot != nil, screenText: model.cardScreenText,
+                                                 screenTextIsNewer: model.cardScreenTextIsNewer)
+        return prefersFrame ? content.preferringFrame(hasSnapshot: model.snapshot != nil, started: started) : content
     }
 
     private var cardContent: some View {
@@ -274,7 +281,8 @@ public struct TerminalTabCard: View {
                         .placeholderBound("tabgrid.terminal.connecting", .milliseconds(1000))
                 case .screenText:
                     TerminalCardScreenText(text: model.cardScreenText ?? "", topInset: insets.top, width: geo.size.width,
-                                           theme: model.hostTheme ?? CmuxMobileTerminalThemes.shared.theme(for: model.hostMacID))
+                                           theme: model.hostTheme ?? CmuxMobileTerminalThemes.shared.theme(for: model.hostMacID),
+                                           pageFont: prefersFrame)
                 case .snapshot, .savedFrame:
                     if let image = model.snapshot {
                     let scale = geo.size.width / max(1, image.size.width)
@@ -331,6 +339,17 @@ struct TerminalCardScreenText: View {
     /// font, as the page's Ghostty surface does. Nil (no Mac ever sent one): light gray in the
     /// system monospaced face.
     var theme: CmuxMobileTerminalTheme? = nil
+    /// Draw the rows at the page's own terminal font size (the Mac's theme's, else the phone's
+    /// setting) and clip what runs past the right edge, as the page shows them, instead of
+    /// shrinking the font until the Mac's widest row fits.
+    var pageFont = false
+
+    /// The font size the rows are drawn at: the page's (`pageFont`), else one that fits
+    /// `columns` across `width` (a Menlo cell is about 0.6 em wide), between 5 and 13.
+    static func fontSize(width: CGFloat, columns: Int, pageFont: Bool, theme: CmuxMobileTerminalTheme?) -> CGFloat {
+        if pageFont { return CGFloat(theme?.fontSize ?? Double(CmuxMobilePreferences.terminalFontSize())) }
+        return min(13, max(5, (width - 12) / (CGFloat(max(40, columns)) * 0.6)))
+    }
 
     /// The rows' color and font family: the Mac's terminal foreground and its font when this
     /// phone has it (``CmuxMobileTerminalTheme/installedFontFamily``).
@@ -341,9 +360,7 @@ struct TerminalCardScreenText: View {
 
     var body: some View {
         let all = TerminalCardScreenLines.shown(text, capacity: .max)
-        let columns = max(40, all.map(\.count).max() ?? 40)
-        // A Menlo cell is about 0.6 em wide.
-        let size = min(13, max(5, (width - 12) / (CGFloat(columns) * 0.6)))
+        let size = Self.fontSize(width: width, columns: all.map(\.count).max() ?? 40, pageFont: pageFont, theme: theme)
         // Only the card's visible part counts: the last rows that fit, the prompt at the bottom (qa11).
         let style = Self.style(theme)
         let uiFont = style.fontFamily.flatMap { UIFont(name: $0, size: size) }
