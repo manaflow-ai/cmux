@@ -115,6 +115,75 @@ import UIKit
         #expect(back == Array(expected.suffix(back.count)), "older pages after the jump come back in order")
     }
 
+    /// Scrolls up until at most `onDisk` items wait on the older disk.
+    static func scrollUp(_ store: AgentChatStore, toOnDisk onDisk: Int) async {
+        while store.subagentItemsOnDisk("s") > onDisk {
+            await store.loadEarlierSubagentItemsNow("s")
+            let shown = shownRows(store)
+            store.keepSubagentWindow("s", reading: shown[min(10, shown.count - 1)])
+        }
+    }
+
+    /// Every item, read back from the top after a jump.
+    static func readAll(_ store: AgentChatStore) async -> [String] {
+        while store.subagentItemsOnDisk("s") > 0 { await store.loadEarlierSubagentItemsNow("s") }
+        return SubagentWindowTests.shape(store.subagent("s")?.items ?? [])
+    }
+
+    @Test func jumpToTheEndDuringANewerPageLoadReadsEveryItemOnce() async throws {
+        // Review of #73492: a newer page on its way and the jump's move both popped the newer disk.
+        let (store, folder) = Self.windowed(3000)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        await Self.scrollUp(store, toOnDisk: 1500)
+        try #require(store.subagentNewerItemsOnDisk("s") > 0)
+        store.loadNewerSubagentItems("s")
+        await store.showNewestSubagentItemsNow("s")
+        #expect(store.subagentShowsNewest("s"))
+        #expect(store.subagentNewerItemsOnDisk("s") == 0)
+        #expect(Self.total(store) == 3000)
+        #expect(await Self.readAll(store) == SubagentWindowTests.expected(3000), "an item went missing, came back twice or out of order")
+    }
+
+    @Test func aSubagentRunningBehindTheWindowHoldsTheCapAndReadsInOrder() async throws {
+        // Review of #73492: items streamed while a reader read far above grew the newest rows
+        // behind the window without bound.
+        let (store, folder) = Self.windowed(1000, running: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        await Self.scrollUp(store, toOnDisk: 400)
+        try #require(!store.subagentShowsNewest("s"))
+        var most = Self.held(store)
+        for n in 1000..<4000 {
+            store.apply(.subagentUpdate(subagentID: "s", SubagentWindowTests.item(n)))
+            if n % 50 == 0 { most = max(most, Self.held(store)) }
+        }
+        most = max(most, Self.held(store))
+        #expect(most <= AgentChatStore.subagentRowsCap, "streaming behind the window held \(most) rows (cap \(AgentChatStore.subagentRowsCap))")
+        #expect(Self.total(store) == 4000)
+        let expected = SubagentWindowTests.expected(4000)
+        // Scrolling down reads every item below the window once, in order, within the cap.
+        var read = try #require(store.subagentShown("s")).items
+        var steps = 0
+        while !store.subagentShowsNewest("s"), steps < 2000 {
+            steps += 1
+            await store.loadNewerSubagentItemsNow("s")
+            let known = Set(read.map(\.id))
+            read += try #require(store.subagentShown("s")).items.filter { !known.contains($0.id) }
+            let rows = Self.shownRows(store)
+            store.keepSubagentWindow("s", reading: rows[max(0, rows.count - 10)])
+            most = max(most, Self.held(store))
+        }
+        #expect(store.subagentShowsNewest("s"))
+        #expect(most <= AgentChatStore.subagentRowsCap, "scrolling down held \(most) rows")
+        let shape = SubagentWindowTests.shape(read)
+        #expect(shape == Array(expected.suffix(shape.count)), "scrolling down read \(shape.count) items out of order or lost one")
+        // A jump after more arrivals keeps every item once.
+        await Self.scrollUp(store, toOnDisk: 2000)
+        for n in 4000..<4500 { store.apply(.subagentUpdate(subagentID: "s", SubagentWindowTests.item(n))) }
+        await store.showNewestSubagentItemsNow("s")
+        #expect(Self.total(store) == 4500)
+        #expect(await Self.readAll(store) == SubagentWindowTests.expected(4500), "an item went missing after the jump")
+    }
+
     @Test func aLiveItemBelowTheReaderStaysInMemoryAndTakesItsUpdate() async throws {
         let (store, folder) = Self.windowed(1500, running: true)
         defer { try? FileManager.default.removeItem(at: folder) }
