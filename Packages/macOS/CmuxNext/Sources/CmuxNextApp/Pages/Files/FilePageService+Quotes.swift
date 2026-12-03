@@ -17,10 +17,9 @@ extension FilePageService {
                 if let page { self?.quoteSelection(of: key, page: page, askComment: false) }
             },
         ]
-        // Send to Chief and Send To… (the terminal's and pages' rows): they run on the selected text.
-        let registry = services.registry
-        for id in ["home.sendSelectionToChief", "home.sendSelectionTo"] as [ActionID] {
-            guard let title = registry.title(for: id) else { continue }
+        // Send To… (the terminal's and pages' row; it reaches Chief, so no Send to Chief: Lawrence, 2026-12-01).
+        let registry = services.registry, id: ActionID = "home.sendSelectionTo"
+        if let title = registry.title(for: id) {
             rows.append(.init(title: title) { [weak page] in
                 // task-owner: one selection read per menu choice; ends with the page's answer
                 Task { @MainActor in

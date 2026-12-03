@@ -162,6 +162,10 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
   ~/Library/Logs/<bundle id>/perf; it blocks only on those file writes, never the main thread, which only queues a
   take once per batch; the ring is fixed (16,384 records), so a slow disk loses the oldest records, never memory;
   `debug.perf` waits on this queue off the main thread)
+- Live-resize step log (only while a `log stream` client reads it): `com.cmuxterm.next.live-resize-log`
+  (ResizeStepLines, utility, serial: writes the step log's debug lines in order; it blocks only on the logging
+  daemon's writes, never the main thread, which only queues a line's fields under a lock held for an append or the
+  writer's O(1) batch swap; at most 8,192 lines wait to be taken, more are dropped and counted in a `log_dropped` line)
 - Daemon: `cmux-tui reader <path>`, `com.cmuxterm.next.daemon.write`, `com.cmuxterm.next.daemon.slow-log`, `com.cmuxterm.next.daemon.path.<machine>`,
   `com.cmuxterm.next.daemon.exit.<pid>`, `com.cmuxterm.next.retry-wake`, `com.cmuxterm.next.process-progress`
 - Control: `com.cmuxterm.next.control.accept`, `com.cmuxterm.next.control.<id>`
