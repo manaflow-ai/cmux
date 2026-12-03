@@ -227,8 +227,9 @@ fn a_history_list_with_the_agent_fold_behind_answers_through_the_router() {
     );
     assert!(behind["result"]["entries"].is_array(), "the answer has its entries: {behind}");
 
-    // The daemon's own budget: the fold reaches the head, the answer is whole.
-    crate::history_ops::set_list_fold_budget_for_test(&mux, None);
+    // A budget no fold here reaches: the fold ends at the journal head, and the answer is whole. The
+    // daemon's own 2 s budget is a wall time a loaded test run went past (pending_kinds again).
+    crate::history_ops::set_list_fold_budget_for_test(&mux, Some(Duration::from_secs(10 * 60)));
     let whole = list_agents_through_the_router(&mux);
     assert_eq!(whole["ok"], true, "the list answers when the fold is at the head: {whole}");
     assert!(
