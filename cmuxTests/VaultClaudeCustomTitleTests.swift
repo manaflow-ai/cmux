@@ -11,7 +11,8 @@ import Testing
 /// Vault labels a Claude Code session with the name the user gave it. Claude
 /// Code records that name in the transcript as a `custom-title` line, and
 /// writes a new line each time the name changes, so the most recent one is
-/// the current name. Sessions without a name keep their first-prompt label.
+/// the current name. Sessions without a name use the latest title Claude Code
+/// generated for them (`ai-title` lines), then their first-prompt label.
 @Suite(.serialized)
 struct VaultClaudeCustomTitleTests {
     @Test
@@ -153,6 +154,62 @@ struct VaultClaudeCustomTitleTests {
 
         #expect(entry.title == "Fix the billing export")
     }
+
+    @Test
+    func unnamedSessionIsLabeledWithClaudesLatestTitle() async throws {
+        let fixture = try ClaudeTranscriptFixture()
+        defer { fixture.tearDown() }
+        try fixture.writeTranscript(
+            sessionId: "ai-titled",
+            lines: [
+                fixture.userLine("/clear"),
+                fixture.aiTitleLine("Billing export"),
+                fixture.userLine("Now also fix the CSV header"),
+                fixture.aiTitleLine("Billing export CSV fix"),
+            ]
+        )
+
+        let entry = try await fixture.loadEntry(sessionId: "ai-titled")
+
+        #expect(entry.title == "Billing export CSV fix")
+    }
+
+    @Test
+    func nameOutranksClaudesTitle() async throws {
+        let fixture = try ClaudeTranscriptFixture()
+        defer { fixture.tearDown() }
+        try fixture.writeTranscript(
+            sessionId: "named-and-ai-titled",
+            lines: [
+                fixture.userLine("Fix the billing export"),
+                fixture.customTitleLine("My billing work"),
+                fixture.aiTitleLine("Billing export fix"),
+            ]
+        )
+
+        let entry = try await fixture.loadEntry(sessionId: "named-and-ai-titled")
+
+        #expect(entry.title == "My billing work")
+    }
+
+    @Test
+    func clearedNameFallsBackToClaudesTitle() async throws {
+        let fixture = try ClaudeTranscriptFixture()
+        defer { fixture.tearDown() }
+        try fixture.writeTranscript(
+            sessionId: "cleared-ai-titled",
+            lines: [
+                fixture.userLine("Fix the billing export"),
+                fixture.aiTitleLine("Billing export fix"),
+                fixture.customTitleLine("Temporary name"),
+                fixture.customTitleLine(""),
+            ]
+        )
+
+        let entry = try await fixture.loadEntry(sessionId: "cleared-ai-titled")
+
+        #expect(entry.title == "Billing export fix")
+    }
 }
 
 /// A throwaway `CLAUDE_CONFIG_DIR` with one project directory, loaded through
@@ -231,6 +288,10 @@ private struct ClaudeTranscriptFixture {
 
     func customTitleLine(_ title: String) -> String {
         jsonLine(["type": "custom-title", "customTitle": title, "sessionId": "ignored"])
+    }
+
+    func aiTitleLine(_ title: String) -> String {
+        jsonLine(["type": "ai-title", "aiTitle": title, "sessionId": "ignored"])
     }
 
     private func jsonLine(_ object: [String: Any]) -> String {
