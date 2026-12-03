@@ -245,6 +245,13 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
     public func stopAgentChat(_ chat: AgentChatListing, on macID: String) async throws {
         try await backend(macID).stopAgentChat(chat, on: macID)
     }
+    public func canMoveAgentChats(on macID: String) -> Bool { on(macID)?.canMoveAgentChats(on: macID) ?? false }
+    public func moveAgentChat(_ chat: AgentChatListing, toCloud: Bool, on macID: String) async throws {
+        try await backend(macID).moveAgentChat(chat, toCloud: toCloud, on: macID)
+    }
+    public func agentChatListing(for tab: WorkspaceTab, in workspace: Workspace) -> AgentChatListing? {
+        linked(workspace.macID)?.agentChatListing(for: tab, in: workspace)
+    }
     public func launchAgentTeams(_ teams: AgentTeamsLaunch, beside tab: WorkspaceTab?, folder: String?,
                                  in workspace: Workspace) async throws -> WorkspaceTab {
         try await backend(workspace.macID).launchAgentTeams(teams, beside: tab, folder: folder, in: workspace)

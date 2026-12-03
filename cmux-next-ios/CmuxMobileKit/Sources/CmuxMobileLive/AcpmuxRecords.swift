@@ -250,6 +250,10 @@ public struct AcpmuxSession: Hashable, Sendable {
     public var agentSessionID: String?
     /// `watching`: a View Only chat of a conversation another app (a terminal) runs.
     public var watching = false
+    /// `movedTo.host`: the machine the chat was moved to (Move to Cloud); nil while it runs here.
+    public var movedTo: String?
+    /// `moveEpoch`: counts the chat's moves.
+    public var moveEpoch: UInt64 = 0
     /// Archived on the Mac (its `archived` tag), read as the Chats list's page reads it.
     public var archived = false
 
@@ -318,6 +322,8 @@ public struct AcpmuxSession: Hashable, Sendable {
         agentSessionID = value["agentSessionId"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         watching = value["watching"]?.stringValue.map { !$0.isEmpty } ?? false
         updatedAt = value["updatedAt"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) }
+        movedTo = LiveWorkspaceCreationBackend.movedToHost(value)
+        moveEpoch = LiveWorkspaceCreationBackend.moveEpoch(value)
         archived = value["tags"]?["archived"] != nil || value["archived"] == .bool(true)
     }
 

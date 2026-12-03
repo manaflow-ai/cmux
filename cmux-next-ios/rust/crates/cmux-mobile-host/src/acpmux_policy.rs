@@ -176,7 +176,7 @@ fn exposure_error(id: Value, reason: &str) -> String {
     .to_string()
 }
 
-fn allowed(state: &SessionExposure, session: &str, _bound: &HashSet<String>) -> bool {
+pub(crate) fn allowed(state: &SessionExposure, session: &str, _bound: &HashSet<String>) -> bool {
     if !state.available {
         return false;
     }

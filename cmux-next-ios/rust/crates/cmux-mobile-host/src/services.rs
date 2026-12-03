@@ -121,6 +121,7 @@ pub async fn serve(
         "chief" => chief(&config, &peer, &sender, receiver).await,
         "acpmux" => acpmux(&config, &peer, &args, &sender, receiver).await,
         "cloud-directory" => cloud_directory(&sender, &args).await,
+        "chat-move" => chat_move(&peer, &sender, &args).await,
         "cloud-acpmux" => cloud_acpmux(&sender, receiver, &args).await,
         "file" => file(&config, &args, &sender, false).await,
         "file-preview" => file(&config, &args, &sender, true).await,
@@ -230,6 +231,9 @@ pub const SURFACE_STREAM: &str = "surface-stream-v1";
 /// Added with [`SURFACE_STREAM`]: `surface` also streams the owner's own Cloud
 /// machine desktop, view only (`c~<machine_id>~<team_id>`, `surface.rs`).
 pub const CLOUD_DESKTOP: &str = "cloud-desktop-v1";
+/// Added when hostd runs under the app (`control::enabled()`): `chat-move` asks the app to
+/// move one exposed chat to Cloud or back to this Mac (PROTOCOL.md "Chat move").
+pub const CHAT_MOVE: &str = "chat-move-v1";
 
 /// What this host does that a phone may rely on.
 pub fn capabilities(config: &ServiceConfig) -> Vec<&'static str> {
@@ -243,6 +247,9 @@ pub fn capabilities(config: &ServiceConfig) -> Vec<&'static str> {
     }
     if config.surface.available() {
         out.push(CLOUD_DESKTOP);
+    }
+    if control::enabled() {
+        out.push(CHAT_MOVE);
     }
     out
 }
@@ -334,6 +341,70 @@ pub(crate) fn cloud_directory_reply(snapshot: control::CloudLinks) -> Value {
         })
         .collect::<Vec<_>>();
     serde_json::json!({"paid": snapshot.paid, "desktops": snapshot.desktops, "machines": machines})
+}
+
+/// Whether `value` is an acpmux session id as the phone may name one for `chat-move`.
+fn valid_chat_session(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// `chat-move` arguments: `{"session":"<acpmux session id>","to":"cloud"|"local"}`, nothing else.
+fn chat_move_args(args: &Value) -> Result<(String, &'static str), Refusal> {
+    let Some(object) = args.as_object() else {
+        return Err(Refusal::new("bad_request", "chat-move arguments must be an object"));
+    };
+    if object.keys().any(|key| key != "session" && key != "to") {
+        return Err(Refusal::new("bad_request", "chat-move accepts only session and to"));
+    }
+    let session = object
+        .get("session")
+        .and_then(Value::as_str)
+        .filter(|session| valid_chat_session(session))
+        .ok_or_else(|| Refusal::new("bad_request", "invalid session"))?;
+    let to = match object.get("to").and_then(Value::as_str) {
+        Some("cloud") => "cloud",
+        Some("local") => "local",
+        _ => return Err(Refusal::new("bad_request", "to must be cloud or local")),
+    };
+    Ok((session.to_owned(), to))
+}
+
+/// The app's refusal reason as the phone sees it: at most 300 characters.
+fn chat_move_reason(reason: Option<String>) -> String {
+    let reason = reason.unwrap_or_default();
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return "the Mac app did not move this chat".to_owned();
+    }
+    reason.chars().take(300).collect()
+}
+
+/// `chat-move` (phone only: machines get `not_offered`, `peer.rs`): move one chat the phone may
+/// see to Cloud or back to this Mac. The app runs its own Move to Cloud / Bring Back Local action
+/// as the signed-in person; hostd only checks the chat's exposure and relays one answer.
+/// Started: one `{"state":"started","to":...}` frame, then `eof`. Not: `refused` with the app's
+/// reason.
+async fn chat_move(peer: &Peer, sender: &ChannelSender, args: &Value) -> Result<(), Refusal> {
+    let (session, to) = chat_move_args(args)?;
+    if !control::enabled() {
+        return Err(Refusal::new("unavailable", "this Mac's cmux app does not run this host"));
+    }
+    let exposure = peer.session_exposure.as_ref().map(|state| state.borrow().clone()).unwrap_or_default();
+    if !crate::acpmux_policy::allowed(&exposure, &session, &HashSet::new()) {
+        return Err(Refusal::new("forbidden", "This chat is not exposed to iPhone Remote Control"));
+    }
+    let answer = control::request_chat_move(&session, to, &peer.device_id)
+        .await
+        .map_err(|message| Refusal::new("unavailable", message))?;
+    if !answer.started {
+        return Err(Refusal::new("refused", chat_move_reason(answer.reason)));
+    }
+    sender
+        .send(Bytes::from(serde_json::json!({"state": "started", "to": to}).to_string()))
+        .await
+        .map_err(|_| Refusal::new("closed", "phone channel closed"))
 }
 
 /// Return only authenticated Cloud machines ([`cloud_directory_reply`]).
@@ -2304,6 +2375,42 @@ mod tests {
         ] {
             assert_eq!(owned_cloud_link(links, "m", "t").unwrap_err().code, "forbidden");
         }
+    }
+
+    #[test]
+    fn chat_move_takes_only_an_exposable_session_and_a_direction() {
+        let (session, to) =
+            chat_move_args(&serde_json::json!({"session": "0198-abc_D", "to": "cloud"})).unwrap();
+        assert_eq!((session.as_str(), to), ("0198-abc_D", "cloud"));
+        assert_eq!(chat_move_args(&serde_json::json!({"session": "s", "to": "local"})).unwrap().1, "local");
+        for args in [
+            serde_json::json!({"session": "s", "to": "cloud", "machine": "m"}),
+            serde_json::json!({"session": "s", "to": "Cloud"}),
+            serde_json::json!({"session": "s", "to": "mac"}),
+            serde_json::json!({"session": "s"}),
+            serde_json::json!({"to": "cloud"}),
+            serde_json::json!({"session": "", "to": "cloud"}),
+            serde_json::json!({"session": "../s", "to": "cloud"}),
+            serde_json::json!({"session": "a.b", "to": "cloud"}),
+            serde_json::json!({"session": "x".repeat(129), "to": "cloud"}),
+            serde_json::json!({"session": 7, "to": "cloud"}),
+            serde_json::json!(["s", "cloud"]),
+            serde_json::json!(null),
+        ] {
+            assert_eq!(chat_move_args(&args).unwrap_err().code, "bad_request", "{args}");
+        }
+        assert!(chat_move_args(&serde_json::json!({"session": "x".repeat(128), "to": "local"})).is_ok());
+    }
+
+    #[test]
+    fn a_chat_move_refusal_says_the_apps_reason_in_at_most_300_characters() {
+        assert_eq!(
+            chat_move_reason(Some("This chat is already moving".into())),
+            "This chat is already moving"
+        );
+        assert_eq!(chat_move_reason(Some("é".repeat(400))).chars().count(), 300);
+        assert_eq!(chat_move_reason(None), "the Mac app did not move this chat");
+        assert_eq!(chat_move_reason(Some("  ".into())), "the Mac app did not move this chat");
     }
 
     #[test]

@@ -34,14 +34,15 @@ public actor MobileHostSupervisor {
         public var surfaceHosts: (any MobileHostSurfaceHosting)?
         /// Current new-architecture carriers and the plan's Cloud flag; fetched for every phone request, never cached here.
         public var cloudLinks: @Sendable () async -> MobileHostCloudLinks
+        public var chatMove: MobileHostChatMove? // A phone's chat move (``MobileHostChatMove``); nil: no chat moves from a phone.
 
         public init(launch: MobileHostLaunch, accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String,
                     acpmux: @escaping @Sendable () async -> (url: URL, token: String)?, log: URL?,
                     inherited: [String: String] = ProcessInfo.processInfo.environment,
                     browserHosts: (any MobileHostBrowserHosting)? = nil, macIdentity: MobileHostMacIdentity? = nil,
                     surfaceHosts: (any MobileHostSurfaceHosting)? = nil,
-                    cloudLinks: (@Sendable () async -> MobileHostCloudLinks)? = nil) {
-            self.macIdentity = macIdentity
+                    cloudLinks: (@Sendable () async -> MobileHostCloudLinks)? = nil, chatMove: MobileHostChatMove? = nil) {
+            self.macIdentity = macIdentity; self.chatMove = chatMove
             self.surfaceHosts = surfaceHosts
             self.cloudLinks = cloudLinks ?? { MobileHostCloudLinks() }
             self.launch = launch
@@ -443,12 +444,9 @@ public actor MobileHostSupervisor {
             case .needAcpmux:
                 await sendAcpmux(child, inputs: inputs)
             case let .needCloudLinks(request):
-                // task-owner: one bounded hostd request; sends only to the child that asked.
-                // Looking up an install token must not hold up pairing or token control lines.
-                Task {
-                    let links = await inputs.cloudLinks()
-                    if let line = MobileHostLaunch.cloudLinksLine(request: request, links: links) { child.send(line) }
-                }
+                Self.answerCloudLinks(child, links: inputs.cloudLinks, request: request)
+            case let .needChatMove(request, session, toCloud):
+                Self.answerChatMove(child, move: inputs.chatMove, request: request, session: session, toCloud: toCloud)
             case .pairRequest, .unpaired:
                 await pairingQueue.send(event)
             case let .needBrowser(request, tab, url):

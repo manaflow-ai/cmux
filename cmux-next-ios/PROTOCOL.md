@@ -1821,10 +1821,35 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   browser tab: a phone tab shows as a simulator tab, and other page tabs
   (Settings, the App Store) are not shown on the phone.
 
+- `chat-move` (`chat-move-v1`): move one chat to Cloud or back to this Mac; see
+  "Chat move" below.
+
 A service that ends normally closes its channel with `{code:"eof"}`; a
 refusal uses `unknown_service`, `forbidden`, `bad_request`, `not_found` or
 `unavailable`. When the link itself drops, local channels see
 `link_closed`.
+
+### Chat move (`chat-move-v1`; added 2026-12-03, backward compatible)
+
+A phone's Move to Cloud / Bring Back Local of one chat. hostd lists `chat-move-v1`
+in `version` only when it runs under the Mac app (`CMUX_MOBILE_CONTROL=stdio`); a
+phone offers the action only to a Mac that lists it (an older Mac answers
+`unknown_service`).
+
+- Args: `{"session":"<acpmux session id>","to":"cloud"|"local"}` and nothing else.
+  `session` is 1-128 ASCII letters, digits, `-` or `_`.
+- hostd checks the chat's per-chat iPhone exposure (as `acpmux` does), then asks
+  the app (control line `need_chat_move`), which runs its own Move to Cloud
+  (`cloudMove`) or Bring Back Local (`cloudBringBack`) action as the person, and
+  answers within 10 s (`chat_move`).
+- Started: one data frame `{"state":"started","to":"cloud"|"local"}`, then `eof`.
+  The move's progress shows on the chat itself, as for a move started on the Mac.
+- Refusals: `bad_request` (other keys, a bad `session` or `to`); `forbidden` ("This
+  chat is not exposed to iPhone Remote Control"); `unavailable` (hostd not run by
+  the app, too many pending moves, or the app did not answer); `refused` with the
+  app's reason, at most 300 characters (no tab for the chat on this Mac, already
+  moving, already there, or the move's own checks).
+- Machines (`peer.rs`) are never offered it: `not_offered`.
 
 ### Capabilities
 
@@ -1855,6 +1880,7 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `browser-video-track-v1` | hostd `version` | With `browser-stream-v1`: `browser {"video":"track"}` carries the page's video on the media lane (WebRTC, and WireGuard since 2026-10-14). |
 | `surface-stream-v1` | hostd `version` | (2026-10-22) The host streams the Mac's phone tabs' simulators (`surface`); listed only when the Mac app streams simulators. |
 | `cloud-desktop-v1` | hostd `version` | (2026-11-02) `surface` also streams an owned Cloud machine's desktop, view only, on the key `c~<machine_id>~<team_id>`. |
+| `chat-move-v1` | hostd `version` | (2026-12-03) The host serves `chat-move`: a phone's Move to Cloud / Bring Back Local of one exposed chat, run by the Mac app's own action; listed only when hostd runs under the app. |
 | `mac-display-v1` | hostd `version` | (2026-11-23) `surface` also streams this Mac's own display as rd/1 on the link, view only, on the key `d~<display>` (CGDirectDisplayID, 0 the main display); served while Share This Mac is on. |
 | `try-pr-v1` | hostd `version` | (2026-11-23) The host serves `try-pr`: cmux Dev's Try a pull request picker lists the open iPhone PRs and installs one on the phones attached to this Mac (`cmux-next-ios/scripts/try.sh`); listed only when the Mac has that script. |
 | `site-data-handoff-v1` | hostd `version` | (2026-11-24) The host serves `site-data`: on Open on iPhone, the tab's cookies and local storage for its own site only (RFD 0089); listed only while the person turned it on on the Mac. |

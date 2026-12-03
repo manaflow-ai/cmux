@@ -15,6 +15,10 @@ public enum MobileHostEvent: Sendable, Equatable {
     case needAcpmux
     /// Fresh app-server carrier facts for one bounded Rust request.
     case needCloudLinks(request: UInt64)
+    /// A paired phone asks to move acpmux chat `session` to Cloud (`toCloud`) or back to this Mac
+    /// (`chat-move`; hostd checked the chat's exposure). Answer `request` once
+    /// (``MobileHostLaunch/chatMoveLine(request:refusal:)``).
+    case needChatMove(request: UInt64, session: String, toCloud: Bool)
     /// A phone's link is up.
     case phoneUp(MobileHostPhoneLink)
     /// A phone's link moved to another path (`direct`, `relay`, `turn`).
@@ -70,6 +74,13 @@ public enum MobileHostEvent: Sendable, Equatable {
         case "need_cloud_links":
             guard let request = wire.request else { return nil }
             self = .needCloudLinks(request: request)
+        case "need_chat_move":
+            guard let request = wire.request, let session = wire.session, !session.isEmpty else { return nil }
+            switch wire.to {
+            case "cloud": self = .needChatMove(request: request, session: session, toCloud: true)
+            case "local": self = .needChatMove(request: request, session: session, toCloud: false)
+            default: return nil
+            }
         case "phone_up":
             guard let session = wire.sessionId, let phone = wire.phoneDeviceId else { return nil }
             self = .phoneUp(MobileHostPhoneLink(sessionID: session, phoneDeviceID: phone,
@@ -149,5 +160,7 @@ public enum MobileHostEvent: Sendable, Equatable {
         var request: UInt64?
         var tab: String?
         var url: String?
+        var session: String?
+        var to: String?
     }
 }

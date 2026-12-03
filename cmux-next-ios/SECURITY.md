@@ -172,6 +172,19 @@ path, accepts an arbitrary service, or treats the carrier as a local-owner
 connection. Sign-out stops the supervised hostd and its channels; each new
 channel needs a fresh app snapshot.
 
+## `chat-move`: a phone moves a chat to Cloud or back (2026-12-03)
+
+`chat-move` is a phone's lane only: a machine peer gets `not_offered` whatever it
+was granted, and like every service it opens only on a link whose phone passed
+`auth` with keys the person approved on this Mac. hostd takes only a session id
+and a direction, refuses a chat the per-chat iPhone exposure hides (fail closed
+when that policy is unreadable), and serves it only under the app. The app then
+runs its own Move to Cloud or Bring Back Local action with origin `user`: the
+signed-in person's tap on their paired phone is the person's, the same as a click
+on the Mac, with that action's own checks. No agent reaches this path (agents
+never hold a phone link), so Bring Back stays the person's. The phone never names
+a machine, folder or socket; the app picks the machine as a click does.
+
 ## `file`: read-only previews
 
 - **Path checks.** Only absolute paths inside `CMUX_MOBILE_FILE_ROOTS` or one of the

@@ -81,6 +81,7 @@ public final class IPhoneHostService {
         /// The app's simulator surface sources for the phone's streamed phone tabs; nil when it cannot stream simulators.
         var surfaceHosts: (any MobileHostSurfaceHosting)?
         var cloudLinks: @Sendable () async -> MobileHostCloudLinks = { MobileHostCloudLinks() }
+        var chatMove: MobileHostChatMove? // A phone's Move to Cloud / Bring Back Local (``MobileHostChatMove``); nil: none.
         /// Test-only (DEBUG): phones this tagged test instance trusts without the prompt.
         var pairingSeed: IPhonePairingSeed?
         /// DEBUG tagged dev builds only: this tag's own iPhone app pairs without the prompt
@@ -758,8 +759,8 @@ public final class IPhoneHostService {
                 await supervisor.start(.init(
                     launch: launch, accessToken: dependencies.accessToken, acpmux: dependencies.acpmux,
                     log: dependencies.stateDirectory.appendingPathComponent("cmux-mobile-host.log", isDirectory: false),
-                    browserHosts: dependencies.browserHosts, macIdentity: identity,
-                    surfaceHosts: dependencies.surfaceHosts, cloudLinks: dependencies.cloudLinks))
+                    browserHosts: dependencies.browserHosts, macIdentity: identity, surfaceHosts: dependencies.surfaceHosts,
+                    cloudLinks: dependencies.cloudLinks, chatMove: dependencies.chatMove))
             } catch let refusal as CMUXBuildSpaceError {
                 // Does not pass by itself (a rebuild with a tag does): no retry, as for a blocked daemon socket.
                 guard !Task.isCancelled, self?.running == key else { return }

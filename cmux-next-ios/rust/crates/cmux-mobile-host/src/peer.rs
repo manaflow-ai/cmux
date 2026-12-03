@@ -156,6 +156,8 @@ mod tests {
         // Phone-only lanes and unknown names are never offered to machines.
         assert_eq!(allows(&[Grant::View, Grant::Control], "cloud-acpmux"), Err("not_offered"));
         assert_eq!(allows(&[Grant::View, Grant::Control], "cloud-directory"), Err("not_offered"));
+        // `chat-move` runs the person's own Move to Cloud / Bring Back Local: phones only.
+        assert_eq!(allows(&[Grant::View, Grant::Control], "chat-move"), Err("not_offered"));
         assert_eq!(allows(&[Grant::View, Grant::Control], "auth2"), Err("not_offered"));
     }
 
