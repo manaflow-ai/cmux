@@ -1442,7 +1442,7 @@
         }
       }
     },
-    "iphone.phone.transport.next": {
+"iphone.phone.transport.next": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1573,7 +1573,7 @@
         }
       }
     },
-    "iphone.phone.transport.ios": {
+"iphone.phone.transport.ios": {
       "extractionState": "manual",
       "localizations": {
         "en": {
