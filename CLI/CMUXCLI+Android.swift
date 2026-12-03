@@ -50,24 +50,27 @@ extension CMUXCLI {
             print(androidSubcommandUsage())
             return
         }
-        var arguments = Array(commandArgs.dropFirst())
-        // Everything after `--` is literal text (e.g. `type -- --surface`), never a flag.
-        var literal: [String] = []
-        if let separator = arguments.firstIndex(of: "--") {
-            literal = Array(arguments[(separator + 1)...])
-            arguments.removeSubrange(separator...)
+        guard let parsed = Self.parseAndroidArguments(subcommand: subcommand, Array(commandArgs.dropFirst())) else {
+            throw CLIError(message: androidSubcommandUsage())
         }
-        arguments = Self.expandInlineAndroidOptions(arguments)
-        try validateAndroidFlags(subcommand: subcommand, arguments: arguments)
-        let surface = try takeAndroidOption("--surface", from: &arguments)
-        var params = try androidRoutingParams(surface: surface, client: client, windowOverride: windowOverride)
+        let positionals = parsed.positionals
+        var params = try androidRoutingParams(
+            surface: parsed.options["--surface"],
+            client: client,
+            windowOverride: windowOverride
+        )
 
         func number(_ index: Int) throws -> Double {
-            guard index < arguments.count, let value = Double(arguments[index]), value.isFinite,
+            guard index < positionals.count, let value = Double(positionals[index]), value.isFinite,
                   (0...100_000).contains(value) else {
                 throw CLIError(message: androidSubcommandUsage())
             }
             return value
+        }
+
+        func absolutePath(_ path: String) -> String {
+            URL(fileURLWithPath: (path as NSString).expandingTildeInPath,
+                relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath)).path
         }
 
         let method: String
@@ -76,66 +79,59 @@ extension CMUXCLI {
         case "list", "ls":
             method = "android.list"
         case "open", "new":
-            if let avd = arguments.first(where: { !$0.hasPrefix("--") }) { params["avd"] = avd }
-            if arguments.contains("--tab") { params["tab"] = true }
-            if arguments.contains("--focus") { params["focus"] = true }
+            if let avd = positionals.first { params["avd"] = avd }
+            if parsed.switches.contains("--tab") { params["tab"] = true }
+            if parsed.switches.contains("--focus") { params["focus"] = true }
             method = "android.open"
         case "context", "status":
             method = "android.context"
         case "tap":
-            if let text = try takeAndroidOption("--text", from: &arguments) {
+            if let text = parsed.options["--text"] {
                 params["text"] = text
             } else {
                 params["x"] = try number(0)
                 params["y"] = try number(1)
             }
-            if arguments.contains("--no-describe") { params["describe"] = false }
+            if parsed.switches.contains("--no-describe") { params["describe"] = false }
             method = "android.tap"
         case "long-press", "longpress":
             params["x"] = try number(0)
             params["y"] = try number(1)
-            if arguments.count > 2 { params["duration_ms"] = Int(try number(2)) }
+            if positionals.count > 2 { params["duration_ms"] = Int(try number(2)) }
             method = "android.long_press"
         case "swipe":
             params["x1"] = try number(0)
             params["y1"] = try number(1)
             params["x2"] = try number(2)
             params["y2"] = try number(3)
-            if arguments.count > 4 { params["duration_ms"] = Int(try number(4)) }
+            if positionals.count > 4 { params["duration_ms"] = Int(try number(4)) }
             method = "android.swipe"
         case "type":
-            let text = (arguments + literal).joined(separator: " ")
+            let text = positionals.joined(separator: " ")
             guard !text.isEmpty else { throw CLIError(message: androidSubcommandUsage()) }
             params["text"] = text
             method = "android.type"
         case "key", "press":
-            guard let key = arguments.first else { throw CLIError(message: androidSubcommandUsage()) }
-            params["key"] = key
+            params["key"] = positionals[0]
             method = "android.key"
         case "back", "home", "recents":
             params["key"] = subcommand
             method = "android.key"
         case "screenshot":
-            if arguments.contains("--no-settle") {
-                params["settle"] = false
-                arguments.removeAll { $0 == "--no-settle" }
-            }
-            if let out = try takeAndroidOption("--out", from: &arguments) ?? arguments.first {
-                params["path"] = URL(fileURLWithPath: (out as NSString).expandingTildeInPath,
-                                     relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath)).path
+            if parsed.switches.contains("--no-settle") { params["settle"] = false }
+            if let out = parsed.options["--out"] ?? positionals.first {
+                params["path"] = absolutePath(out)
             }
             method = "android.screenshot"
         case "ui", "tree", "accessibility":
-            if arguments.contains("--xml") { params["format"] = "xml" }
-            if arguments.contains("--json") || jsonOutput { params["format"] = "json" }
-            if arguments.contains("--no-settle") { params["settle"] = false }
+            if parsed.switches.contains("--xml") { params["format"] = "xml" }
+            if parsed.switches.contains("--json") || jsonOutput { params["format"] = "json" }
+            if parsed.switches.contains("--no-settle") { params["settle"] = false }
             method = "android.ui"
         case "foreground":
             method = "android.foreground"
         case "install":
-            guard let apk = arguments.first else { throw CLIError(message: androidSubcommandUsage()) }
-            params["apk"] = URL(fileURLWithPath: (apk as NSString).expandingTildeInPath,
-                                relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath)).path
+            params["apk"] = absolutePath(positionals[0])
             method = "android.install"
             timeout = 320
         case "stop":
@@ -186,50 +182,73 @@ extension CMUXCLI {
         }
     }
 
-    /// `--surface=surface:2` → `--surface`, `surface:2`, for the options that take a value.
-    private static func expandInlineAndroidOptions(_ arguments: [String]) -> [String] {
-        let valueOptions = ["--surface", "--text", "--out"]
-        return arguments.flatMap { argument -> [String] in
-            for option in valueOptions where argument.hasPrefix(option + "=") {
-                return [option, String(argument.dropFirst(option.count + 1))]
-            }
-            return [argument]
-        }
+    struct AndroidArguments: Equatable {
+        var options: [String: String] = [:]
+        var switches: Set<String> = []
+        var positionals: [String] = []
     }
 
-    /// Rejects unknown flags and stray positionals so a typo never runs a partial action.
-    private func validateAndroidFlags(subcommand: String, arguments: [String]) throws {
-        let allowed: Set<String>
-        var takesNoPositionals = false
+    /// Parses one subcommand's arguments left to right, so an option's value is never read as
+    /// a flag (`--text=--surface`) and switches may come before or after operands. Everything
+    /// after `--` is an operand. Returns nil for an unknown flag, a missing or blank value, or
+    /// the wrong number of operands, so a typo never runs a partial action.
+    static func parseAndroidArguments(subcommand: String, _ arguments: [String]) -> AndroidArguments? {
+        let valueOptions: Set<String>
+        let switches: Set<String>
+        let arity: ClosedRange<Int>
         switch subcommand {
-        case "open", "new": allowed = ["--surface", "--tab", "--focus"]
-        case "tap": allowed = ["--surface", "--text", "--no-describe"]
-        case "screenshot": allowed = ["--surface", "--out", "--no-settle"]
-        case "ui", "tree", "accessibility": allowed = ["--surface", "--xml", "--json", "--no-settle"]
-        case "list", "ls", "context", "status", "foreground", "stop", "back", "home", "recents":
-            allowed = ["--surface"]
-            takesNoPositionals = true
-        default: allowed = ["--surface"]
+        case "open", "new": (valueOptions, switches, arity) = (["--surface"], ["--tab", "--focus"], 0...1)
+        case "tap": (valueOptions, switches, arity) = (["--surface", "--text"], ["--no-describe"], 2...2)
+        case "long-press", "longpress": (valueOptions, switches, arity) = (["--surface"], [], 2...3)
+        case "swipe": (valueOptions, switches, arity) = (["--surface"], [], 4...5)
+        case "type": (valueOptions, switches, arity) = (["--surface"], [], 1...Int.max)
+        case "key", "press", "install": (valueOptions, switches, arity) = (["--surface"], [], 1...1)
+        case "screenshot": (valueOptions, switches, arity) = (["--surface", "--out"], ["--no-settle"], 0...1)
+        case "ui", "tree", "accessibility":
+            (valueOptions, switches, arity) = (["--surface"], ["--xml", "--json", "--no-settle"], 0...0)
+        default: (valueOptions, switches, arity) = (["--surface"], [], 0...0)
         }
+        var parsed = AndroidArguments()
         var index = 0
         while index < arguments.count {
-            let argument = arguments[index]
-            if argument.hasPrefix("--") {
-                guard allowed.contains(argument) else { throw CLIError(message: androidSubcommandUsage()) }
-                if ["--surface", "--text", "--out"].contains(argument) { index += 1 }
-            } else if takesNoPositionals {
-                throw CLIError(message: androidSubcommandUsage())
-            }
+            var argument = arguments[index]
             index += 1
+            if argument == "--" {
+                parsed.positionals += arguments[index...]
+                break
+            }
+            guard argument.hasPrefix("--") else {
+                parsed.positionals.append(argument)
+                continue
+            }
+            var inlineValue: String?
+            if let equals = argument.firstIndex(of: "=") {
+                inlineValue = String(argument[argument.index(after: equals)...])
+                argument = String(argument[..<equals])
+            }
+            if valueOptions.contains(argument) {
+                let value: String
+                if let inlineValue {
+                    value = inlineValue
+                } else {
+                    guard index < arguments.count else { return nil }
+                    value = arguments[index]
+                    index += 1
+                }
+                guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      parsed.options[argument] == nil else { return nil }
+                parsed.options[argument] = value
+            } else if switches.contains(argument), inlineValue == nil {
+                parsed.switches.insert(argument)
+            } else {
+                return nil
+            }
         }
-    }
-
-    private func takeAndroidOption(_ name: String, from arguments: inout [String]) throws -> String? {
-        guard let index = arguments.firstIndex(of: name) else { return nil }
-        guard index + 1 < arguments.count else { throw CLIError(message: androidSubcommandUsage()) }
-        let value = arguments[index + 1]
-        arguments.removeSubrange(index...(index + 1))
-        return value
+        // `tap --text <label>` and `screenshot --out <path>` replace their operands.
+        var accepted = arity
+        if subcommand == "tap", parsed.options["--text"] != nil { accepted = 0...0 }
+        if subcommand == "screenshot", parsed.options["--out"] != nil { accepted = 0...0 }
+        return accepted.contains(parsed.positionals.count) ? parsed : nil
     }
 
     private func androidRoutingParams(
