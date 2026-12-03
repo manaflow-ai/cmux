@@ -63,6 +63,7 @@ export class TenantLimitsObject extends DurableObject {
     if (refusal !== null) {
       console.log(JSON.stringify({ event: "cmux_vm_address_reserve_refused", tenant: tenant ?? null, background: background === true, free: refusal.free, reserve: refusal.reserve }));
       const { inFlight, queued } = this.createQueue.state;
+      this.createQueue.countRefusal("address_reserve");
       return { admitted: false, reason: "address_reserve", waitedMs: 0, inFlight, queued, retryAfterMs: refusal.retryAfterMs };
     }
     const outcome = await this.createQueue.admit(holder, { cap, queueWaitMs, leaseMs, ...(startSlots !== undefined && startSlots > 0 ? { startSlots } : {}), ...(options?.adaptive === undefined ? {} : { adaptive: options.adaptive }) }, background === true, tenant, resume === true, options);

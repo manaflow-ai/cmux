@@ -16,6 +16,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import guard_delta  # noqa: E402
@@ -277,13 +284,17 @@ def listed(entries: dict[str, dict[str, int]]) -> str:
 class EgressGate(Case):
     def check(self, base: dict[str, str], head: dict[str, str | None], n: int) -> list[str]:
         repo = self.repo(base)
-        before = set(egress.problems(egress.scan(repo.root), egress.load(repo.root / LIST)))
+        was_listed = egress.load(repo.root / LIST)
+        before = set(egress.problems(egress.scan(repo.root), was_listed))
         repo.write(head)
         paths = guard_delta.changed(egress.RULES, repo.root, repo.base)
         self.assertIsNotNone(paths)
         now = egress.load(repo.root / LIST)
         got = egress.change_problems(repo.base, paths, now, repo.root)
-        whole = [p for p in egress.problems(egress.scan(repo.root), now) if p not in before]
+        # The whole tree's new problems, plus the list's growth over the base's (#66960: the list only shrinks),
+        # which only a base can show.
+        whole = ([p for p in egress.problems(egress.scan(repo.root), now) if p not in before]
+                 + egress.growth(was_listed, now))
         self.assertEqual(got, whole)
         self.assertEqual(len(got), n, got)
         self.assertEqual(egress.check(repo.root, now), egress.problems(egress.scan(repo.root), now))  # no base set
@@ -299,8 +310,11 @@ class EgressGate(Case):
 
     def test_an_entry_edited_for_an_untouched_file_is_checked(self):
         self.check({LIST: listed({R: {"reqwest-client": 1}}), R: NEW}, {LIST: listed({})}, 1)
-        self.check({LIST: listed({R: {"reqwest-client": 1}}), R: NEW, S: NEW},
-                   {LIST: listed({R: {"reqwest-client": 1}, S: {"reqwest-client": 1}})}, 0)
+        # Listing the base's unlisted site in an untouched file reads that file (no new site problem there), and
+        # fails as list growth: the change makes the client through the gate instead (#66960).
+        got = self.check({LIST: listed({R: {"reqwest-client": 1}}), R: NEW, S: NEW},
+                         {LIST: listed({R: {"reqwest-client": 1}, S: {"reqwest-client": 1}})}, 1)
+        self.assertIn(f"{S}: the change lists 1 more reqwest-client site(s) than the base does", got[0])
 
     def test_a_deleted_file_with_an_entry_fails_until_the_entry_goes(self):
         self.check({LIST: listed({R: {"reqwest-client": 1}}), R: NEW}, {R: None}, 1)
