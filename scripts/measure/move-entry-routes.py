@@ -77,6 +77,14 @@ def socket_call(path: str, method: str, params: dict, timeout: float = 15) -> tu
     return (res if isinstance(res, dict) else {"value": res}), None
 
 
+def app_run(sock: str, params: dict, timeout: float) -> tuple[dict | None, dict | None]:
+    """action.run as a person's gesture (origin user) where the socket allows it, else with its default origin."""
+    res, err = socket_call(sock, "action.run", {**params, "origin": "user"}, timeout=timeout)
+    if err and "origin" in json.dumps(err):
+        res, err = socket_call(sock, "action.run", params, timeout=timeout)
+    return res, err
+
+
 def move_view(sock: str, session: str):
     got, _ = socket_call(sock, "cloud.place.get", {"session": session}, timeout=5)
     return (got or {}).get("move")
@@ -161,11 +169,10 @@ def where(cli: str, env: dict, session: str) -> dict:
 def invoke(route: str, to_cloud: bool, cli: str, env: dict, sock: str, session: str, tab: str, machine: str,
            t0: float) -> dict:
     if route == "app":
-        params = {"action": "cloudMove" if to_cloud else "cloudBringBack", "target": f"tab:{tab}", "wait": True,
-                  "origin": "user"}
+        params = {"action": "cloudMove" if to_cloud else "cloudBringBack", "target": f"tab:{tab}", "wait": True}
         if to_cloud:
             params["arguments"] = {"machine": f"machine:{machine}"}
-        res, err = socket_call(sock, "action.run", params, timeout=MOVE_S)
+        res, err = app_run(sock, params, MOVE_S)
         return {"exit": 0 if err is None else 1, "out": json.dumps(res or {})[:2000],
                 "err": json.dumps(err) if err else "", "output_ms": None}
     if route == "cli-move":
@@ -223,8 +230,7 @@ def refusal(route: str, cli: str, env: dict, sock: str, session: str, tab: str) 
     """Bring Back Local of a chat that is here: must answer non-zero with words, quickly."""
     t0 = time.monotonic()
     if route == "app":
-        res, err = socket_call(sock, "action.run", {"action": "cloudBringBack", "target": f"tab:{tab}", "wait": True,
-                                                   "origin": "user"}, timeout=60)
+        res, err = app_run(sock, {"action": "cloudBringBack", "target": f"tab:{tab}", "wait": True}, 60)
         code, text = (1, json.dumps(err)) if err else (0, json.dumps(res))
     elif route == "cli-move":
         code, so, se = run(cli, env, ["move", "no-such-session-mer", "--to", "here", "--json"], 60)
