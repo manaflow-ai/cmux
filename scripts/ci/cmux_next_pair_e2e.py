@@ -687,11 +687,16 @@ def main():
     # N launches of the phone straight into it, timed to its latest output on screen. 0 leaves it out.
     open_live_runs = int(os.environ.get("CMUX_PAIR_E2E_OPEN_LIVE_RUNS") or 0)
     live_ok = not open_live_runs
+    # The new-tab leg (the commit's Pair-E2E-NewTab-Live: 1 trailer): only pairing and that leg.
+    newtab_live = commit_trailer("Pair-E2E-NewTab-Live") == "1"
+    newtab_ok = not newtab_live
     reconnect_ok = not drops
     flaps_ok = not a.flaps
     # The commit's Pair-E2E-Screens: 1 trailer turns the leg on (cmux-next-ios-sim.sh and the controller's
     # word allowlist are reviewed-only, so a trailer runs it with neither changed).
     a.screens = a.screens or commit_trailer("Pair-E2E-Screens") == "1"
+    if newtab_live and not a.hold:
+        probe, attach, discovery, drops, a.flaps, open_live_runs, connect_runs = (False, False, False, [], None, 0, 0)
     if a.hold:
         # Only pairing: the hold below is the run. Every leg reads as passed and is skipped.
         a.screens, probe, attach, discovery, drops, a.flaps, open_live_runs, connect_runs = (
@@ -726,6 +731,10 @@ def main():
                                     pwd.getpwuid(os.getuid()).pw_dir)
             write_mac_session(store, account["refresh_token"])
             note("- account: the step's agent session (cmux-ci run --sign-in agent), on the Mac and the phone")
+        # The last run's phone (a --hold pair's, still open) keeps its identity in the simulator's
+        # Keychain across the reinstall below, so it would dial this Mac the second it registers and be
+        # paired before the pairing wait starts: that wait never saw a pairing (pair 1, 2026-12-03).
+        subprocess.run(simctl + ["terminate", a.udid, a.bundle_id], capture_output=True)
         app_out = Stream([exe], os.path.join(a.out, "mac-app.log"), env=env)
         app = app_out.proc
         streams.append(app_out)
@@ -820,13 +829,20 @@ def main():
                  f"{last.get('connectedPhones', 0)} connected phone(s){'' if connected else ' (none in 60 s)'}; "
                  f"phone {phone_shot('phone-paired')}; Mac {mac_shot('mac-pairing-paired')}")
             if not paired:
-                note(f"- pairing, why: {phone_dial_evidence(os.path.join(a.out, 'phone-pairing.log'), url)}")
+                note(f"- pairing, why: {phone_dial_evidence(os.path.join(a.out, 'phone-pairing.log'), None)}")
             phone_launch()
             phone_log.wait(re.compile(r"live data on"), 60)
             phone_settled()  # the Devices list loads from the service after live data starts
             note(f"- phone Settings > Devices after pairing: {phone_shot('phone-devices-paired')}")
             if paired and a.hold:
                 hold_pair(a, app, sock, tag, mac_bundle, mac_id, paired.group(1), note)
+            elif paired and newtab_live:
+                uploaded, attach_ok, restart_ok, theme_ok = True, True, True, True
+                try:
+                    newtab_ok = newtab_live_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, rpc, a.out, note)
+                except Exception as error:  # noqa: BLE001
+                    newtab_ok = False
+                    note(f"- new tab live: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
             elif paired and a.web_pane:
                 # Only the web pane leg: the theme, upload, attach and restart legs are the ordinary runs'.
                 uploaded, attach_ok, restart_ok = True, True, True
@@ -937,6 +953,8 @@ def main():
     if discovery:
         note(f"- discovery: Allow request {'PASS' if ask_ok else 'FAIL'}, restart with a split identity "
              f"{'PASS' if restart_ok else 'FAIL'}")
+    if newtab_live:
+        return 0 if paired and newtab_ok else 1
     if open_live_runs:
         # open-live judges pairing and its own leg; the other legs are reported, not required.
         return 0 if paired and live_ok else 1
@@ -1251,6 +1269,158 @@ def open_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, runs,
                    "duress": "each launch opens while the linked chat streams a long Claude reply "
                              "(checked on the phone at its frame and on the Mac after it)"}, f, indent=1)
     note("- open-live: video open-live.mp4, numbers open-live.json")
+    return ok
+
+
+# The new-tab leg (the commit's Pair-E2E-NewTab-Live: 1 trailer; the paged strip lane, cmux#53498): the phone
+# opens on the Mac's workspace with horizontal tabs, and its DEBUG probe (CMUX_MOBILE_NEWTAB_PROBE) picks New
+# Terminal, then New Browser Tab with an address typed at once, as the New Tab menu does. Each opens on the phone
+# at once and the Mac's tab must take it over. The phone holds the create's answer
+# (CMUX_MOBILE_NEWTAB_ANSWER_DELAY), so the Mac's tab list names the new tab first: the phone must hide it until
+# then. The address must reach the Mac's browser tab after the bind.
+NEWTAB_ADDRESS = "https://example.com/"
+NEWTAB_PICKED = re.compile(r"newtab-probe (\w+) picked as (pending-\w+) active (\w+)")
+NEWTAB_BOUND = re.compile(r"new tab (pending-\w+) is the Mac's (\S+) (\d+) ms after the pick")
+NEWTAB_HIDDEN = re.compile(r"tab (\S+) listed by the Mac before its answer")
+NEWTAB_REPLAYED = re.compile(r"replayed address (\S+) on the Mac's (\S+)")
+NEWTAB_STRIP = re.compile(r"strip probe pick (\{.*\})")
+NEWTAB_END = re.compile(r"newtab-probe end")
+
+
+def _all_tabs(snap):
+    top = snap.get("topology") or snap
+    for ws in top.get("workspaces") or []:
+        for screen in ws.get("screens") or [{"panes": ws.get("panes") or []}]:
+            for p in screen.get("panes") or []:
+                for t in p.get("tabs") or []:
+                    yield ws, p, t
+
+
+def _bmp_cells(png, region):
+    """A PNG screenshot's REGION (fractions x0, y0, x1, y1) as gray cells (45 x 90), or None."""
+    bmp = png + ".bmp"
+    if subprocess.run(["sips", "-s", "format", "bmp", png, "--out", bmp], capture_output=True).returncode:
+        return None
+    data = open(bmp, "rb").read()
+    offset = int.from_bytes(data[10:14], "little")
+    width = int.from_bytes(data[18:22], "little", signed=True)
+    raw_h = int.from_bytes(data[22:26], "little", signed=True)
+    height, bpp = abs(raw_h), int.from_bytes(data[28:30], "little")
+    if bpp not in (24, 32) or width <= 0:
+        return None
+    step, row = bpp // 8, ((bpp * width + 31) // 32) * 4
+    x0, y0, x1, y1 = int(region[0] * width), int(region[1] * height), int(region[2] * width), int(region[3] * height)
+    cells = []
+    for cy in range(90):
+        y = y0 + (y1 - y0) * cy // 90
+        yy = height - 1 - y if raw_h > 0 else y  # bottom-up rows
+        for cx in range(45):
+            x = x0 + (x1 - x0) * cx // 45
+            p = offset + yy * row + x * step
+            cells.append((data[p] + data[p + 1] + data[p + 2]) // 3)
+    os.remove(bmp)
+    return cells
+
+
+def _moved(a, b):
+    if not a or not b or len(a) != len(b):
+        return 1.0
+    return sum(1 for x, y in zip(a, b) if abs(x - y) > 12) / len(a)
+
+
+def newtab_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, note):
+    snap = rpc("snapshot.get")
+    pick = next(((ws, t) for ws, _, t in _all_tabs(snap) if _tab_link_id(t) and t.get("kind") == "terminal"), None) \
+        or next(((ws, t) for ws, _, t in _all_tabs(snap) if _tab_link_id(t)), None)
+    if not pick:
+        note("- new tab live: no Mac tab with a link id to open the phone on -> FAIL")
+        return False
+    ws, tab = pick
+    before = {t.get("id") for _, _, t in _all_tabs(snap)}
+    note(f"- new tab live: the phone opens on the Mac's {tab.get('kind')} tab (workspace {str(ws.get('title') or '')[:30]!r}), "
+         f"{len(before)} tab(s) on the Mac")
+    frames_dir = os.path.join(out, "newtab-frames")
+    os.makedirs(frames_dir, exist_ok=True)
+    video = os.path.join(out, "newtab-live.mp4")
+    rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec", "h264", "--force", video],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1)
+    env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL=f"cmux://tab/{_tab_link_id(tab)}",
+               SIMCTL_CHILD_CMUX_MOBILE_NEWTAB_PROBE=f"terminal,browser:{NEWTAB_ADDRESS}",
+               SIMCTL_CHILD_CMUX_MOBILE_NEWTAB_ANSWER_DELAY="2")
+    frames = []
+    try:
+        subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+        time.sleep(2)
+        since = time.monotonic()
+        subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-strip-probe", "-cmuxMobile.settings.horizontalTabs",
+                                 "<true/>"], env=env, check=True, capture_output=True, timeout=60)
+        # Screens for the whole probe (about 30 s): each timed on this host's clock, as the log lines are.
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline and not phone_log.wait_at(NEWTAB_END, 0.01, since=since):
+            path = os.path.join(frames_dir, f"f{len(frames):04d}.png")
+            subprocess.run(simctl + ["io", udid, "screenshot", path], capture_output=True, timeout=30)
+            frames.append((time.time(), path))
+        time.sleep(2)
+    finally:
+        rec.send_signal(2)
+        try:
+            rec.wait(30)
+        except subprocess.TimeoutExpired:
+            rec.kill()
+    lines = [l for at, l in zip(phone_log.times, phone_log.lines) if at >= since]
+    picked = {m[1]: (m[2], m[3]) for m in (NEWTAB_PICKED.search(l) for l in lines) if m}
+    bound = {m[1]: (m[2], int(m[3]), log_time(l)) for l in lines for m in [NEWTAB_BOUND.search(l)] if m}
+    hidden = [m[1] for m in (NEWTAB_HIDDEN.search(l) for l in lines) if m]
+    replayed = [(m[1], m[2]) for m in (NEWTAB_REPLAYED.search(l) for l in lines) if m]
+    strip = []
+    for l in lines:
+        m = NEWTAB_STRIP.search(l)
+        if m:
+            try:
+                strip.append(json.loads(m[1]))
+            except ValueError:
+                pass
+    ok, rows = True, []
+    for kind in ("terminal", "browser"):
+        local, active = picked.get(kind, (None, None))
+        real, ms, at = bound.get(local, (None, None, None)) if local else (None, None, None)
+        last = next((p for p in reversed(strip) if p.get("opened") == local), {})
+        # Frames well before and after the bind (log and screenshots share this host's clock).
+        moved = None
+        if at:
+            pre = [p for t, p in frames if t < at - 0.15][-1:]
+            post = [p for t, p in frames if at + 0.15 < t < at + 1.5]
+            region = (0.0, 0.12, 1.0, 0.5)  # the page under the strip, above the keyboard
+            base = _bmp_cells(pre[0], region) if pre else None
+            moved = max((_moved(base, _bmp_cells(p, region)) for p in post), default=None) if base else None
+        row = {"kind": kind, "local": local, "active_at_once": active == "true", "mac_tab": real, "bind_ms": ms,
+               "strip_active_ms": last.get("activeMs"), "strip_page_ms": last.get("mountedMs"),
+               "page_rebuilt": last.get("pageRebuilt"), "moved_at_bind": moved,
+               "hidden_until_answer": bool(real and real in hidden)}
+        rows.append(row)
+        good = bool(local and active == "true" and real and last.get("pageRebuilt") is False)
+        ok = ok and good
+        note(f"- new tab live, {kind}: opened here as {local or 'NOTHING'} (active {active}), "
+             f"pick to active {last.get('activeMs', -1):.0f} ms, page up {last.get('mountedMs', -1):.0f} ms; "
+             f"the Mac's {real or 'NOTHING'} bound {ms if ms is not None else '-'} ms after the pick; "
+             f"listed by the Mac before its answer and hidden: {'yes' if row['hidden_until_answer'] else 'no'}; "
+             f"page rebuilt at bind: {last.get('pageRebuilt')}; screen moved at bind: "
+             f"{'-' if moved is None else f'{moved:.3f}'} -> {'PASS' if good else 'FAIL'}")
+    after = rpc("snapshot.get")
+    browser = next((t for _, _, t in _all_tabs(after) if t.get("id") not in before and t.get("kind") == "browser"), None)
+    mac_url = json.dumps(browser) if browser else ""
+    reached = NEWTAB_ADDRESS.rstrip("/").split("//")[1] in mac_url
+    note(f"- new tab live, address typed before the bind: replayed on the Mac's tab: "
+         f"{replayed[0][1] if replayed else 'NOT replayed'}; the Mac's browser tab shows it: "
+         f"{'yes' if reached else 'no'} ({redact(mac_url)[:160]})")
+    hidden_seen = any(r["hidden_until_answer"] for r in rows)
+    note(f"- new tab live: tab list before the create's answer hidden for {sum(r['hidden_until_answer'] for r in rows)} "
+         f"of 2 tabs -> {'PASS' if hidden_seen else 'FAIL'}; video newtab-live.mp4, numbers newtab-live.json")
+    ok = ok and hidden_seen and bool(replayed) and reached
+    with open(os.path.join(out, "newtab-live.json"), "w") as f:
+        json.dump({"rows": rows, "hidden": hidden, "replayed": replayed, "mac_browser": browser,
+                   "frames": len(frames), "address": NEWTAB_ADDRESS}, f, indent=1, default=str)
     return ok
 
 
