@@ -473,7 +473,7 @@ private func replayTree(_ updates: AsyncStream<DaemonTree>,
     try await replayValue(updates, matching: predicate)
 }
 
-private func replayValue<Value: Sendable>(_ updates: AsyncStream<Value>,
+func replayValue<Value: Sendable>(_ updates: AsyncStream<Value>,
                                          matching predicate: @escaping @Sendable (Value) -> Bool) async throws -> Value {
     try await withThrowingTaskGroup(of: Value.self) { group in
         group.addTask {
@@ -493,7 +493,7 @@ private func replayValue<Value: Sendable>(_ updates: AsyncStream<Value>,
 /// A daemon channel that frames every response with a newline and can place
 /// events on either side of the exact list response in the same read chunk.
 /// Mutable state is protected by the lock, including the request count.
-private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
+final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
     let id: UInt32 = 1
     private let replayOnRequest: Int?
     private let captureRaceOnRequest: Int?
@@ -664,7 +664,7 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
         #"{"id":"ntf_1","title":"Codex needs approval","subtitle":null,"body":"","level":"warning","terminal_id":"term_x","surface":\#(surface),"created_at_ms":1000000,"source":"agent","acknowledged":false}"#
     }
 
-    fileprivate static func snapshot(title: String) -> String {
+    static func snapshot(title: String) -> String {
         #"{"ok":true,"data":{"workspace_revision":1,"registry_id":"r","workspaces":[{"id":1,"key":"one","name":"One","screens":[{"id":1,"panes":[{"id":1,"tabs":[{"surface":1,"kind":"pty","title":"\#(title)"},{"surface":2,"kind":"pty","title":"snapshot-tab"}]}]}]}]}}"#
     }
 
