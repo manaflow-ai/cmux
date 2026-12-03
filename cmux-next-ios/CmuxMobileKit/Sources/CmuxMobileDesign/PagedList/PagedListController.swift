@@ -1021,6 +1021,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             guard let indexPath = dataSource.indexPath(for: id),
                   let cell = collectionView.cellForItem(at: indexPath) as? PagedListCell else { continue }
             timed("chrome.redraw") { configureChrome(cell, id) }
+            // A new id says the header draws something else: the layout fits it again (measured, as
+            // its height for this id isn't kept), even when the new view's size matches the old one
+            // and SwiftUI asks the cell for no new fit.
+            if input != nil { cell.invalidateIntrinsicContentSize() }
         }
     }
 
