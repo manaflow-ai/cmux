@@ -182,8 +182,12 @@ test("a chat grown live sheds its prompts to the rail at the same cost per recor
     expect(earlier.length).toBeGreaterThan(COUNT / 4 - 1_000);
     for (const index of [0, 1, earlier.length >> 1, earlier.length - 1]) {
       expect(PromptHeads.seq(earlier, index)).toBe(PromptHeads.seq(shed, index));
-      expect(PromptHeads.text(earlier, index)).toBe(`Grown question ${(PromptHeads.seq(earlier, index) - 1) / 4 + 1}`);
     }
+    // Where each prompt is, not its text: the daemon names them on the rail's ask (direct.ts `shedHeld`), so the
+    // held shed list costs its columns only (was 4.9 MB of text a grown chat at 100k rows).
+    expect(shed.texts.length).toBe(0);
+    expect(shed.replies).toBeUndefined();
+    expect(earlier.unnamed).toBe(true);
     for (let index = 1; index < earlier.length; index += 1)
       if (PromptHeads.seq(earlier, index) <= PromptHeads.seq(earlier, index - 1))
         throw new Error(`earlier prompts out of order at ${index}`);
