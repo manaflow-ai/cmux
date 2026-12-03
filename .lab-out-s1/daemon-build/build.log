@@ -1,0 +1,716 @@
+cargo-target: CARGO_TARGET_DIR=/home/cmux/.cache/cargo-target/cmux.slot3
+warning: /mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-tui-lib/Cargo.toml: file `/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-tui-lib/../cmux-tui/src/main.rs` found to be present in multiple build targets:
+  * `lib` target `cmux_tui`
+  * `bin` target `cmux-tui-hotpatch`
+   Compiling unicode-ident v1.0.27
+   Compiling cfg-if v1.0.5
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling version_check v0.9.5
+   Compiling subtle v2.6.1
+   Compiling libc v0.2.191
+   Compiling serde_core v1.0.229
+   Compiling typenum v1.20.1
+   Compiling pin-project-lite v0.2.17
+   Compiling log v0.4.35
+   Compiling once_cell v1.21.4
+   Compiling bitflags v2.13.2
+   Compiling proc-macro2 v1.0.107
+   Compiling cpufeatures v0.2.17
+   Compiling generic-array v0.14.7
+   Compiling smallvec v1.16.4
+   Compiling base64 v0.22.1
+   Compiling autocfg v1.5.1
+   Compiling pkg-config v0.3.34
+   Compiling untrusted v0.9.0
+   Compiling memchr v2.8.3
+   Compiling jobserver v0.1.35
+   Compiling tracing-core v0.1.36
+   Compiling quote v1.0.47
+   Compiling getrandom v0.2.17
+   Compiling mio v1.2.4
+   Compiling serde_json v1.0.154
+   Compiling errno v0.3.14
+   Compiling socket2 v0.6.5
+   Compiling cc v1.11.0
+   Compiling getrandom v0.3.4
+   Compiling rand_core v0.6.4
+   Compiling linux-raw-sys v0.12.1
+   Compiling syn v3.0.6
+   Compiling syn v2.0.119
+   Compiling signal-hook-registry v1.4.8
+   Compiling getrandom v0.4.3
+   Compiling num-traits v0.2.19
+   Compiling itoa v1.0.18
+   Compiling zmij v1.0.23
+   Compiling rand_core v0.9.5
+   Compiling libm v0.2.16
+   Compiling ring v0.17.14
+   Compiling http v1.5.0
+   Compiling time-core v0.1.9
+   Compiling num-conv v0.2.2
+   Compiling rustix v1.1.6
+   Compiling foldhash v0.2.0
+   Compiling regex-syntax v0.8.11
+   Compiling time-macros v0.2.32
+   Compiling equivalent v1.0.3
+   Compiling hashbrown v0.17.1
+   Compiling http-body v1.1.0
+   Compiling zerocopy v0.8.62
+   Compiling synstructure v0.13.2
+   Compiling zeroize_derive v1.5.0
+   Compiling serde_derive v1.0.229
+   Compiling tokio-macros v2.7.2
+   Compiling displaydoc v0.2.7
+   Compiling zerofrom-derive v0.1.7
+   Compiling yoke-derive v0.8.2
+   Compiling zerovec-derive v0.11.7
+   Compiling tracing-attributes v0.1.31
+   Compiling zeroize v1.9.1
+   Compiling thiserror-impl v2.0.21
+   Compiling futures-macro v0.3.34
+   Compiling tokio v1.53.1
+   Compiling serde v1.0.229
+   Compiling zerofrom v0.1.8
+   Compiling rustls-pki-types v1.15.1
+   Compiling tracing v0.1.44
+   Compiling time v0.3.55
+   Compiling indexmap v2.14.2
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling futures-util v0.3.34
+   Compiling regex-automata v0.4.18
+   Compiling semver v1.0.28
+   Compiling zstd-sys v2.1.2+zstd.1.5.7
+   Compiling digest v0.10.7
+   Compiling rustls v0.23.46
+   Compiling cmux-process v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-process)
+   Compiling rustls-native-certs v0.8.5
+   Compiling thiserror v2.0.21
+   Compiling yoke v0.8.3
+   Compiling sha2 v0.10.9
+   Compiling ppv-lite86 v0.2.21
+   Compiling tempfile v3.27.0
+   Compiling zerovec v0.11.8
+   Compiling zerotrie v0.2.5
+   Compiling rand_chacha v0.9.0
+   Compiling http-body-util v0.1.5
+   Compiling serde_urlencoded v0.7.1
+   Compiling rand v0.9.5
+   Compiling cmux-unix-socket v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-unix-socket)
+   Compiling inout v0.1.4
+   Compiling tinystr v0.8.3
+   Compiling potential_utf v0.1.6
+   Compiling cipher v0.4.4
+   Compiling regex v1.13.1
+   Compiling icu_collections v2.2.0
+   Compiling crc32fast v1.5.4
+   Compiling icu_locale_core v2.2.0
+   Compiling rustls-webpki v0.103.16
+   Compiling hmac v0.12.1
+   Compiling universal-hash v0.5.1
+   Compiling zstd-safe v7.4.0
+   Compiling opaque-debug v0.3.1
+   Compiling adler2 v2.0.1
+   Compiling sha1 v0.10.7
+   Compiling uuid v1.28.0
+   Compiling parking v2.2.1
+   Compiling cfg_aliases v0.1.1
+   Compiling miniz_oxide v0.9.1
+   Compiling thiserror-impl v1.0.69
+   Compiling winnow v1.0.4
+   Compiling icu_provider v2.2.0
+   Compiling nix v0.28.0
+   Compiling tokio-util v0.7.20
+   Compiling hyper v1.12.0
+   Compiling tower v0.5.3
+   Compiling heck v0.5.0
+   Compiling icu_properties v2.2.0
+   Compiling icu_normalizer v2.2.0
+   Compiling zstd v0.13.4
+   Compiling tokio-rustls v0.26.6
+   Compiling hyper-util v0.1.20
+   Compiling rustls-platform-verifier v0.7.0
+   Compiling cmux-scope v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-scope)
+   Compiling tungstenite v0.29.0
+   Compiling thiserror v1.0.69
+   Compiling yasna v0.6.0
+   Compiling rustc_version v0.4.1
+   Compiling aead v0.5.2
+   Compiling idna_adapter v1.2.2
+   Compiling serde_derive_internals v0.29.1
+   Compiling cmux-json v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-json)
+   Compiling pem v3.0.6
+   Compiling cfg_aliases v0.2.2
+   Compiling idna v1.1.0
+   Compiling der v0.7.10
+   Compiling curve25519-dalek v4.1.3
+   Compiling rcgen v0.14.8
+   Compiling filedescriptor v0.8.3
+   Compiling url v2.5.8
+   Compiling schemars_derive v0.8.22
+   Compiling hyper-rustls v0.27.10
+   Compiling tokio-tungstenite v0.29.0
+   Compiling cmux-embed-macros v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-embed-macros)
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling tower-http v0.6.11
+   Compiling flate2 v1.1.10
+   Compiling poly1305 v0.8.0
+   Compiling chacha20 v0.9.1
+   Compiling cmux-action-catalog v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-action-catalog)
+   Compiling blake3 v1.8.6
+   Compiling serial2 v0.2.38
+   Compiling reqwest v0.13.4
+   Compiling toml_datetime v1.1.1+spec-1.1.0
+   Compiling dyn-clone v1.0.20
+   Compiling chacha20poly1305 v0.10.1
+   Compiling portable-pty v0.9.0
+   Compiling toml_edit v0.25.13+spec-1.1.0
+   Compiling schemars v0.8.22
+   Compiling inotify-sys v0.1.8
+   Compiling num-integer v0.1.47
+   Compiling curve25519-dalek-derive v0.1.1
+   Compiling enumflags2_derive v0.7.12
+   Compiling regress v0.12.0
+   Compiling chrono v0.4.45
+   Compiling inotify v0.11.5
+   Compiling cmux-pty v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-pty)
+   Compiling proc-macro-crate v3.5.0
+   Compiling typify-impl v0.8.0
+   Compiling spki v0.7.3
+   Compiling zvariant_utils v4.2.0
+   Compiling event-listener v5.4.2
+   Compiling concurrent-queue v2.5.0
+   Compiling serde_tokenstream v0.3.0
+   Compiling ff v0.13.1
+   Compiling aho-corasick v1.1.5
+   Compiling wayland-sys v0.31.11
+   Compiling notify-types v2.1.0
+   Compiling vcpkg v0.2.15
+   Compiling sec1 v0.7.3
+   Compiling libsqlite3-sys v0.37.0
+   Compiling notify v8.2.0
+   Compiling typify-macro v0.8.0
+   Compiling plist v1.10.0
+   Compiling group v0.13.0
+   Compiling zvariant_derive v5.15.1
+   Compiling event-listener-strategy v0.5.4
+   Compiling x25519-dalek v2.0.1
+   Compiling pkcs8 v0.10.2
+   Compiling chrono-tz v0.10.4
+   Compiling num-bigint v0.4.8
+   Compiling futures-lite v2.6.1
+   Compiling hkdf v0.12.4
+   Compiling toml_datetime v0.6.11
+   Compiling serde_spanned v0.6.9
+   Compiling crypto-bigint v0.5.5
+   Compiling wayland-backend v0.3.17
+   Compiling bytes v1.12.1
+   Compiling minimal-lexical v0.2.1
+   Compiling toml_edit v0.22.27
+   Compiling nom v7.1.3
+   Compiling elliptic-curve v0.13.8
+   Compiling typify v0.8.0
+   Compiling polyval v0.6.2
+   Compiling openapiv3 v2.2.0
+   Compiling xattr v1.6.1
+   Compiling ref-cast-impl v1.0.27
+   Compiling zerocopy-derive v0.8.62
+   Compiling quick-xml v0.41.0
+   Compiling async-io v2.6.0
+   Compiling filetime v0.2.29
+   Compiling scopeguard v1.2.0
+   Compiling cmux-link v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-link)
+   Compiling cmux-agent-pane-policy v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-agent-pane-policy)
+   Compiling cmux-egress v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-egress)
+   Compiling tar v0.4.46
+   Compiling lock_api v0.4.14
+   Compiling wayland-scanner v0.31.11
+   Compiling ref-cast v1.0.27
+   Compiling progenitor-impl v0.15.1
+   Compiling ghash v0.5.1
+   Compiling rusticata-macros v4.1.0
+   Compiling primeorder v0.13.6
+   Compiling rustversion v1.0.23
+   Compiling parking_lot_core v0.9.12
+   Compiling enumflags2 v0.7.12
+   Compiling naga v30.0.2
+   Compiling aes v0.8.4
+   Compiling ctr v0.9.2
+   Compiling zcheapstr v1.2.0
+   Compiling polling v3.11.0
+   Compiling asn1-rs-derive v0.6.0
+   Compiling asn1-rs-impl v0.2.0
+   Compiling rustc-hash v1.1.0
+   Compiling unicode-width v0.2.2
+   Compiling endi v1.1.1
+   Compiling bit-vec v0.9.1
+   Compiling async-task v4.7.1
+   Compiling zvariant v5.15.1
+   Compiling asn1-rs v0.7.2
+   Compiling half v2.7.1
+   Compiling rusqlite v0.39.0
+   Compiling bit-set v0.10.0
+   Compiling codespan-reporting v0.13.1
+   Compiling naga-types v30.0.2
+   Compiling axum-core v0.5.6
+   Compiling aes-gcm v0.10.3
+   Compiling arc-swap v1.9.2
+   Compiling parking_lot v0.12.5
+   Compiling p256 v0.13.2
+   Compiling cmux-embed v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-embed)
+   Compiling wayland-client v0.31.15
+   Compiling progenitor v0.15.0
+   Compiling prettyplease v0.3.0
+   Compiling cmux-signed-envelope v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-signed-envelope)
+   Compiling async-channel v2.5.0
+   Compiling cmux-tui-platform v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-tui-platform)
+   Compiling nix v0.31.3
+   Compiling miniz_oxide v0.8.9
+   Compiling async-trait v0.1.92
+   Compiling axum-macros v0.5.1
+   Compiling serde_path_to_error v0.1.20
+   Compiling wait-timeout v0.2.1
+   Compiling ahash v0.8.12
+   Compiling arrayvec v0.7.8
+   Compiling cmux-build-space v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-build-space)
+   Compiling cmux-app-host v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-app-host)
+   Compiling cmux-theme-tokens v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-theme-tokens)
+   Compiling png v0.17.16
+   Compiling wayland-protocols v0.32.13
+   Compiling axum v0.8.9
+   Compiling cmux-cloud-client v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-cloud-client)
+   Compiling cmux-cloud-environment v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-cloud-environment)
+   Compiling hpke v0.13.0
+   Compiling async-signal v0.2.14
+   Compiling zbus_names v4.3.5
+   Compiling toml v0.8.23
+   Compiling num-rational v0.4.2
+   Compiling async-lock v3.5.0
+   Compiling num-iter v0.1.46
+   Compiling futures-executor v0.3.34
+   Compiling cmux-cloud-disk v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-cloud-disk)
+   Compiling cmux-lifeline v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-lifeline)
+   Compiling acpmux-list-types v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/acpmux-list-types)
+   Compiling num-complex v0.4.6
+   Compiling serde_derive_internals v0.30.0
+   Compiling piper v0.2.5
+   Compiling rand_xoshiro v0.7.0
+   Compiling libmimalloc-sys v0.1.49
+   Compiling ip_network_table-deps-treebitmap v0.5.0
+   Compiling imbl v7.0.2
+   Compiling clap_builder v4.6.7
+   Compiling fluent-uri v0.4.1
+   Compiling ip_network_table v0.2.0
+   Compiling dirs-sys v0.5.0
+   Compiling cmux-cloud-machine v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-cloud-machine)
+   Compiling blocking v1.7.0
+   Compiling schemars_derive v1.2.2
+   Compiling num v0.4.3
+   Compiling async-process v2.5.0
+   Compiling futures v0.3.34
+   Compiling zbus_macros v5.19.0
+   Compiling cmux-wallpaper v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-wallpaper)
+   Compiling portable-atomic v1.15.0
+   Compiling oid-registry v0.8.1
+   Compiling cmux-layout-reducer v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-layout-reducer)
+   Compiling cmux-cas v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-cas)
+   Compiling der-parser v10.0.0
+   Compiling async-executor v1.14.1
+   Compiling cmux-server-core v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-server-core)
+   Compiling async-broadcast v0.7.2
+   Compiling cmux-transport v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-transport)
+   Compiling progenitor-client v0.15.0
+   Compiling clap_derive v4.6.7
+   Compiling blake2 v0.10.6
+   Compiling cmux-cloud-wire v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-cloud-wire)
+   Compiling bincode v1.3.3
+   Compiling serde_repr v0.1.21
+   Compiling async-recursion v1.2.0
+   Compiling ordered-stream v0.2.0
+   Compiling gimli v0.34.0
+   Compiling cmux-git-cache v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-git-cache)
+   Compiling schemars v1.2.2
+   Compiling addr2line v0.27.1
+   Compiling zbus v5.19.0
+   Compiling acpmux-build-id v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/acpmux-build-id)
+   Compiling smoltcp v0.14.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/vendor/smoltcp)
+   Compiling globset v0.4.20
+   Compiling clap v4.6.7
+   Compiling acpmux-book v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/acpmux-book)
+   Compiling boringtun v0.7.1
+   Compiling x509-parser v0.18.1
+   Compiling cmux-braid-path v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-braid-path)
+   Compiling referencing v0.34.0
+   Compiling fraction v0.15.4
+   Compiling acpmux-client v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/acpmux-client)
+   Compiling dirs v6.0.0
+   Compiling fancy-regex v0.16.2
+   Compiling wayland-protocols-wlr v0.3.12
+   Compiling wayland-protocols-misc v0.3.12
+   Compiling cmux-vault-e2e v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-vault-e2e)
+   Compiling cmux-cloud-start-core v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-cloud-start-core)
+   Compiling cmux-apps v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-apps)
+   Compiling cmux-supervise-core v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-supervise-core)
+   Compiling cmux-tui-hooks v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-tui-hooks)
+   Compiling cmux-tui-machine-protocol v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-tui-machine-protocol)
+   Compiling cmux-git v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-git)
+   Compiling cmux-session-pack v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-session-pack)
+   Compiling cmux-forum-hosted v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-forum-hosted)
+   Compiling cmux-auto-session v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-auto-session)
+   Compiling cmux-deadline v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-deadline)
+   Compiling matchers v0.2.0
+   Compiling cmux-rollout v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-rollout)
+   Compiling cmux-sync v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-sync)
+   Compiling email_address v0.2.9
+   Compiling cmux-device-kind v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-device-kind)
+   Compiling cmux-rd-proto v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-rd-proto)
+   Compiling tracing-log v0.2.0
+   Compiling cmux-flow-trace v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-flow-trace)
+   Compiling thread_local v1.1.10
+   Compiling object v0.40.0
+   Compiling rustc-demangle v0.1.28
+   Compiling jsonschema v0.34.0
+   Compiling acpmux v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/acpmux)
+   Compiling cmux-team-messaging v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-team-messaging)
+   Compiling cmux-panic-log v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-panic-log)
+   Compiling cmux-hub-host v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-hub-host)
+   Compiling backtrace v0.3.77
+   Compiling tracing-subscriber v0.3.23
+   Compiling cmux-bounded v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-bounded)
+   Compiling cmux-session-cloud v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-session-cloud)
+   Compiling cmux-worktree-care v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-worktree-care)
+   Compiling cmux-pool-pod v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-pool-pod)
+   Compiling acpmux-core v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/acpmux-core)
+   Compiling cmux-config v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-config)
+   Compiling cmux-cloud-api v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-cloud-api)
+   Compiling cmux-wg v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-wg)
+   Compiling cmux-computer-use v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-computer-use)
+   Compiling cmux-host-budget v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-host-budget)
+   Compiling mimalloc v0.1.52
+   Compiling ignore v0.4.33
+   Compiling cmux-vault-egress v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-vault-egress)
+   Compiling cmux-bytes v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-bytes)
+   Compiling cmux-intent v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-intent)
+   Compiling cmux-palette-ranker v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-palette-ranker)
+   Compiling cmux-stack-auth v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-stack-auth)
+   Compiling cmux-chat-index v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-chat-index)
+   Compiling cmux-signed-bundle v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-signed-bundle)
+   Compiling cmux-tailnet-front v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-tailnet-front)
+   Compiling cmux-tailnet-local v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-tailnet-local)
+   Compiling cmux-mcp-connect v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-mcp-connect)
+   Compiling cmux-local-url v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-local-url)
+   Compiling cmux-netwatch v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-netwatch)
+   Compiling cmux-journal v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-journal)
+   Compiling cmux-local-auth v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-local-auth)
+   Compiling cmux-sdk v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/bindings/rust)
+   Compiling cmux-share-approval v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-share-approval)
+   Compiling cmux-presence v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-presence)
+   Compiling cmux-api-compat v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-api-compat)
+   Compiling cmux-codex-acp v0.1.0 (https://github.com/manaflow-ai/cmux-codex-acp?rev=dfa59bc25deb4328b06c6a8a1ada74e86f447408#dfa59bc2)
+   Compiling cmux-tui-util v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-tui-util)
+   Compiling cmux-usage-share v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-usage-share)
+   Compiling cmux-agent-customize v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-agent-customize)
+   Compiling cmux-usage-patterns v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-usage-patterns)
+   Compiling cmux-felt v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-felt)
+   Compiling rustc-hash v2.1.3
+   Compiling cmux-tcp-listeners v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-tcp-listeners)
+   Compiling cmux-upstream-error v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-upstream-error)
+   Compiling cmux-place-cost v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-place-cost)
+   Compiling cmux-remote-protocol v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-remote-protocol)
+   Compiling cmux-server v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-server)
+   Compiling rand_distr v0.5.1
+   Compiling rand_xorshift v0.4.0
+   Compiling unarray v0.1.4
+   Compiling scoped-tls v1.0.1
+   Compiling proptest v1.11.0
+   Compiling turmoil v0.7.2
+   Compiling cmux-source-scan v1.0.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-source-scan)
+   Compiling cmux-fault v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-fault)
+   Compiling cmux-relay v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-relay)
+   Compiling cmux-composer-send v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-composer-send)
+   Compiling cmux-host v0.1.0 (/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-host)
+warning: unused import: `Marker`
+  --> crates/acpmux/src/cli/host_self_update.rs:65:18
+   |
+65 | use controller::{Marker, newer_than_marker};
+   |                  ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `detached_spawn::log_start_choice`
+  --> crates/acpmux/src/daemon.rs:85:16
+   |
+85 | pub(crate) use detached_spawn::log_start_choice;
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `std::time::Duration`
+ --> crates/acpmux/src/hub/journal_restore/seams.rs:4:5
+  |
+4 | use std::time::Duration;
+  |     ^^^^^^^^^^^^^^^^^^^
+
+warning: unused imports: `MAX_SETTLED_RECEIPTS` and `MAX_SETTLED`
+    --> crates/acpmux/src/hub/outbox.rs:1384:15
+     |
+1384 | pub use cap::{MAX_SETTLED, MAX_SETTLED_RECEIPTS};
+     |               ^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^
+
+warning: value assigned to `waited_relaunch` is never read
+   --> crates/acpmux/src/daemon/unused_exit.rs:298:47
+    |
+298 |     let mut waited_relaunch: Option<String> = None;
+    |                                               ^^^^
+    |
+    = help: maybe it is overwritten before being read?
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `harness` is never used
+   --> crates/acpmux/src/agent_credentials.rs:197:19
+    |
+181 | impl LaunchEndpoint {
+    | ------------------- method in this implementation
+...
+197 |     pub(crate) fn harness(&self) -> &'static str {
+    |                   ^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `harness` is never used
+   --> crates/acpmux/src/byo_endpoint.rs:149:19
+    |
+114 | impl Kind {
+    | --------- method in this implementation
+...
+149 |     pub(crate) fn harness(self) -> &'static str {
+    |                   ^^^^^^^
+
+warning: function `not_newer` is never used
+   --> crates/acpmux/src/cli/host_update_watch.rs:121:15
+    |
+121 | pub(super) fn not_newer(candidate: &[u8], installed: &[u8]) -> bool {
+    |               ^^^^^^^^^
+
+warning: constant `SCHEMA` is never used
+  --> crates/acpmux/src/cli/run/session_move_interrupts.rs:11:18
+   |
+11 | pub(super) const SCHEMA: &str = "acpmux.move-interrupts.v1";
+   |                  ^^^^^^
+
+warning: constant `DEFAULT_WITHIN` is never used
+  --> crates/acpmux/src/daemon/owner_relaunch.rs:21:18
+   |
+21 | pub(crate) const DEFAULT_WITHIN: Duration = Duration::from_secs(60);
+   |                  ^^^^^^^^^^^^^^
+
+warning: method `delete_if` is never used
+   --> crates/acpmux/src/subscription_store.rs:450:19
+    |
+203 | impl<'a> Store<'a> {
+    | ------------------ method in this implementation
+...
+450 |     pub(crate) fn delete_if<T: DeserializeOwned>(
+    |                   ^^^^^^^^^
+
+warning: associated functions `copilot_access_matches` and `forget_lapsed_copilot` are never used
+   --> crates/acpmux/src/subscriptions/mod.rs:115:19
+    |
+ 42 | impl Provider {
+    | ------------- associated functions in this implementation
+...
+115 |     pub(crate) fn copilot_access_matches(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^
+...
+126 |     pub(crate) async fn forget_lapsed_copilot(
+    |                         ^^^^^^^^^^^^^^^^^^^^^
+
+warning: variant `OpenRouter` is never constructed
+   --> crates/acpmux/src/subscriptions/mod.rs:235:5
+    |
+233 | enum SignIn {
+    |      ------ variant in this enum
+234 |     Device(Provider),
+235 |     OpenRouter,
+    |     ^^^^^^^^^^
+    |
+    = note: `SignIn` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: field `started` is never read
+   --> crates/acpmux/src/subscriptions/mod.rs:241:5
+    |
+238 | struct Attempt {
+    |        ------- field in this struct
+...
+241 |     started: Instant,
+    |     ^^^^^^^
+
+warning: methods `previous_pending` and `token` are never used
+   --> crates/acpmux/src/subscriptions/mod.rs:294:8
+    |
+271 | impl Service {
+    | ------------ methods in this implementation
+...
+294 |     fn previous_pending(&self, sign_in: SignIn) -> Option<Arc<Attempt>> {
+    |        ^^^^^^^^^^^^^^^^
+...
+451 |     pub async fn token(
+    |                  ^^^^^
+
+warning: field `openrouter` is never read
+  --> crates/acpmux/src/subscriptions/oauth.rs:30:9
+   |
+22 | pub(super) struct Endpoints {
+   |                   --------- field in this struct
+...
+30 |     pub openrouter: String,
+   |         ^^^^^^^^^^
+
+warning: constant `LOGIN_TIMEOUT` is never used
+  --> crates/acpmux/src/subscriptions/openrouter.rs:17:7
+   |
+17 | const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
+   |       ^^^^^^^^^^^^^
+
+warning: constant `REQUEST_TIMEOUT` is never used
+  --> crates/acpmux/src/subscriptions/openrouter.rs:18:7
+   |
+18 | const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
+   |       ^^^^^^^^^^^^^^^
+
+warning: constant `MAX_CONNECTIONS` is never used
+  --> crates/acpmux/src/subscriptions/openrouter.rs:19:7
+   |
+19 | const MAX_CONNECTIONS: usize = 16;
+   |       ^^^^^^^^^^^^^^^
+
+warning: struct `Callback` is never constructed
+  --> crates/acpmux/src/subscriptions/openrouter.rs:21:8
+   |
+21 | struct Callback {
+   |        ^^^^^^^^
+
+warning: associated items `start` and `exchange` are never used
+  --> crates/acpmux/src/subscriptions/openrouter.rs:29:14
+   |
+28 | impl Callback {
+   | ------------- associated items in this implementation
+29 |     async fn start(origin: &str) -> Result<Self, Failure> {
+   |              ^^^^^
+...
+44 |     async fn exchange(self, client: &Client, origin: &str) -> Result<Zeroizing<String>, Failure> {
+   |              ^^^^^^^^
+
+warning: function `callback_code` is never used
+  --> crates/acpmux/src/subscriptions/openrouter.rs:71:10
+   |
+71 | async fn callback_code(
+   |          ^^^^^^^^^^^^^
+
+warning: function `exchange_key` is never used
+  --> crates/acpmux/src/subscriptions/openrouter.rs:94:10
+   |
+94 | async fn exchange_key(
+   |          ^^^^^^^^^^^^
+
+warning: methods `begin_openrouter` and `start_openrouter` are never used
+   --> crates/acpmux/src/subscriptions/openrouter.rs:131:18
+    |
+129 | impl Service {
+    | ------------ methods in this implementation
+130 |     /// Returns only the authorization URL. The storage closure runs after approval commits.
+131 |     pub async fn begin_openrouter(
+    |                  ^^^^^^^^^^^^^^^^
+...
+139 |     async fn start_openrouter(
+    |              ^^^^^^^^^^^^^^^^
+
+warning: function `identify_endpoint` is never used
+   --> crates/acpmux/src/harness_admin.rs:665:15
+    |
+665 | pub(crate) fn identify_endpoint(path: &Path) -> Result<(), AdminError> {
+    |               ^^^^^^^^^^^^^^^^^
+
+warning: function `held_rows` is never used
+   --> crates/acpmux/src/hub/mod.rs:868:15
+    |
+868 | pub(crate) fn held_rows() -> usize {
+    |               ^^^^^^^^^
+
+warning: function `counts` is never used
+  --> crates/acpmux/src/hub/approval_review.rs:81:15
+   |
+81 | pub(crate) fn counts() -> Value {
+   |               ^^^^^^
+
+warning: field `name` is never read
+  --> crates/acpmux/src/hub/harness_magic_registry.rs:50:9
+   |
+49 | pub(in crate::hub) struct TurnEnd {
+   |                           ------- field in this struct
+50 |     pub name: &'static str,
+   |         ^^^^
+
+warning: method `probe_one` is never used
+   --> crates/acpmux/src/hub/model_probe.rs:321:25
+    |
+  9 | impl Hub {
+    | -------- method in this implementation
+...
+321 |     pub(super) async fn probe_one(
+    |                         ^^^^^^^^^
+
+warning: associated function `contended` is never used
+  --> crates/acpmux/src/hub/remote_table.rs:95:19
+   |
+27 | impl RemoteTable {
+   | ---------------- associated function in this implementation
+...
+95 |     pub(crate) fn contended() -> u64 {
+   |                   ^^^^^^^^^
+
+warning: method `remove_user_item` is never used
+   --> crates/acpmux/src/transcript.rs:255:8
+    |
+249 | impl Transcript {
+    | --------------- method in this implementation
+...
+255 |     fn remove_user_item(&mut self, pos: usize) -> Item {
+    |        ^^^^^^^^^^^^^^^^
+
+warning: unused return value of `TempDir::keep` that must be used
+  --> crates/acpmux/src/agent/command/grok_key.rs:74:9
+   |
+74 |         home.keep();
+   |         ^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+   |
+74 |         let _ = home.keep();
+   |         +++++++
+
+warning: unused return value of `TempDir::keep` that must be used
+    --> crates/acpmux/src/hub/hosts.rs:1817:21
+     |
+1817 |                     dir.keep();
+     |                     ^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+1817 |                     let _ = dir.keep();
+     |                     +++++++
+
+warning: unused return value of `TempDir::keep` that must be used
+    --> crates/acpmux/src/hub/hosts.rs:1858:21
+     |
+1858 |                     dir.keep();
+     |                     ^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+1858 |                     let _ = dir.keep();
+     |                     +++++++
+
+warning: `acpmux` (lib) generated 34 warnings (run `cargo fix --lib -p acpmux` to apply 4 suggestions)
+    Finished `release` profile [optimized + debuginfo] target(s) in 7m 20s
+  Executable tests/god_daemon.rs (/home/cmux/.cache/cargo-target/cmux.slot3/release/deps/god_daemon-a8e12d16f9323232)

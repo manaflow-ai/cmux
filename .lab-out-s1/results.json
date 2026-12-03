@@ -1,0 +1,1147 @@
+[
+ {
+  "part": "daemon",
+  "scale": 0.02,
+  "load": "idle",
+  "exit": 0,
+  "runs": [
+   {
+    "allLogsError": null,
+    "allLogsMs": 205,
+    "attachError": null,
+    "attachErrors": 0,
+    "attachNoticesAhead": 40,
+    "attachNoticesAheadMax": 20,
+    "attachNoticesReadAhead": 0,
+    "attachNoticesReadAheadMax": 0,
+    "attachOk": true,
+    "attachUs": {
+     "max": 3092,
+     "n": 20,
+     "p50": 2111,
+     "p95": 2833
+    },
+    "chats": 5,
+    "daemonAddedBytes": 908275,
+    "daemonRemoved": [
+     [
+      "journal/00000000000000000001.seg",
+      2449368
+     ],
+     [
+      "sessions/01a1d000-0000-7000-8000-000000000000/session.json",
+      8255
+     ]
+    ],
+    "daemonRemovedBytes": 2457623,
+    "deepScrollError": null,
+    "deepScrollUs": {
+     "max": 814,
+     "n": 5,
+     "p50": 115,
+     "p95": 814
+    },
+    "firstListMs": 269,
+    "firstSendFirstTokenMs": 375,
+    "fixtureBytes": 13298328,
+    "flood": {
+     "attachNoticesAhead": 40,
+     "attachNoticesAheadMax": 20,
+     "batchNotices": 0,
+     "catchUp": null,
+     "floodError": null,
+     "noticeBytes": 149267,
+     "noticeBytesPerPeerList": 74633,
+     "noticesDropped": 0,
+     "noticesRead": 40,
+     "peerLists": 2,
+     "peerRowBatches": false,
+     "rowNotices": 40,
+     "watchLags": 0
+    },
+    "gauges": {
+     "attach": {
+      "count": 40,
+      "maxMs": 6.794,
+      "p50Ms": 2.681,
+      "p95Ms": 5.088,
+      "p99Ms": 6.794,
+      "window": 40
+     },
+     "carrier": {
+      "calls": {
+       "cheap": {
+        "kept": 0,
+        "newCircuit": 0
+       },
+       "pipe": {
+        "kept": 0,
+        "newCircuit": 0
+       }
+      },
+      "keptStream": {
+       "count": 0,
+       "maxMs": null,
+       "p50Ms": null,
+       "p95Ms": null,
+       "p99Ms": null,
+       "window": 0
+      },
+      "newCircuit": {
+       "answer": {
+        "count": 0,
+        "maxMs": null,
+        "p50Ms": null,
+        "p95Ms": null,
+        "p99Ms": null,
+        "window": 0
+       },
+       "noise": {
+        "count": 0,
+        "maxMs": null,
+        "p50Ms": null,
+        "p95Ms": null,
+        "p99Ms": null,
+        "window": 0
+       },
+       "peerJoin": {
+        "count": 0,
+        "maxMs": null,
+        "p50Ms": null,
+        "p95Ms": null,
+        "p99Ms": null,
+        "window": 0
+       },
+       "relay": {
+        "count": 0,
+        "maxMs": null,
+        "p50Ms": null,
+        "p95Ms": null,
+        "p99Ms": null,
+        "window": 0
+       },
+       "ticket": {
+        "count": 0,
+        "maxMs": null,
+        "p50Ms": null,
+        "p95Ms": null,
+        "p99Ms": null,
+        "window": 0
+       },
+       "total": {
+        "count": 0,
+        "maxMs": null,
+        "p50Ms": null,
+        "p95Ms": null,
+        "p99Ms": null,
+        "window": 0
+       }
+      }
+     },
+     "coldRehydrates": {
+      "cap": 0,
+      "evicted": 0,
+      "heldBack": 0,
+      "recent": 0,
+      "rehydrates": 0
+     },
+     "fanout": {
+      "count": 464,
+      "dropped": 0,
+      "maxMs": 20.343,
+      "p50Ms": 0.058,
+      "p95Ms": 12.826,
+      "p99Ms": 20.079,
+      "resyncs": 0,
+      "window": 464
+     },
+     "hookAnswers": {
+      "count": 0,
+      "maxMs": null,
+      "misses": 0,
+      "p50Ms": null,
+      "p95Ms": null,
+      "p99Ms": null,
+      "window": 0
+     },
+     "links": {
+      "dialGateInFlight": 0,
+      "dialGateWaited": 0,
+      "hubKeptDials": 0,
+      "hubKeptOpen": 0,
+      "hubPlainDials": 0,
+      "hubPlainOpen": 0,
+      "keptStreamOpens": 0,
+      "keptStreamsOpen": 0,
+      "linkDials": 8,
+      "linkRedials": 2,
+      "linksOpen": 2,
+      "probeDials": 0,
+      "probesOpen": 0
+     },
+     "memory": {
+      "closedRows": {
+       "bytes": 0,
+       "capBytes": 0,
+       "evicted": 0,
+       "forms": 0
+      },
+      "peakRssBytes": 149438464,
+      "rssBytes": 151252992
+     },
+     "peerLists": {
+      "bytes": 0,
+      "lists": 0,
+      "peakBytes": 69737,
+      "peakLists": 2,
+      "superseded": 0
+     },
+     "peerNotices": {
+      "applied": 40,
+      "busyMs": 360,
+      "kinds": {
+       "Connected": 8,
+       "Disconnected": 6,
+       "Listed": 8,
+       "PresenceReset": 8,
+       "changed:permission_chat_allowance": 1,
+       "changed:rules": 1,
+       "list": 2,
+       "patch": 6
+      },
+      "kindsMs": {
+       "Connected": 153,
+       "Disconnected": 193,
+       "Listed": 0,
+       "PresenceReset": 0,
+       "changed:permission_chat_allowance": 0,
+       "changed:rules": 0,
+       "list": 2,
+       "patch": 10
+      },
+      "linkMerged": 0,
+      "linkPeak": 0,
+      "linkWaits": 0,
+      "maxUs": 50697,
+      "peakQueued": 3,
+      "snapshotReads": 0,
+      "snapshotUnloads": 0
+     },
+     "queues": {
+      "bytes": 0,
+      "connections": 1,
+      "controlsResyncs": 0,
+      "heldBytes": 0,
+      "largest": [
+       {
+        "bound": 67108864,
+        "bytes": 0,
+        "conn": "01a226e5-3d39-7310-aa10-eb752305dfa7",
+        "lines": 0,
+        "name": "god-bench",
+        "origin": "local",
+        "overrun": false
+       }
+      ],
+      "listSheds": 0,
+      "overruns": 0,
+      "totalBound": 1073741824,
+      "totalOverruns": 0
+     },
+     "recordWrites": {
+      "records": 421,
+      "storeNs": 531307499,
+      "writeNs": 539710472
+     },
+     "startup": [
+      {
+       "atMs": 43,
+       "ms": 0,
+       "name": "socket ready"
+      },
+      {
+       "atMs": 87,
+       "ms": 0,
+       "name": "store open"
+      },
+      {
+       "atMs": 87,
+       "ms": 0,
+       "name": "store"
+      },
+      {
+       "atMs": 99,
+       "ms": 0,
+       "name": "mcp gateway"
+      },
+      {
+       "atMs": 99,
+       "ms": 0,
+       "name": "mcp pool"
+      },
+      {
+       "atMs": 109,
+       "ms": 0,
+       "name": "hub"
+      },
+      {
+       "atMs": 113,
+       "ms": 0,
+       "name": "joined machines"
+      },
+      {
+       "atMs": 113,
+       "ms": 0,
+       "name": "auto evacuate"
+      },
+      {
+       "atMs": 113,
+       "ms": 0,
+       "name": "owner return"
+      },
+      {
+       "atMs": 170,
+       "ms": 0,
+       "name": "carrier"
+      },
+      {
+       "atMs": 170,
+       "ms": 0,
+       "name": "requests ready"
+      },
+      {
+       "atMs": 170,
+       "ms": 11,
+       "name": "store load"
+      },
+      {
+       "atMs": 170,
+       "ms": 11,
+       "name": "wait for store"
+      },
+      {
+       "atMs": 182,
+       "ms": 0,
+       "name": "list order"
+      },
+      {
+       "atMs": 182,
+       "ms": 0,
+       "name": "model caches"
+      },
+      {
+       "atMs": 182,
+       "ms": 0,
+       "name": "live chat logs"
+      },
+      {
+       "atMs": 182,
+       "ms": 2,
+       "name": "login environment"
+      },
+      {
+       "atMs": 182,
+       "ms": 0,
+       "name": "adopt agent hosts"
+      },
+      {
+       "atMs": 182,
+       "ms": 0,
+       "name": "settle unadopted"
+      },
+      {
+       "atMs": 182,
+       "ms": 0,
+       "name": "recover workflows"
+      },
+      {
+       "atMs": 182,
+       "ms": 0,
+       "name": "hold policies"
+      },
+      {
+       "atMs": 182,
+       "ms": 23,
+       "name": "all chat logs"
+      },
+      {
+       "atMs": 185,
+       "ms": 0,
+       "name": "verify launchers"
+      },
+      {
+       "atMs": 185,
+       "ms": 0,
+       "name": "vault"
+      },
+      {
+       "atMs": 185,
+       "ms": 0,
+       "name": "agents may spawn"
+      },
+      {
+       "atMs": 185,
+       "ms": 22,
+       "name": "finish startup"
+      },
+      {
+       "atMs": 185,
+       "ms": 20,
+       "name": "resume queues"
+      },
+      {
+       "atMs": 262,
+       "ms": 0,
+       "name": "first list reply"
+      }
+     ],
+     "uptimeMs": 7240,
+     "v2PeerLink": {
+      "dropped": 0,
+      "heldBytes": 0,
+      "secondHello": 0,
+      "stale": 0,
+      "valueParses": 0
+     },
+     "v2SnapshotDamagedFrames": 0,
+     "workerLag": {
+      "maxMs": 73.859,
+      "p50Ms": 1.081,
+      "p99Ms": 18.863,
+      "periodMs": 10,
+      "samples": 603,
+      "windowS": 60
+     }
+    },
+    "godJsonlBytes": 2119046,
+    "godLogBytes": 2112952,
+    "godMessages": 200,
+    "heap": null,
+    "homeBytes": 11748980,
+    "listed": 5,
+    "marksMs": {
+     "agents may spawn": 185,
+     "first list reply": 262,
+     "requests ready": 170,
+     "socket ready": 43
+    },
+    "noticeBytesPerPeerList": 74633,
+    "peakRss": 151252992,
+    "peerRows": 20,
+    "peers": 2,
+    "peersMs": 385,
+    "readyMs": 49,
+    "reconnectMedianMs": 936,
+    "reconnectMs": [
+     202,
+     936,
+     1459
+    ],
+    "restartChatAttachMs": 431,
+    "restartSplit": {
+     "attachMs": 76,
+     "initializeMs": 171,
+     "marksMs": {
+      "agents may spawn": 229,
+      "requests ready": 187,
+      "socket ready": 15
+     },
+     "shutdownMs": 161,
+     "startMs": 23,
+     "startupPhasesMs": {
+      "adopt agent hosts": null,
+      "auto evacuate": 0,
+      "carrier": 0,
+      "hub": 0,
+      "joined machines": 0,
+      "list order": 0,
+      "live chat logs": 34,
+      "login environment": 3,
+      "mcp gateway": 0,
+      "mcp pool": 0,
+      "model caches": 0,
+      "owner return": 0,
+      "store": 0,
+      "store load": 36,
+      "store open": 0,
+      "vault": 0,
+      "verify launchers": 1,
+      "wait for store": 36
+     }
+    },
+    "rss": 151252992,
+    "scratch": "/tmp/degenerate-lab-5wd1sr4t/god-small-p305583-2",
+    "scrollError": null,
+    "scrollPageUs": {
+     "max": 1240,
+     "n": 20,
+     "p50": 878,
+     "p95": 1230
+    },
+    "scrollWraps": 1,
+    "sendError": null,
+    "sendFirstTokenUs": {
+     "max": 307733,
+     "n": 19,
+     "p50": 79437,
+     "p95": 230922
+    },
+    "settledAttachError": null,
+    "settledAttachErrors": 0,
+    "settledAttachUs": {
+     "max": 8045,
+     "n": 20,
+     "p50": 4989,
+     "p95": 7221
+    },
+    "settledScrollError": null,
+    "settledScrollErrors": 0,
+    "settledScrollPageUs": {
+     "max": 2975,
+     "n": 20,
+     "p50": 1232,
+     "p95": 1376
+    },
+    "settledSendBytes": {
+     "max": 137613,
+     "n": 20,
+     "p50": 128985,
+     "p95": 136889
+    },
+    "settledSendError": null,
+    "settledSendFirstTokenUs": {
+     "max": 351582,
+     "n": 20,
+     "p50": 38927,
+     "p95": 140691
+    },
+    "settledSendLongestLine": 30916,
+    "shape": "small",
+    "shutdownMs": 161,
+    "socketConnectUs": 49949,
+    "startupPhasesMs": {
+     "adopt agent hosts": 0,
+     "all chat logs": 23,
+     "auto evacuate": 0,
+     "carrier": 0,
+     "finish startup": 22,
+     "hold policies": 0,
+     "hub": 0,
+     "joined machines": 0,
+     "list order": 0,
+     "live chat logs": 0,
+     "login environment": 2,
+     "mcp gateway": 0,
+     "mcp pool": 0,
+     "model caches": 0,
+     "owner return": 0,
+     "recover workflows": 0,
+     "resume queues": 20,
+     "settle unadopted": 0,
+     "store": 0,
+     "store load": 11,
+     "store open": 0,
+     "vault": 0,
+     "verify launchers": 0,
+     "wait for store": 11
+    },
+    "writeMs": 727
+   },
+   {
+    "allLogsError": null,
+    "allLogsMs": 256,
+    "attachError": null,
+    "attachErrors": 0,
+    "attachNoticesAhead": 2557,
+    "attachNoticesAheadMax": 400,
+    "attachNoticesReadAhead": 110,
+    "attachNoticesReadAheadMax": 110,
+    "attachOk": true,
+    "attachUs": {
+     "max": 21393,
+     "n": 20,
+     "p50": 1908,
+     "p95": 6288
+    },
+    "chats": 11,
+    "daemonAddedBytes": 39764915,
+    "daemonRemoved": [
+     [
+      "journal/00000000000000000001.seg",
+      22498983
+     ],
+     [
+      "sessions/01a1d000-0000-7000-8000-000000000000/session.json",
+      8252
+     ]
+    ],
+    "daemonRemovedBytes": 22507235,
+    "deepScrollError": null,
+    "deepScrollUs": {
+     "max": 23694,
+     "n": 5,
+     "p50": 392,
+     "p95": 23694
+    },
+    "firstListMs": 186,
+    "firstSendFirstTokenMs": 202,
+    "fixtureBytes": 53374534,
+    "flood": {
+     "attachNoticesAhead": 2557,
+     "attachNoticesAheadMax": 400,
+     "batchNotices": 0,
+     "catchUp": null,
+     "floodError": null,
+     "noticeBytes": 9537846,
+     "noticeBytesPerPeerList": 366840,
+     "noticesDropped": 0,
+     "noticesRead": 2551,
+     "peerLists": 26,
+     "peerRowBatches": false,
+     "rowNotices": 2551,
+     "watchLags": 6
+    },
+    "gauges": {
+     "attach": {
+      "count": 40,
+      "maxMs": 9.843,
+      "p50Ms": 5.605,
+      "p95Ms": 8.718,
+      "p99Ms": 9.843,
+      "window": 40
+     },
+     "carrier": {
+      "calls": {
+       "cheap": {
+        "kept": 0,
+        "newCircuit": 0
+       },
+       "pipe": {
+        "kept": 0,
+        "newCircuit": 0
+       }
+      },
+      "keptStream": {
+       "count": 0,
+       "maxMs": null,
+       "p50Ms": null,
+       "p95Ms": null,
+       "p99Ms": null,
+       "window": 0
+      },
+      "newCircuit": {
+       "answer": {
+        "count": 0,
+        "maxMs": null,
+        "p50Ms": null,
+        "p95Ms": null,
+        "p99Ms": null,
+        "window": 0
+       },
+       "noise": {
+        "count": 0,
+        "maxMs": null,
+        "p50Ms": null,
+        "p95Ms": null,
+        "p99Ms": null,
+        "window": 0
+       },
+       "peerJoin": {
+        "count": 0,
+        "maxMs": null,
+        "p50Ms": null,
+        "p95Ms": null,
+        "p99Ms": null,
+        "window": 0
+       },
+       "relay": {
+        "count": 0,
+        "maxMs": null,
+        "p50Ms": null,
+        "p95Ms": null,
+        "p99Ms": null,
+        "window": 0
+       },
+       "ticket": {
+        "count": 0,
+        "maxMs": null,
+        "p50Ms": null,
+        "p95Ms": null,
+        "p99Ms": null,
+        "window": 0
+       },
+       "total": {
+        "count": 0,
+        "maxMs": null,
+        "p50Ms": null,
+        "p95Ms": null,
+        "p99Ms": null,
+        "window": 0
+       }
+      }
+     },
+     "coldRehydrates": {
+      "cap": 0,
+      "evicted": 0,
+      "heldBack": 0,
+      "recent": 0,
+      "rehydrates": 0
+     },
+     "fanout": {
+      "count": 10850,
+      "dropped": 0,
+      "maxMs": 145.215,
+      "p50Ms": 125.163,
+      "p95Ms": 142.051,
+      "p99Ms": 144.633,
+      "resyncs": 0,
+      "window": 1024
+     },
+     "hookAnswers": {
+      "count": 0,
+      "maxMs": null,
+      "misses": 0,
+      "p50Ms": null,
+      "p95Ms": null,
+      "p99Ms": null,
+      "window": 0
+     },
+     "links": {
+      "dialGateInFlight": 0,
+      "dialGateWaited": 40,
+      "hubKeptDials": 0,
+      "hubKeptOpen": 0,
+      "hubPlainDials": 0,
+      "hubPlainOpen": 0,
+      "keptStreamOpens": 0,
+      "keptStreamsOpen": 0,
+      "linkDials": 104,
+      "linkRedials": 26,
+      "linksOpen": 26,
+      "probeDials": 0,
+      "probesOpen": 0
+     },
+     "memory": {
+      "closedRows": {
+       "bytes": 0,
+       "capBytes": 0,
+       "evicted": 0,
+       "forms": 0
+      },
+      "peakRssBytes": 1921355776,
+      "rssBytes": 358465536
+     },
+     "peerLists": {
+      "bytes": 0,
+      "lists": 0,
+      "peakBytes": 2793237,
+      "peakLists": 4,
+      "superseded": 0
+     },
+     "peerNotices": {
+      "applied": 496,
+      "busyMs": 6512,
+      "kinds": {
+       "Connected": 104,
+       "Disconnected": 78,
+       "Listed": 104,
+       "PresenceReset": 104,
+       "changed:permission_chat_allowance": 1,
+       "changed:rules": 1,
+       "list": 26,
+       "patch": 78
+      },
+      "kindsMs": {
+       "Connected": 2420,
+       "Disconnected": 1003,
+       "Listed": 0,
+       "PresenceReset": 1,
+       "changed:permission_chat_allowance": 0,
+       "changed:rules": 0,
+       "list": 1060,
+       "patch": 2025
+      },
+      "linkMerged": 0,
+      "linkPeak": 0,
+      "linkWaits": 0,
+      "maxUs": 81625,
+      "peakQueued": 8,
+      "snapshotReads": 0,
+      "snapshotUnloads": 0
+     },
+     "queues": {
+      "bytes": 0,
+      "connections": 1,
+      "controlsResyncs": 0,
+      "heldBytes": 0,
+      "largest": [
+       {
+        "bound": 67108864,
+        "bytes": 0,
+        "conn": "01a226e5-6f0a-76ac-8b8c-a52b281bb59b",
+        "lines": 0,
+        "name": "god-bench",
+        "origin": "local",
+        "overrun": false
+       }
+      ],
+      "listSheds": 7,
+      "overruns": 0,
+      "totalBound": 1073741824,
+      "totalOverruns": 0
+     },
+     "recordWrites": {
+      "records": 421,
+      "storeNs": 41020704,
+      "writeNs": 49449550
+     },
+     "startup": [
+      {
+       "atMs": 5,
+       "ms": 0,
+       "name": "socket ready"
+      },
+      {
+       "atMs": 23,
+       "ms": 0,
+       "name": "store open"
+      },
+      {
+       "atMs": 23,
+       "ms": 0,
+       "name": "store"
+      },
+      {
+       "atMs": 30,
+       "ms": 0,
+       "name": "mcp gateway"
+      },
+      {
+       "atMs": 30,
+       "ms": 0,
+       "name": "mcp pool"
+      },
+      {
+       "atMs": 39,
+       "ms": 0,
+       "name": "hub"
+      },
+      {
+       "atMs": 39,
+       "ms": 0,
+       "name": "joined machines"
+      },
+      {
+       "atMs": 40,
+       "ms": 0,
+       "name": "auto evacuate"
+      },
+      {
+       "atMs": 40,
+       "ms": 0,
+       "name": "owner return"
+      },
+      {
+       "atMs": 80,
+       "ms": 0,
+       "name": "carrier"
+      },
+      {
+       "atMs": 80,
+       "ms": 0,
+       "name": "requests ready"
+      },
+      {
+       "atMs": 80,
+       "ms": 23,
+       "name": "store load"
+      },
+      {
+       "atMs": 80,
+       "ms": 23,
+       "name": "wait for store"
+      },
+      {
+       "atMs": 103,
+       "ms": 0,
+       "name": "list order"
+      },
+      {
+       "atMs": 104,
+       "ms": 0,
+       "name": "model caches"
+      },
+      {
+       "atMs": 104,
+       "ms": 0,
+       "name": "live chat logs"
+      },
+      {
+       "atMs": 104,
+       "ms": 1,
+       "name": "login environment"
+      },
+      {
+       "atMs": 104,
+       "ms": 0,
+       "name": "adopt agent hosts"
+      },
+      {
+       "atMs": 104,
+       "ms": 2,
+       "name": "settle unadopted"
+      },
+      {
+       "atMs": 105,
+       "ms": 0,
+       "name": "verify launchers"
+      },
+      {
+       "atMs": 105,
+       "ms": 0,
+       "name": "vault"
+      },
+      {
+       "atMs": 106,
+       "ms": 0,
+       "name": "agents may spawn"
+      },
+      {
+       "atMs": 106,
+       "ms": 0,
+       "name": "recover workflows"
+      },
+      {
+       "atMs": 106,
+       "ms": 0,
+       "name": "hold policies"
+      },
+      {
+       "atMs": 106,
+       "ms": 0,
+       "name": "finish startup"
+      },
+      {
+       "atMs": 106,
+       "ms": 0,
+       "name": "resume queues"
+      },
+      {
+       "atMs": 106,
+       "ms": 150,
+       "name": "all chat logs"
+      },
+      {
+       "atMs": 180,
+       "ms": 0,
+       "name": "first list reply"
+      }
+     ],
+     "uptimeMs": 8430,
+     "v2PeerLink": {
+      "dropped": 0,
+      "heldBytes": 0,
+      "secondHello": 0,
+      "stale": 0,
+      "valueParses": 0
+     },
+     "v2SnapshotDamagedFrames": 0,
+     "workerLag": {
+      "maxMs": 27.049,
+      "p50Ms": 1.081,
+      "p99Ms": 12.043,
+      "periodMs": 10,
+      "samples": 737,
+      "windowS": 60
+     }
+    },
+    "godJsonlBytes": 21647746,
+    "godLogBytes": 21604053,
+    "godMessages": 1600,
+    "heap": null,
+    "homeBytes": 70632214,
+    "listed": 11,
+    "marksMs": {
+     "agents may spawn": 106,
+     "first list reply": 180,
+     "requests ready": 80,
+     "socket ready": 5
+    },
+    "noticeBytesPerPeerList": 366840,
+    "peakRss": 358465536,
+    "peerRows": 400,
+    "peers": 26,
+    "peersMs": 2309,
+    "readyMs": 11,
+    "reconnectMedianMs": 1571,
+    "reconnectMs": [
+     1571,
+     1061,
+     2050
+    ],
+    "restartChatAttachMs": 377,
+    "restartSplit": {
+     "attachMs": 90,
+     "initializeMs": 151,
+     "marksMs": {
+      "agents may spawn": 204,
+      "requests ready": 165,
+      "socket ready": 14
+     },
+     "shutdownMs": 115,
+     "startMs": 21,
+     "startupPhasesMs": {
+      "adopt agent hosts": null,
+      "auto evacuate": 0,
+      "carrier": 0,
+      "hub": 0,
+      "joined machines": 0,
+      "list order": 0,
+      "live chat logs": 22,
+      "login environment": 2,
+      "mcp gateway": 0,
+      "mcp pool": 0,
+      "model caches": 0,
+      "owner return": 0,
+      "store": 0,
+      "store load": 34,
+      "store open": 0,
+      "vault": 0,
+      "verify launchers": 0,
+      "wait for store": 34
+     }
+    },
+    "rss": 358465536,
+    "scratch": "/tmp/degenerate-lab-5wd1sr4t/god-god-p305583-4",
+    "scrollError": null,
+    "scrollPageUs": {
+     "max": 13855,
+     "n": 20,
+     "p50": 3756,
+     "p95": 8438
+    },
+    "scrollWraps": 0,
+    "sendError": null,
+    "sendFirstTokenUs": {
+     "max": 60544,
+     "n": 19,
+     "p50": 28466,
+     "p95": 56121
+    },
+    "settledAttachError": null,
+    "settledAttachErrors": 0,
+    "settledAttachUs": {
+     "max": 11458,
+     "n": 20,
+     "p50": 8752,
+     "p95": 10684
+    },
+    "settledScrollError": null,
+    "settledScrollErrors": 0,
+    "settledScrollPageUs": {
+     "max": 1873,
+     "n": 20,
+     "p50": 1246,
+     "p95": 1720
+    },
+    "settledSendBytes": {
+     "max": 403398,
+     "n": 20,
+     "p50": 402397,
+     "p95": 403077
+    },
+    "settledSendError": null,
+    "settledSendFirstTokenUs": {
+     "max": 11657,
+     "n": 20,
+     "p50": 6446,
+     "p95": 8592
+    },
+    "settledSendLongestLine": 97115,
+    "shape": "god",
+    "shutdownMs": 115,
+    "socketConnectUs": 11832,
+    "startupPhasesMs": {
+     "adopt agent hosts": 0,
+     "all chat logs": 150,
+     "auto evacuate": 0,
+     "carrier": 0,
+     "finish startup": 0,
+     "hold policies": 0,
+     "hub": 0,
+     "joined machines": 0,
+     "list order": 0,
+     "live chat logs": 0,
+     "login environment": 1,
+     "mcp gateway": 0,
+     "mcp pool": 0,
+     "model caches": 0,
+     "owner return": 0,
+     "recover workflows": 0,
+     "resume queues": 0,
+     "settle unadopted": 2,
+     "store": 0,
+     "store load": 23,
+     "store open": 0,
+     "vault": 0,
+     "verify launchers": 0,
+     "wait for store": 23
+    },
+    "writeMs": 1287
+   }
+  ],
+  "ratio": {
+   "/allLogsMs": 1.248780487804878,
+   "/attachUs/max": 6.91882276843467,
+   "/attachUs/p50": 0.9038370440549502,
+   "/attachUs/p95": 2.2195552417931523,
+   "/daemonAddedBytes": 43.78069967796097,
+   "/deepScrollUs/p95": 29.10810810810811,
+   "/firstListMs": 0.6914498141263941,
+   "/firstSendFirstTokenMs": 0.5386666666666666,
+   "/marksMs/agents may spawn": 0.572972972972973,
+   "/marksMs/socket ready": 0.11627906976744186,
+   "/peakRss": 2.3699731903485253,
+   "/peersMs": 5.997402597402598,
+   "/readyMs": 0.22448979591836735,
+   "/reconnectMedianMs": 1.6784188034188035,
+   "/rss": 2.3699731903485253,
+   "/scrollPageUs/p95": 6.860162601626016,
+   "/sendFirstTokenUs/p95": 0.2430301140644893,
+   "/settledAttachUs/max": 1.424238657551274,
+   "/settledAttachUs/p95": 1.4795734662789088,
+   "/settledScrollPageUs/p95": 1.25,
+   "/settledSendBytes/p50": 3.119719347210916,
+   "/settledSendFirstTokenUs/p95": 0.06107000447789837,
+   "/settledSendLongestLine": 3.1412537197567603,
+   "/socketConnectUs": 0.23688161925163667
+  },
+  "churnSamples": [
+   {
+    "arenas": null,
+    "busy": 8,
+    "cpuChurnS": 2.13,
+    "cpus": 1,
+    "cuts": 33,
+    "drainMs": 6212,
+    "everyMs": 500,
+    "follow": false,
+    "heapEndBytes": null,
+    "heapPeakBytes": null,
+    "peakBytes": 13982085,
+    "peakLists": 1,
+    "peakRss": 352468992,
+    "rows": 4000,
+    "rssChurned": 353636352,
+    "rssEnd": 328933376,
+    "rssListed": 212148224,
+    "sampledPeakBytes": 0,
+    "sampledPeakLists": 0,
+    "samples": 112,
+    "secs": 60
+   }
+  ],
+  "perf": null,
+  "failure": []
+ }
+]

@@ -1,0 +1,587 @@
+cargo-target: CARGO_TARGET_DIR=/home/cmux/.cache/cargo-target/cmux.slot3
+warning: /mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-tui-lib/Cargo.toml: file `/mnt/lane-data/checkouts/cmux/lane--daemon-restart-attach-phases/cmux-tui/crates/cmux-tui-lib/../cmux-tui/src/main.rs` found to be present in multiple build targets:
+  * `lib` target `cmux_tui`
+  * `bin` target `cmux-tui-hotpatch`
+warning: unused import: `Marker`
+  --> crates/acpmux/src/cli/host_self_update.rs:65:18
+   |
+65 | use controller::{Marker, newer_than_marker};
+   |                  ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `detached_spawn::log_start_choice`
+  --> crates/acpmux/src/daemon.rs:85:16
+   |
+85 | pub(crate) use detached_spawn::log_start_choice;
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `std::time::Duration`
+ --> crates/acpmux/src/hub/journal_restore/seams.rs:4:5
+  |
+4 | use std::time::Duration;
+  |     ^^^^^^^^^^^^^^^^^^^
+
+warning: unused imports: `MAX_SETTLED_RECEIPTS` and `MAX_SETTLED`
+    --> crates/acpmux/src/hub/outbox.rs:1384:15
+     |
+1384 | pub use cap::{MAX_SETTLED, MAX_SETTLED_RECEIPTS};
+     |               ^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^
+
+warning: value assigned to `waited_relaunch` is never read
+   --> crates/acpmux/src/daemon/unused_exit.rs:298:47
+    |
+298 |     let mut waited_relaunch: Option<String> = None;
+    |                                               ^^^^
+    |
+    = help: maybe it is overwritten before being read?
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `harness` is never used
+   --> crates/acpmux/src/agent_credentials.rs:197:19
+    |
+181 | impl LaunchEndpoint {
+    | ------------------- method in this implementation
+...
+197 |     pub(crate) fn harness(&self) -> &'static str {
+    |                   ^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `harness` is never used
+   --> crates/acpmux/src/byo_endpoint.rs:149:19
+    |
+114 | impl Kind {
+    | --------- method in this implementation
+...
+149 |     pub(crate) fn harness(self) -> &'static str {
+    |                   ^^^^^^^
+
+warning: function `not_newer` is never used
+   --> crates/acpmux/src/cli/host_update_watch.rs:121:15
+    |
+121 | pub(super) fn not_newer(candidate: &[u8], installed: &[u8]) -> bool {
+    |               ^^^^^^^^^
+
+warning: constant `SCHEMA` is never used
+  --> crates/acpmux/src/cli/run/session_move_interrupts.rs:11:18
+   |
+11 | pub(super) const SCHEMA: &str = "acpmux.move-interrupts.v1";
+   |                  ^^^^^^
+
+warning: constant `DEFAULT_WITHIN` is never used
+  --> crates/acpmux/src/daemon/owner_relaunch.rs:21:18
+   |
+21 | pub(crate) const DEFAULT_WITHIN: Duration = Duration::from_secs(60);
+   |                  ^^^^^^^^^^^^^^
+
+warning: method `delete_if` is never used
+   --> crates/acpmux/src/subscription_store.rs:450:19
+    |
+203 | impl<'a> Store<'a> {
+    | ------------------ method in this implementation
+...
+450 |     pub(crate) fn delete_if<T: DeserializeOwned>(
+    |                   ^^^^^^^^^
+
+warning: associated functions `copilot_access_matches` and `forget_lapsed_copilot` are never used
+   --> crates/acpmux/src/subscriptions/mod.rs:115:19
+    |
+ 42 | impl Provider {
+    | ------------- associated functions in this implementation
+...
+115 |     pub(crate) fn copilot_access_matches(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^
+...
+126 |     pub(crate) async fn forget_lapsed_copilot(
+    |                         ^^^^^^^^^^^^^^^^^^^^^
+
+warning: variant `OpenRouter` is never constructed
+   --> crates/acpmux/src/subscriptions/mod.rs:235:5
+    |
+233 | enum SignIn {
+    |      ------ variant in this enum
+234 |     Device(Provider),
+235 |     OpenRouter,
+    |     ^^^^^^^^^^
+    |
+    = note: `SignIn` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: field `started` is never read
+   --> crates/acpmux/src/subscriptions/mod.rs:241:5
+    |
+238 | struct Attempt {
+    |        ------- field in this struct
+...
+241 |     started: Instant,
+    |     ^^^^^^^
+
+warning: methods `previous_pending` and `token` are never used
+   --> crates/acpmux/src/subscriptions/mod.rs:294:8
+    |
+271 | impl Service {
+    | ------------ methods in this implementation
+...
+294 |     fn previous_pending(&self, sign_in: SignIn) -> Option<Arc<Attempt>> {
+    |        ^^^^^^^^^^^^^^^^
+...
+451 |     pub async fn token(
+    |                  ^^^^^
+
+warning: field `openrouter` is never read
+  --> crates/acpmux/src/subscriptions/oauth.rs:30:9
+   |
+22 | pub(super) struct Endpoints {
+   |                   --------- field in this struct
+...
+30 |     pub openrouter: String,
+   |         ^^^^^^^^^^
+
+warning: constant `LOGIN_TIMEOUT` is never used
+  --> crates/acpmux/src/subscriptions/openrouter.rs:17:7
+   |
+17 | const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
+   |       ^^^^^^^^^^^^^
+
+warning: constant `REQUEST_TIMEOUT` is never used
+  --> crates/acpmux/src/subscriptions/openrouter.rs:18:7
+   |
+18 | const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
+   |       ^^^^^^^^^^^^^^^
+
+warning: constant `MAX_CONNECTIONS` is never used
+  --> crates/acpmux/src/subscriptions/openrouter.rs:19:7
+   |
+19 | const MAX_CONNECTIONS: usize = 16;
+   |       ^^^^^^^^^^^^^^^
+
+warning: struct `Callback` is never constructed
+  --> crates/acpmux/src/subscriptions/openrouter.rs:21:8
+   |
+21 | struct Callback {
+   |        ^^^^^^^^
+
+warning: associated items `start` and `exchange` are never used
+  --> crates/acpmux/src/subscriptions/openrouter.rs:29:14
+   |
+28 | impl Callback {
+   | ------------- associated items in this implementation
+29 |     async fn start(origin: &str) -> Result<Self, Failure> {
+   |              ^^^^^
+...
+44 |     async fn exchange(self, client: &Client, origin: &str) -> Result<Zeroizing<String>, Failure> {
+   |              ^^^^^^^^
+
+warning: function `callback_code` is never used
+  --> crates/acpmux/src/subscriptions/openrouter.rs:71:10
+   |
+71 | async fn callback_code(
+   |          ^^^^^^^^^^^^^
+
+warning: function `exchange_key` is never used
+  --> crates/acpmux/src/subscriptions/openrouter.rs:94:10
+   |
+94 | async fn exchange_key(
+   |          ^^^^^^^^^^^^
+
+warning: methods `begin_openrouter` and `start_openrouter` are never used
+   --> crates/acpmux/src/subscriptions/openrouter.rs:131:18
+    |
+129 | impl Service {
+    | ------------ methods in this implementation
+130 |     /// Returns only the authorization URL. The storage closure runs after approval commits.
+131 |     pub async fn begin_openrouter(
+    |                  ^^^^^^^^^^^^^^^^
+...
+139 |     async fn start_openrouter(
+    |              ^^^^^^^^^^^^^^^^
+
+warning: function `identify_endpoint` is never used
+   --> crates/acpmux/src/harness_admin.rs:665:15
+    |
+665 | pub(crate) fn identify_endpoint(path: &Path) -> Result<(), AdminError> {
+    |               ^^^^^^^^^^^^^^^^^
+
+warning: function `held_rows` is never used
+   --> crates/acpmux/src/hub/mod.rs:868:15
+    |
+868 | pub(crate) fn held_rows() -> usize {
+    |               ^^^^^^^^^
+
+warning: function `counts` is never used
+  --> crates/acpmux/src/hub/approval_review.rs:81:15
+   |
+81 | pub(crate) fn counts() -> Value {
+   |               ^^^^^^
+
+warning: field `name` is never read
+  --> crates/acpmux/src/hub/harness_magic_registry.rs:50:9
+   |
+49 | pub(in crate::hub) struct TurnEnd {
+   |                           ------- field in this struct
+50 |     pub name: &'static str,
+   |         ^^^^
+
+warning: method `probe_one` is never used
+   --> crates/acpmux/src/hub/model_probe.rs:321:25
+    |
+  9 | impl Hub {
+    | -------- method in this implementation
+...
+321 |     pub(super) async fn probe_one(
+    |                         ^^^^^^^^^
+
+warning: associated function `contended` is never used
+  --> crates/acpmux/src/hub/remote_table.rs:95:19
+   |
+27 | impl RemoteTable {
+   | ---------------- associated function in this implementation
+...
+95 |     pub(crate) fn contended() -> u64 {
+   |                   ^^^^^^^^^
+
+warning: method `remove_user_item` is never used
+   --> crates/acpmux/src/transcript.rs:255:8
+    |
+249 | impl Transcript {
+    | --------------- method in this implementation
+...
+255 |     fn remove_user_item(&mut self, pos: usize) -> Item {
+    |        ^^^^^^^^^^^^^^^^
+
+warning: unused return value of `TempDir::keep` that must be used
+  --> crates/acpmux/src/agent/command/grok_key.rs:74:9
+   |
+74 |         home.keep();
+   |         ^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+   |
+74 |         let _ = home.keep();
+   |         +++++++
+
+warning: unused return value of `TempDir::keep` that must be used
+    --> crates/acpmux/src/hub/hosts.rs:1817:21
+     |
+1817 |                     dir.keep();
+     |                     ^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+1817 |                     let _ = dir.keep();
+     |                     +++++++
+
+warning: unused return value of `TempDir::keep` that must be used
+    --> crates/acpmux/src/hub/hosts.rs:1858:21
+     |
+1858 |                     dir.keep();
+     |                     ^^^^^^^^^^
+     |
+help: use `let _ = ...` to ignore the resulting value
+     |
+1858 |                     let _ = dir.keep();
+     |                     +++++++
+
+warning: `acpmux` (lib) generated 34 warnings (run `cargo fix --lib -p acpmux` to apply 4 suggestions)
+    Finished `release` profile [optimized + debuginfo] target(s) in 4.32s
+     Running tests/god_daemon.rs (/home/cmux/.cache/cargo-target/cmux.slot3/release/deps/god_daemon-a8e12d16f9323232)
+
+running 4 tests
+GROWTH-START listedMs=Some(199) rss=127
+acpmux: cannot write the cross-host audit log /home/cmux/.cache/cargo-target/cmux.slot3/tmp/amx-proc-305583/home/.acpmux/cross-host-audit.jsonl: /home/cmux/.cache/cargo-target/cmux.slot3/tmp is a non-sticky writable ancestor of the state directory
+GROWTH-RSS 1 128 outbox=4 cuts=2 clients=4 cli=4 refused=4 prompts=1
+CHURN-RSS 512 0 0 188
+CHURN-RSS 1021 0 0 188
+CHURN-RSS 1570 0 0 190
+CHURN-RSS 2190 0 0 201
+CHURN-RSS 2799 0 0 210
+CHURN-RSS 3315 0 0 216
+GOD-BASELINE {"allLogsError":null,"allLogsMs":205,"attachError":null,"attachErrors":0,"attachNoticesAhead":40,"attachNoticesAheadMax":20,"attachNoticesReadAhead":0,"attachNoticesReadAheadMax":0,"attachOk":true,"attachUs":{"max":3092,"n":20,"p50":2111,"p95":2833},"chats":5,"daemonAddedBytes":908275,"daemonRemoved":[["journal/00000000000000000001.seg",2449368],["sessions/01a1d000-0000-7000-8000-000000000000/session.json",8255]],"daemonRemovedBytes":2457623,"deepScrollError":null,"deepScrollUs":{"max":814,"n":5,"p50":115,"p95":814},"firstListMs":269,"firstSendFirstTokenMs":375,"fixtureBytes":13298328,"flood":{"attachNoticesAhead":40,"attachNoticesAheadMax":20,"batchNotices":0,"catchUp":null,"floodError":null,"noticeBytes":149267,"noticeBytesPerPeerList":74633,"noticesDropped":0,"noticesRead":40,"peerLists":2,"peerRowBatches":false,"rowNotices":40,"watchLags":0},"gauges":{"attach":{"count":40,"maxMs":6.794,"p50Ms":2.681,"p95Ms":5.088,"p99Ms":6.794,"window":40},"carrier":{"calls":{"cheap":{"kept":0,"newCircuit":0},"pipe":{"kept":0,"newCircuit":0}},"keptStream":{"count":0,"maxMs":null,"p50Ms":null,"p95Ms":null,"p99Ms":null,"window":0},"newCircuit":{"answer":{"count":0,"maxMs":null,"p50Ms":null,"p95Ms":null,"p99Ms":null,"window":0},"noise":{"count":0,"maxMs":null,"p50Ms":null,"p95Ms":null,"p99Ms":null,"window":0},"peerJoin":{"count":0,"maxMs":null,"p50Ms":null,"p95Ms":null,"p99Ms":null,"window":0},"relay":{"count":0,"maxMs":null,"p50Ms":null,"p95Ms":null,"p99Ms":null,"window":0},"ticket":{"count":0,"maxMs":null,"p50Ms":null,"p95Ms":null,"p99Ms":null,"window":0},"total":{"count":0,"maxMs":null,"p50Ms":null,"p95Ms":null,"p99Ms":null,"window":0}}},"coldRehydrates":{"cap":0,"evicted":0,"heldBack":0,"recent":0,"rehydrates":0},"fanout":{"count":464,"dropped":0,"maxMs":20.343,"p50Ms":0.058,"p95Ms":12.826,"p99Ms":20.079,"resyncs":0,"window":464},"hookAnswers":{"count":0,"maxMs":null,"misses":0,"p50Ms":null,"p95Ms":null,"p99Ms":null,"window":0},"links":{"dialGateInFlight":0,"dialGateWaited":0,"hubKeptDials":0,"hubKeptOpen":0,"hubPlainDials":0,"hubPlainOpen":0,"keptStreamOpens":0,"keptStreamsOpen":0,"linkDials":8,"linkRedials":2,"linksOpen":2,"probeDials":0,"probesOpen":0},"memory":{"closedRows":{"bytes":0,"capBytes":0,"evicted":0,"forms":0},"peakRssBytes":149438464,"rssBytes":151252992},"peerLists":{"bytes":0,"lists":0,"peakBytes":69737,"peakLists":2,"superseded":0},"peerNotices":{"applied":40,"busyMs":360,"kinds":{"Connected":8,"Disconnected":6,"Listed":8,"PresenceReset":8,"changed:permission_chat_allowance":1,"changed:rules":1,"list":2,"patch":6},"kindsMs":{"Connected":153,"Disconnected":193,"Listed":0,"PresenceReset":0,"changed:permission_chat_allowance":0,"changed:rules":0,"list":2,"patch":10},"linkMerged":0,"linkPeak":0,"linkWaits":0,"maxUs":50697,"peakQueued":3,"snapshotReads":0,"snapshotUnloads":0},"queues":{"bytes":0,"connections":1,"controlsResyncs":0,"heldBytes":0,"largest":[{"bound":67108864,"bytes":0,"conn":"01a226e5-3d39-7310-aa10-eb752305dfa7","lines":0,"name":"god-bench","origin":"local","overrun":false}],"listSheds":0,"overruns":0,"totalBound":1073741824,"totalOverruns":0},"recordWrites":{"records":421,"storeNs":531307499,"writeNs":539710472},"startup":[{"atMs":43,"ms":0,"name":"socket ready"},{"atMs":87,"ms":0,"name":"store open"},{"atMs":87,"ms":0,"name":"store"},{"atMs":99,"ms":0,"name":"mcp gateway"},{"atMs":99,"ms":0,"name":"mcp pool"},{"atMs":109,"ms":0,"name":"hub"},{"atMs":113,"ms":0,"name":"joined machines"},{"atMs":113,"ms":0,"name":"auto evacuate"},{"atMs":113,"ms":0,"name":"owner return"},{"atMs":170,"ms":0,"name":"carrier"},{"atMs":170,"ms":0,"name":"requests ready"},{"atMs":170,"ms":11,"name":"store load"},{"atMs":170,"ms":11,"name":"wait for store"},{"atMs":182,"ms":0,"name":"list order"},{"atMs":182,"ms":0,"name":"model caches"},{"atMs":182,"ms":0,"name":"live chat logs"},{"atMs":182,"ms":2,"name":"login environment"},{"atMs":182,"ms":0,"name":"adopt agent hosts"},{"atMs":182,"ms":0,"name":"settle unadopted"},{"atMs":182,"ms":0,"name":"recover workflows"},{"atMs":182,"ms":0,"name":"hold policies"},{"atMs":182,"ms":23,"name":"all chat logs"},{"atMs":185,"ms":0,"name":"verify launchers"},{"atMs":185,"ms":0,"name":"vault"},{"atMs":185,"ms":0,"name":"agents may spawn"},{"atMs":185,"ms":22,"name":"finish startup"},{"atMs":185,"ms":20,"name":"resume queues"},{"atMs":262,"ms":0,"name":"first list reply"}],"uptimeMs":7240,"v2PeerLink":{"dropped":0,"heldBytes":0,"secondHello":0,"stale":0,"valueParses":0},"v2SnapshotDamagedFrames":0,"workerLag":{"maxMs":73.859,"p50Ms":1.081,"p99Ms":18.863,"periodMs":10,"samples":603,"windowS":60}},"godJsonlBytes":2119046,"godLogBytes":2112952,"godMessages":200,"heap":null,"homeBytes":11748980,"listed":5,"marksMs":{"agents may spawn":185,"first list reply":262,"requests ready":170,"socket ready":43},"noticeBytesPerPeerList":74633,"peakRss":151252992,"peerRows":20,"peers":2,"peersMs":385,"readyMs":49,"reconnectMedianMs":936,"reconnectMs":[202,936,1459],"restartChatAttachMs":431,"restartSplit":{"attachMs":76,"initializeMs":171,"marksMs":{"agents may spawn":229,"requests ready":187,"socket ready":15},"shutdownMs":161,"startMs":23,"startupPhasesMs":{"adopt agent hosts":null,"auto evacuate":0,"carrier":0,"hub":0,"joined machines":0,"list order":0,"live chat logs":34,"login environment":3,"mcp gateway":0,"mcp pool":0,"model caches":0,"owner return":0,"store":0,"store load":36,"store open":0,"vault":0,"verify launchers":1,"wait for store":36}},"rss":151252992,"scratch":"/tmp/degenerate-lab-5wd1sr4t/god-small-p305583-2","scrollError":null,"scrollPageUs":{"max":1240,"n":20,"p50":878,"p95":1230},"scrollWraps":1,"sendError":null,"sendFirstTokenUs":{"max":307733,"n":19,"p50":79437,"p95":230922},"settledAttachError":null,"settledAttachErrors":0,"settledAttachUs":{"max":8045,"n":20,"p50":4989,"p95":7221},"settledScrollError":null,"settledScrollErrors":0,"settledScrollPageUs":{"max":2975,"n":20,"p50":1232,"p95":1376},"settledSendBytes":{"max":137613,"n":20,"p50":128985,"p95":136889},"settledSendError":null,"settledSendFirstTokenUs":{"max":351582,"n":20,"p50":38927,"p95":140691},"settledSendLongestLine":30916,"shape":"small","shutdownMs":161,"socketConnectUs":49949,"startupPhasesMs":{"adopt agent hosts":0,"all chat logs":23,"auto evacuate":0,"carrier":0,"finish startup":22,"hold policies":0,"hub":0,"joined machines":0,"list order":0,"live chat logs":0,"login environment":2,"mcp gateway":0,"mcp pool":0,"model caches":0,"owner return":0,"recover workflows":0,"resume queues":20,"settle unadopted":0,"store":0,"store load":11,"store open":0,"vault":0,"verify launchers":0,"wait for store":11},"writeMs":727}
+GOD-FLOOD {"attachNoticesAhead":40,"attachNoticesAheadMax":20,"batchNotices":0,"catchUp":null,"floodError":null,"noticeBytes":149267,"noticeBytesPerPeerList":74633,"noticesDropped":0,"noticesRead":40,"peerLists":2,"peerRowBatches":false,"peerRows":20,"peers":2,"rowNotices":40,"shape":"small","watchLags":0}
+CHURN-RSS 3817 0 0 216
+GROWTH-RSS 5 144 outbox=12 cuts=4 clients=18 cli=18 refused=18 prompts=12
+CHURN-RSS 4321 0 0 216
+CHURN-RSS 4824 0 0 216
+CHURN-RSS 5424 0 0 216
+CHURN-RSS 5928 0 0 216
+CHURN-RSS 6432 0 0 216
+CHURN-RSS 6940 0 0 216
+CHURN-RSS 7444 0 0 216
+CHURN-RSS 7950 0 0 216
+CHURN-RSS 8452 0 0 216
+GROWTH-RSS 10 151 outbox=18 cuts=6 clients=36 cli=36 refused=36 prompts=30
+CHURN-RSS 8956 0 0 216
+CHURN-RSS 9463 0 0 216
+CHURN-RSS 9967 0 0 216
+CHURN-RSS 10470 0 0 216
+CHURN-RSS 10972 0 0 216
+CHURN-RSS 11475 0 0 216
+CHURN-RSS 11978 0 0 216
+CHURN-RSS 12482 0 0 216
+CHURN-RSS 12987 0 0 216
+CHURN-RSS 13489 0 0 216
+GROWTH-RSS 15 157 outbox=26 cuts=6 clients=52 cli=52 refused=52 prompts=52
+CHURN-RSS 13997 0 0 216
+CHURN-RSS 14500 0 0 216
+CHURN-RSS 15002 0 0 216
+CHURN-RSS 15505 0 0 216
+CHAT-SIZE {"adoptionCheckpointBytes":4204,"adoptionCheckpointFields":{"at":13,"boot":19,"digest":66,"folds":1830,"folds.env":17,"folds.env.current":5,"folds.host_seq":36,"folds.host_seq.at":4,"folds.host_seq.current":4,"folds.host_seq.last":2,"folds.subagents":398,"folds.subagents.background":2,"folds.subagents.expiry":127,"folds.subagents.listed":2,"folds.subagents.listed_seq":1,"folds.subagents.names":2,"folds.subagents.own":38,"folds.subagents.parents":2,"folds.subagents.pending":2,"folds.subagents.previews":2,"folds.subagents.recent":2,"folds.subagents.recent_revision":1,"folds.subagents.root_threads":40,"folds.subagents.running":2,"folds.subagents.was_background":2,"folds.work":1338,"folds.work.ancestors":2,"folds.work.answered":2,"folds.work.asked":2,"folds.work.by_permission":2,"folds.work.canary_passed":5,"folds.work.current":4,"folds.work.host_seq_at":4,"folds.work.lasting":2,"folds.work.open_request_ids":2,"folds.work.requests":2,"folds.work.started":4,"folds.work.subagents":386,"folds.work.work":751,"incarnation":34,"inputs":190,"inputs.envPolicy":15,"inputs.own":38,"inputs.remoteClaude":5,"inputs.roots":2,"inputs.sandboxProfile":66,"kind":8,"next":4,"processes":79,"processes.dropped":42,"processes.dropped.before":1,"processes.dropped.count":1,"processes.dropped.ids":2,"processes.dropped.tools":2,"processes.rows":2,"processes.through":4,"seq":4,"stamp":1,"unstarted":1828,"unstarted.env":17,"unstarted.env.current":5,"unstarted.host_seq":33,"unstarted.host_seq.at":1,"unstarted.host_seq.current":5,"unstarted.host_seq.last":1,"unstarted.subagents":398,"unstarted.subagents.background":2,"unstarted.subagents.expiry":127,"unstarted.subagents.listed":2,"unstarted.subagents.listed_seq":1,"unstarted.subagents.names":2,"unstarted.subagents.own":38,"unstarted.subagents.parents":2,"unstarted.subagents.pending":2,"unstarted.subagents.previews":2,"unstarted.subagents.recent":2,"unstarted.subagents.recent_revision":1,"unstarted.subagents.root_threads":40,"unstarted.subagents.running":2,"unstarted.subagents.was_background":2,"unstarted.work":1339,"unstarted.work.ancestors":2,"unstarted.work.answered":2,"unstarted.work.asked":2,"unstarted.work.by_permission":2,"unstarted.work.canary_passed":5,"unstarted.work.current":5,"unstarted.work.host_seq_at":4,"unstarted.work.lasting":2,"unstarted.work.open_request_ids":2,"unstarted.work.requests":2,"unstarted.work.started":5,"unstarted.work.subagents":386,"unstarted.work.work":750,"v":1},"adoptionCheckpointMs":0,"attachError":null,"attachRecords":237,"attachUs":{"floorError":null,"floorUs":[8034,5244,5782,8147,5069,5446,4927,5483,5072,6688,6676,6073,5889,5400,6038,5210,6282,6994,5453,5772],"max":7190,"n":20,"originalRecords":[237,237,237,237,237,237,237,237,237,237,237,237,237,237,237,237,237,237,237,237],"p50":4941,"p95":7011,"pageBytes":[135361,135361,135361,135361,135361,135361,135361,135361,135361,135361,135361,135361,135361,135361,135361,135361,135361,135361,135361,135361],"rawP50":5991,"returnedRecords":[237,237,237,237,237,237,237,237,237,237,237,237,237,237,237,237,237,237,237,237]},"bytes":1048576,"bytesPerRecord":426,"coldAllLogsError":null,"coldAllLogsMs":167,"coldAttachError":null,"coldAttachMs":201,"coldAttachRecords":237,"coldAttachSamples":{"error":null,"floorBytes":1048576,"floorMs":[329,359,869,332,407],"floorUs":[93865,66188,117348,71854,71400],"ms":[203,1258,434,204,210],"us":[74616,86166,76322,83894,71287]},"coldAttachUs":66075,"firstSendFirstTokenMs":847,"fixturePreparation":null,"forwardPageError":null,"forwardPageUs":{"floorError":null,"floorUs":[3545,1534,1667,1604,1791,1795,1538,1286,1196,1387,1384,1572,1424,1267,1753,1327,1431,1399,1322,1350],"max":2889,"n":20,"originalRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],"p50":1128,"p95":2028,"pageBytes":[75591,75591,75591,75591,75591,75591,75591,75591,75591,75591,75591,75591,75591,75591,75591,75591,75591,75591,75591,75591],"rawP50":1465,"returnedRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150]},"freeBytes":46280593408,"fullPageFromSeq":279,"generatorMaxLineBytes":null,"heap":null,"homeBytes":11181480,"initialStateError":null,"largestToolOutput":15862,"lastSeq":4536,"loadedLastSeq":4536,"logBytes":1932689,"newestPageError":null,"newestPageRecords":150,"newestPageUs":{"floorError":null,"floorUs":[5339,1598,1591,1685,1494,1288,1406,1926,1434,1401,1927,1656,1675,2855,2574,2078,1907,1568,1528,1600],"max":4154,"n":20,"originalRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],"p50":1193,"p95":1919,"pageBytes":[73697,73697,73697,73697,73697,73697,73697,73697,73697,73697,73697,73697,73697,73697,73697,73697,73697,73697,73697,73697],"rawP50":1562,"returnedRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150]},"peakRss":145309696,"promptIndexError":null,"promptIndexRows":6,"promptIndexUs":{"max":668,"n":20,"originalRecords":[6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6],"p50":236,"p95":488,"pageBytes":[2942,2942,2942,2942,2942,2942,2942,2942,2942,2942,2942,2942,2942,2942,2942,2942,2942,2942,2942,2942],"returnedRecords":[6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6]},"promptPageError":null,"promptPageRows":5,"promptPageUs":{"floorError":null,"floorUs":[724,366,367,259,290,165,333,297,322,171,180,132,193,155,140,119,143,151,143,161],"max":465,"n":20,"originalRecords":[5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5],"p50":110,"p95":206,"pageBytes":[2469,2469,2469,2469,2469,2469,2469,2469,2469,2469,2469,2469,2469,2469,2469,2469,2469,2469,2469,2469],"rawP50":169,"returnedRecords":[5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5]},"records":4536,"recordsPerTurn":756,"restartAdopted":true,"restartAllLogsError":null,"restartAllLogsMs":150,"restartAttachError":null,"restartAttachMs":174,"restartHeap":null,"restartMaps":[["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",59985920,70062080],["[anon]",12615680,12681216],["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",12210176,42377216],["[heap]",7360512,7389184],["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",4505600,4526080],["[anon]",3805184,3805184],["[anon]",2691072,2719744],["[anon]",1794048,1900544],["/usr/lib/x86_64-linux-gnu/libc.so.6",1536000,1609728],["[anon]",1138688,1167360],["[anon]",913408,913408],["[stack]",851968,851968]],"restartPeakRss":116293632,"restartRss":116293632,"restartSendAfterUs":[{"afterMs":1500,"error":null,"us":5814},{"afterMs":4000,"error":null,"us":60858}],"restartSendError":null,"restartSendFirstTokenUs":7635,"restartStartup":[{"atMs":17,"ms":0,"name":"socket ready"},{"atMs":31,"ms":0,"name":"store open"},{"atMs":31,"ms":0,"name":"store"},{"atMs":48,"ms":0,"name":"mcp gateway"},{"atMs":48,"ms":0,"name":"mcp pool"},{"atMs":61,"ms":0,"name":"hub"},{"atMs":65,"ms":0,"name":"joined machines"},{"atMs":77,"ms":0,"name":"auto evacuate"},{"atMs":77,"ms":0,"name":"owner return"},{"atMs":100,"ms":0,"name":"carrier"},{"atMs":100,"ms":0,"name":"requests ready"},{"atMs":101,"ms":0,"name":"store load"},{"atMs":101,"ms":0,"name":"wait for store"},{"atMs":102,"ms":0,"name":"list order"},{"atMs":102,"ms":1,"name":"model caches"},{"atMs":102,"ms":17,"name":"live chat logs"},{"atMs":103,"ms":2,"name":"login environment"},{"atMs":106,"ms":0,"name":"verify launchers"},{"atMs":106,"ms":0,"name":"vault"},{"atMs":106,"ms":0,"name":"agents may spawn"},{"atMs":119,"ms":30,"name":"adopt agent hosts"},{"atMs":150,"ms":0,"name":"settle unadopted"},{"atMs":150,"ms":0,"name":"recover workflows"},{"atMs":150,"ms":0,"name":"hold policies"},{"atMs":150,"ms":0,"name":"finish startup"},{"atMs":150,"ms":0,"name":"resume queues"},{"atMs":150,"ms":0,"name":"all chat logs"}],"rss":145309696,"rssAfterAttach":134193152,"rssAfterLoad":109535232,"rssAfterReads":132669440,"rssIdle":127885312,"rssIdleAnon":61673472,"rssIdleFile":66211840,"rssIdleMaps":[["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",53739520,70062080],["[anon]",13103104,13307904],["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",9666560,42377216],["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",4505600,4526080],["[anon]",4481024,4714496],["[anon]",4349952,4481024],["[heap]",3989504,4120576],["[anon]",3805184,3805184],["[anon]",3461120,3661824],["[anon]",3284992,3424256],["[anon]",3035136,3260416],["[anon]",3018752,3248128]],"scrollBeforeSeqs":{"deep":279,"mid":2268,"recent":4082},"scrollDeepError":null,"scrollDeepUs":{"floorError":null,"floorUs":[3984,1533,1392,1424,1512,1151,1231,1563,1503,1413,1452,1517,1635,1844,1592,1450,1648,1369,1425,1850],"max":4216,"n":20,"originalRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],"p50":1201,"p95":1879,"pageBytes":[62063,62063,62063,62063,62063,62063,62063,62063,62063,62063,62063,62063,62063,62063,62063,62063,62063,62063,62063,62063],"rawP50":1543,"returnedRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150]},"scrollMidError":null,"scrollMidUs":{"floorError":null,"floorUs":[4564,2015,1620,1640,1901,1384,1581,1443,1358,1904,1646,1790,1602,1847,1819,1376,1410,1344,1399,1943],"max":4492,"n":20,"originalRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],"p50":1336,"p95":2702,"pageBytes":[77866,77866,77866,77866,77866,77866,77866,77866,77866,77866,77866,77866,77866,77866,77866,77866,77866,77866,77866,77866],"rawP50":1645,"returnedRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150]},"scrollRecentError":null,"scrollRecentUs":{"floorError":null,"floorUs":[5970,2224,1553,1884,1496,2198,2332,2093,1926,1883,1949,1871,1390,2093,1944,2018,1746,1494,1465,2183],"max":4965,"n":20,"originalRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],"p50":1147,"p95":2271,"pageBytes":[79368,79368,79368,79368,79368,79368,79368,79368,79368,79368,79368,79368,79368,79368,79368,79368,79368,79368,79368,79368],"rawP50":1756,"returnedRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150]},"secondRestartAllLogsMs":407,"secondRestartAttachError":null,"secondRestartAttachMs":367,"secondRestartPeakRss":123240448,"secondRestartSendError":null,"secondRestartSendFirstTokenUs":26392,"segments":1,"sendError":null,"sendFirstTokenUs":{"max":18434,"n":19,"p50":12009,"p95":16177},"shutdownMs":265,"size":"1M","source":"chat_size_fixture","turns":6,"warmFloorError":null,"writeMs":423}
+CHAT-SIZE-PAGE 1M bytesPerRecord=426 newest=150rec/73697B/150orig/1193us recent=150rec/79368B/150orig/1147us mid=150rec/77866B/150orig/1336us deep=150rec/62063B/150orig/1201us
+CHAT-SIZE-CHECKPOINT 1M 4204 [{"atMs":17,"ms":0,"name":"socket ready"},{"atMs":31,"ms":0,"name":"store open"},{"atMs":31,"ms":0,"name":"store"},{"atMs":48,"ms":0,"name":"mcp gateway"},{"atMs":48,"ms":0,"name":"mcp pool"},{"atMs":61,"ms":0,"name":"hub"},{"atMs":65,"ms":0,"name":"joined machines"},{"atMs":77,"ms":0,"name":"auto evacuate"},{"atMs":77,"ms":0,"name":"owner return"},{"atMs":100,"ms":0,"name":"carrier"},{"atMs":100,"ms":0,"name":"requests ready"},{"atMs":101,"ms":0,"name":"store load"},{"atMs":101,"ms":0,"name":"wait for store"},{"atMs":102,"ms":0,"name":"list order"},{"atMs":102,"ms":1,"name":"model caches"},{"atMs":102,"ms":17,"name":"live chat logs"},{"atMs":103,"ms":2,"name":"login environment"},{"atMs":106,"ms":0,"name":"verify launchers"},{"atMs":106,"ms":0,"name":"vault"},{"atMs":106,"ms":0,"name":"agents may spawn"},{"atMs":119,"ms":30,"name":"adopt agent hosts"},{"atMs":150,"ms":0,"name":"settle unadopted"},{"atMs":150,"ms":0,"name":"recover workflows"},{"atMs":150,"ms":0,"name":"hold policies"},{"atMs":150,"ms":0,"name":"finish startup"},{"atMs":150,"ms":0,"name":"resume queues"},{"atMs":150,"ms":0,"name":"all chat logs"}]
+CHAT-SIZE-FIELD 1M folds 1830
+CHAT-SIZE-FIELD 1M unstarted 1828
+CHAT-SIZE-FIELD 1M unstarted.work 1339
+CHAT-SIZE-FIELD 1M folds.work 1338
+CHAT-SIZE-FIELD 1M folds.work.work 751
+CHAT-SIZE-FIELD 1M unstarted.work.work 750
+CHAT-SIZE-FIELD 1M folds.subagents 398
+CHAT-SIZE-FIELD 1M unstarted.subagents 398
+CHAT-SIZE-FIELD 1M folds.work.subagents 386
+CHAT-SIZE-FIELD 1M unstarted.work.subagents 386
+CHAT-SIZE-FIELD 1M inputs 190
+CHAT-SIZE-FIELD 1M folds.subagents.expiry 127
+CHAT-SIZE-FIELD 1M unstarted.subagents.expiry 127
+CHAT-SIZE-FIELD 1M processes 79
+CHAT-SIZE-FIELD 1M digest 66
+CHAT-SIZE-FIELD 1M inputs.sandboxProfile 66
+CHURN-RSS 16008 0 0 216
+CHURN-RSS 16511 0 0 216
+GOD-BASELINE {"allLogsError":null,"allLogsMs":256,"attachError":null,"attachErrors":0,"attachNoticesAhead":2557,"attachNoticesAheadMax":400,"attachNoticesReadAhead":110,"attachNoticesReadAheadMax":110,"attachOk":true,"attachUs":{"max":21393,"n":20,"p50":1908,"p95":6288},"chats":11,"daemonAddedBytes":39764915,"daemonRemoved":[["journal/00000000000000000001.seg",22498983],["sessions/01a1d000-0000-7000-8000-000000000000/session.json",8252]],"daemonRemovedBytes":22507235,"deepScrollError":null,"deepScrollUs":{"max":23694,"n":5,"p50":392,"p95":23694},"firstListMs":186,"firstSendFirstTokenMs":202,"fixtureBytes":53374534,"flood":{"attachNoticesAhead":2557,"attachNoticesAheadMax":400,"batchNotices":0,"catchUp":null,"floodError":null,"noticeBytes":9537846,"noticeBytesPerPeerList":366840,"noticesDropped":0,"noticesRead":2551,"peerLists":26,"peerRowBatches":false,"rowNotices":2551,"watchLags":6},"gauges":{"attach":{"count":40,"maxMs":9.843,"p50Ms":5.605,"p95Ms":8.718,"p99Ms":9.843,"window":40},"carrier":{"calls":{"cheap":{"kept":0,"newCircuit":0},"pipe":{"kept":0,"newCircuit":0}},"keptStream":{"count":0,"maxMs":null,"p50Ms":null,"p95Ms":null,"p99Ms":null,"window":0},"newCircuit":{"answer":{"count":0,"maxMs":null,"p50Ms":null,"p95Ms":null,"p99Ms":null,"window":0},"noise":{"count":0,"maxMs":null,"p50Ms":null,"p95Ms":null,"p99Ms":null,"window":0},"peerJoin":{"count":0,"maxMs":null,"p50Ms":null,"p95Ms":null,"p99Ms":null,"window":0},"relay":{"count":0,"maxMs":null,"p50Ms":null,"p95Ms":null,"p99Ms":null,"window":0},"ticket":{"count":0,"maxMs":null,"p50Ms":null,"p95Ms":null,"p99Ms":null,"window":0},"total":{"count":0,"maxMs":null,"p50Ms":null,"p95Ms":null,"p99Ms":null,"window":0}}},"coldRehydrates":{"cap":0,"evicted":0,"heldBack":0,"recent":0,"rehydrates":0},"fanout":{"count":10850,"dropped":0,"maxMs":145.215,"p50Ms":125.163,"p95Ms":142.051,"p99Ms":144.633,"resyncs":0,"window":1024},"hookAnswers":{"count":0,"maxMs":null,"misses":0,"p50Ms":null,"p95Ms":null,"p99Ms":null,"window":0},"links":{"dialGateInFlight":0,"dialGateWaited":40,"hubKeptDials":0,"hubKeptOpen":0,"hubPlainDials":0,"hubPlainOpen":0,"keptStreamOpens":0,"keptStreamsOpen":0,"linkDials":104,"linkRedials":26,"linksOpen":26,"probeDials":0,"probesOpen":0},"memory":{"closedRows":{"bytes":0,"capBytes":0,"evicted":0,"forms":0},"peakRssBytes":1921355776,"rssBytes":358465536},"peerLists":{"bytes":0,"lists":0,"peakBytes":2793237,"peakLists":4,"superseded":0},"peerNotices":{"applied":496,"busyMs":6512,"kinds":{"Connected":104,"Disconnected":78,"Listed":104,"PresenceReset":104,"changed:permission_chat_allowance":1,"changed:rules":1,"list":26,"patch":78},"kindsMs":{"Connected":2420,"Disconnected":1003,"Listed":0,"PresenceReset":1,"changed:permission_chat_allowance":0,"changed:rules":0,"list":1060,"patch":2025},"linkMerged":0,"linkPeak":0,"linkWaits":0,"maxUs":81625,"peakQueued":8,"snapshotReads":0,"snapshotUnloads":0},"queues":{"bytes":0,"connections":1,"controlsResyncs":0,"heldBytes":0,"largest":[{"bound":67108864,"bytes":0,"conn":"01a226e5-6f0a-76ac-8b8c-a52b281bb59b","lines":0,"name":"god-bench","origin":"local","overrun":false}],"listSheds":7,"overruns":0,"totalBound":1073741824,"totalOverruns":0},"recordWrites":{"records":421,"storeNs":41020704,"writeNs":49449550},"startup":[{"atMs":5,"ms":0,"name":"socket ready"},{"atMs":23,"ms":0,"name":"store open"},{"atMs":23,"ms":0,"name":"store"},{"atMs":30,"ms":0,"name":"mcp gateway"},{"atMs":30,"ms":0,"name":"mcp pool"},{"atMs":39,"ms":0,"name":"hub"},{"atMs":39,"ms":0,"name":"joined machines"},{"atMs":40,"ms":0,"name":"auto evacuate"},{"atMs":40,"ms":0,"name":"owner return"},{"atMs":80,"ms":0,"name":"carrier"},{"atMs":80,"ms":0,"name":"requests ready"},{"atMs":80,"ms":23,"name":"store load"},{"atMs":80,"ms":23,"name":"wait for store"},{"atMs":103,"ms":0,"name":"list order"},{"atMs":104,"ms":0,"name":"model caches"},{"atMs":104,"ms":0,"name":"live chat logs"},{"atMs":104,"ms":1,"name":"login environment"},{"atMs":104,"ms":0,"name":"adopt agent hosts"},{"atMs":104,"ms":2,"name":"settle unadopted"},{"atMs":105,"ms":0,"name":"verify launchers"},{"atMs":105,"ms":0,"name":"vault"},{"atMs":106,"ms":0,"name":"agents may spawn"},{"atMs":106,"ms":0,"name":"recover workflows"},{"atMs":106,"ms":0,"name":"hold policies"},{"atMs":106,"ms":0,"name":"finish startup"},{"atMs":106,"ms":0,"name":"resume queues"},{"atMs":106,"ms":150,"name":"all chat logs"},{"atMs":180,"ms":0,"name":"first list reply"}],"uptimeMs":8430,"v2PeerLink":{"dropped":0,"heldBytes":0,"secondHello":0,"stale":0,"valueParses":0},"v2SnapshotDamagedFrames":0,"workerLag":{"maxMs":27.049,"p50Ms":1.081,"p99Ms":12.043,"periodMs":10,"samples":737,"windowS":60}},"godJsonlBytes":21647746,"godLogBytes":21604053,"godMessages":1600,"heap":null,"homeBytes":70632214,"listed":11,"marksMs":{"agents may spawn":106,"first list reply":180,"requests ready":80,"socket ready":5},"noticeBytesPerPeerList":366840,"peakRss":358465536,"peerRows":400,"peers":26,"peersMs":2309,"readyMs":11,"reconnectMedianMs":1571,"reconnectMs":[1571,1061,2050],"restartChatAttachMs":377,"restartSplit":{"attachMs":90,"initializeMs":151,"marksMs":{"agents may spawn":204,"requests ready":165,"socket ready":14},"shutdownMs":115,"startMs":21,"startupPhasesMs":{"adopt agent hosts":null,"auto evacuate":0,"carrier":0,"hub":0,"joined machines":0,"list order":0,"live chat logs":22,"login environment":2,"mcp gateway":0,"mcp pool":0,"model caches":0,"owner return":0,"store":0,"store load":34,"store open":0,"vault":0,"verify launchers":0,"wait for store":34}},"rss":358465536,"scratch":"/tmp/degenerate-lab-5wd1sr4t/god-god-p305583-4","scrollError":null,"scrollPageUs":{"max":13855,"n":20,"p50":3756,"p95":8438},"scrollWraps":0,"sendError":null,"sendFirstTokenUs":{"max":60544,"n":19,"p50":28466,"p95":56121},"settledAttachError":null,"settledAttachErrors":0,"settledAttachUs":{"max":11458,"n":20,"p50":8752,"p95":10684},"settledScrollError":null,"settledScrollErrors":0,"settledScrollPageUs":{"max":1873,"n":20,"p50":1246,"p95":1720},"settledSendBytes":{"max":403398,"n":20,"p50":402397,"p95":403077},"settledSendError":null,"settledSendFirstTokenUs":{"max":11657,"n":20,"p50":6446,"p95":8592},"settledSendLongestLine":97115,"shape":"god","shutdownMs":115,"socketConnectUs":11832,"startupPhasesMs":{"adopt agent hosts":0,"all chat logs":150,"auto evacuate":0,"carrier":0,"finish startup":0,"hold policies":0,"hub":0,"joined machines":0,"list order":0,"live chat logs":0,"login environment":1,"mcp gateway":0,"mcp pool":0,"model caches":0,"owner return":0,"recover workflows":0,"resume queues":0,"settle unadopted":2,"store":0,"store load":23,"store open":0,"vault":0,"verify launchers":0,"wait for store":23},"writeMs":1287}
+GOD-FLOOD {"attachNoticesAhead":2557,"attachNoticesAheadMax":400,"batchNotices":0,"catchUp":null,"floodError":null,"noticeBytes":9537846,"noticeBytesPerPeerList":366840,"noticesDropped":0,"noticesRead":2551,"peerLists":26,"peerRowBatches":false,"peerRows":400,"peers":26,"rowNotices":2551,"shape":"god","watchLags":6}
+GOD-RATIO {"/allLogsMs":1.248780487804878,"/attachUs/max":6.91882276843467,"/attachUs/p50":0.9038370440549502,"/attachUs/p95":2.2195552417931523,"/daemonAddedBytes":43.78069967796097,"/deepScrollUs/p95":29.10810810810811,"/firstListMs":0.6914498141263941,"/firstSendFirstTokenMs":0.5386666666666666,"/marksMs/agents may spawn":0.572972972972973,"/marksMs/socket ready":0.11627906976744186,"/peakRss":2.3699731903485253,"/peersMs":5.997402597402598,"/readyMs":0.22448979591836735,"/reconnectMedianMs":1.6784188034188035,"/rss":2.3699731903485253,"/scrollPageUs/p95":6.860162601626016,"/sendFirstTokenUs/p95":0.2430301140644893,"/settledAttachUs/max":1.424238657551274,"/settledAttachUs/p95":1.4795734662789088,"/settledScrollPageUs/p95":1.25,"/settledSendBytes/p50":3.119719347210916,"/settledSendFirstTokenUs/p95":0.06107000447789837,"/settledSendLongestLine":3.1412537197567603,"/socketConnectUs":0.23688161925163667}
+test god_and_small_homes_in_one_harness ... ok
+GROWTH-RSS 20 163 outbox=34 cuts=8 clients=72 cli=72 refused=72 prompts=74
+CHURN-RSS 20159 0 0 232
+CHURN-RSS 20664 0 0 232
+CHURN-RSS 21169 0 0 232
+CHURN-RSS 21674 0 0 232
+CHURN-RSS 22177 0 0 232
+CHURN-RSS 22681 0 0 232
+CHURN-RSS 23206 0 0 234
+CHURN-RSS 23708 0 0 234
+GROWTH-RSS 25 164 outbox=46 cuts=10 clients=92 cli=92 refused=92 prompts=97
+CHURN-RSS 24211 0 0 234
+CHURN-RSS 24716 0 0 234
+CHURN-RSS 25222 0 0 234
+CHURN-RSS 25727 0 0 234
+CHURN-RSS 26233 0 0 234
+CHURN-RSS 26735 0 0 234
+CHURN-RSS 27238 0 0 234
+CHURN-RSS 27741 0 0 234
+CHURN-RSS 28245 0 0 234
+CHURN-RSS 28751 0 0 234
+GROWTH-RSS 30 168 outbox=50 cuts=12 clients=100 cli=100 refused=96 prompts=120
+CHURN-RSS 29255 0 0 234
+CHURN-RSS 29759 0 0 234
+CHURN-RSS 30263 0 0 234
+CHURN-RSS 30765 0 0 234
+CHURN-RSS 31268 0 0 234
+CHURN-RSS 31771 0 0 234
+CHURN-RSS 32275 0 0 234
+CHURN-RSS 32800 0 0 234
+CHURN-RSS 33304 0 0 234
+GROWTH-RSS 35 169 outbox=54 cuts=14 clients=108 cli=108 refused=96 prompts=142
+CHURN-RSS 33806 0 0 234
+CHAT-SIZE {"adoptionCheckpointBytes":4194,"adoptionCheckpointFields":{"at":13,"boot":19,"digest":66,"folds":1828,"folds.env":17,"folds.env.current":5,"folds.host_seq":33,"folds.host_seq.at":1,"folds.host_seq.current":5,"folds.host_seq.last":1,"folds.subagents":398,"folds.subagents.background":2,"folds.subagents.expiry":127,"folds.subagents.listed":2,"folds.subagents.listed_seq":1,"folds.subagents.names":2,"folds.subagents.own":38,"folds.subagents.parents":2,"folds.subagents.pending":2,"folds.subagents.previews":2,"folds.subagents.recent":2,"folds.subagents.recent_revision":1,"folds.subagents.root_threads":40,"folds.subagents.running":2,"folds.subagents.was_background":2,"folds.work":1339,"folds.work.ancestors":2,"folds.work.answered":2,"folds.work.asked":2,"folds.work.by_permission":2,"folds.work.canary_passed":5,"folds.work.current":5,"folds.work.host_seq_at":4,"folds.work.lasting":2,"folds.work.open_request_ids":2,"folds.work.requests":2,"folds.work.started":5,"folds.work.subagents":386,"folds.work.work":750,"incarnation":17,"inputs":190,"inputs.envPolicy":15,"inputs.own":38,"inputs.remoteClaude":5,"inputs.roots":2,"inputs.sandboxProfile":66,"kind":13,"next":4,"processes":81,"processes.dropped":42,"processes.dropped.before":1,"processes.dropped.count":1,"processes.dropped.ids":2,"processes.dropped.tools":2,"processes.rows":2,"processes.through":6,"seq":6,"stamp":1,"unstarted":1828,"unstarted.env":17,"unstarted.env.current":5,"unstarted.host_seq":33,"unstarted.host_seq.at":1,"unstarted.host_seq.current":5,"unstarted.host_seq.last":1,"unstarted.subagents":398,"unstarted.subagents.background":2,"unstarted.subagents.expiry":127,"unstarted.subagents.listed":2,"unstarted.subagents.listed_seq":1,"unstarted.subagents.names":2,"unstarted.subagents.own":38,"unstarted.subagents.parents":2,"unstarted.subagents.pending":2,"unstarted.subagents.previews":2,"unstarted.subagents.recent":2,"unstarted.subagents.recent_revision":1,"unstarted.subagents.root_threads":40,"unstarted.subagents.running":2,"unstarted.subagents.was_background":2,"unstarted.work":1339,"unstarted.work.ancestors":2,"unstarted.work.answered":2,"unstarted.work.asked":2,"unstarted.work.by_permission":2,"unstarted.work.canary_passed":5,"unstarted.work.current":5,"unstarted.work.host_seq_at":4,"unstarted.work.lasting":2,"unstarted.work.open_request_ids":2,"unstarted.work.requests":2,"unstarted.work.started":5,"unstarted.work.subagents":386,"unstarted.work.work":750,"v":1},"adoptionCheckpointMs":0,"attachError":null,"attachRecords":188,"attachUs":{"floorError":null,"floorUs":[5823,7831,7143,7137,6356,6245,4777,7227,4755,5168,5302,6219,5747,4790,5127,4997,4704,5508,7043,4812],"max":6843,"n":20,"originalRecords":[188,188,188,188,188,188,188,188,188,188,188,188,188,188,188,188,188,188,188,188],"p50":3957,"p95":6801,"pageBytes":[103871,103871,103871,103871,103871,103871,103871,103871,103871,103871,103871,103871,103871,103871,103871,103871,103871,103871,103871,103871],"rawP50":5076,"returnedRecords":[188,188,188,188,188,188,188,188,188,188,188,188,188,188,188,188,188,188,188,188]},"bytes":104857600,"bytesPerRecord":435,"coldAllLogsError":null,"coldAllLogsMs":128,"coldAttachError":null,"coldAttachMs":158,"coldAttachRecords":188,"coldAttachSamples":{"error":null,"floorBytes":1048576,"floorMs":[158,148,147,150,144],"floorUs":[84480,75967,77088,81093,72697],"ms":[151,162,221,179,133],"us":[65051,70025,115189,86998,61103]},"coldAttachUs":66755,"firstSendFirstTokenMs":232,"fixturePreparation":null,"forwardPageError":null,"forwardPageUs":{"floorError":null,"floorUs":[2904,1461,1342,1554,1245,1240,1482,1273,1167,1355,1190,1474,1459,1683,1493,1794,2027,1371,1535,1570],"max":2799,"n":20,"originalRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],"p50":1062,"p95":1700,"pageBytes":[69353,69353,69353,69353,69353,69353,69353,69353,69353,69353,69353,69353,69353,69353,69353,69353,69353,69353,69353,69353],"rawP50":1330,"returnedRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150]},"freeBytes":46104809472,"fullPageFromSeq":367,"generatorMaxLineBytes":null,"heap":null,"homeBytes":115971040,"initialStateError":null,"largestToolOutput":113494,"lastSeq":241899,"loadedLastSeq":241899,"logBytes":105300413,"newestPageError":null,"newestPageRecords":150,"newestPageUs":{"floorError":null,"floorUs":[3339,1611,1792,1369,1771,1567,1287,1855,1479,1773,1651,2082,2287,1353,1389,1652,1467,1633,1504,1471],"max":4017,"n":20,"originalRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],"p50":1343,"p95":2882,"pageBytes":[69555,69555,69555,69555,69555,69555,69555,69555,69555,69555,69555,69555,69555,69555,69555,69555,69555,69555,69555,69555],"rawP50":1668,"returnedRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150]},"peakRss":140644352,"promptIndexError":null,"promptIndexRows":373,"promptIndexUs":{"max":7880,"n":20,"originalRecords":[373,373,373,373,373,373,373,373,373,373,373,373,373,373,373,373,373,373,373,373],"p50":2069,"p95":2501,"pageBytes":[178441,178441,178441,178441,178441,178441,178441,178441,178441,178441,178441,178441,178441,178441,178441,178441,178441,178441,178441,178441],"returnedRecords":[373,373,373,373,373,373,373,373,373,373,373,373,373,373,373,373,373,373,373,373]},"promptPageError":null,"promptPageRows":5,"promptPageUs":{"floorError":null,"floorUs":[706,312,300,294,303,217,266,311,316,288,413,245,214,147,143,136,96,155,158,124],"max":566,"n":20,"originalRecords":[5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5],"p50":88,"p95":402,"pageBytes":[2489,2489,2489,2489,2489,2489,2489,2489,2489,2489,2489,2489,2489,2489,2489,2489,2489,2489,2489,2489],"rawP50":235,"returnedRecords":[5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5]},"records":241899,"recordsPerTurn":648,"restartAdopted":true,"restartAllLogsError":null,"restartAllLogsMs":99,"restartAttachError":null,"restartAttachMs":147,"restartHeap":null,"restartMaps":[["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",59920384,70062080],["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",12136448,42377216],["[anon]",11800576,12853248],["[heap]",6131712,7430144],["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",4505600,4526080],["[anon]",3805184,3805184],["[anon]",1789952,1789952],["[anon]",1691648,1691648],["/usr/lib/x86_64-linux-gnu/libc.so.6",1536000,1609728],["[anon]",864256,913408],["[stack]",847872,847872],["[anon]",585728,593920]],"restartPeakRss":111919104,"restartRss":111919104,"restartSendAfterUs":[{"afterMs":1500,"error":null,"us":9536},{"afterMs":4000,"error":null,"us":4024}],"restartSendError":null,"restartSendFirstTokenUs":9801,"restartStartup":[{"atMs":8,"ms":0,"name":"socket ready"},{"atMs":20,"ms":0,"name":"store open"},{"atMs":20,"ms":0,"name":"store"},{"atMs":29,"ms":0,"name":"mcp gateway"},{"atMs":29,"ms":0,"name":"mcp pool"},{"atMs":39,"ms":0,"name":"hub"},{"atMs":42,"ms":0,"name":"joined machines"},{"atMs":51,"ms":0,"name":"auto evacuate"},{"atMs":51,"ms":0,"name":"owner return"},{"atMs":61,"ms":0,"name":"carrier"},{"atMs":61,"ms":0,"name":"requests ready"},{"atMs":61,"ms":0,"name":"store load"},{"atMs":61,"ms":1,"name":"wait for store"},{"atMs":62,"ms":0,"name":"list order"},{"atMs":62,"ms":0,"name":"model caches"},{"atMs":62,"ms":12,"name":"live chat logs"},{"atMs":63,"ms":1,"name":"login environment"},{"atMs":64,"ms":0,"name":"verify launchers"},{"atMs":65,"ms":0,"name":"vault"},{"atMs":65,"ms":0,"name":"agents may spawn"},{"atMs":75,"ms":23,"name":"adopt agent hosts"},{"atMs":99,"ms":0,"name":"settle unadopted"},{"atMs":99,"ms":0,"name":"recover workflows"},{"atMs":99,"ms":0,"name":"hold policies"},{"atMs":99,"ms":0,"name":"finish startup"},{"atMs":99,"ms":0,"name":"resume queues"},{"atMs":99,"ms":0,"name":"all chat logs"}],"rss":140644352,"rssAfterAttach":131149824,"rssAfterLoad":108724224,"rssAfterReads":133902336,"rssIdle":131149824,"rssIdleAnon":58466304,"rssIdleFile":72683520,"rssIdleMaps":[["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",57798656,70062080],["[anon]",12754944,12812288],["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",12054528,42377216],["[heap]",5664768,7811072],["[anon]",4878336,6975488],["[anon]",4685824,4960256],["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",4505600,4526080],["[anon]",4091904,4182016],["[anon]",3919872,3964928],["[anon]",2600960,2666496],["[anon]",2441216,2506752],["[anon]",2437120,2506752]],"scrollBeforeSeqs":{"deep":12094,"mid":120949,"recent":217709},"scrollDeepError":null,"scrollDeepUs":{"floorError":null,"floorUs":[4040,1465,1385,1484,1986,1348,1287,1633,1497,1326,1436,1453,1430,1650,1497,1346,1668,1914,1308,1456],"max":3278,"n":20,"originalRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],"p50":1320,"p95":2112,"pageBytes":[70646,70646,70646,70646,70646,70646,70646,70646,70646,70646,70646,70646,70646,70646,70646,70646,70646,70646,70646,70646],"rawP50":1463,"returnedRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150]},"scrollMidError":null,"scrollMidUs":{"floorError":null,"floorUs":[3388,1599,1355,1347,1363,1378,1566,1778,1491,1554,1731,1691,1330,1624,1542,1456,1745,1529,1609,1478],"max":4219,"n":20,"originalRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],"p50":1333,"p95":2148,"pageBytes":[83106,83106,83106,83106,83106,83106,83106,83106,83106,83106,83106,83106,83106,83106,83106,83106,83106,83106,83106,83106],"rawP50":1547,"returnedRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150]},"scrollRecentError":null,"scrollRecentUs":{"floorError":null,"floorUs":[4435,1961,1904,1450,1687,1625,1329,1344,1558,1490,1334,1494,1214,1608,1703,1565,1692,1716,1686,1476],"max":3383,"n":20,"originalRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],"p50":1136,"p95":1960,"pageBytes":[71660,71660,71660,71660,71660,71660,71660,71660,71660,71660,71660,71660,71660,71660,71660,71660,71660,71660,71660,71660],"rawP50":1530,"returnedRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150]},"secondRestartAllLogsMs":81,"secondRestartAttachError":null,"secondRestartAttachMs":129,"secondRestartPeakRss":113557504,"secondRestartSendError":null,"secondRestartSendFirstTokenUs":8662,"segments":13,"sendError":null,"sendFirstTokenUs":{"max":12741,"n":19,"p50":7242,"p95":10908},"shutdownMs":253,"size":"100M","source":"chat_size_fixture","turns":373,"warmFloorError":null,"writeMs":3266}
+CHAT-SIZE-PAGE 100M bytesPerRecord=435 newest=150rec/69555B/150orig/1343us recent=150rec/71660B/150orig/1136us mid=150rec/83106B/150orig/1333us deep=150rec/70646B/150orig/1320us
+CHAT-SIZE-CHECKPOINT 100M 4194 [{"atMs":8,"ms":0,"name":"socket ready"},{"atMs":20,"ms":0,"name":"store open"},{"atMs":20,"ms":0,"name":"store"},{"atMs":29,"ms":0,"name":"mcp gateway"},{"atMs":29,"ms":0,"name":"mcp pool"},{"atMs":39,"ms":0,"name":"hub"},{"atMs":42,"ms":0,"name":"joined machines"},{"atMs":51,"ms":0,"name":"auto evacuate"},{"atMs":51,"ms":0,"name":"owner return"},{"atMs":61,"ms":0,"name":"carrier"},{"atMs":61,"ms":0,"name":"requests ready"},{"atMs":61,"ms":0,"name":"store load"},{"atMs":61,"ms":1,"name":"wait for store"},{"atMs":62,"ms":0,"name":"list order"},{"atMs":62,"ms":0,"name":"model caches"},{"atMs":62,"ms":12,"name":"live chat logs"},{"atMs":63,"ms":1,"name":"login environment"},{"atMs":64,"ms":0,"name":"verify launchers"},{"atMs":65,"ms":0,"name":"vault"},{"atMs":65,"ms":0,"name":"agents may spawn"},{"atMs":75,"ms":23,"name":"adopt agent hosts"},{"atMs":99,"ms":0,"name":"settle unadopted"},{"atMs":99,"ms":0,"name":"recover workflows"},{"atMs":99,"ms":0,"name":"hold policies"},{"atMs":99,"ms":0,"name":"finish startup"},{"atMs":99,"ms":0,"name":"resume queues"},{"atMs":99,"ms":0,"name":"all chat logs"}]
+CHAT-SIZE-FIELD 100M folds 1828
+CHAT-SIZE-FIELD 100M unstarted 1828
+CHAT-SIZE-FIELD 100M folds.work 1339
+CHAT-SIZE-FIELD 100M unstarted.work 1339
+CHAT-SIZE-FIELD 100M folds.work.work 750
+CHAT-SIZE-FIELD 100M unstarted.work.work 750
+CHAT-SIZE-FIELD 100M folds.subagents 398
+CHAT-SIZE-FIELD 100M unstarted.subagents 398
+CHAT-SIZE-FIELD 100M folds.work.subagents 386
+CHAT-SIZE-FIELD 100M unstarted.work.subagents 386
+CHAT-SIZE-FIELD 100M inputs 190
+CHAT-SIZE-FIELD 100M folds.subagents.expiry 127
+CHAT-SIZE-FIELD 100M unstarted.subagents.expiry 127
+CHAT-SIZE-FIELD 100M processes 81
+CHAT-SIZE-FIELD 100M digest 66
+CHAT-SIZE-FIELD 100M inputs.sandboxProfile 66
+CHAT-SIZE-RATIO {"max":{"key":"/restartSendFirstTokenUs","ratio":1.2836935166994106},"ratios":{"/attachUs/p50":0.8,"/attachUs/p95":0.97,"/coldAllLogsMs":0.77,"/coldAttachMs":0.79,"/forwardPageUs/p50":0.94,"/newestPageUs/p50":1.13,"/peakRss":0.97,"/promptPageUs/p50":0.8,"/restartAllLogsMs":0.66,"/restartAttachMs":0.84,"/restartPeakRss":0.96,"/restartSendFirstTokenUs":1.28,"/rssIdle":1.03,"/scrollDeepUs/p50":1.1,"/scrollMidUs/p50":1.0,"/scrollRecentUs/p50":0.99,"/secondRestartAttachMs":0.35,"/secondRestartPeakRss":0.92,"/secondRestartSendFirstTokenUs":0.33,"/sendFirstTokenUs/p50":0.6,"/sendFirstTokenUs/p95":0.67},"size":"100M","vs":"1M"}
+CHURN-RSS 34309 0 0 234
+CHURN-RSS 34815 0 0 234
+CHURN-RSS 35320 0 0 234
+CHURN-RSS 35823 0 0 234
+CHURN-RSS 36326 0 0 234
+CHURN-RSS 36829 0 0 234
+CHURN-RSS 37332 0 0 234
+CHURN-RSS 37836 0 0 234
+CHURN-RSS 38339 0 0 234
+CHURN-RSS 38843 0 0 234
+GROWTH-RSS 40 171 outbox=58 cuts=16 clients=116 cli=116 refused=96 prompts=166
+CHURN-RSS 39348 0 0 234
+CHURN-RSS 39851 0 0 234
+CHURN-RSS 40354 0 0 234
+CHURN-RSS 40856 0 0 234
+CHURN-RSS 41360 0 0 234
+CHURN-RSS 41864 0 0 234
+CHURN-RSS 42367 0 0 234
+CHURN-RSS 42869 0 0 234
+CHURN-RSS 43373 0 0 234
+GROWTH-RSS 45 172 outbox=60 cuts=18 clients=122 cli=122 refused=102 prompts=190
+CHURN-RSS 43876 0 0 234
+CHURN-RSS 44381 0 0 234
+CHURN-RSS 44884 0 0 234
+CHURN-RSS 45387 0 0 234
+CHURN-RSS 45890 0 0 234
+CHURN-RSS 46394 0 0 234
+CHURN-RSS 46897 0 0 234
+CHURN-RSS 47401 0 0 234
+CHURN-RSS 47904 0 0 234
+CHURN-RSS 48407 0 0 234
+GROWTH-RSS 50 175 outbox=68 cuts=20 clients=140 cli=140 refused=120 prompts=213
+CHURN-RSS 48911 0 0 234
+CHURN-RSS 49414 0 0 234
+CHURN-RSS 49919 0 0 234
+CHURN-RSS 50423 0 0 234
+CHURN-RSS 50926 0 0 234
+CHURN-RSS 51430 0 0 234
+CHURN-RSS 51933 0 0 234
+CHURN-RSS 52438 0 0 234
+CHURN-RSS 52943 0 0 234
+CHURN-RSS 53446 0 0 234
+GROWTH-RSS 55 178 outbox=74 cuts=22 clients=150 cli=150 refused=122 prompts=237
+CHURN-RSS 53949 0 0 234
+CHURN-RSS 54452 0 0 234
+test chat_size_sweep has been running for over 60 seconds
+test growth::growth_under_mesh_churn_and_short_clients has been running for over 60 seconds
+test whole_lists_of_a_peer_that_cannot_follow_under_churn has been running for over 60 seconds
+CHURN-RSS 54955 0 0 234
+CHURN-RSS 55459 0 0 234
+CHURN-RSS 55963 0 0 234
+CHURN-RSS 56467 0 0 234
+CHURN-RSS 56969 0 0 234
+CHURN-RSS 57475 0 0 234
+CHURN-RSS 58016 0 0 254
+CHURN-RSS 58519 0 0 299
+GROWTH-RSS 60 187 outbox=76 cuts=24 clients=156 cli=156 refused=126 prompts=261
+CHURN-RSS 59023 0 0 337
+CHURN-RSS 59526 0 0 337
+CHURN-RSS 60030 0 0 337
+CHURN-DRAIN 2 0 337
+CHURN-DRAIN 1061 0 337
+CHURN-DRAIN 2118 0 298
+CHURN-DRAIN 3172 0 298
+GROWTH-RSS 65 186 outbox=86 cuts=26 clients=172 cli=172 refused=140 prompts=285
+CHURN-DRAIN 4215 0 298
+CHURN-DRAIN 5268 0 309
+CHURN {"arenas":null,"busy":8,"cpuChurnS":2.13,"cpus":1,"cuts":33,"drainMs":6212,"everyMs":500,"follow":false,"heapEndBytes":null,"heapPeakBytes":null,"peakBytes":13982085,"peakLists":1,"peakRss":352468992,"rows":4000,"rssChurned":353636352,"rssEnd":328933376,"rssListed":212148224,"sampledPeakBytes":0,"sampledPeakLists":0,"samples":112,"secs":60}
+test whole_lists_of_a_peer_that_cannot_follow_under_churn ... ok
+GROWTH-RSS 70 187 outbox=90 cuts=28 clients=180 cli=180 refused=140 prompts=309
+CHAT-SIZE {"adoptionCheckpointBytes":4196,"adoptionCheckpointFields":{"at":13,"boot":19,"digest":66,"folds":1828,"folds.env":17,"folds.env.current":5,"folds.host_seq":33,"folds.host_seq.at":1,"folds.host_seq.current":5,"folds.host_seq.last":1,"folds.subagents":398,"folds.subagents.background":2,"folds.subagents.expiry":127,"folds.subagents.listed":2,"folds.subagents.listed_seq":1,"folds.subagents.names":2,"folds.subagents.own":38,"folds.subagents.parents":2,"folds.subagents.pending":2,"folds.subagents.previews":2,"folds.subagents.recent":2,"folds.subagents.recent_revision":1,"folds.subagents.root_threads":40,"folds.subagents.running":2,"folds.subagents.was_background":2,"folds.work":1339,"folds.work.ancestors":2,"folds.work.answered":2,"folds.work.asked":2,"folds.work.by_permission":2,"folds.work.canary_passed":5,"folds.work.current":5,"folds.work.host_seq_at":4,"folds.work.lasting":2,"folds.work.open_request_ids":2,"folds.work.requests":2,"folds.work.started":5,"folds.work.subagents":386,"folds.work.work":750,"incarnation":17,"inputs":190,"inputs.envPolicy":15,"inputs.own":38,"inputs.remoteClaude":5,"inputs.roots":2,"inputs.sandboxProfile":66,"kind":13,"next":4,"processes":82,"processes.dropped":42,"processes.dropped.before":1,"processes.dropped.count":1,"processes.dropped.ids":2,"processes.dropped.tools":2,"processes.rows":2,"processes.through":7,"seq":7,"stamp":1,"unstarted":1828,"unstarted.env":17,"unstarted.env.current":5,"unstarted.host_seq":33,"unstarted.host_seq.at":1,"unstarted.host_seq.current":5,"unstarted.host_seq.last":1,"unstarted.subagents":398,"unstarted.subagents.background":2,"unstarted.subagents.expiry":127,"unstarted.subagents.listed":2,"unstarted.subagents.listed_seq":1,"unstarted.subagents.names":2,"unstarted.subagents.own":38,"unstarted.subagents.parents":2,"unstarted.subagents.pending":2,"unstarted.subagents.previews":2,"unstarted.subagents.recent":2,"unstarted.subagents.recent_revision":1,"unstarted.subagents.root_threads":40,"unstarted.subagents.running":2,"unstarted.subagents.was_background":2,"unstarted.work":1339,"unstarted.work.ancestors":2,"unstarted.work.answered":2,"unstarted.work.asked":2,"unstarted.work.by_permission":2,"unstarted.work.canary_passed":5,"unstarted.work.current":5,"unstarted.work.host_seq_at":4,"unstarted.work.lasting":2,"unstarted.work.open_request_ids":2,"unstarted.work.requests":2,"unstarted.work.started":5,"unstarted.work.subagents":386,"unstarted.work.work":750,"v":1},"adoptionCheckpointMs":0,"attachError":null,"attachRecords":258,"attachUs":{"floorError":null,"floorUs":[9423,6678,6695,6142,6474,5918,5784,5532,4736,5699,5152,5342,6643,4946,8498,5811,5787,4773,6087,5899],"max":9397,"n":20,"originalRecords":[258,258,258,258,258,258,258,258,258,258,258,258,258,258,258,258,258,258,258,258],"p50":4910,"p95":8339,"pageBytes":[126958,126958,126958,126958,126958,126958,126958,126958,126958,126958,126958,126958,126958,126958,126958,126958,126958,126958,126958,126958],"rawP50":6629,"returnedRecords":[258,258,258,258,258,258,258,258,258,258,258,258,258,258,258,258,258,258,258,258]},"bytes":1073741824,"bytesPerRecord":434,"coldAllLogsError":null,"coldAllLogsMs":226,"coldAttachError":null,"coldAttachMs":114,"coldAttachRecords":258,"coldAttachSamples":{"error":null,"floorBytes":1048576,"floorMs":[117,120,110,118,114],"floorUs":[72543,82589,74609,69756,75257],"ms":[103,137,148,122,106],"us":[62908,69504,96701,81378,63733]},"coldAttachUs":60121,"firstSendFirstTokenMs":148,"fixturePreparation":null,"forwardPageError":null,"forwardPageUs":{"floorError":null,"floorUs":[2924,1172,1334,1546,1125,1455,1144,1237,1155,1425,1199,1743,1276,1548,1270,1524,1299,1272,1249,1205],"max":2807,"n":20,"originalRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],"p50":1072,"p95":1503,"pageBytes":[68872,68872,68872,68872,68872,68872,68872,68872,68872,68872,68872,68872,68872,68872,68872,68872,68872,68872,68872,68872],"rawP50":1212,"returnedRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150]},"freeBytes":46205014016,"fullPageFromSeq":240,"generatorMaxLineBytes":null,"heap":null,"homeBytes":1097131422,"initialStateError":null,"largestToolOutput":126226,"lastSeq":2473832,"loadedLastSeq":2473832,"logBytes":1074065289,"newestPageError":null,"newestPageRecords":150,"newestPageUs":{"floorError":null,"floorUs":[4176,1680,1877,1938,1714,1328,1588,1658,1468,1350,1533,1349,1345,1690,2129,1623,1880,2420,1636,1815],"max":3790,"n":20,"originalRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],"p50":1216,"p95":1968,"pageBytes":[61886,61886,61886,61886,61886,61886,61886,61886,61886,61886,61886,61886,61886,61886,61886,61886,61886,61886,61886,61886],"rawP50":1530,"returnedRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150]},"peakRss":138956800,"promptIndexError":null,"promptIndexRows":478,"promptIndexUs":{"max":8993,"n":20,"originalRecords":[478,478,478,478,478,478,478,478,478,478,478,478,478,478,478,478,478,478,478,478],"p50":2287,"p95":3110,"pageBytes":[229402,229402,229402,229402,229402,229402,229402,229402,229402,229402,229402,229402,229402,229402,229402,229402,229402,229402,229402,229402],"returnedRecords":[478,478,478,478,478,478,478,478,478,478,478,478,478,478,478,478,478,478,478,478]},"promptPageError":null,"promptPageRows":5,"promptPageUs":{"floorError":null,"floorUs":[962,335,249,176,243,317,246,407,228,156,225,185,158,118,110,113,153,123,103,174],"max":506,"n":20,"originalRecords":[5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5],"p50":81,"p95":408,"pageBytes":[2491,2491,2491,2491,2491,2491,2491,2491,2491,2491,2491,2491,2491,2491,2491,2491,2491,2491,2491,2491],"rawP50":174,"returnedRecords":[5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5]},"records":2473832,"recordsPerTurn":652,"restartAdopted":true,"restartAllLogsError":null,"restartAllLogsMs":82,"restartAttachError":null,"restartAttachMs":110,"restartHeap":null,"restartMaps":[["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",59920384,70062080],["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",12095488,42377216],["[anon]",11837440,13049856],["[anon]",5226496,5341184],["[heap]",4669440,7413760],["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",4505600,4526080],["[anon]",3805184,3805184],["/usr/lib/x86_64-linux-gnu/libc.so.6",1536000,1609728],["[anon]",1196032,1200128],["[stack]",851968,851968],["[anon]",724992,741376],["[anon]",724992,724992]],"restartPeakRss":115793920,"restartRss":114909184,"restartSendAfterUs":[{"afterMs":1842,"error":null,"us":4973},{"afterMs":4000,"error":null,"us":4595}],"restartSendError":null,"restartSendFirstTokenUs":7560,"restartStartup":[{"atMs":6,"ms":0,"name":"socket ready"},{"atMs":12,"ms":0,"name":"store open"},{"atMs":12,"ms":0,"name":"store"},{"atMs":15,"ms":0,"name":"mcp gateway"},{"atMs":16,"ms":0,"name":"mcp pool"},{"atMs":23,"ms":0,"name":"hub"},{"atMs":25,"ms":0,"name":"joined machines"},{"atMs":34,"ms":0,"name":"auto evacuate"},{"atMs":34,"ms":0,"name":"owner return"},{"atMs":40,"ms":0,"name":"carrier"},{"atMs":40,"ms":0,"name":"requests ready"},{"atMs":40,"ms":0,"name":"store load"},{"atMs":40,"ms":0,"name":"wait for store"},{"atMs":41,"ms":0,"name":"list order"},{"atMs":41,"ms":0,"name":"model caches"},{"atMs":41,"ms":10,"name":"live chat logs"},{"atMs":41,"ms":1,"name":"login environment"},{"atMs":43,"ms":0,"name":"verify launchers"},{"atMs":44,"ms":0,"name":"vault"},{"atMs":44,"ms":0,"name":"agents may spawn"},{"atMs":52,"ms":29,"name":"adopt agent hosts"},{"atMs":82,"ms":0,"name":"settle unadopted"},{"atMs":82,"ms":0,"name":"recover workflows"},{"atMs":82,"ms":0,"name":"hold policies"},{"atMs":82,"ms":0,"name":"finish startup"},{"atMs":82,"ms":0,"name":"resume queues"},{"atMs":82,"ms":0,"name":"all chat logs"}],"rss":138956800,"rssAfterAttach":139317248,"rssAfterLoad":110727168,"rssAfterReads":129499136,"rssIdle":114511872,"rssIdleAnon":42745856,"rssIdleFile":71766016,"rssIdleMaps":[["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",57200640,70062080],["[anon]",12451840,13099008],["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",11796480,42377216],["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",4505600,4526080],["[anon]",3805184,3805184],["[anon]",3375104,3915776],["[anon]",2904064,5165056],["[heap]",1875968,4009984],["[anon]",1785856,4845568],["/usr/lib/x86_64-linux-gnu/libc.so.6",1536000,1609728],["[anon]",1183744,3387392],["[anon]",1114112,3436544]],"scrollBeforeSeqs":{"deep":123691,"mid":1236916,"recent":2226448},"scrollDeepError":null,"scrollDeepUs":{"floorError":null,"floorUs":[4661,2044,1844,1550,1464,1971,1841,1792,1312,2139,1512,1536,2242,1862,1536,1511,2171,1389,1557,1365],"max":4757,"n":20,"originalRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],"p50":1441,"p95":2342,"pageBytes":[65906,65906,65906,65906,65906,65906,65906,65906,65906,65906,65906,65906,65906,65906,65906,65906,65906,65906,65906,65906],"rawP50":1818,"returnedRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150]},"scrollMidError":null,"scrollMidUs":{"floorError":null,"floorUs":[3345,1789,1423,2428,1939,1832,1390,1767,2047,1880,2097,1598,1692,1335,2105,1679,2305,2120,1910,1699],"max":3798,"n":20,"originalRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],"p50":1357,"p95":2327,"pageBytes":[71654,71654,71654,71654,71654,71654,71654,71654,71654,71654,71654,71654,71654,71654,71654,71654,71654,71654,71654,71654],"rawP50":1815,"returnedRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150]},"scrollRecentError":null,"scrollRecentUs":{"floorError":null,"floorUs":[3460,2440,1555,1632,2004,2444,1660,1919,2172,1561,1499,1462,2112,1511,1705,2022,2173,2031,1502,2150],"max":3928,"n":20,"originalRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],"p50":1384,"p95":2283,"pageBytes":[76846,76846,76846,76846,76846,76846,76846,76846,76846,76846,76846,76846,76846,76846,76846,76846,76846,76846,76846,76846],"rawP50":1670,"returnedRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150]},"secondRestartAllLogsMs":64,"secondRestartAttachError":null,"secondRestartAttachMs":115,"secondRestartPeakRss":114372608,"secondRestartSendError":null,"secondRestartSendFirstTokenUs":6402,"segments":129,"sendError":null,"sendFirstTokenUs":{"max":5167,"n":19,"p50":3102,"p95":4337},"shutdownMs":259,"size":"1G","source":"chat_size_fixture","turns":3789,"warmFloorError":null,"writeMs":24887}
+CHAT-SIZE-PAGE 1G bytesPerRecord=434 newest=150rec/61886B/150orig/1216us recent=150rec/76846B/150orig/1384us mid=150rec/71654B/150orig/1357us deep=150rec/65906B/150orig/1441us
+CHAT-SIZE-CHECKPOINT 1G 4196 [{"atMs":6,"ms":0,"name":"socket ready"},{"atMs":12,"ms":0,"name":"store open"},{"atMs":12,"ms":0,"name":"store"},{"atMs":15,"ms":0,"name":"mcp gateway"},{"atMs":16,"ms":0,"name":"mcp pool"},{"atMs":23,"ms":0,"name":"hub"},{"atMs":25,"ms":0,"name":"joined machines"},{"atMs":34,"ms":0,"name":"auto evacuate"},{"atMs":34,"ms":0,"name":"owner return"},{"atMs":40,"ms":0,"name":"carrier"},{"atMs":40,"ms":0,"name":"requests ready"},{"atMs":40,"ms":0,"name":"store load"},{"atMs":40,"ms":0,"name":"wait for store"},{"atMs":41,"ms":0,"name":"list order"},{"atMs":41,"ms":0,"name":"model caches"},{"atMs":41,"ms":10,"name":"live chat logs"},{"atMs":41,"ms":1,"name":"login environment"},{"atMs":43,"ms":0,"name":"verify launchers"},{"atMs":44,"ms":0,"name":"vault"},{"atMs":44,"ms":0,"name":"agents may spawn"},{"atMs":52,"ms":29,"name":"adopt agent hosts"},{"atMs":82,"ms":0,"name":"settle unadopted"},{"atMs":82,"ms":0,"name":"recover workflows"},{"atMs":82,"ms":0,"name":"hold policies"},{"atMs":82,"ms":0,"name":"finish startup"},{"atMs":82,"ms":0,"name":"resume queues"},{"atMs":82,"ms":0,"name":"all chat logs"}]
+CHAT-SIZE-FIELD 1G folds 1828
+CHAT-SIZE-FIELD 1G unstarted 1828
+CHAT-SIZE-FIELD 1G folds.work 1339
+CHAT-SIZE-FIELD 1G unstarted.work 1339
+CHAT-SIZE-FIELD 1G folds.work.work 750
+CHAT-SIZE-FIELD 1G unstarted.work.work 750
+CHAT-SIZE-FIELD 1G folds.subagents 398
+CHAT-SIZE-FIELD 1G unstarted.subagents 398
+CHAT-SIZE-FIELD 1G folds.work.subagents 386
+CHAT-SIZE-FIELD 1G unstarted.work.subagents 386
+CHAT-SIZE-FIELD 1G inputs 190
+CHAT-SIZE-FIELD 1G folds.subagents.expiry 127
+CHAT-SIZE-FIELD 1G unstarted.subagents.expiry 127
+CHAT-SIZE-FIELD 1G processes 82
+CHAT-SIZE-FIELD 1G digest 66
+CHAT-SIZE-FIELD 1G inputs.sandboxProfile 66
+CHAT-SIZE-RATIO {"max":{"key":"/scrollRecentUs/p50","ratio":1.2066259808195292},"ratios":{"/attachUs/p50":0.99,"/attachUs/p95":1.19,"/coldAllLogsMs":1.35,"/coldAttachMs":0.57,"/forwardPageUs/p50":0.95,"/newestPageUs/p50":1.02,"/peakRss":0.96,"/promptPageUs/p50":0.74,"/restartAllLogsMs":0.55,"/restartAttachMs":0.63,"/restartPeakRss":1.0,"/restartSendFirstTokenUs":0.99,"/rssIdle":0.9,"/scrollDeepUs/p50":1.2,"/scrollMidUs/p50":1.02,"/scrollRecentUs/p50":1.21,"/secondRestartAttachMs":0.31,"/secondRestartPeakRss":0.93,"/secondRestartSendFirstTokenUs":0.24,"/sendFirstTokenUs/p50":0.26,"/sendFirstTokenUs/p95":0.27},"size":"1G","vs":"1M"}
+GROWTH-RSS 75 187 outbox=90 cuts=30 clients=184 cli=184 refused=140 prompts=333
+GROWTH-RSS 80 188 outbox=98 cuts=32 clients=196 cli=196 refused=148 prompts=357
+GROWTH-RSS 85 188 outbox=104 cuts=34 clients=212 cli=212 refused=160 prompts=381
+GROWTH-RSS 90 188 outbox=108 cuts=36 clients=218 cli=218 refused=160 prompts=405
+GROWTH-RSS 95 187 outbox=114 cuts=38 clients=228 cli=228 refused=168 prompts=428
+GROWTH-RSS 100 190 outbox=120 cuts=40 clients=242 cli=242 refused=180 prompts=451
+GROWTH-RSS 105 190 outbox=126 cuts=42 clients=254 cli=254 refused=184 prompts=475
+GROWTH-RSS 110 190 outbox=128 cuts=44 clients=258 cli=258 refused=184 prompts=499
+GROWTH-RSS 115 190 outbox=133 cuts=46 clients=269 cli=269 refused=192 prompts=523
+GROWTH-RSS 120 197 outbox=142 cuts=48 clients=284 cli=284 refused=204 prompts=547
+GROWTH-RSS 125 197 outbox=144 cuts=50 clients=290 cli=290 refused=204 prompts=570
+GROWTH-RSS 130 198 outbox=150 cuts=52 clients=300 cli=300 refused=212 prompts=594
+GROWTH-RSS 135 198 outbox=156 cuts=54 clients=314 cli=314 refused=222 prompts=619
+GROWTH-RSS 140 198 outbox=160 cuts=56 clients=322 cli=322 refused=224 prompts=643
+GROWTH-RSS 145 199 outbox=164 cuts=58 clients=328 cli=328 refused=226 prompts=667
+GROWTH-RSS 150 199 outbox=170 cuts=60 clients=344 cli=344 refused=240 prompts=691
+GROWTH-RSS 155 199 outbox=174 cuts=62 clients=352 cli=352 refused=244 prompts=715
+GROWTH-RSS 160 200 outbox=178 cuts=64 clients=360 cli=360 refused=244 prompts=740
+GROWTH-RSS 165 202 outbox=186 cuts=66 clients=374 cli=374 refused=258 prompts=763
+GROWTH-RSS 170 202 outbox=194 cuts=68 clients=390 cli=390 refused=270 prompts=785
+GROWTH-RSS 175 202 outbox=198 cuts=70 clients=398 cli=398 refused=272 prompts=807
+GROWTH-RSS 180 209 outbox=200 cuts=72 clients=404 cli=404 refused=274 prompts=830
+GROWTH-RSS 185 209 outbox=206 cuts=74 clients=414 cli=414 refused=278 prompts=852
+GROWTH-RSS 190 210 outbox=210 cuts=76 clients=422 cli=422 refused=280 prompts=876
+CHAT-SIZE {"adoptionCheckpointBytes":4224,"adoptionCheckpointFields":{"at":13,"boot":19,"digest":66,"folds":1828,"folds.env":17,"folds.env.current":5,"folds.host_seq":33,"folds.host_seq.at":1,"folds.host_seq.current":5,"folds.host_seq.last":1,"folds.subagents":398,"folds.subagents.background":2,"folds.subagents.expiry":127,"folds.subagents.listed":2,"folds.subagents.listed_seq":1,"folds.subagents.names":2,"folds.subagents.own":38,"folds.subagents.parents":2,"folds.subagents.pending":2,"folds.subagents.previews":2,"folds.subagents.recent":2,"folds.subagents.recent_revision":1,"folds.subagents.root_threads":40,"folds.subagents.running":2,"folds.subagents.was_background":2,"folds.work":1339,"folds.work.ancestors":2,"folds.work.answered":2,"folds.work.asked":2,"folds.work.by_permission":2,"folds.work.canary_passed":5,"folds.work.current":5,"folds.work.host_seq_at":4,"folds.work.lasting":2,"folds.work.open_request_ids":2,"folds.work.requests":2,"folds.work.started":5,"folds.work.subagents":386,"folds.work.work":750,"incarnation":17,"inputs":190,"inputs.envPolicy":15,"inputs.own":38,"inputs.remoteClaude":5,"inputs.roots":2,"inputs.sandboxProfile":66,"kind":13,"next":32,"next.offset":7,"next.segment":3,"processes":82,"processes.dropped":42,"processes.dropped.before":1,"processes.dropped.count":1,"processes.dropped.ids":2,"processes.dropped.tools":2,"processes.rows":2,"processes.through":7,"seq":7,"stamp":1,"unstarted":1828,"unstarted.env":17,"unstarted.env.current":5,"unstarted.host_seq":33,"unstarted.host_seq.at":1,"unstarted.host_seq.current":5,"unstarted.host_seq.last":1,"unstarted.subagents":398,"unstarted.subagents.background":2,"unstarted.subagents.expiry":127,"unstarted.subagents.listed":2,"unstarted.subagents.listed_seq":1,"unstarted.subagents.names":2,"unstarted.subagents.own":38,"unstarted.subagents.parents":2,"unstarted.subagents.pending":2,"unstarted.subagents.previews":2,"unstarted.subagents.recent":2,"unstarted.subagents.recent_revision":1,"unstarted.subagents.root_threads":40,"unstarted.subagents.running":2,"unstarted.subagents.was_background":2,"unstarted.work":1339,"unstarted.work.ancestors":2,"unstarted.work.answered":2,"unstarted.work.asked":2,"unstarted.work.by_permission":2,"unstarted.work.canary_passed":5,"unstarted.work.current":5,"unstarted.work.host_seq_at":4,"unstarted.work.lasting":2,"unstarted.work.open_request_ids":2,"unstarted.work.requests":2,"unstarted.work.started":5,"unstarted.work.subagents":386,"unstarted.work.work":750,"v":1},"adoptionCheckpointMs":1451,"attachError":null,"attachRecords":249,"attachUs":{"floorError":null,"floorUs":[6012,6032,6365,5959,5781,6434,4905,9267,5832,5949,6360,6784,5415,4787,4637,7278,5687,5483,6887,5643],"max":8312,"n":20,"originalRecords":[249,249,249,249,249,249,249,249,249,249,249,249,249,249,249,249,249,249,249,249],"p50":5170,"p95":8093,"pageBytes":[126690,126690,126690,126690,126690,126690,126690,126690,126690,126690,126690,126690,126690,126690,126690,126690,126690,126690,126690,126690],"rawP50":6367,"returnedRecords":[249,249,249,249,249,249,249,249,249,249,249,249,249,249,249,249,249,249,249,249]},"bytes":4294967296,"bytesPerRecord":435,"coldAllLogsError":null,"coldAllLogsMs":779,"coldAttachError":null,"coldAttachMs":140,"coldAttachRecords":249,"coldAttachSamples":{"error":null,"floorBytes":1048576,"floorMs":[260,99,228,248,98],"floorUs":[76533,65361,87173,63844,64759],"ms":[305,152,216,290,130],"us":[66040,88103,62274,78845,67981]},"coldAttachUs":67066,"firstSendFirstTokenMs":195,"fixturePreparation":null,"forwardPageError":null,"forwardPageUs":{"floorError":null,"floorUs":[3723,1644,1343,1871,1643,1346,1563,1436,1614,1369,1616,1714,1455,1781,1342,1440,1310,1391,2239,1428],"max":2894,"n":20,"originalRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],"p50":1318,"p95":1800,"pageBytes":[81534,81534,81534,81534,81534,81534,81534,81534,81534,81534,81534,81534,81534,81534,81534,81534,81534,81534,81534,81534],"rawP50":1458,"returnedRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150]},"freeBytes":47049986048,"fullPageFromSeq":348,"generatorMaxLineBytes":null,"heap":null,"homeBytes":4361319663,"initialStateError":null,"largestToolOutput":131028,"lastSeq":9865053,"loadedLastSeq":9865053,"logBytes":4295127008,"newestPageError":null,"newestPageRecords":150,"newestPageUs":{"floorError":null,"floorUs":[3245,1518,1513,1236,1205,1262,1440,1743,1308,1298,1450,1361,1558,1533,1220,1301,1310,1253,1546,1266],"max":2908,"n":20,"originalRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],"p50":1183,"p95":1611,"pageBytes":[65225,65225,65225,65225,65225,65225,65225,65225,65225,65225,65225,65225,65225,65225,65225,65225,65225,65225,65225,65225],"rawP50":1278,"returnedRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150]},"peakRss":145461248,"promptIndexError":null,"promptIndexRows":478,"promptIndexUs":{"max":7991,"n":20,"originalRecords":[478,478,478,478,478,478,478,478,478,478,478,478,478,478,478,478,478,478,478,478],"p50":2391,"p95":3054,"pageBytes":[229402,229402,229402,229402,229402,229402,229402,229402,229402,229402,229402,229402,229402,229402,229402,229402,229402,229402,229402,229402],"returnedRecords":[478,478,478,478,478,478,478,478,478,478,478,478,478,478,478,478,478,478,478,478]},"promptPageError":null,"promptPageRows":5,"promptPageUs":{"floorError":null,"floorUs":[722,537,297,355,155,239,311,134,144,276,124,153,126,127,132,115,146,146,129,108],"max":438,"n":20,"originalRecords":[5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5],"p50":98,"p95":436,"pageBytes":[2502,2502,2502,2502,2502,2502,2502,2502,2502,2502,2502,2502,2502,2502,2502,2502,2502,2502,2502,2502],"rawP50":148,"returnedRecords":[5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5]},"records":9865053,"recordsPerTurn":650,"restartAdopted":true,"restartAllLogsError":null,"restartAllLogsMs":265,"restartAttachError":null,"restartAttachMs":148,"restartHeap":null,"restartMaps":[["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",60358656,70062080],["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",12156928,42377216],["[anon]",11239424,12857344],["[heap]",4730880,7503872],["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",4505600,4526080],["[anon]",4079616,4177920],["[anon]",3805184,3805184],["[anon]",2957312,2957312],["[anon]",1826816,1867776],["[anon]",1699840,1789952],["/usr/lib/x86_64-linux-gnu/libc.so.6",1536000,1609728],["[anon]",929792,958464]],"restartPeakRss":117846016,"restartRss":117846016,"restartSendAfterUs":[{"afterMs":7173,"error":null,"us":12605},{"afterMs":7186,"error":null,"us":37504}],"restartSendError":null,"restartSendFirstTokenUs":20953,"restartStartup":[{"atMs":13,"ms":0,"name":"socket ready"},{"atMs":23,"ms":0,"name":"store open"},{"atMs":23,"ms":0,"name":"store"},{"atMs":36,"ms":0,"name":"mcp gateway"},{"atMs":36,"ms":0,"name":"mcp pool"},{"atMs":49,"ms":0,"name":"hub"},{"atMs":51,"ms":0,"name":"joined machines"},{"atMs":61,"ms":0,"name":"auto evacuate"},{"atMs":61,"ms":0,"name":"owner return"},{"atMs":82,"ms":0,"name":"carrier"},{"atMs":82,"ms":0,"name":"requests ready"},{"atMs":82,"ms":0,"name":"store load"},{"atMs":82,"ms":0,"name":"wait for store"},{"atMs":83,"ms":0,"name":"list order"},{"atMs":83,"ms":0,"name":"model caches"},{"atMs":83,"ms":10,"name":"live chat logs"},{"atMs":83,"ms":2,"name":"login environment"},{"atMs":86,"ms":0,"name":"verify launchers"},{"atMs":86,"ms":0,"name":"vault"},{"atMs":86,"ms":0,"name":"agents may spawn"},{"atMs":94,"ms":169,"name":"adopt agent hosts"},{"atMs":264,"ms":0,"name":"settle unadopted"},{"atMs":264,"ms":0,"name":"recover workflows"},{"atMs":264,"ms":0,"name":"hold policies"},{"atMs":264,"ms":0,"name":"finish startup"},{"atMs":264,"ms":0,"name":"resume queues"},{"atMs":265,"ms":0,"name":"all chat logs"}],"rss":145461248,"rssAfterAttach":137064448,"rssAfterLoad":119910400,"rssAfterReads":137457664,"rssIdle":137064448,"rssIdleAnon":64577536,"rssIdleFile":72486912,"rssIdleMaps":[["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",57659392,70062080],["[anon]",13651968,14696448],["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",12103680,42377216],["[anon]",4919296,5533696],["[anon]",4558848,4558848],["/home/cmux/.cache/cargo-target/cmux.slot3/release/acpmux",4505600,4526080],["[heap]",3985408,4116480],["[anon]",3805184,3805184],["[anon]",3743744,3792896],["[anon]",3395584,3448832],["[anon]",3096576,3129344],["[anon]",3026944,3084288]],"scrollBeforeSeqs":{"deep":493252,"mid":4932526,"recent":8878547},"scrollDeepError":null,"scrollDeepUs":{"floorError":null,"floorUs":[4137,1951,1277,1286,1233,1209,1516,1304,1979,1698,1785,1419,1267,1248,1162,1269,1232,1227,1565,1163],"max":3087,"n":20,"originalRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],"p50":1169,"p95":1972,"pageBytes":[63438,63438,63438,63438,63438,63438,63438,63438,63438,63438,63438,63438,63438,63438,63438,63438,63438,63438,63438,63438],"rawP50":1303,"returnedRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150]},"scrollMidError":null,"scrollMidUs":{"floorError":null,"floorUs":[3224,1272,1578,1298,1235,1565,1537,1857,2031,1528,1413,1696,1620,1369,1232,1238,1582,1468,1711,1349],"max":3230,"n":20,"originalRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],"p50":1208,"p95":2007,"pageBytes":[90952,90952,90952,90952,90952,90952,90952,90952,90952,90952,90952,90952,90952,90952,90952,90952,90952,90952,90952,90952],"rawP50":1579,"returnedRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150]},"scrollRecentError":null,"scrollRecentUs":{"floorError":null,"floorUs":[3939,1633,1591,1331,1207,1300,1309,1556,1630,1376,1265,1446,1633,1289,1217,1314,1415,1570,1529,1368],"max":3358,"n":20,"originalRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],"p50":1142,"p95":1604,"pageBytes":[67352,67352,67352,67352,67352,67352,67352,67352,67352,67352,67352,67352,67352,67352,67352,67352,67352,67352,67352,67352],"rawP50":1324,"returnedRecords":[150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150]},"secondRestartAllLogsMs":83,"secondRestartAttachError":null,"secondRestartAttachMs":129,"secondRestartPeakRss":114032640,"secondRestartSendError":null,"secondRestartSendFirstTokenUs":6335,"segments":512,"sendError":null,"sendFirstTokenUs":{"max":21908,"n":19,"p50":4566,"p95":11631},"shutdownMs":90,"size":"4G","source":"chat_size_fixture","turns":15157,"warmFloorError":null,"writeMs":94862}
+CHAT-SIZE-PAGE 4G bytesPerRecord=435 newest=150rec/65225B/150orig/1183us recent=150rec/67352B/150orig/1142us mid=150rec/90952B/150orig/1208us deep=150rec/63438B/150orig/1169us
+CHAT-SIZE-CHECKPOINT 4G 4224 [{"atMs":13,"ms":0,"name":"socket ready"},{"atMs":23,"ms":0,"name":"store open"},{"atMs":23,"ms":0,"name":"store"},{"atMs":36,"ms":0,"name":"mcp gateway"},{"atMs":36,"ms":0,"name":"mcp pool"},{"atMs":49,"ms":0,"name":"hub"},{"atMs":51,"ms":0,"name":"joined machines"},{"atMs":61,"ms":0,"name":"auto evacuate"},{"atMs":61,"ms":0,"name":"owner return"},{"atMs":82,"ms":0,"name":"carrier"},{"atMs":82,"ms":0,"name":"requests ready"},{"atMs":82,"ms":0,"name":"store load"},{"atMs":82,"ms":0,"name":"wait for store"},{"atMs":83,"ms":0,"name":"list order"},{"atMs":83,"ms":0,"name":"model caches"},{"atMs":83,"ms":10,"name":"live chat logs"},{"atMs":83,"ms":2,"name":"login environment"},{"atMs":86,"ms":0,"name":"verify launchers"},{"atMs":86,"ms":0,"name":"vault"},{"atMs":86,"ms":0,"name":"agents may spawn"},{"atMs":94,"ms":169,"name":"adopt agent hosts"},{"atMs":264,"ms":0,"name":"settle unadopted"},{"atMs":264,"ms":0,"name":"recover workflows"},{"atMs":264,"ms":0,"name":"hold policies"},{"atMs":264,"ms":0,"name":"finish startup"},{"atMs":264,"ms":0,"name":"resume queues"},{"atMs":265,"ms":0,"name":"all chat logs"}]
+CHAT-SIZE-FIELD 4G folds 1828
+CHAT-SIZE-FIELD 4G unstarted 1828
+CHAT-SIZE-FIELD 4G folds.work 1339
+CHAT-SIZE-FIELD 4G unstarted.work 1339
+CHAT-SIZE-FIELD 4G folds.work.work 750
+CHAT-SIZE-FIELD 4G unstarted.work.work 750
+CHAT-SIZE-FIELD 4G folds.subagents 398
+CHAT-SIZE-FIELD 4G unstarted.subagents 398
+CHAT-SIZE-FIELD 4G folds.work.subagents 386
+CHAT-SIZE-FIELD 4G unstarted.work.subagents 386
+CHAT-SIZE-FIELD 4G inputs 190
+CHAT-SIZE-FIELD 4G folds.subagents.expiry 127
+CHAT-SIZE-FIELD 4G unstarted.subagents.expiry 127
+CHAT-SIZE-FIELD 4G processes 82
+CHAT-SIZE-FIELD 4G digest 66
+CHAT-SIZE-FIELD 4G inputs.sandboxProfile 66
+CHAT-SIZE-RATIO {"max":{"key":"/restartSendFirstTokenUs","ratio":2.7443352979698754},"ratios":{"/attachUs/p50":1.05,"/attachUs/p95":1.15,"/coldAllLogsMs":4.66,"/coldAttachMs":0.7,"/forwardPageUs/p50":1.17,"/newestPageUs/p50":0.99,"/peakRss":1.0,"/promptPageUs/p50":0.89,"/restartAllLogsMs":1.77,"/restartAttachMs":0.85,"/restartPeakRss":1.01,"/restartSendFirstTokenUs":2.74,"/rssIdle":1.07,"/scrollDeepUs/p50":0.97,"/scrollMidUs/p50":0.9,"/scrollRecentUs/p50":1.0,"/secondRestartAttachMs":0.35,"/secondRestartPeakRss":0.93,"/secondRestartSendFirstTokenUs":0.24,"/sendFirstTokenUs/p50":0.38,"/sendFirstTokenUs/p95":0.72},"size":"4G","vs":"1M"}
+infinite_chat_size_ratio_max 2.74 /restartSendFirstTokenUs 4G
+CHAT-SIZE-TABLE-BEGIN
+| Metric (Us = microseconds, Ms = milliseconds, RSS = bytes) | 1M | 100M | 1G | 4G |
+|---|---|---|---|---|
+| /coldAttachMs | 201 (1.00x) | 158 (0.79x) | 114 (0.57x) | 140 (0.70x) |
+| /attachUs/p50 | 4941 (1.00x) | 3957 (0.80x) | 4910 (0.99x) | 5170 (1.05x) |
+| /attachUs/p95 | 7011 (1.00x) | 6801 (0.97x) | 8339 (1.19x) | 8093 (1.15x) |
+| /newestPageUs/p50 | 1193 (1.00x) | 1343 (1.13x) | 1216 (1.02x) | 1183 (0.99x) |
+| /scrollRecentUs/p50 | 1147 (1.00x) | 1136 (0.99x) | 1384 (1.21x) | 1142 (1.00x) |
+| /scrollMidUs/p50 | 1336 (1.00x) | 1333 (1.00x) | 1357 (1.02x) | 1208 (0.90x) |
+| /scrollDeepUs/p50 | 1201 (1.00x) | 1320 (1.10x) | 1441 (1.20x) | 1169 (0.97x) |
+| /promptPageUs/p50 | 110 (1.00x) | 88 (0.80x) | 81 (0.74x) | 98 (0.89x) |
+| /forwardPageUs/p50 | 1128 (1.00x) | 1062 (0.94x) | 1072 (0.95x) | 1318 (1.17x) |
+| /sendFirstTokenUs/p50 | 12009 (1.00x) | 7242 (0.60x) | 3102 (0.26x) | 4566 (0.38x) |
+| /sendFirstTokenUs/p95 | 16177 (1.00x) | 10908 (0.67x) | 4337 (0.27x) | 11631 (0.72x) |
+| /restartAttachMs | 174 (1.00x) | 147 (0.84x) | 110 (0.63x) | 148 (0.85x) |
+| /restartSendFirstTokenUs | 7635 (1.00x) | 9801 (1.28x) | 7560 (0.99x) | 20953 (2.74x) |
+| /rssIdle | 127885312 (1.00x) | 131149824 (1.03x) | 114511872 (0.90x) | 137064448 (1.07x) |
+| /peakRss | 145309696 (1.00x) | 140644352 (0.97x) | 138956800 (0.96x) | 145461248 (1.00x) |
+| /restartPeakRss | 116293632 (1.00x) | 111919104 (0.96x) | 115793920 (1.00x) | 117846016 (1.01x) |
+CHAT-SIZE-TABLE-END
+test chat_size_sweep ... ok
+GROWTH-RSS 195 213 outbox=212 cuts=78 clients=428 cli=428 refused=282 prompts=899
+GROWTH-RSS 200 213 outbox=218 cuts=80 clients=438 cli=438 refused=288 prompts=922
+GROWTH-RSS 205 215 outbox=224 cuts=82 clients=448 cli=448 refused=292 prompts=946
+GROWTH-RSS 210 215 outbox=228 cuts=84 clients=456 cli=456 refused=296 prompts=969
+GROWTH-RSS 215 215 outbox=234 cuts=86 clients=470 cli=470 refused=308 prompts=992
+GROWTH-RSS 220 216 outbox=238 cuts=88 clients=481 cli=481 refused=312 prompts=1014
+GROWTH-RSS 225 216 outbox=242 cuts=90 clients=486 cli=486 refused=312 prompts=1028
+GROWTH-RSS 230 216 outbox=248 cuts=92 clients=493 cli=493 refused=317 prompts=1038
+GROWTH-RSS 235 216 outbox=252 cuts=94 clients=504 cli=504 refused=324 prompts=1054
+GROWTH-RSS 240 224 outbox=256 cuts=96 clients=512 cli=512 refused=324 prompts=1072
+GROWTH-RSS 245 224 outbox=260 cuts=98 clients=524 cli=524 refused=338 prompts=1090
+GROWTH-RSS 250 224 outbox=268 cuts=100 clients=538 cli=538 refused=350 prompts=1108
+GROWTH-RSS 255 224 outbox=272 cuts=102 clients=546 cli=546 refused=352 prompts=1122
+GROWTH-RSS 260 224 outbox=276 cuts=104 clients=554 cli=554 refused=356 prompts=1138
+GROWTH-RSS 265 224 outbox=282 cuts=106 clients=566 cli=566 refused=366 prompts=1157
+GROWTH-RSS 270 223 outbox=286 cuts=108 clients=574 cli=574 refused=368 prompts=1174
+GROWTH-RSS 275 223 outbox=290 cuts=110 clients=580 cli=580 refused=368 prompts=1193
+GROWTH-RSS 280 223 outbox=296 cuts=112 clients=594 cli=594 refused=379 prompts=1213
+GROWTH-RSS 285 224 outbox=300 cuts=114 clients=602 cli=602 refused=382 prompts=1236
+GROWTH-RSS 290 223 outbox=304 cuts=116 clients=610 cli=610 refused=384 prompts=1259
+GROWTH-RSS 295 223 outbox=308 cuts=118 clients=618 cli=618 refused=390 prompts=1283
+GROWTH {"chats":20,"churn":2,"cli":630,"cliFailed":0,"clientErrors":0,"clients":4,"cuts":120,"heapEndBytes":null,"heapPeakBytes":null,"outboxPending":314,"peakRssMiB":226,"prompts":1302,"queueBytes":1399969,"refused":398,"rows":100,"rssEndMiB":226,"rssListedMiB":127,"secs":300,"shortClients":630,"slopeMiBPerMin":9.737068965517242,"sshDown":2,"stable":2}
+test growth::growth_under_mesh_churn_and_short_clients ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 307.54s
+
