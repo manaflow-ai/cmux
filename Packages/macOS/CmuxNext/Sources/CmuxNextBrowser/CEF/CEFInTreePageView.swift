@@ -82,7 +82,8 @@ final class CEFInTreePageView: NSView, InTreePageContainer {
         CATransaction.setDisableActions(was)
     }
 
-    /// Every insertion of a page view here (both `addSubview` forms; `replaceSubview` too) quiets its layers, once.
+    /// Every insertion of a page view here quiets its layers, once (the two `addSubview` forms, the fork's, also run
+    /// the insertion itself with actions off).
     /// Only this container's direct subviews: a renderer's `RenderWidgetHostViewCocoa` that joins a page while it shows
     /// (a cross-site navigation) is quieted at the page's next show (`CEFInTreeHosting.pageShown`).
     override func didAddSubview(_ subview: NSView) {

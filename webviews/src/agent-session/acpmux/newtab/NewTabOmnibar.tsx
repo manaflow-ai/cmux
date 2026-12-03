@@ -270,6 +270,7 @@ export function NewTabOmnibar({ omnibar, onOpen, onSearch, onJump, onToolbarMenu
         <button type="button" className="nt-omnibar-tbtn" disabled aria-label="Forward">
           <PixelFittedIcon name="browser.toolbar.forward" size={navIconSize} boxSize={buttonBox} />
         </button>
+        {/* retry-prompt-ok: the toolbar's Reload command, not a retry prompt */}
         <button type="button" className="nt-omnibar-tbtn" aria-label="Reload">
           <PixelFittedIcon name="browser.toolbar.reload" size={navIconSize} boxSize={buttonBox} />
         </button>
