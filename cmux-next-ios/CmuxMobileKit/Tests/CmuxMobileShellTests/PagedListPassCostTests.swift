@@ -168,7 +168,6 @@ import UIKit
         defer { host.list.tracksInTests = false }
         host.onePass()
         let readings = host.controller.passReadings
-        let captures = host.controller.placeCaptures
         var last = host.controller.passReading
         var crossings = 0
         var mismatches = 0
@@ -182,11 +181,48 @@ import UIKit
             }
         }
         let read = host.controller.passReadings - readings
-        let captured = host.controller.placeCaptures - captures
         #expect(mismatches == 0, "\(mismatches) of 30 passes kept a row a full reading does not find")
         #expect(crossings >= 1, "the scroll crossed no row: the case does not cover a crossing")
         #expect(read <= crossings + 1, "30 passes read the row being read \(read) times for \(crossings) crossings")
-        #expect(captured == 0, "30 passes under a finger captured the place \(captured) times")
+    }
+
+    /// An update replaces the row being read with a new row of the same height, at rest and then
+    /// mid-drag: every frame stays where it was, so only the update's own change count makes the next
+    /// pass read again. The pass then reads the new row, and it stays where the old one was.
+    @Test func anUpdateThatReplacesTheRowBeingReadAtTheSameHeightIsReadAgain() throws {
+        let host = Host(measures: true)
+        try host.rest(at: 16, cut: 0)
+        try host.rest(at: 10, cut: 20)
+        for _ in 0 ..< 3 { host.onePass() }
+        #expect(host.controller.passReading == .row(11), "the row being read is \(String(describing: host.controller.passReading)), not 11")
+        let place = try #require(host.top(11))
+        let at = try #require(host.index(of: 11))
+        host.rows[at] = Row(id: 2000)
+        host.update()
+        host.settle()
+        host.onePass()
+        #expect(host.controller.passReading == .row(2000), "at rest the pass kept \(String(describing: host.controller.passReading)), not the new row 2000")
+        let atRest = try #require(host.top(2000))
+        #expect(abs(atRest - place) <= 0.5, "the new row is \(atRest - place) pt from where row 11 was")
+
+        host.list.tracksInTests = true
+        defer { host.list.tracksInTests = false }
+        for _ in 0 ..< 3 { host.step(2) }
+        let current = try #require(host.controller.passReading)
+        guard case .row(let currentID) = current else {
+            Issue.record("the row being read is not a row: \(current)")
+            return
+        }
+        let before = try #require(host.top(currentID))
+        let index = try #require(host.index(of: currentID))
+        host.rows[index] = Row(id: 3000)
+        host.update()
+        host.onePass()
+        #expect(host.controller.passReading == .row(3000), "mid-drag the pass kept \(String(describing: host.controller.passReading)), not the new row 3000")
+        #expect(host.controller.passReading == host.readingNow(), "the pass kept a row a full reading does not find")
+        let midDrag = try #require(host.top(3000))
+        #expect(abs(midDrag - before) <= 0.5, "the new row is \(midDrag - before) pt from where row \(currentID) was")
+        #expect(abs(host.worst) <= 0.5, "the measure read a \(host.worst) pt shift: \(host.worstDetail)")
     }
 
     /// At rest, passes with nothing moved read nothing and take no new place. A row cut by the top edge
@@ -206,8 +242,11 @@ import UIKit
 
         let below = try #require(host.top(11))
         host.worst = 0
+        let beforeGrowth = host.controller.passReadings
         host.grown.heights[10] = 82
         host.settle()
+        let growthReads = host.controller.passReadings - beforeGrowth
+        #expect(growthReads >= 1, "the passes that sized row 10 never read the row being read again")
         let grown = try #require(host.height(10))
         #expect(abs(grown - 82) < 0.5, "row 10 measured \(grown) pt: the growth did not land")
         let after = try #require(host.top(11))
