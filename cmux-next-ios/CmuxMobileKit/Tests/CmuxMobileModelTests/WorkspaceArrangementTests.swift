@@ -155,6 +155,18 @@ import Testing
         #expect(byID["grp_2"]?.index == 1 && byID["grp_2"]?.topIndex == 3 && byID["grp_2"]?.name == "PRs")
     }
 
+    /// A document group with no space (`profile`) has none on the phone either, as the Mac's projection
+    /// draws it, instead of keeping `list-personal`'s stale room.
+    @Test func aDocumentGroupWithoutASpaceDropsTheStaleRoom() throws {
+        let doc = try #require(SidebarArrangement.document(Self.groupedDocument))
+        #expect(doc.groups["grp_2"]?.room == nil)
+        let rows = SidebarArrangement.rows(document: doc.rows["reg"] ?? [], registryID: "reg",
+                                           workspaces: workspaces(["a", "b", "c", "d", "e"]))
+        let personal = [MacWorkspaceGroup(id: "grp_2", name: "PRs", index: 1, topIndex: 888, room: "work")]
+        let placed = SidebarArrangement.documentPlaced(personal, rows: rows, documentGroups: doc.groups)
+        #expect(placed.first { $0.id == "grp_2" }?.room == nil)
+    }
+
     #if os(iOS)
     /// The whole rule on the phone (Rust's `workspace_group_slots`): with the document, the
     /// Workspaces order is the Mac's sidebar row for row, groups in place, even when the

@@ -259,7 +259,9 @@ public struct SidebarArrangement: Equatable, Sendable {
                 out[i].name = look.name
                 out[i].color = look.color
                 out[i].isCollapsed = look.isCollapsed
-                out[i].room = look.room ?? out[i].room
+                // The document's space, even none: the Mac's projection takes `profile` as it is
+                // (`sidebar_doc/project.rs`), so a group without one isn't in `list-personal`'s room.
+                out[i].room = look.room
             }
             if let place = rank[id] {
                 out[i].index = place

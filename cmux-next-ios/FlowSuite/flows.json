@@ -490,6 +490,7 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceArrangement.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+        "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/WorkspaceArrangementTests.swift",
         "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/workspace_groups.rs",
         "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/workspace_arrangement.rs"
       ]
