@@ -89,7 +89,7 @@ import UIKit
         #expect(store.turnsOnDiskNewer == 0)
         Self.expectInOrder(store, "back at the newest turn")
         // The numbers for the evidence report (one line, read from the fleet log).
-        print("MEMCAP chat turns=10000 pages=\(pages) heldUp=\(upHeld) heldDown=\(held) cap=\(AgentChatStore.turnsCap) startBytes=\(startBytes) bytes=\(bytes.map(String.init).joined(separator: ","))")
+        Attachment.record("MEMCAP chat turns=10000 pages=\(pages) heldUp=\(upHeld) heldDown=\(held) cap=\(AgentChatStore.turnsCap) startBytes=\(startBytes) bytes=\(bytes.map(String.init).joined(separator: ","))", named: "memcap-chat.txt")
     }
 
     @Test func jumpToLatestShowsTheNewestTurnsAndScrollingUpReadsEveryTurnInOrder() async {
@@ -291,7 +291,9 @@ import UIKit
         #expect(store.turnBefore(0)?.id == predecessor, "after the move the edit forks after \(predecessor)")
     }
 
-    @Test func aRunningTurnBehindTheWindowStaysInMemoryAndTheCapHoldsOnceItEnds() async throws {
+    // (A chat runs one turn at a time: the running turn is the newest, so the trim keeps it; what
+    // can break is the cap while a queue runs behind the window, and the stream finding its turn.)
+    @Test func aTurnRunningAfterAQueueBehindTheWindowStreamsAndTheCapHolds() async throws {
         let store = Self.longChat(600)
         await Self.scrollUp(store, to: 200)
         // A queue runs 300 turns behind the window (the trim moves them to disk as they end), then
