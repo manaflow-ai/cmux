@@ -76,6 +76,40 @@ public final class CloudStartGate {
     }
 }
 
+/// The Cloud machines one Move to Cloud, Bring Back Local or Move to Another Machine touches, held in ``CloudStartGate``
+/// from before each one's connect until the move ends, and the machine the chat lands on through its first turn
+/// (``CloudStartGate/firstTurnHold``). Live NIGHTLY runs, 2026-12-03: no move held its machines, so the app's automatic
+/// machine update restarted a just-made machine's daemon and acpmux under the move: the folder copy failed "machine daemon
+/// closed the connection", the carry failed `transfer.unknown` (the restarted acpmux forgot the receive), and a chat that
+/// had landed lost its projected folder ("Socket not connected") and its in-memory credential, so it never replied.
+@MainActor
+public final class CloudMoveHold {
+    private let gate: CloudStartGate
+    private var held: [String] = []
+    private var landed: String?
+
+    public init(_ gate: CloudStartGate) { self.gate = gate }
+
+    /// Holds machine `machineID` until ``end()``; a machine already held is held once.
+    public func hold(_ machineID: String) {
+        guard !machineID.isEmpty, !held.contains(machineID) else { return }
+        gate.enter(machineID)
+        held.append(machineID)
+    }
+
+    /// The chat landed on machine `machineID`: after ``end()`` it stays held through the chat's first turn there.
+    public func land(_ machineID: String) { landed = machineID }
+
+    /// The move ended: the machine it landed on (``land(_:)``) stays held through the first turn, every other machine is
+    /// released now. A move that stopped, or landed on this Mac, holds nothing after it.
+    public func end() {
+        if let landed, held.contains(landed) { gate.started(landed) }
+        for machineID in held { gate.leave(machineID) }
+        held = []
+        landed = nil
+    }
+}
+
 /// A Cloud move or bring-back failure, with the action its retry can safely take.
 public nonisolated struct CloudMoveFailure: Error {
     /// The failure as the toast and CLI show it.
