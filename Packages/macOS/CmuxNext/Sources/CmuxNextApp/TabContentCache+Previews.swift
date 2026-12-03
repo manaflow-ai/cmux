@@ -51,7 +51,7 @@ extension TabContentCache {
         }
     }
 
-    func forgetPagePicture(_ key: String, kept: Bool = false) { pageThumbnails.remove(key); pageThumbnailVersions[key] = nil; pageThumbnailURLs[key] = nil; if kept { pageFrames?.remove(key); phonePictures?.dropThumbnail(tab: key) } } // kept: the tab stays (its page navigated past the picture), so its copy on disk and the phones' go too
+    func forgetPagePicture(_ key: String, kept: Bool = false) { pageThumbnails.remove(key); pageThumbnailVersions[key] = nil; pageThumbnailURLs[key] = nil; if kept { pageFrames?.remove(key) } } // kept: the tab stays (its page navigated past the picture), so its copy on disk (the next launch's card) goes too
 
     /// The page's picture is of its version now (`BrowserTabState.pictureVersion`) and still cached.
     func pagePictureIsCurrent(_ entry: BrowserEntry, key: String) -> Bool {
@@ -87,7 +87,6 @@ extension TabContentCache {
         pageThumbnailVersions[key] = blank ? nil : version; pageThumbnailURLs[key] = blank ? nil : capture.url
         if !blank {
             keepFrameOnDisk(image, for: key) // also the picture the next launch shows first
-            phonePictures?.offerThumbnail(image, tab: key)
         }
         return image
     }
