@@ -65,6 +65,26 @@ final class PagedTabLandingUITests: XCTestCase {
         print("CMUX_STRIP_NEWTAB appearance=\(a) pageHittable=\(found) atMs=\(foundMs) landing=\(lastLanding(app).map { "\($0)" } ?? "none")")
         shot(app, "\(a)-06-new-tab-page")
         XCTAssertTrue(found, "New Tab's page is there and usable at the landing\n\(app.debugDescription)")
+        if !found {
+            // Before New Tab had a page: a swipe stopped at the last tab, and the New Tab chip made
+            // a tab on the Mac. Time from that tap to the new tab being the active one.
+            let chip = app.buttons["tabs.strip.new"]
+            let before = chipIDs(app)
+            if chip.exists {
+                let tapped = Date()
+                if chip.isHittable { chip.tap() } else {
+                    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: chip.frame.minX + 12, dy: chip.frame.midY)).tap()
+                }
+                var opened: String?
+                while opened == nil, Date().timeIntervalSince(tapped) < 10 {
+                    opened = chipIDs(app).first { !before.contains($0) && activeID(app) == $0 }
+                    if opened == nil { pause(0.05) }
+                }
+                print("CMUX_STRIP_NEWTAB_CHIP appearance=\(a) opened=\(opened ?? "none") ms=\(Int(Date().timeIntervalSince(tapped) * 1000)) landing=\(lastLanding(app).map { "\($0)" } ?? "none")")
+                pause(1.0)
+                shot(app, "\(a)-06b-new-tab-by-chip")
+            }
+        }
         let landing = lastLanding(app)
         XCTAssertEqual(landing?["newTab"] as? Bool, true, "the last landing was New Tab")
         XCTAssertEqual(landing?["liveBeforeSwipe"] as? Bool, true, "New Tab's page was drawn before the swipe reached it")
