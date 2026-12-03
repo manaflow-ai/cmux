@@ -94,6 +94,13 @@ A screen with no accessory and no newest-rows indicator keeps the plain list (no
 past the home indicator and behind the keyboard, so no row shows under or below the composer; without
 `background:` the view draws its own (or none). The host ignores only the keyboard and the bottom
 container safe area when an accessory is set, so the rows still stop under a navigation bar or banner.
+`.pagedBottomInset(room)` keeps room under the last row clear (a floating button over the list's
+bottom): it is part of the list's bottom inset, added to an accessory's, so the last row scrolls clear of
+it and `PagedListControl.visibleBottom` and `scrollTo(_:at: .visible)` end above it. The list's bottom
+inset is the library's only while there is an accessory or a room: a list with neither (a host with only
+a newest-rows indicator, or a plain list) leaves the screen's own bottom inset alone (the Feed's inset
+for an open reply's keyboard), and when the last of them goes the inset the library set goes back to 0,
+once.
 
 ## New rows at the newest end
 
@@ -218,6 +225,36 @@ loads a row and never retries: on `.notHeld` the screen brings the row in first 
 reader) and calls `scrollTo` again once the list shows it.
 An animated scroll rides a spring whose target is read each frame, so rows that land or size themselves on the way retarget it; Reduce Motion makes it a jump. The move is the list's own:
 the shift measure counts it as explained, and the place it ends at is kept.
+
+### Moving the reader
+
+`PagedListModel.readingID` is the row the list last reported being read (a windowed model; nil before
+it reports one, after `showNewest()`, and always for an unbounded model). A screen that swaps the
+list's rows out for a while (a search) keeps it and scrolls back to it after. `model.focus(on: id)`
+brings row `id` into a windowed model's window, around its middle, and makes it the reader: the row
+comes back from disk first; until it does the list keeps the rows it shows (their edges spin), never
+an empty list. For about a second, and until the list reports the row, the reports of other rows don't
+move the window off it. The screen then scrolls to it with `PagedListControl.scrollTo`; a `.notHeld`
+(the row had not landed yet) is asked again on a later turn. It returns false for a row the model hasn't read (its page is still to come) and true,
+moving nothing, for an unbounded model.
+
+### A finger began dragging
+
+`.pagedOnDragBegan { }` runs when a finger starts dragging the list (`scrollViewWillBeginDragging`),
+not for the list's own slides or a scroll the screen asked for: a screen that started work on a row's
+touch-down (a terminal's attach ahead) lets it go when the press turns into a scroll. `pagedProbe`'s
+`scrolling` is the bench's hook; screens use this one.
+
+## UIKit rows
+
+`.pagedUIKitRows({ item in UIContentConfiguration }, height: { item, width in CGFloat? })` draws a
+plain list's rows with the screen's own UIKit content configuration (its content view is reused in
+place as rows scroll) at the height the screen gives for the width, with no hosting view and no
+SwiftUI sizing pass per row; a nil height is measured by Auto Layout. For rows the screen lays out
+itself, off the main thread (the Feed's TextKit rows). `row` is not used for them, the rows draw their
+own pressed state, and an `.insetGrouped` list ignores it. `height` is for the row's full width; a row
+showing its delete control while the list edits is measured by Auto Layout instead. Swipe actions, the context menu and edit mode
+work as for SwiftUI rows.
 
 ## Holding updates
 

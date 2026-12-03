@@ -38,6 +38,7 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     var onSelect: (@MainActor (Item) -> Void)?
     var selectable: ((Item) -> Bool)?
     var onAway: (@MainActor (Bool) -> Void)?
+    var onDragBegan: (@MainActor () -> Void)?
     var contextMenu: ((Item) -> UIMenu?)?
     var canEdit: ((Item) -> Bool)?
     var holdsReorders = false
@@ -65,6 +66,9 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     var animatesNewest = true
     var prefetch: (([Item]) -> Void)?
     var cancelPrefetch: (([Item]) -> Void)?
+    var bottomRoom: CGFloat = 0
+    var uikitContent: ((Item) -> any UIContentConfiguration)?
+    var uikitHeight: ((Item, CGFloat) -> CGFloat?)?
     /// Reads a first page that failed again on its own (``AutoRetry``): a list never asks Try Again
     /// for a read whose only answer is yes.
     @State private var autoRetry = AutoRetry()
@@ -192,8 +196,8 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
                         allowsFullSwipe: allowsFullSwipe, appearance: appearance, minRowHeight: minRowHeight,
                         sectionSpacing: sectionSpacing, sectionHeader: sectionHeader, sectionFooter: sectionFooter,
                         listHeader: listHeader, listFooter: listFooter, onSelect: onSelect, selectable: selectable, onAway: onAway,
-                        contextMenu: contextMenu, canEdit: canEdit, isEditing: editMode?.wrappedValue.isEditing ?? false,
-                        holdsReorders: holdsReorders, control: control)
+                        onDragBegan: onDragBegan, contextMenu: contextMenu, canEdit: canEdit, isEditing: editMode?.wrappedValue.isEditing ?? false,
+                        holdsReorders: holdsReorders, control: control, uikitContent: uikitContent, uikitHeight: uikitHeight, bottomRoom: bottomRoom)
     }
 
     @ViewBuilder private var plain: some View {
@@ -303,6 +307,15 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     public func pagedOnAwayChange(_ action: @escaping @MainActor (Bool) -> Void) -> Self {
         var copy = self
         copy.onAway = action
+        return copy
+    }
+
+    /// A finger began to drag the list (UIKit's `scrollViewWillBeginDragging`): a screen that started
+    /// work on a row's touch-down (a terminal's attach ahead) lets it go when the press turns into a
+    /// scroll. Every drag calls it, the list's own slides and scrolls the screen asked for do not.
+    public func pagedOnDragBegan(_ action: @escaping @MainActor () -> Void) -> Self {
+        var copy = self
+        copy.onDragBegan = action
         return copy
     }
 
@@ -437,6 +450,30 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
         var copy = self
         copy.prefetch = prefetch
         copy.cancelPrefetch = cancel
+        return copy
+    }
+
+    /// Rows drawn in UIKit by the screen (a plain list only; an `.insetGrouped` list keeps `row`):
+    /// `content` is each row's content configuration (its content view is reused in place as rows
+    /// scroll), `height` its height at the row's full width (nil: measured by Auto Layout; a row showing
+    /// its delete control while the list edits is always measured). No hosting view and no
+    /// SwiftUI sizing pass per row: for rows the screen lays out itself, off the main thread (the
+    /// Feed). `row` is not used for them, and the rows draw their own pressed state.
+    public func pagedUIKitRows(_ content: @escaping (Item) -> any UIContentConfiguration,
+                               height: @escaping (Item, CGFloat) -> CGFloat?) -> Self {
+        var copy = self
+        copy.uikitContent = content
+        copy.uikitHeight = height
+        return copy
+    }
+
+    /// Room under the last row that the screen keeps clear (a floating button over the list's
+    /// bottom): part of the list's bottom inset, added to an accessory's, so the last row scrolls clear
+    /// of it and ``PagedListControl/visibleBottom`` and `scrollTo(_:at: .visible)` end above it. 0 (the
+    /// default) leaves the list's bottom inset to the accessory, or to the screen.
+    public func pagedBottomInset(_ inset: CGFloat) -> Self {
+        var copy = self
+        copy.bottomRoom = inset
         return copy
     }
 
@@ -627,11 +664,15 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
     var onSelect: (@MainActor (Item) -> Void)?
     var selectable: ((Item) -> Bool)?
     var onAway: (@MainActor (Bool) -> Void)?
+    var onDragBegan: (@MainActor () -> Void)?
     var contextMenu: ((Item) -> UIMenu?)?
     var canEdit: ((Item) -> Bool)?
     var isEditing = false
     var holdsReorders = false
     var control: PagedListControl<Item.ID>?
+    var uikitContent: ((Item) -> any UIContentConfiguration)?
+    var uikitHeight: ((Item, CGFloat) -> CGFloat?)?
+    var bottomRoom: CGFloat = 0
 
     @MainActor
     func makeController() -> PagedListController<Item, Row> {
@@ -663,6 +704,7 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         controller.onSelect = onSelect
         controller.selectable = selectable
         controller.onAway = onAway
+        controller.onDragBegan = onDragBegan
         controller.contextMenu = contextMenu
         controller.canEdit = canEdit
         controller.holdsReorders = holdsReorders
@@ -673,10 +715,13 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         controller.showNewest = showNewest
         controller.probe = probe
         controller.cachesHeights = cachesHeights
+        controller.uikitContent = uikitContent
+        controller.uikitHeight = uikitHeight
         controller.pinning = pinning ?? (direction == .up ? .ridesBottomEdge : .keepsRows)
         controller.animatesNewest = animatesNewest
         controller.prefetch = prefetch
         controller.cancelPrefetch = cancelPrefetch
+        controller.bottomRoom = bottomRoom
         if controller.newest.beyondWindow != beyondWindow { controller.newest.beyondWindow = beyondWindow }
         controller.setRefresh(refresh)
         if listHeader != nil || listFooter != nil { controller.redrawChrome() }
@@ -695,6 +740,7 @@ struct PagedListRepresentable<Item: Identifiable & Equatable, Row: View>: UIView
 
     func updateUIView(_ view: PagedListCollectionView, context: Context) {
         config.apply(to: context.coordinator)
+        context.coordinator.applyBottomRoom()
     }
 }
 
@@ -718,6 +764,7 @@ struct PagedListHostRepresentable<Item: Identifiable & Equatable, Row: View>: UI
         host.setAccessory(accessory, background: accessoryBackground, followsKeyboard: followsKeyboard)
         host.setIndicator(indicator, direction: config.direction)
         host.setOverlay(overlay)
+        host.setBottomRoom(config.bottomRoom)
         config.apply(to: context.coordinator)
     }
 }
