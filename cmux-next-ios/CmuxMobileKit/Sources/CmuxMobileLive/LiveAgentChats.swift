@@ -147,7 +147,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
                     }
                     if let closed = channel.closedBy, closed.code != "eof" { throw Self.chatMoveRefusal(closed) }
                     if Self.chatMoveStarted(bytes) { return }
-                    throw WorkspaceCreationError("The Mac didn't start the move. Try again.", isForPerson: true)
+                    throw WorkspaceCreationError("The Mac didn't start the move.", isForPerson: true)
                 }
                 group.addTask {
                     try await Task.sleep(for: timeout)
