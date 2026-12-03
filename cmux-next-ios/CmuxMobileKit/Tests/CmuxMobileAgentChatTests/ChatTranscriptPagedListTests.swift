@@ -81,15 +81,17 @@ import UIKit
         let list = transcript.controller.transcriptList
         let shown = list.visibleRowIDs
         try #require(!shown.isEmpty)
+        let cellsBefore = Dictionary(uniqueKeysWithValues: shown.compactMap { id in list.cell(for: id).map { (id, ObjectIdentifier($0)) } })
+        let applies = list.snapshotApplies
         let replay = AgentChatStore(source: SmoothChatTests.Silent())
         replay.nextFrame = nil
         replay.apply(.batch((0..<60).flatMap { SmoothChatTests.turn($0) }))
         list.show(store: replay)
         transcript.settle()
+        #expect(list.snapshotApplies > applies, "the replaced session's rows are applied again")
+        let kept = list.visibleRowIDs.filter { id in list.cell(for: id).map { cellsBefore[id] == ObjectIdentifier($0) } ?? false }
         #expect(!list.visibleRowIDs.isEmpty, "the replayed session shows rows")
-        for id in list.visibleRowIDs {
-            #expect(list.cell(for: id) != nil, "row \(id) on screen has a cell")
-        }
+        #expect(kept.isEmpty, "rows \(kept) still show the old session's cells")
     }
 
     @Test func anOlderPageAboveAReaderMovesNothingTheyRead() throws {
