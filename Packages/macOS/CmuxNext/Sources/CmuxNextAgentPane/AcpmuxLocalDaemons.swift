@@ -11,8 +11,8 @@ import os
 ///   bundled one settles (``mark(home:restarting:)``);
 /// - the daemons (by pid) a person asked to replace with Restart acpmux, while that runs
 ///   (``AcpmuxSocketOwner/takeOver(environment:owner:daemons:)``): two clicks never stop two;
-/// - the stops this launch made of each home's daemon by itself, to cap their rate
-///   (``claimAutomaticStop(home:pid:why:at:)``).
+/// - the stops this launch made of each home's daemon by itself, and the daemons it started there,
+///   to cap their rate (``claimAutomaticStop(home:pid:why:at:)``, ``launch(_:adoption:at:)``).
 public nonisolated final class AcpmuxLocalDaemons: Sendable {
     /// Homes (standardized paths) whose daemon a handoff is stopping.
     private let restartingHomes = Mutex<Set<String>>([])
@@ -101,18 +101,47 @@ public nonisolated final class AcpmuxLocalDaemons: Sendable {
     /// launch made ``automaticStopLimit`` of them within ``automaticStopWindow`` already, and the
     /// caller then keeps the daemon that runs. A claim counts whether or not the stop then happens.
     func claimAutomaticStop(home: URL, pid: Int32, why: String, at now: ContinuousClock.Instant = .now) -> Bool {
+        let claimed = Self.claim(automaticStops, home: home, limit: Self.automaticStopLimit, at: now)
+        if !claimed {
+            Self.logger.error("acpmux \(pid) \(why, privacy: .public), but this launch stopped the daemon of \(home.path, privacy: .public) \(Self.automaticStopLimit) times in the last \(String(describing: Self.automaticStopWindow), privacy: .public); it keeps running")
+        }
+        return claimed
+    }
+
+    /// At most this many daemons of one home this launch starts within ``automaticStopWindow``,
+    /// whatever ended the ones before: a handoff, a crash, a daemon that exits as soon as it is up.
+    /// A launch starts one in normal life; past the cap the lookup fails with the reason, and the
+    /// pane asks again later (its own backoff) instead of starting one more each time.
+    static let startLimit = 10
+
+    /// When this launch started each home's daemon (standardized paths), within the window.
+    private let starts = Mutex<[String: [ContinuousClock.Instant]]>([:])
+
+    /// Starts `environment`'s daemon (``AcpmuxDaemonLauncher/launchReporting(_:deadline:adoption:)``)
+    /// within ``startLimit``: past it, throws ``AcpmuxDaemonLauncher/Failure/refused(_:)`` and starts
+    /// nothing. A start a person's restart asked for (``stoppedByPerson(home:at:)``) always runs.
+    func launch(_ environment: AcpmuxEnvironment, adoption: AcpmuxAdoptionGate,
+                at now: ContinuousClock.Instant = .now) async throws -> AcpmuxDaemonLauncher.Launched {
+        let byPerson = stoppedByPerson(home: environment.home, at: now)
+        guard Self.claim(starts, home: environment.home, limit: byPerson ? .max : Self.startLimit, at: now) else {
+            let why = "this app started it \(Self.startLimit) times in 10 minutes; it starts again later, or on Restart acpmux"
+            Self.logger.error("acpmux of \(environment.home.path, privacy: .public) not started: \(why, privacy: .public)")
+            throw AcpmuxDaemonLauncher.Failure.refused(why)
+        }
+        return try await AcpmuxDaemonLauncher.launchReporting(environment, adoption: adoption)
+    }
+
+    /// Adds `now` to `home`'s times in `table` unless `limit` of them fall within ``automaticStopWindow``.
+    private static func claim(_ table: borrowing Mutex<[String: [ContinuousClock.Instant]]>, home: URL, limit: Int,
+                              at now: ContinuousClock.Instant) -> Bool {
         let path = home.standardizedFileURL.path
-        let claimed = automaticStops.withLock { stops in
-            var recent = (stops[path] ?? []).filter { now - $0 < Self.automaticStopWindow }
-            defer { stops[path] = recent.isEmpty ? nil : recent }
-            guard recent.count < Self.automaticStopLimit else { return false }
+        return table.withLock { times in
+            var recent = (times[path] ?? []).filter { now - $0 < automaticStopWindow }
+            defer { times[path] = recent.isEmpty ? nil : recent }
+            guard recent.count < limit else { return false }
             recent.append(now)
             return true
         }
-        if !claimed {
-            Self.logger.error("acpmux \(pid) \(why, privacy: .public), but this launch stopped the daemon of \(path, privacy: .public) \(Self.automaticStopLimit) times in the last \(String(describing: Self.automaticStopWindow), privacy: .public); it keeps running")
-        }
-        return claimed
     }
 
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-pane.acpmux")
