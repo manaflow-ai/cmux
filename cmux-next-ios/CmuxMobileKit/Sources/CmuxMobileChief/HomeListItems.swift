@@ -384,7 +384,7 @@ final class HomeRowsSource: PagedListSource {
 @MainActor
 final class HomeRowsList {
     /// Rows held in memory at most (``PagedListMemory/window(_:)``; paging-design.md §6.7).
-    static let window = 200
+    static let window = 500
 
     /// What makes a list a new one.
     struct Key: Hashable {
