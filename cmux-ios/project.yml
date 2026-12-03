@@ -10,11 +10,19 @@ settings:
     CMUX_TAG: ""
     CMUX_DISPLAY_NAME: cmux
     CMUX_SOURCE_COMMIT: ""
+    # Which sign-in project the build uses (CmuxAuth AuthEnvironment): Debug signs in to
+    # development, where dev Macs and staging data live; Release to production.
+    CMUX_AUTH_ENVIRONMENT: production
     MARKETING_VERSION: 2.0.0
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "6.0"
     DEVELOPMENT_TEAM: 7WLXT3NR37
+  configs:
+    Debug:
+      CMUX_AUTH_ENVIRONMENT: development
 packages:
+  CmuxAuth:
+    path: Packages/CmuxAuth
   CmuxFeatures:
     path: Packages/CmuxFeatures
   CmuxCore:
@@ -33,6 +41,7 @@ targets:
       - package: CmuxFeatures
         product: AppShell
       - package: CmuxCore
+      - package: CmuxAuth
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.cmux.mobile$(CMUX_TAG)
@@ -51,6 +60,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CmuxSourceCommit: $(CMUX_SOURCE_COMMIT)
+        CmuxAuthEnvironment: $(CMUX_AUTH_ENVIRONMENT)
         LSRequiresIPhoneOS: true
         ITSAppUsesNonExemptEncryption: false
         CADisableMinimumFrameDurationOnPhone: true

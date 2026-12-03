@@ -54,7 +54,9 @@ public struct CodeField: View {
         ZStack {
             TextField("", text: Binding(get: { code }, set: { code = Self.normalized($0, length: length) }))
                 .textContentType(.oneTimeCode)
-                .keyboardType(.numberPad)
+                .keyboardType(.asciiCapable)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
                 .focused($isFocused)
                 .frame(width: 1, height: 1)
                 .opacity(0.02)
@@ -82,8 +84,8 @@ public struct CodeField: View {
             .overlay { shape.strokeBorder(theme.colors.label, lineWidth: isCurrent ? 2 : 0) }
     }
 
-    /// Keeps the first `length` ASCII digits of what was typed, pasted or autofilled.
+    /// Keeps the first `length` ASCII letters and digits of what was typed, pasted or autofilled, uppercased.
     public static func normalized(_ text: String, length: Int) -> String {
-        String(text.filter { $0.isASCII && $0.isNumber }.prefix(length))
+        String(text.uppercased().filter { $0.isASCII && ($0.isNumber || $0.isLetter) }.prefix(length))
     }
 }

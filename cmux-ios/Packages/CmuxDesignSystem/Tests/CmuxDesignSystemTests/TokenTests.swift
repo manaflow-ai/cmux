@@ -42,8 +42,8 @@ import Testing
         #expect(metrics.sidebarWidth(forScreenWidth: 1000) == 360)
     }
 
-    @Test func codeFieldKeepsDigitsOnly() {
-        #expect(CodeField.normalized("12a-34 5678", length: 6) == "123456")
+    @Test func codeFieldKeepsLettersAndDigits() {
+        #expect(CodeField.normalized("12a-b4 5678", length: 6) == "12AB45")
     }
 
     @Test func emojiDetection() {
