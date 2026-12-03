@@ -213,7 +213,14 @@ async fn cloud_only_moves_the_chat_to_a_fresh_machine() {
     left_here(&mut src, &id).await;
     let ran = calls(scratch.path());
     assert_eq!(ran.len(), 2, "{ran:?}");
-    assert_eq!(ran[0], ["vm", "new", "--wait", "--json"]);
+    // The machine is named and keyed after the move, so a daemon restarted mid-create adopts it
+    // rather than starting a second one (`place_move::cloud_new_words`).
+    assert_eq!(ran[0][..4], ["vm", "new", "--wait", "--json"], "{ran:?}");
+    assert_eq!(ran[0].len(), 8, "{ran:?}");
+    assert_eq!(ran[0][4], "--name", "{ran:?}");
+    assert_eq!(ran[0][6], "--idempotency-key", "{ran:?}");
+    let move_id = ran[0][7].strip_prefix("place-move-").expect("a move's create key");
+    assert_eq!(ran[0], acpmux::place_move::cloud_new_words(move_id));
     assert_eq!(ran[1], ["move", id.as_str(), "--to", "vm:m-fake", "--json"]);
     let on_source = lines(&mut src, &id).await;
     assert_eq!(on_source.len(), 1, "{on_source:?}");
