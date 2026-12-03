@@ -166,7 +166,6 @@ import {
   type TurnEndCapture,
   type TurnEndFold,
 } from "./conversation/turnEndFold";
-import { foldsSnapping } from "./conversation/transcriptView";
 import { BACKGROUND_TURN } from "./conversation/backgroundTurns";
 import { installGutterSelect, type HeldRow } from "./conversation/gutterSelect";
 import { isEditRow } from "./turnChanges/sessionRows";
@@ -2806,9 +2805,7 @@ function TranscriptView({
       // one smooth motion."
       const sendGaveRoom =
         dockCardRef.current < cardBefore - 0.5 && performance.now() < sendRiseUntil.current && !(sendClockMs(rows) > 0);
-      // A stack an attach page changed (a restart's tray, an ask that came while no one watched) is
-      // history: the rows take their place at once (transcriptView `foldsSnapping`).
-      const ms = Math.abs(delta) < 0.5 || sendGaveRoom || foldsSnapping() ? 0 : foldMs(rows);
+      const ms = Math.abs(delta) < 0.5 || sendGaveRoom ? 0 : foldMs(rows);
       if (!(ms > 0)) return;
       const move = rows.animate([{ translate: `0 ${delta}px` }, { translate: "0 0" }], {
         duration: ms,
@@ -3154,8 +3151,8 @@ function TranscriptView({
         // own scroll waited on (transcript-animation-rules.md, "caused or watched"). A chat opened at
         // the end of a short tail (a restart's kept tail, a cold open) sits that near its top with no
         // input at all, and the pages it reads behind it are history the reader already saw: they
-        // draw in place (Leo, 2026-11-22: "the crazy fucking stupid folding animations somehow replay
-        // even though these messages had already been seen by me").
+        // draw in place (Leo, 2026-11-22: "folding animations somehow replay even though these messages
+        // had already been seen by me").
         olderLate =
           olderLate ?? (readerAt.current > openedTick && readerAtLoadedTop(ref.current, olderRoom.current?.room ?? 0));
         if (olderLate) olderRows.add(row.id);

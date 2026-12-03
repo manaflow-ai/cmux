@@ -319,7 +319,11 @@ await requireBrowserLane("agent-pane-restart-settled-motion.test.ts", async () =
           ...(stack ? { stack } : {}),
         });
       };
-      addEventListener("transitionrun", (event) => push("transition", event.target, event.propertyName), true);
+      addEventListener(
+        "transitionrun",
+        (event) => push("transition", event.target, (event as TransitionEvent).propertyName),
+        true,
+      );
       addEventListener(
         "animationstart",
         (event) => {
@@ -327,9 +331,9 @@ await requireBrowserLane("agent-pane-restart-settled-motion.test.ts", async () =
           const style = getComputedStyle(target);
           const names = style.animationName.split(",").map((value) => value.trim());
           const counts = style.animationIterationCount.split(",").map((value) => value.trim());
-          const index = Math.max(0, names.indexOf(event.animationName));
+          const index = Math.max(0, names.indexOf((event as AnimationEvent).animationName));
           if ((counts[index] ?? counts[0]) === "infinite") return;
-          push("css", target, event.animationName);
+          push("css", target, (event as AnimationEvent).animationName);
         },
         true,
       );
@@ -456,8 +460,11 @@ await requireBrowserLane("agent-pane-restart-settled-motion.test.ts", async () =
     );
 
   // The real chat: at rest at the quit; a turn running at the quit and still running at the restart;
-  // a turn running at the quit that went on (tools, subagents finishing) while the app was closed.
-  for (const scenario of ["replay-idle", "replay-running", "replay-went-on", "replay-ended"] as const)
+  // a turn running at the quit that went on (tools, subagents finishing) while the app was closed;
+  // one that ended while it was closed.
+  type Replay = "replay-idle" | "replay-running" | "replay-went-on" | "replay-ended";
+  const replays: readonly Replay[] = ["replay-idle", "replay-running", "replay-ended"];
+  for (const scenario of replays)
     test.each(engines.map(([name]) => name))(
       `%s: a restarted real chat draws settled, no row animates (${scenario})`,
       async (name) => {
