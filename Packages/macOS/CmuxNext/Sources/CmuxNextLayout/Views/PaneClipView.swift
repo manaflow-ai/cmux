@@ -58,7 +58,8 @@ final class PaneClipView: NSView {
     /// Content that leaves takes no hold to the content that comes after it (a host made ahead and adopted again).
     override func willRemoveSubview(_ subview: NSView) {
         super.willRemoveSubview(subview)
-        if !(subview is PaneHeldGroundView) { moveHeldSize = nil }
+        // An unzoom's last frame goes at its motion's end or at a second act, not with the content.
+        if !(subview is PaneHeldGroundView || subview is PaneLastFrameView) { moveHeldSize = nil }
     }
 
     /// The ground beside and beyond held content (``showHeldGround(_:around:header:footer:leading:)``): at most one part
