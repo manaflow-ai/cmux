@@ -434,6 +434,14 @@ actor FrameCounter {
         #expect(emulator.avdName == "Pixel_9")
         #expect(emulator.avdID != "Pixel_9")
         #expect(emulator.avdID.contains(":"))
+        #expect(!emulator.hasKnownAVD)
+        // Restore and open match by ID; the placeholder must never match, even itself.
+        #expect(RunningEmulator.instance(of: emulator.avdID, in: [emulator]) == nil)
+        #expect(RunningEmulator.instance(of: "Pixel_9", in: [emulator]) == nil)
+        let known = try #require(RunningEmulator.parse(
+            discoveryFile: "grpc.port=8556\nport.serial=5556\navd.id=Pixel_9\n", pid: 43
+        ))
+        #expect(RunningEmulator.instance(of: "Pixel_9", in: [emulator, known]) == known)
     }
 
     @Test func discoveryRejectsInvalidPidsAndPorts() {

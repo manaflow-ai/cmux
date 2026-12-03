@@ -92,7 +92,7 @@ public final class AndroidEmulatorPaneCoordinator {
         self.preferredAVDID = preferredAVDID
         refreshDevices()
         if let preferredAVDID {
-            if let running = runningEmulators.first(where: { $0.avdID == preferredAVDID }) {
+            if let running = RunningEmulator.instance(of: preferredAVDID, in: runningEmulators) {
                 attach(to: running)
             } else if bootIfNeeded {
                 start(avdID: preferredAVDID)
@@ -118,7 +118,7 @@ public final class AndroidEmulatorPaneCoordinator {
             connect(to: owned.emulator)
             return
         }
-        if let running = runningEmulators.first(where: { $0.avdID == avdID }) {
+        if let running = RunningEmulator.instance(of: avdID, in: runningEmulators) {
             attach(to: running)
             return
         }
@@ -163,7 +163,8 @@ public final class AndroidEmulatorPaneCoordinator {
         if let owned, owned.emulator.pid != running.pid {
             shutDownOwnedEmulator()
         }
-        preferredAVDID = running.avdID
+        // An emulator without a known AVD is never saved for restore to match again.
+        preferredAVDID = running.hasKnownAVD ? running.avdID : nil
         connect(to: running)
     }
 

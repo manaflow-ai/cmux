@@ -15,6 +15,17 @@ public struct RunningEmulator: Sendable, Equatable, Identifiable, Codable {
     public var grpcToken: String?
 
     public var id: Int32 { pid }
+
+    static let unknownAVDPrefix = "unknown-avd:"
+
+    /// False when the discovery record named no AVD and `avdID` is a placeholder.
+    public var hasKnownAVD: Bool { !avdID.hasPrefix(Self.unknownAVDPrefix) }
+
+    /// The running instance of `avdID`, for automatic attachment. Never matches an
+    /// emulator whose AVD is unknown, even by its placeholder ID.
+    public static func instance(of avdID: String, in emulators: [RunningEmulator]) -> RunningEmulator? {
+        emulators.first { $0.hasKnownAVD && $0.avdID == avdID }
+    }
     public var adbSerial: String { "emulator-\(consolePort)" }
 
     public init(pid: Int32, avdID: String, avdName: String, grpcPort: Int, consolePort: Int, grpcToken: String?) {
@@ -41,7 +52,7 @@ public struct RunningEmulator: Sendable, Equatable, Identifiable, Codable {
             // Without `avd.id` the AVD is unknown. A display name could equal another AVD's
             // ID, so use a placeholder no AVD ID can match (they never contain ":"); the
             // emulator is then attachable only explicitly, never by ID.
-            avdID: values["avd.id"].flatMap { $0.isEmpty ? nil : $0 } ?? "unknown-avd:\(pid)",
+            avdID: values["avd.id"].flatMap { $0.isEmpty ? nil : $0 } ?? "\(unknownAVDPrefix)\(pid)",
             avdName: values["avd.name"] ?? values["avd.id"] ?? "Android Emulator",
             grpcPort: grpc,
             consolePort: console,
