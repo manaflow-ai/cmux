@@ -1079,15 +1079,21 @@ mod driver_cut {
             _ => {}
         }
         // The CLI ends (cut, or on its own when its daemon went): bounded.
-        let ended = tokio::time::timeout(Duration::from_secs(60), child.wait()).await;
-        if ended.is_err() {
+        // Its output names the path it ended by (an abort, an unresolved finish), for a failure.
+        let Ok(ended) =
+            tokio::time::timeout(Duration::from_secs(60), child.wait_with_output()).await
+        else {
             return Err("the move CLI still runs 60 s after the cut".into());
-        }
-        drop(child);
+        };
+        let said = ended.map_or_else(
+            |e| format!("cut CLI: {e}"),
+            |out| format!("cut CLI {}: {}", out.status, String::from_utf8_lossy(&out.stderr)),
+        );
+        let said = |why: String| format!("{why}; {said}");
 
-        let (live, settled) = settle(sides, &id).await?;
+        let (live, settled) = settle(sides, &id).await.map_err(said)?;
         let outcome = if live == a { "stayed" } else { "landed" };
-        healthy(sides, live, &id, &mut want, "cut").await?;
+        healthy(sides, live, &id, &mut want, "cut").await.map_err(said)?;
 
         // Resume: the move again, from where the chat is, to the other side.
         let (from, to) = (live, 1 - live);
