@@ -658,6 +658,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var placing = false
     /// Rows are landing at the newest end of an `.up` list (the spring takes it there, not a jump).
     private var arriving = false
+    /// Rows are landing at the top of a `.down` list that follows it, which stays there (``pinTop()``).
+    private var pinningTop = false
     /// The status bar's scroll to top is running: it moves the list on purpose.
     private var scrollingToTop = false
     private var lastReported: Item.ID?
@@ -1181,9 +1183,16 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // then land out of view, and slide in when the finger lifts or the fling ends at the newest
         // end (the spring never fights the scroll).
         let follows = followsNewest && !collectionView.isTracking && !collectionView.isDecelerating
-        // A `.down` list following its newest row keeps the rows in place too, then slides to the
-        // new top; an `.up` one slides to the new bottom (the rows below the reader are new).
-        let slidesDown = direction == .down && follows && arrivals > 0 && animates
+        // A `.down` list following its newest row at rest stays at its top: the new rows show there,
+        // the ones read move down under them, as UIKit's table did. Holding the old rows and sliding to
+        // the new top left the list off its top for each arrival, and UIKit's own offset restore inside
+        // the apply moved it by the new rows' height first: the list counted itself away from its newest
+        // row (its window shrank) and, with a row a second, never got back (I8-7, the Feed's trace:
+        // `rest move 0->242` inside the apply, then away at 363-455 pt).
+        let pinsTop = direction == .down && follows && arrivals > 0 && !spring.isRunning
+        // Mid-slide (the indicator's jump to the top), it keeps the rows in place and the slide goes on
+        // to the new top; an `.up` one slides to the new bottom (the rows below the reader are new).
+        let slidesDown = direction == .down && follows && arrivals > 0 && animates && !pinsTop
         // An `.up` list at its newest row stays on it after each layout pass, except while rows arrive
         // and its slide runs: then it keeps its rows too, so a page or rows landing or leaving above
         // (a full window dropping its oldest row) don't move them (rows that arrive below move
@@ -1243,10 +1252,16 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // No diff animation: a page lands out of view, or under a reader who stays put; rows that
         // arrive at the newest end slide in on the list's spring below. A reorder at rest at the top
         // slides on the collection view's own move animation (the place is taken again after it).
-        if slides { kept = nil }
+        if slides || pinsTop { kept = nil }
+        // UIKit's move of the offset inside the apply (it keeps the old first row) is not the reader
+        // leaving the top: the indicator's away state waits for the pin below.
+        pinningTop = pinsTop
         dataSource.apply(snapshot, animatingDifferences: slides)
+        if pinsTop { pinTop() }
         if !changedHeads.isEmpty { redrawHeads(Set(changedHeads)) }
         collectionView.layoutIfNeeded()
+        if pinsTop { pinTop() }
+        pinningTop = false
         arriving = false
         // Rows that came or went: put the reader back now, also mid-fling (an `.up` list's older page
         // lands above a reader who is still scrolling into it).
@@ -1268,10 +1283,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         loaded = true
         // The state this update leaves is what the next frame draws: measure it once, here. A slide
-        // at the top is the reorder itself, seen by the reader, not a shift of what they read.
-        if slides { shiftSample = nil }
+        // at the top is the reorder itself, seen by the reader, not a shift of what they read; so are
+        // new rows at the top of a `.down` list that stays there.
+        if slides || pinsTop { shiftSample = nil }
         sampleShift(from: "update")
-        if arrivals > 0 {
+        if pinsTop {
+            // At the top, with the new rows above the ones read: nothing to slide to, nothing to count.
+            updateAway()
+        } else if arrivals > 0 {
             if follows {
                 if animates {
                     spring.run(from: collectionView.contentOffset.y)
@@ -1797,6 +1816,15 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         moveOffset(to: newestOffset)
     }
 
+    /// Puts a `.down` list that follows its newest row back at its top after UIKit's own offset
+    /// restore inside an update moved it (it keeps the old first row): a correction, as the reader
+    /// never left the top.
+    private func pinTop() {
+        let delta = newestOffset - collectionView.contentOffset.y
+        guard abs(delta) > 0.01 else { return }
+        correctOffset(by: delta)
+    }
+
     /// Keeps an `.up` list that follows its newest row on it after a layout pass. Riding the bottom
     /// edge (the keyboard, a composer that grew) is the list's own move; the rest cancels what moved
     /// the newest row (a page or a row above that changed the content's height), a correction: the
@@ -2248,7 +2276,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             if followsNewest, !wasFollowing { newest.arrived = 0 }
             if onReading != nil, let id = readingRowID() { report(id) }
         }
-        updateAway()
+        if !pinningTop { updateAway() }
         readAheadIfNear()
     }
 
