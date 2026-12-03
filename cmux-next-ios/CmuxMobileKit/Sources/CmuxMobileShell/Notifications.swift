@@ -193,6 +193,7 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
     private var apnsObserver: APNsActivationObserver?
 
     public func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        LaunchMarks.shared.mark("did_finish_launching")
         UNUserNotificationCenter.current().delegate = self
         // The App Group resolves once, off the main thread (its lookup is a synchronous XPC).
         PushAppGroup.prime()
