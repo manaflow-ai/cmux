@@ -3855,6 +3855,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/mux/tests/session_lists/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/tests/snapshot_read/*",
   "cmux-tui/crates/cmux-tui-core/src/output_store/*",
+  "cmux-tui/crates/cmux-tui-core/src/program_resume/*",
   "cmux-tui/crates/cmux-tui-core/src/remote_host/*",
   "cmux-tui/crates/cmux-tui-core/src/request_origin/*",
   "cmux-tui/crates/cmux-tui-core/src/resource/*",
