@@ -4,7 +4,7 @@ import Foundation
 /// cmux-tui/crates/acpmux/src/subagents.rs): native ACP subagent sessions and
 /// Codex collaboration calls alike. `items` is its own transcript.
 public struct AgentSubagent: Identifiable, Hashable, Sendable {
-    public enum State: String, Hashable, Sendable {
+    public enum State: String, Hashable, Sendable, Codable {
         case running, completed, failed, cancelled, disconnected
 
         public var label: String {
