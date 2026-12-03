@@ -80,6 +80,9 @@ env:
 
 jobs:
   phones:
+    environment:
+      name: ci-routing-agent
+      deployment: false
     name: The last 3 TestFlight phone builds
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     # resolve may wait out a whole hour's quota window for the reset (RESET_WAIT_MAX_S in mobile_old_phones.py).
