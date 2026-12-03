@@ -69,6 +69,16 @@ private let noSlide: @Sendable () async -> Bool = { await MainActor.run { UIAcce
         }
 
         var topEdge: CGFloat { -list.adjustedContentInset.top }
+
+        /// Starts the newest-rows slide the way a person does: the list read 1,500 pt down at rest, then
+        /// the indicator's jump. (Rows arriving at the top of a `.down` list at rest no longer slide: it
+        /// stays at its top, I8-7.)
+        func startSlide() {
+            controller.animatesNewest = true
+            list.contentOffset.y = topEdge + 1500
+            settle()
+            controller.newest.jump()
+        }
     }
 
     @Test func aMoveAtRestLeavesTheNewestRowAndRowsArrivingAboveKeepTheReader() throws {
@@ -130,9 +140,8 @@ private let noSlide: @Sendable () async -> Bool = { await MainActor.run { UIAcce
     @Test(.disabled("Reduce Motion: the newest rows jump, no slide runs", noSlide))
     func aRawStepDuringTheNewestSlideIsNotTheReaders() throws {
         let host = Host()
-        host.controller.animatesNewest = true
-        host.controller.update(items: (-3 ..< 200).map { Row(id: $0) }, edge: .end)
-        // The slide starts with the update and runs over the next frames.
+        // The slide starts with the jump and runs over the next frames.
+        host.startSlide()
         try #require(host.controller.isSliding, "the newest-rows slide did not start")
         host.list.contentOffset.y += 7
         #expect(host.controller.followsNewest, "a raw step during the list's own slide counted as the reader leaving")
@@ -148,8 +157,7 @@ private let noSlide: @Sendable () async -> Bool = { await MainActor.run { UIAcce
     func pushesAwayDuringTheNewestSlideStopItAndAreTheReaders(varied: Bool, measured: Bool) throws {
         // Varied: rows not their estimated height, so passes correct the offset between pushes.
         let host = Host(varied: varied)
-        host.controller.animatesNewest = true
-        host.controller.update(items: (-3 ..< 200).map { Row(id: $0) }, edge: .end)
+        host.startSlide()
         try #require(host.controller.isSliding, "the newest-rows slide did not start")
         // A busy simulator may take longer than a display frame per turn.
         host.controller.pushGap = 1
@@ -172,6 +180,7 @@ private let noSlide: @Sendable () async -> Bool = { await MainActor.run { UIAcce
                     "the list moved \(host.list.contentOffset.y - pushed) pt from where the pushes left it")
         }
         #expect(abs(worst) <= 0.5, "the measure reported a \(worst) pt shift for the reader's pushes")
+        // The slide ran from 1,500 pt toward the top: the pushes stopped it well short of the top.
         #expect(pushed > host.topEdge + 100, "the slide held the list near the top: \(pushed - host.topEdge) pt down")
     }
 
