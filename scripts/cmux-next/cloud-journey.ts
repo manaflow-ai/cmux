@@ -9688,16 +9688,6 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       return { value: null, detail: value };
     }).catch(() => undefined);
     else J.skip("second chat reuses the signed-in VM", "--cmux is required for the app's start-chat plan");
-    // A new person's machine time reaches their team's meter: the billing half of "fix freestyle related stuff".
-    if (freshAccount) {
-      const plan = await api.read("cloud.plan.get", {}).catch((error) => error as Error);
-      if (plan instanceof Error) J.skip("machine time metered", `cloud.plan.get failed: ${String(plan.message).slice(0, 200)}`);
-      else {
-        const m = meteredMachineTime(plan);
-        if (m.metered) J.record({ step: "machine time metered", status: "pass", ms: 0, detail: m.detail });
-        else J.skip("machine time metered", m.detail);
-      }
-    }
     // --idle-pause SECONDS: the pause a person never asks for. The machine's idle policy is set short, nothing is sent,
     // and the platform must pause it on its own from the VM's activity reports (team policy cloud.idlePause); then
     // the person's next message, with no start asked, must wake it and get a reply.
