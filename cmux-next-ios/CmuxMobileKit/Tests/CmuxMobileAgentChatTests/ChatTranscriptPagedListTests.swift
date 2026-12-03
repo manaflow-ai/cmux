@@ -10,7 +10,7 @@ import UIKit
 /// reader is back on the newest one.
 @MainActor
 @Suite(.serialized) struct ChatTranscriptPagedListTests {
-    struct Transcript {
+    @MainActor struct Transcript {
         let controller: ChatTranscriptController
         let store: AgentChatStore
         let source: SmoothChatTests.Silent
