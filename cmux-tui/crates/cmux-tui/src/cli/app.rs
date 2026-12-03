@@ -34,7 +34,7 @@ pub(super) use run::{
 
 mod agent_open;
 mod batch;
-mod call;
+pub(super) mod call;
 mod chat_memory;
 mod chat_perf;
 mod classic;
@@ -834,6 +834,22 @@ pub(super) fn run_action(
             }
         }
     }
+    // A flag the action does not take is a usage error here, with the action's usage, before any
+    // app is reached (cmux-power-mode FEEDBACK.md 2: `action run app.install --arg app=...` once
+    // ran with an argument it did not take). The app refuses it too, but only as `invalid_params`
+    // once connected. An action the catalog does not know (an extension's, a newer app's) goes as
+    // typed.
+    if let Some(key) =
+        arguments.keys().find(|key| super::action_hint::refuses_argument(action, key))
+    {
+        return Err(UsageError::new(
+            messages
+                .unknown_action_argument
+                .replace("{flag}", &format!("--{}", super::action_hint::flag_name(key)))
+                .replace("{action}", action)
+                .replace("{usage}", &super::app_action_help::usage_hint(action)),
+        ));
+    }
     if !arguments.is_empty() {
         params.insert("args".into(), Value::Object(arguments));
     }
@@ -902,7 +918,15 @@ pub(super) fn run_pane_record(global: &GlobalArgs, args: &[String]) -> Option<i3
 
 /// One `action.run` of a CLI action; `None` if no app/action (caller reports usage).
 pub(super) fn run_cli_action(global: &GlobalArgs, name: &str, args: &[String]) -> Option<i32> {
-    let command = run_action(name, args, ActionName::Cli).ok()?;
+    let command = match run_action(name, args, ActionName::Cli) {
+        Ok(command) => command,
+        // A cataloged verb's own usage error, never "unknown resource scope" (the caller's
+        // fallback once printed that for `apps install REF` with a stray word or flag).
+        Err(error) if super::action_hint::offered_app_action(name) => {
+            return Some(failure("usage.invalid", &format!("cmux: {}", error.0), global.output, 2));
+        }
+        Err(_) => return None,
+    };
     if let Some(refusal) = command_refusal(&command) {
         return Some(super::wire::print_operation_error(&refusal, global.output));
     }

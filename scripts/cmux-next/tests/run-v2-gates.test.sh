@@ -62,15 +62,15 @@ grep -q '^v2 gates: failed before writing a measure: cargo test .* family_page_g
 # repo's acpmux-lib gates sit in builds once, and each gate runs in its shard's build.
 lib_calls=$(grep -- '-p acpmux --lib' "$CARGO_CALLS")
 [[ -n $lib_calls ]] || fail "acpmux-lib ran nothing" "$(cat "$CARGO_CALLS")"
-if grep -q 'shard=$' <<<"$lib_calls"; then fail "an acpmux-lib build compiled every shard" "$lib_calls"; fi
+if grep -q 'shard=$' < <(printf '%s\n' "$lib_calls"); then fail "an acpmux-lib build compiled every shard" "$lib_calls"; fi
 for shard in hub server cli rest; do
-  [[ $(grep -c "v2_gates_build_only_no_test_matches .*shard=$shard\$" <<<"$lib_calls") -eq 1 ]] \
+  [[ $(grep -c "v2_gates_build_only_no_test_matches .*shard=$shard\$" < <(printf '%s\n' "$lib_calls")) -eq 1 ]] \
     || fail "acpmux-lib shard $shard did not build exactly once" "$lib_calls"
 done
-grep -q " walk_rss_gate .*shard=hub$" <<<"$lib_calls" || fail "a hub gate ran outside the hub shard" "$lib_calls"
-grep -q " hold_attach_gate .*shard=server$" <<<"$lib_calls" || fail "a server gate ran outside its shard" "$lib_calls"
-grep -q " v2_pr08_edition_walk .*shard=rest$" <<<"$lib_calls" || fail "a rest gate ran outside its shard" "$lib_calls"
-if grep -q ' v2_pr07f_usage_request ' <<<"$lib_calls"; then fail "a filter that names no test ran" "$lib_calls"; fi
+grep -q " walk_rss_gate .*shard=hub$" < <(printf '%s\n' "$lib_calls") || fail "a hub gate ran outside the hub shard" "$lib_calls"
+grep -q " hold_attach_gate .*shard=server$" < <(printf '%s\n' "$lib_calls") || fail "a server gate ran outside its shard" "$lib_calls"
+grep -q " v2_pr08_edition_walk .*shard=rest$" < <(printf '%s\n' "$lib_calls") || fail "a rest gate ran outside its shard" "$lib_calls"
+if grep -q ' v2_pr07f_usage_request ' < <(printf '%s\n' "$lib_calls"); then fail "a filter that names no test ran" "$lib_calls"; fi
 grep -q '^v2 gates: acpmux-lib filter v2_pr07f_usage_request names no test' "$TMP/log" \
   || fail "the filter that names no test is not said" "$(cat "$TMP/log")"
 

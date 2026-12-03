@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Hidden browser tabs under the default `browser.hibernation` (unset): which are discarded, what that
-frees, and what a discarded tab costs when it is shown again (process-sharing row 4, Leo 2026-11-14:
-"4 yes").
+"""Hidden browser tabs under critical memory pressure: which are discarded, what that frees, and what a
+discarded tab costs when it is shown again (process-sharing row 4, Leo 2026-11-14: "4 yes").
 
-For each count in --counts (default 1,10,20), a fresh app with no `browser.hibernation` in cmux.json
-(the default; `keepNeighborTabsAwake` 0 so no tab stays awake beside the shown one) opens:
+For each count in --counts (default 1,10,20), a fresh app (`keepNeighborTabsAwake` 0 so no tab stays
+awake beside the shown one) opens:
 
   plain   --counts Chromium tabs, each its own site (its own renderer), with a --heap-mb stand-in heap
   audio   one tab playing a tone that is heard
@@ -18,9 +17,14 @@ and waits up to --wait seconds for the plain tabs to be discarded, measures the 
 shows one discarded plain tab again: the time until the app restored it and until its page answers,
 and whether it came back at its URL and scroll position.
 
+`browser.hibernation` stays unset (the default) unless --expect-discard or --config sets it. Unset, a
+hidden page only freezes and is never discarded on its own, at any pressure (#25791,
+`BrowserHibernationSetting.discardsAutomatically`), so --expect-discard opts in with
+`"hibernation": "moderate"`; a `browser.hibernation` in --config wins.
+
 Prints PERF-TAB-DISCARD lines and, with --out, a JSON report. Verdict (exit 1 on a broken rule): no
-audio, form or pinned tab may be discarded; with --expect-discard, every plain tab must be (the
-default discards); a shown discarded tab must come back at its URL.
+audio, form or pinned tab may be discarded; with --expect-discard, every plain tab must be, and a shown
+discarded tab must come back at its URL.
 
 Usage (a fleet Mac; DEV or bench build, it reads debug.surfaces):
   bench_tab_discard.py --app BUNDLE [--counts 1,10,20] [--heap-mb 40] [--measure 15] [--wait 90]
@@ -52,8 +56,19 @@ def per_tab(phase: dict, kind: str, tabs: int) -> float | None:
     return round(entry.get("footprint_mb", 0) / tabs, 1) if tabs else None
 
 
+# An unset `browser.hibernation` never discards a hidden page on its own (#25791), so a run that expects
+# discards sets it, as the person opts in.
+DISCARD_OPT_IN = {"browser": {"hibernation": "moderate"}}
+
+
+def app_config(extra: dict, expect_discard: bool) -> dict:
+    """The run's cmux.json: no neighbor kept awake, discards opted in for --expect-discard, then --config."""
+    base = {"browser": {"keepNeighborTabsAwake": 0}}
+    return bm.merged(bm.merged(base, DISCARD_OPT_IN) if expect_discard else base, extra)
+
+
 def run_count(args, bundle: str, count: int, ports: list[int]) -> dict:
-    config = bm.merged({"browser": {"keepNeighborTabsAwake": 0}}, json.loads(args.config))
+    config = app_config(json.loads(args.config), args.expect_discard)
     bp.wipe_state(bundle)
     pid, sock, scratch = bm.launch(bundle, config)
     app = bm.App(bundle, sock)
@@ -89,7 +104,7 @@ def run_count(args, bundle: str, count: int, ports: list[int]) -> dict:
         kept = {"audio": audio, "form": form, "pinned": pinned}
         report.update({"plain": plain, "kept": kept, "audible": audible, "typed": typed})
         print(f"PERF-TAB-DISCARD-SETUP count={count} plain={len(plain)} audible={audible} typed={json.dumps(typed)} "
-              f"pinned={bool(pinned)}", flush=True)
+              f"pinned={bool(pinned)} hibernation={json.dumps(config['browser'].get('hibernation', 'unset'))}", flush=True)
         # Agent grace (30 s after the bench's script calls) passes first, as for the person's own tabs.
         # sleep-ok: the app's own 30 s agent-grace timer after the script calls has to run out; no state reports its end
         time.sleep(35)
@@ -163,7 +178,8 @@ def main() -> int:
     parser.add_argument("--measure", type=float, default=15)
     parser.add_argument("--wait", type=float, default=90, help="seconds to wait for the plain tabs under pressure")
     parser.add_argument("--config", default="{}", help="extra cmux.json settings (JSON)")
-    parser.add_argument("--expect-discard", action="store_true", help="fail unless every plain tab was discarded")
+    parser.add_argument("--expect-discard", action="store_true",
+                        help="opt in to discards (browser.hibernation moderate); fail unless every plain tab was discarded")
     parser.add_argument("--out")
     args = parser.parse_args()
     if sys.platform != "darwin":

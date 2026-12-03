@@ -9,7 +9,7 @@ import Testing
 /// that shows it (a reopened, duplicated or restored screen), and with no work for the screens that stay hidden.
 /// Every test here is the clock: no display link ticks.
 @MainActor
-@Suite(.closesItsWindows)
+@Suite(.closesItsWindows, .inTreePagesOff)
 struct ScreenSwitchFollowUpTests {
     /// Pane content that hears how its chrome changes (`PaneContentChrome.setChromeEmphasis`).
     final class Content: NSView, PaneContentChrome {

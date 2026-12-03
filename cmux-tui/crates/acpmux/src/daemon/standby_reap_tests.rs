@@ -58,3 +58,32 @@ fn a_job_whose_program_is_gone_is_superseded() {
     let old = Path::new("/tmp/gone/acpmux");
     assert!(superseded(Some(old), None).is_some());
 }
+
+/// The look's next wake: the home's login plist, and each running job's program file once.
+#[test]
+fn the_plist_and_each_running_program_are_watched_in_their_folders() {
+    let home = Path::new("/h/.acpmux");
+    let app = PathBuf::from("/Applications/cmux.app/Contents/Resources/bin/acpmux");
+    let (files, dirs) = watched(home, &[app.clone(), app.clone()]);
+    assert_eq!(files, vec![home.join(PLIST), app.clone()]);
+    assert_eq!(dirs, vec![home.to_path_buf(), app.parent().unwrap().to_path_buf()]);
+    // No job seen running: only the plist, so an idle daemon alone in its home waits on one folder.
+    assert_eq!(watched(home, &[]).1, vec![home.to_path_buf()]);
+}
+
+/// A stamp tells the watched file's own change from a sibling's.
+#[test]
+fn a_stamp_changes_with_the_file_not_its_siblings() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(PLIST);
+    assert_eq!(stamp(&file), None);
+    std::fs::write(&file, "a").unwrap();
+    let first = stamp(&file);
+    assert!(first.is_some());
+    std::fs::write(dir.path().join("other"), "b").unwrap();
+    assert_eq!(stamp(&file), first);
+    let next = dir.path().join("next");
+    std::fs::write(&next, "ab").unwrap();
+    std::fs::rename(&next, &file).unwrap();
+    assert_ne!(stamp(&file), first);
+}
