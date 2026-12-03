@@ -421,12 +421,11 @@ try:
         pages = rpc("debug.cef_pages")
         with open(os.path.join(opts.out, f"round{index + 1}-pages.json"), "w") as f:
             json.dump(pages, f, indent=1)
-        # The closed tab's page must be gone: a page B left in Chromium is the active tab of the pane's window,
-        # so the pane shows it in page A's place (A's own page reads as kept, hidden behind it).
-        # A and B share a site; `debug.cef_pages` gives an origin without its port: one page of it (A) must be left.
-        site = "http://127.0.0.1"
-        left = [p for p in (pages or {}).get("pages") or [] if str(p.get("origin", "")).rstrip("/") == site]
-        check(len(left) == 1, f"{what}: the closed tab's page B is gone ({len(left)} pages of the site: {json.dumps(left)[:300]})")
+        # The closed tab must be gone: its page left in Chromium is the active tab of the pane's window, so the pane
+        # shows it in page A's place. Counted by tabs: an app of the same tag restores tabs of earlier runs (the
+        # same site, another port), and `debug.cef_pages` gives an origin without its port.
+        left = tabs()
+        check(len(left) == count, f"{what}: the closed tab is gone ({len(left)} tabs, {count} before the click)")
         if shots:
             shots.check(close_sent)
     with open(os.path.join(opts.out, "crashes.json"), "w") as f:
