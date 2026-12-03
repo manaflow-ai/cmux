@@ -27,7 +27,14 @@
 //!   view.
 //! - `project`: a view request's rows on the shown document as the sections
 //!   the app's list draws (`sidebar_doc::project`); its rows become the last
-//!   view's, as `view`'s do.
+//!   view's, as `view`'s do. With `"delta": true` the reply is
+//!   `{"gen": n, "delta": {...}}` (`sidebar_doc::project_delta`: only what
+//!   changed since the projection of generation `since`, the last one this
+//!   mirror answered) or `{"gen": n, "full": projection}` when `since` is not
+//!   that one. A delta request may leave out `live`: the last request's live
+//!   workspaces stand. So one pin costs the bridge the rows it moved, not
+//!   every row (RFD 0226 piece 4). An FFI from before answers the bare
+//!   projection (no `gen`), which the app reads as such.
 //! - `plan`: the ops of New Subgroup or of a remote group on the shown
 //!   document (`sidebar_doc::plan`): `{"ok":true,"ops":[...]}` or
 //!   `{"refusal":"<code>"}`.
@@ -36,12 +43,30 @@ use crate::typed::{CAcceptanceTable, CReply, CRows, Out};
 use cmux_layout_reducer::sidebar_doc::{
     Doc, Item, Op, Section, accept,
     plan::{self, PlanRequest},
-    project, reduce,
-    view::{self, Row, ViewRequest},
+    project::{self, Projection},
+    project_delta, reduce,
+    view::{self, LiveWorkspace, Row, ViewRequest, WindowFilter},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+
+/// `project`'s input: a view request, and for a delta the generation it follows.
+#[derive(Deserialize)]
+struct ProjectRequest {
+    #[serde(default)]
+    delta: bool,
+    #[serde(default)]
+    since: Option<u64>,
+    #[serde(default)]
+    live: Option<Vec<LiveWorkspace>>,
+    #[serde(default)]
+    window: WindowFilter,
+    #[serde(default)]
+    filter: Option<String>,
+    #[serde(default)]
+    collapsed: Option<Vec<String>>,
+}
 
 struct Intent {
     key: String,
@@ -64,6 +89,9 @@ pub struct Mirror {
     /// relaunch never collide with ones the daemon stored earlier.
     local_prefix: String,
     rows: Vec<Row>,
+    /// The last delta `project` (its live workspaces and its answer), at `generation`.
+    projected: Option<(Vec<LiveWorkspace>, Projection)>,
+    generation: u64,
     /// The buffers of the last typed replies (`*_typed`).
     out: Out,
 }
@@ -323,10 +351,47 @@ impl Mirror {
     }
 
     pub fn project(&mut self, input: &[u8]) -> Value {
-        match self.view_rows(input) {
-            Ok(()) => json!(project::project(&self.shown, &self.rows)),
-            Err(e) => e,
+        let request: ProjectRequest = match serde_json::from_slice(input) {
+            Ok(request) => request,
+            Err(e) => return error(e),
+        };
+        if !request.delta {
+            return match self.view_rows(input) {
+                Ok(()) => json!(project::project(&self.shown, &self.rows)),
+                Err(e) => e,
+            };
         }
+        let base = self.projected.take().filter(|_| request.since == Some(self.generation));
+        let live = match (request.live, &base) {
+            (Some(live), _) => live,
+            (None, Some((live, _))) => live.clone(),
+            (None, None) => {
+                return error("a delta project without live needs the generation it follows");
+            }
+        };
+        let view = ViewRequest {
+            live,
+            window: request.window,
+            filter: request.filter,
+            collapsed: request.collapsed,
+        };
+        self.rows = view::view(&self.shown, &view);
+        let next = project::project(&self.shown, &self.rows);
+        let reply = match &base {
+            Some((_, last)) => {
+                let delta = project_delta::diff(last, &next);
+                if !delta.is_empty() {
+                    self.generation += 1;
+                }
+                json!({"gen": self.generation, "delta": delta})
+            }
+            None => {
+                self.generation += 1;
+                json!({"gen": self.generation, "full": next})
+            }
+        };
+        self.projected = Some((view.live, next));
+        reply
     }
 
     pub fn plan(&mut self, input: &[u8]) -> Value {

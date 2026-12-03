@@ -10,8 +10,17 @@ import CCmuxLayoutReducerFFI
 public final class SidebarMirror {
     /// FFI calls this process made, by entry (`load`, `batch`, `intent`,
     /// `view`, `drag_begin`), for `debug.sidebar_rows`: a drag adds one
-    /// `drag_begin` and one `intent`, nothing per mouse-move.
+    /// `drag_begin` and one `intent`, nothing per mouse-move. `project_bytes`
+    /// counts the bytes `project` moved over the bridge (request and reply): one
+    /// pin's redraw costs the rows it changed (RFD 0226 piece 4).
     public private(set) static var calls: [String: Int] = [:]
+
+    /// The projection the mirror last answered as a delta base (`project` with `delta`), its generation and the live
+    /// workspaces it was asked over: the next `project` sends only what it needs (no live when the live list is the
+    /// same) and gets back what changed.
+    private var deltaBase: (generation: UInt64, projection: SidebarDocWire.Projection, live: [SidebarDocWorkspaceRef])?
+    /// The linked FFI answered a delta request with a bare projection: it predates deltas, so every `project` is full.
+    private var deltaUnsupported = false
 
     /// Why an intent was not applied (`cross_machine`, `provider_owned`, ...).
     public nonisolated struct Refusal: Error, Hashable, Sendable {
@@ -73,7 +82,9 @@ public final class SidebarMirror {
         Self.calls[name, default: 0] += 1
         guard let text = request.withUnsafeBytes({ entry(handle, $0.bindMemory(to: UInt8.self).baseAddress, request.count) }) else { return nil }
         defer { cmux_sidebar_mirror_string_free(text) }
-        return Data(bytes: text, count: strlen(text))
+        let answer = Data(bytes: text, count: strlen(text))
+        if name == "project" { Self.calls["project_bytes", default: 0] += request.count + answer.count }
+        return answer
     }
     private func applyBatch(raw: Data) -> Reply? { call("batch", cmux_sidebar_mirror_apply_batch_typed, raw, Reply.init) }
     private func applyIntent(raw: Data) -> Reply? { call("intent", cmux_sidebar_mirror_apply_intent_typed, raw, Reply.init) }
@@ -190,12 +201,40 @@ public final class SidebarMirror {
 
     /// The sections the rows of `request` draw, regrouped by the reducer (`sidebar_doc::project`) from the document as
     /// shown, pending intents included. One JSON call, only on a structural rebuild; its rows are the next drag's.
+    ///
+    /// The mirror answers what changed since the projection it last gave (`sidebar_doc::project_delta`), folded here
+    /// onto that one, so a pin's redraw moves the rows the pin changed over the bridge, not every row. An FFI from
+    /// before deltas answers the full projection, read as before.
     func projection(_ request: SidebarViewRequest) -> SidebarDocWire.Projection? {
-        SidebarPerfCounters.timedMirror {
-            guard let body = try? JSONEncoder().encode(request) else { return nil }
-            return json("project", cmux_sidebar_mirror_project, body, as: SidebarDocWire.Projection.self)
-        }
+        SidebarPerfCounters.timedMirror { deltaProjection(request, retry: true) }
     }
+
+    private func deltaProjection(_ request: SidebarViewRequest, retry: Bool) -> SidebarDocWire.Projection? {
+        // An FFI from before deltas reads the request as a plain view request: it always needs `live`.
+        let base = deltaUnsupported ? nil : deltaBase
+        deltaBase = nil
+        let ask = SidebarDocWire.DeltaRequest(since: base?.generation, live: base?.live == request.live ? nil : request.live,
+                                              filter: request.filter, collapsed: request.collapsed)
+        guard let body = try? JSONEncoder().encode(ask),
+              let reply = json("project", cmux_sidebar_mirror_project, body, as: SidebarDocWire.DeltaReply.self) else { return nil }
+        guard let generation = reply.gen else {
+            deltaUnsupported = true
+            return reply.full
+        }
+        if let full = reply.full {
+            deltaBase = (generation, full, request.live)
+            return full
+        }
+        guard var projection = base?.projection, let delta = reply.delta, projection.apply(delta) else {
+            // Not the base it was made from: ask again for the whole projection (no `since`).
+            return retry ? deltaProjection(request, retry: false) : nil
+        }
+        deltaBase = (generation, projection, request.live)
+        return projection
+    }
+
+    /// Drops the delta base: the next `project` is the whole projection (a test's fresh rebuild).
+    func forgetProjectionBase() { deltaBase = nil }
 
     /// The ops the reducer plans for `request` (`sidebar_doc::plan`: `{plan: "subgroup" | "host_group", ...}`) on the
     /// document as shown: the ops, or the refusal's code.
