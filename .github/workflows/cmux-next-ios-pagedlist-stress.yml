@@ -92,6 +92,7 @@ jobs:
         with:
           sparse-checkout: |
             scripts/ci/ios_runner_pool.py
+            .gitmodules
             scripts/ci/e2e_runner_pool.py
             scripts/ci/pr_runner_pool.py
             scripts/ci/github_spend.py

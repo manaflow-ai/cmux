@@ -1987,6 +1987,7 @@ jobs:
           fetch-depth: 2
           sparse-checkout: |
             /scripts/ci/cmux-tui-compile-beside.sh
+            /.gitmodules
             /scripts/ci/head-compile.sh
             /scripts/ci/api_call_log/
           sparse-checkout-cone-mode: false
