@@ -292,6 +292,7 @@ impl Daemon {
         }
         // Beside the home, not in it: what the daemon said when it never listens.
         let stderr = home.with_extension("stderr");
+        let log = std::fs::File::create(&stderr).expect("daemon stderr");
         let mut child = command
             .env("ACPMUX_HOME", &home)
             .env("ACPMUX_SOCKET", &socket)
@@ -300,8 +301,9 @@ impl Daemon {
             .env("ACPMUX_LOGIN_ENV", "0")
             .envs(vars.iter().copied())
             .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::fs::File::create(&stderr).expect("daemon stderr"))
+            // Its log lines are on stdout: kept with stderr, for a failure to show them.
+            .stdout(log.try_clone().expect("daemon log"))
+            .stderr(log)
             .spawn()
             .expect("spawn daemon");
         // The child has its own copy on fd 3; this one is ours.

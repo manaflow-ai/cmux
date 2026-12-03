@@ -225,18 +225,23 @@ pub(super) async fn die_and_restart(d: &mut Daemon, vars: &[(&str, &str)]) -> Ve
     let _ = d.child.wait();
     tokio::time::sleep(Duration::from_millis(500)).await;
     let path = format!("{}:{}", d.home.join("bin").display(), daemon_env::bare_path(&[]));
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(d.home.with_extension("stderr"))
+        .expect("daemon log");
     let mut command = daemon_env::command(&d.home, daemon_env::Agents::StandIn, &[]);
     command
         .env("PATH", path)
-        .args(["daemon", "run", "--log", "warn"])
+        .args(["daemon", "run", "--log", "info"])
         .env("ACPMUX_HOME", &d.home)
         .env("ACPMUX_SOCKET", &d.socket)
         .env("ACPMUX_AGENT_HOSTS", "0")
         .env("ACPMUX_LOGIN_ENV", "0")
         .envs(vars.iter().copied())
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
+        .stdout(log.try_clone().expect("daemon log"))
+        .stderr(log);
     d.child = command.spawn().expect("respawn daemon");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     while tokio::net::UnixStream::connect(&d.socket).await.is_err() {
@@ -575,7 +580,11 @@ async fn duress_b_source_dies_while_its_cloud_machine_starts() {
     report(n, "moved_after_restart", moved.is_some());
     report(n, "keys", json!(keys));
     report(n, "calls", json!(calls));
-    assert!(moved.is_some(), "the move cut mid-create was not taken up: {info} {calls:?}");
+    assert!(
+        moved.is_some(),
+        "the move cut mid-create was not taken up: {info} {calls:?}\n{}",
+        place_lines(&rig.source.home)
+    );
     // Two asks of one create: the cut one and the one that found its machine, by one key.
     assert_eq!(keys.len(), 2, "{keys:?}");
     assert!(keys[0].starts_with("place-move-") && keys[0] == keys[1], "{keys:?}");
@@ -584,6 +593,16 @@ async fn duress_b_source_dies_while_its_cloud_machine_starts() {
     assert!(!calls.iter().any(|v| v == "cloud pause-machine"), "{calls:?}");
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert_ne!(lines[0]["failed"], json!(true), "{lines:?}");
+}
+
+/// The daemon's `place_set` and move lines, for a failure to show what it did.
+fn place_lines(home: &Path) -> String {
+    let log = std::fs::read_to_string(home.with_extension("stderr")).unwrap_or_default();
+    let lines: Vec<&str> = log
+        .lines()
+        .filter(|l| l.contains("place") || l.contains("move") || l.contains("WARN"))
+        .collect();
+    lines[lines.len().saturating_sub(30)..].join("\n")
 }
 
 /// (b, death) The source dies 2 s into the move (power off, the app killed) and comes back.

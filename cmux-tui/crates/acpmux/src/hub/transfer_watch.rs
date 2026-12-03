@@ -412,10 +412,37 @@ impl Hub {
     /// bundle under `transfers/` and frozen again here.
     pub(super) fn watch_transfers(self: &Arc<Self>) {
         self.refreeze_stopped_moves();
+        self.close_committed_moves();
         for session in self.sessions() {
             if let Some(transfer_id) = session.moving().filter(|id| names_a_move(id)) {
                 self.watch_transfer_after_restart(&session, &transfer_id);
             }
+        }
+    }
+
+    /// A move commit saves where the chat went before it closes the copy here
+    /// (`transfer_commit_with_epoch`): a daemon killed between the two comes back with the copy
+    /// marked moved away but not closed. Its close is the commit's last step, done now.
+    fn close_committed_moves(self: &Arc<Self>) {
+        if tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        for session in self.sessions() {
+            let Some(to) = session.read_meta(|m| m.moved_to.clone()) else { continue };
+            if session.status() == SessionStatus::Closed {
+                continue;
+            }
+            let hub = self.clone();
+            self.scope.spawn_until_cancelled("move-commit-close", async move {
+                let why = super::transfer_out::moved_close_why(
+                    &to,
+                    &session.read_meta(|m| m.name.clone()),
+                );
+                tracing::info!(session = %session.id, "a committed move's copy was not closed before a restart; it closes now");
+                if let Err(e) = hub.kill_why(&session, false, why).await {
+                    tracing::warn!(session = %session.id, "closing a committed move's copy: {}", e.message);
+                }
+            });
         }
     }
 

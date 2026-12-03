@@ -870,11 +870,14 @@ mod driver_cut {
                 .unwrap_or_default();
             let lines: Vec<&str> = log
                 .lines()
-                .filter(|l| l.contains("move") || l.contains("transfer") || l.contains("target"))
+                .filter(|l| {
+                    l.contains("move") || l.contains("transfer") || l.contains("target")
+                        || l.contains("WARN") || l.contains("ERROR")
+                })
                 .collect();
             out.push_str(&format!(
                 "\n--- side {n} log:\n{}",
-                lines[lines.len().saturating_sub(12)..].join("\n")
+                lines[lines.len().saturating_sub(40)..].join("\n")
             ));
         }
         out
@@ -925,20 +928,26 @@ mod driver_cut {
     async fn restart(daemon: &mut Daemon) {
         let _ = daemon.child.kill();
         let _ = daemon.child.wait();
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(daemon.home.with_extension("stderr"))
+            .expect("daemon log");
         let mut command = daemon_env::command(&daemon.home, daemon_env::Agents::StandIn, &[]);
         command
             .env(
                 "PATH",
                 format!("{}:{}", daemon.home.join("bin").display(), daemon_env::bare_path(&[])),
             )
-            .args(["daemon", "run", "--log", "warn"])
+            .args(["daemon", "run", "--log", "info"])
             .env("ACPMUX_HOME", &daemon.home)
             .env("ACPMUX_SOCKET", &daemon.socket)
             .env("ACPMUX_AGENT_HOSTS", "0")
             .env("ACPMUX_LOGIN_ENV", "0")
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            // After the first run's lines, so a failure shows both lives of the daemon.
+            .stdout(log.try_clone().expect("daemon log"))
+            .stderr(log);
         daemon.child = command.spawn().expect("restart the daemon");
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {

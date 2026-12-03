@@ -228,11 +228,15 @@ impl Hub {
     /// A chat that moved from here to another daemon: closed, its move committed (also before a
     /// restart, which does not rebuild a closed chat's state).
     pub(super) fn moved_away(&self, session: &Session) -> bool {
-        if session.status() != SessionStatus::Closed {
-            return false;
-        }
+        // The commit's mark, saved before its close: a daemon killed between the two comes back
+        // with the copy unclosed but frozen as moved away (`make_session`). The chat lives on its
+        // target all the same, so it may come back here (a retry of the move that took it
+        // there found it "here already").
         if session.read_meta(|m| m.moved_to.clone()).is_some() {
             return true;
+        }
+        if session.status() != SessionStatus::Closed {
+            return false;
         }
         // A move only begun is not: a stopped chat is closed for its whole move.
         if session.moving().is_some() {
