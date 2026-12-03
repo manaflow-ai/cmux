@@ -12,7 +12,7 @@
 
 use std::path::Path;
 
-use super::{Context, PROVIDERS, Provider, provider_status, status_conflict::conflict_row};
+use super::{Context, PROVIDERS, provider_status, status_conflict::conflict_row};
 
 /// An agent CLI the offer can name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +95,7 @@ fn display_name(id: &str) -> &'static str {
 
 /// Every provider the offer covers has a name of its own.
 #[cfg(test)]
-pub(super) fn offered_providers() -> impl Iterator<Item = &'static Provider> {
+pub(super) fn offered_providers() -> impl Iterator<Item = &'static super::Provider> {
     PROVIDERS.iter().filter(|provider| !SHIMMED.contains(&provider.id))
 }
 
