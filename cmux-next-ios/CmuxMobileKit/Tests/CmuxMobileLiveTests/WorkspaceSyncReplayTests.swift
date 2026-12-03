@@ -304,6 +304,116 @@ import Testing
         await sync.bind(nil, macID: mac)
     }
 
+    /// A drain that resubscribes (the Mac's event stream overflowed) asks the terminals to read
+    /// their screens again (`onTerminalOutput(nil)`), but only on the line that holds the rows: a
+    /// line that went while its `subscribe` answer was on its way asks nothing. The test opens the
+    /// gate from a task of its own, as a line's cancellation must not let the held step go early.
+    @Test(.timeLimit(.minutes(1)))
+    func aResubscribeAnsweredAfterTheLineWentAsksNoTerminalToReadAgain() async throws {
+        let mac = "mac-resubscribe-\(UUID().uuidString)"
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        var reads = 0
+        sync.onTerminalOutput = { if $0 == nil { reads += 1 } }
+        let line = ReplayDaemonChannel()
+        defer { line.finish() }
+        let prepared = await WorkspaceSync.prepare(line, deviceID: "test", deviceName: "iPhone")
+        await sync.bind(prepared, macID: mac)
+        await sync.waitForUpdates()
+
+        // On its own line, a resubscribe asks once.
+        var settled = reads
+        sync.handle(.resubscribe)
+        await sync.waitForUpdates()
+        #expect(reads == settled + 1, "a resubscribe on its own line asked no terminal to read again")
+
+        // The line goes while the answer is on its way.
+        let (held, heldContinuation) = AsyncStream<Void>.makeStream()
+        let (gate, gateContinuation) = AsyncStream<Void>.makeStream()
+        defer {
+            heldContinuation.finish()
+            gateContinuation.finish()
+        }
+        let opened = Task { for await _ in gate { break } }
+        sync.onResumed = { step in
+            guard step == .resubscribed else { return }
+            heldContinuation.yield(())
+            await opened.value
+        }
+        settled = reads
+        sync.handle(.resubscribe)
+        _ = try await replayValue(held) { _ in true }
+        await sync.bind(nil, macID: mac)
+        gateContinuation.finish()
+        await sync.waitForUpdates()
+        #expect(reads == settled, "the drain of a line that went asked the terminals to read again")
+    }
+
+    /// A list asked for while a drain runs waits for it (`startRefresh`). When the line goes in
+    /// that wait and the next line asks its own list again (`dirty`) while its list is on its way,
+    /// the list that resumes for the line that went clears nothing: the next line lists again.
+    @Test(.timeLimit(.minutes(1)))
+    func aListThatWaitedAcrossARedialLeavesTheNewLinesListAgain() async throws {
+        let mac = "mac-list-waited-\(UUID().uuidString)"
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        let lineA = ReplayDaemonChannel()
+        defer { lineA.finish() }
+        let preparedA = await WorkspaceSync.prepare(lineA, deviceID: "test", deviceName: "iPhone")
+        await sync.bind(preparedA, macID: mac)
+        // The bind's own follow-up list (the Mac's order and pins) starts in a task of its own.
+        for _ in 0..<1000 where lineA.listWorkspaceRequests < 2 { await Task.yield() }
+        await sync.waitForUpdates()
+
+        // Line A's list waits for the drain before it, and is held as it resumes.
+        let (held, heldContinuation) = AsyncStream<Void>.makeStream()
+        let (gate, gateContinuation) = AsyncStream<Void>.makeStream()
+        let (listedB, listedBContinuation) = AsyncStream<Void>.makeStream()
+        let (asked, askedContinuation) = AsyncStream<Void>.makeStream()
+        defer {
+            heldContinuation.finish()
+            gateContinuation.finish()
+            listedBContinuation.finish()
+            askedContinuation.finish()
+        }
+        // Opened from a task of its own: binding line B cancels A's list, which must stay held.
+        let opened = Task { for await _ in gate { break } }
+        var armed = true
+        sync.onResumed = { step in
+            guard armed, step == .listWaited else { return }
+            armed = false
+            heldContinuation.yield(())
+            await opened.value
+        }
+        let refreshingA = Task { await sync.refresh() }
+        _ = try await replayValue(held) { _ in true }
+
+        // Line B binds; its setup lists (1), and the list its bind starts (2) is held.
+        let lineB = ReplayDaemonChannel(holdSnapshotRequest: 2, onSnapshotHeld: { listedBContinuation.yield(()) })
+        defer { lineB.finish() }
+        let preparedB = await WorkspaceSync.prepare(lineB, deviceID: "test", deviceName: "iPhone")
+        await sync.bind(preparedB, macID: mac)
+        _ = try await replayValue(listedB) { _ in true }
+
+        // B asks its list again. `refresh()` marks it before its first suspension, and nothing
+        // suspends between the signal and that call, so the mark is set when the test resumes.
+        let asking = Task {
+            askedContinuation.yield(())
+            await sync.refresh()
+        }
+        _ = try await replayValue(asked) { _ in true }
+
+        // A's list resumes, after B asked.
+        gateContinuation.finish()
+        await refreshingA.value
+
+        // B's list answers: B lists again, as it asked.
+        lineB.releaseHeldSnapshot()
+        await asking.value
+        await sync.waitForUpdates()
+        #expect(lineB.listWorkspaceRequests == 3, "the list of the line that went cleared the new line's list-again")
+        #expect(lineA.listWorkspaceRequests == 2, "the line that went listed after the redial")
+        await sync.bind(nil, macID: mac)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func replacingPendingSetupClosesOnlyTheOldReader() async throws {
         let (held, continuation) = AsyncStream<Void>.makeStream()

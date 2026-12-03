@@ -58,6 +58,11 @@ public final class WorkspaceSync {
     /// coverage starts before the arrangement requests, not before the list.
     @ObservationIgnored private var arrangementSequence: UInt64 = 0
     @ObservationIgnored private var pendingChanged = false
+    /// Where a line's task resumes after an await a redial can cross: a drain's `subscribe`
+    /// answered (the Mac's event stream overflowed), or a list that waited for the drain before it
+    /// (`startRefresh`). Tests bind another line there, as a redial queued on the main actor would.
+    enum Resumed { case resubscribed, listWaited }
+    @ObservationIgnored var onResumed: (@MainActor (Resumed) async -> Void)?
     /// Observed: `isBound` reads it, and the edit rights on `isBound` (`LiveWorkspaceCreationBackend.canCreate`)
     /// must redraw the pages that read them when a setup answers. Ignored, a page that read only
     /// the rights (panes, screens, tab groups, tab order) stayed read-only after each redial until
@@ -345,6 +350,15 @@ public final class WorkspaceSync {
 
     func handle(_ event: DaemonEvent) { enqueue(event, sequence: nil) }
 
+    /// Returns once every queued event has been applied to the projection (tests).
+    func waitForUpdates() async {
+        var awaited: Task<Void, Never>?
+        while let task = updateTask ?? refreshTask, task != awaited {
+            awaited = task
+            await task.value
+        }
+    }
+
     /// An event at a wire position, as the daemon's stream delivers it (tests).
     func handle(_ event: DaemonEvent, sequence: UInt64) { enqueue(event, sequence: sequence) }
 
@@ -445,6 +459,9 @@ public final class WorkspaceSync {
                         case .resubscribe:
                             arrangementStale = true
                             _ = try await client.request("subscribe", params: ["tree_events": "deltas"])
+                            await onResumed?(.resubscribed)
+                            // Only the line that holds the rows asks its terminals to read again.
+                            guard self.client === client, !Task.isCancelled else { return }
                             onTerminalOutput?(nil)
                         default:
                             break
@@ -519,6 +536,7 @@ public final class WorkspaceSync {
             guard let self else { return }
             // Let a delta already being mapped commit before replacing its snapshot.
             await updateTask?.value
+            await onResumed?(.listWaited)
             defer {
                 if self.client === client {
                     refreshTask = nil
@@ -526,6 +544,9 @@ public final class WorkspaceSync {
                 }
             }
             repeat {
+                // A list whose line went while it waited clears nothing: `dirty` is then the
+                // next line's "list again". Cancelled too: a bind of the same client is a new line.
+                guard self.client === client, !Task.isCancelled else { return }
                 dirty = false
                 do {
                     let reloadArrangement = arrangementStale
