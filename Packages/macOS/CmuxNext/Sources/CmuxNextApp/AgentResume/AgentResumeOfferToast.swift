@@ -20,7 +20,7 @@ enum AgentResumeOfferToast {
         let window = { [weak services] in services?.windows.active?.window ?? NSApp.mainWindow }
         let made = AgentResumeOffers(
             install: { [bundled = services.bundledCLI] agent in await AgentResumeOffers.install(agent, cli: await bundled.resolve()) },
-            never: { [weak settings] agent in await settings.map { await never(agent, in: $0) } },
+            never: { [weak settings] agent in if let settings { await never(agent, in: settings) } },
             present: { offer, answer in present(offer, in: window(), answer: answer) },
             report: { offer, outcome in report(offer, outcome, in: window()) })
         made.follow(services.daemon.store)
