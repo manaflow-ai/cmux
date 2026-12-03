@@ -925,6 +925,18 @@ impl Hub {
                 carried,
             ));
         }
+        // Written before `transfer_out` is appended: a crash right after `transfer_out` still
+        // restores the frozen chat with this client's begin token on disk, so a Retry can end it
+        // at once instead of waiting out the source lease.
+        if let Some(token) = begin_token
+            && let Err(error) = crate::home_fs::write(dir.join(BEGIN_TOKEN_FILE), token)
+        {
+            drop(guard);
+            return Err(unfreeze(
+                RpcError::internal(format!("transfer: begin token: {error}")),
+                carried,
+            ));
+        }
         let (_, logged) = self.append_at(
             session,
             "mux",
@@ -960,12 +972,6 @@ impl Hub {
         }
         if let Some(id) = carried {
             let _ = crate::home_fs::write(dir.join("continues"), id);
-        }
-        // Beside the bundle, which a restart keeps while the log says the move runs
-        // (`queue_restore.rs`), and written only once the move is begun: a client that lost
-        // this answer ends only a move whose begin is done.
-        if let Some(token) = begin_token {
-            let _ = crate::home_fs::write(dir.join(BEGIN_TOKEN_FILE), token);
         }
         if let Some(prefix) = &prefix {
             let _ = crate::home_fs::write(dir.join("prepared"), &prefix.prepare_id);
@@ -1106,6 +1112,21 @@ impl Hub {
         }
     }
 
+    /// Whether the durable log of `session_id` already records a commit for `transfer_id`.
+    fn committed_as(&self, session_id: &str, transfer_id: &str) -> bool {
+        let mut matched = false;
+        let _ = self.store.scan_kinds(session_id, &["transferred"], &mut |e: EventRecord| {
+            if e.dir == "mux"
+                && e.kind == "transferred"
+                && e.msg.get("transferId").and_then(Value::as_str) == Some(transfer_id)
+            {
+                matched = true;
+            }
+            !matched
+        });
+        matched
+    }
+
     /// The chat lives on the target now: its queue is withdrawn here (the target runs it), its
     /// draft and bookmarks cleared, and it closes.
     pub(super) async fn transfer_commit_with_epoch(
@@ -1119,13 +1140,25 @@ impl Hub {
         let dir = transfers_dir().join(transfer_id);
         let current = require_valid_epoch(session)?;
         require_epoch(current, epoch)?;
-        Self::moving_as(session, transfer_id)?;
-        // Committed already (by the source's own watch, or a retried commit). A stopped chat
-        // is closed before its move, so the mark is where it went, not its status.
+        // Committed already (by the source's own watch, or a retried commit — including after an
+        // acpmux restart, which restores `session.moving` as `MOVED_AWAY` rather than
+        // `transfer_id`). Only the exact transfer that committed this chat answers idempotently.
         if session.read_meta(|m| m.moved_to.clone()).is_some() {
-            return Ok(
-                json!({"sessionId": session.id, "transferId": transfer_id, "committed": true}),
-            );
+            if session.moving().as_deref() == Some(transfer_id)
+                || self.committed_as(&session.id, transfer_id)
+            {
+                return Ok(
+                    json!({"sessionId": session.id, "transferId": transfer_id, "committed": true}),
+                );
+            }
+            // A crash between `save_meta_answered` and logging `transferred` / removing the bundle
+            // leaves `moved_to` set while this transfer's bundle directory is still present; finish
+            // that commit tail instead of stranding the retry on `MOVED_AWAY`.
+            if !dir.join(&session.id).is_dir() {
+                Self::moving_as(session, transfer_id)?;
+            }
+        } else {
+            Self::moving_as(session, transfer_id)?;
         }
         if let Some(epoch) = transfer_epoch_marker(&dir)? {
             check_epoch(current, Some(epoch))?;

@@ -176,6 +176,9 @@ struct Failed {
     retry_after_seconds: Option<u64>,
     /// The daemon the failure is about, when it is one side's.
     side: Option<&'static str>,
+    /// The move step that failed (`state`, `gate`, `bulk_sync`, `connect`, `begin`,
+    /// `frozen_sync`, `receive`, `copy`, `finish`, `commit`, `give_back`, `resolve`).
+    step: Option<&'static str>,
     /// `sync_conflict`: the paths changed on both sides (boxed: `Failed` is every call's error).
     conflicts: Option<Box<[String]>>,
 }
@@ -188,21 +191,30 @@ impl Failed {
             transfer_id: None,
             retry_after_seconds: None,
             side: None,
+            step: None,
             conflicts: None,
         }
     }
 
     /// A call to the `side` daemon that failed: its refusal code, or
     /// `<side>_unreachable` when no answer came.
-    fn call(side: &str, error: &CallError) -> Self {
+    fn call(side: &'static str, error: &CallError) -> Self {
         match error {
             CallError::Refused { message, .. }
                 if side == "target" && message.contains(UNTAKEN_FILE) =>
             {
                 Self::untaken_file(message)
             }
-            CallError::Refused { code, message, .. } => Self::new(code.clone(), message.clone()),
-            CallError::Lost(message) => Self::new(format!("{side}_unreachable"), message.clone()),
+            CallError::Refused { code, message, .. } => {
+                let mut failed = Self::new(code.clone(), message.clone());
+                failed.side = Some(side);
+                failed
+            }
+            CallError::Lost(message) => {
+                let mut failed = Self::new(format!("{side}_unreachable"), message.clone());
+                failed.side = Some(side);
+                failed
+            }
         }
     }
 
@@ -234,11 +246,18 @@ impl Failed {
     }
 
     fn state(error: &anyhow::Error) -> Self {
-        Self::new("state_unavailable", format!("{error:#}"))
+        Self::new("state_unavailable", format!("{error:#}")).with_step("state")
     }
 
     fn with_transfer(mut self, transfer_id: &str) -> Self {
         self.transfer_id = Some(transfer_id.to_owned());
+        self
+    }
+
+    fn with_step(mut self, step: &'static str) -> Self {
+        if self.step.is_none() {
+            self.step = Some(step);
+        }
         self
     }
 }
@@ -366,6 +385,9 @@ pub(super) fn run(args: &[String]) -> i32 {
             }
             if let Some(side) = failed.side {
                 line.set("side", json!(side));
+            }
+            if let Some(step) = failed.step {
+                line.set("failed_step", json!(step));
             }
             if let Some(conflicts) = failed.conflicts {
                 line.set("conflicts", json!(conflicts));
@@ -579,7 +601,7 @@ fn move_chat(args: &Args, clock: &mut Clock) -> Result<Moved, Failed> {
     let tab = slot_tab(&args.from, args.surface, restoring);
     let records = Records::open(args.state_dir.clone(), &args.from, args.surface, tab.as_deref())
         .map_err(|e| match e.downcast_ref::<record::Busy>() {
-        Some(busy) => Failed::new("move_in_progress", busy.to_string()),
+        Some(busy) => Failed::new("move_in_progress", busy.to_string()).with_step("state"),
         None => Failed::state(&e),
     })?;
     let earlier = records.load().map_err(|e| Failed::state(&e))?;
@@ -611,7 +633,7 @@ fn resolve(args: &Args, records: &Records, mut record: Record) -> Result<Option<
             "an earlier move of this chat to {} is unresolved; run it again with that --to-socket",
             record.to_socket.display()
         );
-        return Err(unresolved(&record, error));
+        return Err(unresolved(&record, error).with_step("resolve"));
     }
     if !same_chat(args, &record) {
         // The source's commit closes the chat, so a tab that no longer shows it is what a run
@@ -621,7 +643,7 @@ fn resolve(args: &Args, records: &Records, mut record: Record) -> Result<Option<
             return Ok(Some(commit_landed(args, records, &record, 0, true)));
         }
         let error = "cannot confirm the tab still shows the chat this move took; nothing was ended";
-        return Err(unresolved(&record, error));
+        return Err(unresolved(&record, error).with_step("resolve"));
     }
     let landed = record.landed.or_else(|| {
         if record.finish_sent || record.receive_id.is_some() {
@@ -635,7 +657,8 @@ fn resolve(args: &Args, records: &Records, mut record: Record) -> Result<Option<
         Some(true) => commit(args, records, &mut record, 0, true).map(Some),
         Some(false) => give_back(args, records, &mut record).map(|()| None),
         None => {
-            Err(unresolved(&record, "the machine cannot say yet whether the chat landed there"))
+            Err(unresolved(&record, "the machine cannot say yet whether the chat landed there")
+                .with_step("resolve"))
         }
     }
 }
@@ -655,7 +678,7 @@ fn fresh(
         // surface slot, so only the tab's public id names it) before anything asks it anything.
         let _ = call_source(&args.from, "agent-transfer-source", json!({"tab": tab}));
     }
-    let login = read_login(args, &mut std::io::stdin().lock())?;
+    let login = read_login(args, &mut std::io::stdin().lock()).map_err(|f| f.with_step("gate"))?;
     // Before the chat freezes: a daemon too old for the move says so
     // (`machine_outdated`) instead of failing the receive or the begin.
     // `side` says which: the app names a machine only when it is the machine.
@@ -672,7 +695,7 @@ fn fresh(
                     "the {side} daemon ({build}) is not older but does not serve {missing} on this connection"
                 )
             };
-            let mut failed = Failed::new(outdated.code(), message);
+            let mut failed = Failed::new(outdated.code(), message).with_step("gate");
             failed.side = Some(side);
             return Err(failed);
         }
@@ -681,15 +704,16 @@ fn fresh(
         login.as_ref().map_or(Ok(()), |(login, _)| login_gate(args, login)).map(|()| kind)
     });
     clock.lap("gate");
-    let vm_kind = vm_kind?;
+    let vm_kind = vm_kind.map_err(|f| f.with_step("gate"))?;
     // A relay makes its bulk copy before the chat freezes, so the frozen pass below sends only
     // what changed since and the chat is frozen for that delta alone.
     if args.syncs.iter().any(|sync| sync.way == Way::Relay) {
         let bulk = args.syncs.iter().filter(|sync| sync.way == Way::Relay).try_for_each(relay_bulk);
         clock.lap("bulk_sync");
-        bulk?;
+        bulk.map_err(|f| f.with_step("bulk_sync"))?;
     }
-    let source = Daemon::connect(&args.from).map_err(|e| Failed::call("source", &e));
+    let source =
+        Daemon::connect(&args.from).map_err(|e| Failed::call("source", &e).with_step("connect"));
     // A running turn stops for the move only where it goes on afterwards: an older source would
     // stop it for good, so there the move is refused while it runs, as before `--interrupt`.
     let (continues, keeps_token, at_boundary) =
@@ -746,7 +770,7 @@ fn fresh(
         if !same_chat(args, &own) {
             let error = "cannot confirm the tab still shows the chat this move took; nothing was \
                          ended";
-            return Err(unresolved(&own, error));
+            return Err(unresolved(&own, error).with_step("begin"));
         }
         give_back(args, records, &mut own)?;
         clock.lap("abort_own");
@@ -758,15 +782,19 @@ fn fresh(
         Ok(begun) => begun,
         Err(CallError::Refused { code, message, details }) => {
             if message.contains("transfer.account:") {
-                return Err(Failed::move_connection("connections.move_unsupported"));
+                return Err(
+                    Failed::move_connection("connections.move_unsupported").with_step("begin")
+                );
             }
             let Some(moving) = details["transfer_id"].as_str().filter(|id| !id.is_empty()) else {
-                return Err(Failed::new(code, message));
+                let mut failed = Failed::new(code, message).with_step("begin");
+                failed.side = Some("source");
+                return Err(failed);
             };
             // Not a move this command recorded: never ended here.
             let error = "the chat is frozen in a move this command has no record of; a move \
                          nobody reads is aborted by the source after its lease";
-            return Err(frozen(error, Some(moving)));
+            return Err(frozen(error, Some(moving)).with_step("begin"));
         }
         Err(lost) => {
             let error = if pinned.is_some() {
@@ -782,13 +810,15 @@ fn fresh(
                     lost.message()
                 )
             };
-            return Err(frozen(&error, None));
+            let mut failed = frozen(&error, None).with_step("begin");
+            failed.side = Some("source");
+            return Err(failed);
         }
     };
     let transfer_id = begun["transfer_id"]
         .as_str()
         .filter(|id| !id.is_empty())
-        .ok_or_else(|| Failed::bad_answer("the source's begin named no move"))?;
+        .ok_or_else(|| Failed::bad_answer("the source's begin named no move").with_step("begin"))?;
     let mut record = Record {
         transfer_id: transfer_id.to_owned(),
         source_session_id: begun["source_session"].as_str().map(str::to_owned),
@@ -810,7 +840,8 @@ fn fresh(
             let _ = records.save(&record);
             // Only the frozen pass's own requests and runs.
             let _ = super::spans::take();
-            let synced = args.syncs.iter().try_for_each(sync_frozen);
+            let synced =
+                args.syncs.iter().try_for_each(sync_frozen).map_err(|f| f.with_step("frozen_sync"));
             clock.lap("frozen_sync");
             clock.frozen_sync = Some(super::spans::take());
             synced
@@ -818,7 +849,11 @@ fn fresh(
     {
         return Err(match give_back(args, records, &mut record) {
             Ok(()) => failed.with_transfer(&record.transfer_id),
-            Err(stuck) => Failed { error: format!("{}; {}", failed.error, stuck.error), ..stuck },
+            Err(stuck) => Failed {
+                error: format!("{}; {}", failed.error, stuck.error),
+                step: failed.step.or(stuck.step),
+                ..stuck
+            },
         });
     }
     let manifest = begun.get("manifest").unwrap_or(&Value::Null);
@@ -837,7 +872,8 @@ fn fresh(
     )
     .and_then(|(target, bytes)| {
         let consent = login.as_ref().and_then(|(_, consent)| consent.as_ref());
-        let guard = consent.map(MoveConsent::recheck).transpose()?;
+        let guard =
+            consent.map(MoveConsent::recheck).transpose().map_err(|f| f.with_step("copy"))?;
         Ok((target, bytes, guard))
     }) {
         Ok(copied) => copied,
@@ -846,9 +882,11 @@ fn fresh(
             drop_receive(&record);
             return Err(match give_back(args, records, &mut record) {
                 Ok(()) => failed.with_transfer(&record.transfer_id),
-                Err(stuck) => {
-                    Failed { error: format!("{}; {}", failed.error, stuck.error), ..stuck }
-                }
+                Err(stuck) => Failed {
+                    error: format!("{}; {}", failed.error, stuck.error),
+                    step: failed.step.or(stuck.step),
+                    ..stuck
+                },
             });
         }
     };
@@ -915,14 +953,19 @@ fn fresh(
             give_back(args, records, &mut record)?;
             let code = finish_error.and_then(CallError::code).unwrap_or("move_failed");
             let error = format!("the machine did not take the chat: {why}");
-            Err(Failed::new(code, error).with_transfer(&record.transfer_id))
+            let mut failed =
+                Failed::new(code, error).with_transfer(&record.transfer_id).with_step("finish");
+            failed.side = Some("target");
+            Err(failed)
         }
         None => {
             let error = format!(
                 "the finish was not answered ({why}) and the machine cannot say whether the chat \
                  landed; the chat stays frozen here until this command runs again"
             );
-            Err(unresolved(&record, error))
+            let mut failed = unresolved(&record, error).with_step("finish");
+            failed.side = Some("target");
+            Err(failed)
         }
     }
 }
@@ -1203,13 +1246,13 @@ fn up_to_finish(
     clock: &mut Clock,
 ) -> Result<(Daemon, u64), Failed> {
     records.save(record).map_err(|e| Failed::state(&e))?;
-    let target_failed = |e: CallError| Failed::call("target", &e);
+    let target_failed = |e: CallError| Failed::call("target", &e).with_step("receive");
     let mut target = Daemon::connect(&args.to).map_err(target_failed)?;
     if let Some(pid) = args.to_pid
         && target.peer_pid() != Some(pid)
     {
         let error = "the Cloud link this machine's answer came from has ended; nothing was sent";
-        let mut failed = Failed::new("agent_session.host_unverified", error);
+        let mut failed = Failed::new("agent_session.host_unverified", error).with_step("receive");
         failed.side = Some("target");
         return Err(failed);
     }
@@ -1224,7 +1267,8 @@ fn up_to_finish(
             let mut failed = Failed::new(
                 "agent_transfer.shares_unsupported",
                 "update the receiving machine to move a shared chat",
-            );
+            )
+            .with_step("receive");
             failed.side = Some("target");
             return Err(failed);
         }
@@ -1240,20 +1284,21 @@ fn up_to_finish(
     let received = target.call("agent-transfer-receive", params, CALL_TIMEOUT);
     clock.lap("receive");
     let received = received.map_err(target_failed)?;
-    let receive_id = received["receive_id"]
-        .as_str()
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| Failed::bad_answer("the machine's receive named no receive"))?;
+    let receive_id =
+        received["receive_id"].as_str().filter(|id| !id.is_empty()).ok_or_else(|| {
+            Failed::bad_answer("the machine's receive named no receive").with_step("receive")
+        })?;
     record.receive_id = Some(receive_id.to_owned());
     record.session_id = received["session_id"].as_str().map(str::to_owned);
     records.save(record).map_err(|e| Failed::state(&e))?;
     let files = manifest["files"]
         .as_array()
-        .ok_or_else(|| Failed::bad_answer("the begin manifest lists no files"))?;
+        .ok_or_else(|| Failed::bad_answer("the begin manifest lists no files").with_step("copy"))?;
     let mut bytes = 0;
     for file in files {
         let (Some(path), Some(size)) = (file["path"].as_str(), file["size"].as_u64()) else {
-            return Err(Failed::bad_answer("the begin manifest lists a file without path or size"));
+            return Err(Failed::bad_answer("the begin manifest lists a file without path or size")
+                .with_step("copy"));
         };
         let receive_id = record.receive_id.as_deref().unwrap_or_default();
         let copied = copy_file(
@@ -1264,7 +1309,8 @@ fn up_to_finish(
             path,
             size,
             &mut clock.pages,
-        );
+        )
+        .map_err(|f| f.with_step("copy"));
         if copied.is_err() {
             clock.lap("copy");
         }
@@ -1411,17 +1457,28 @@ const SOURCE_RESTART_WAIT: Duration = Duration::from_secs(120);
 /// never comes back.
 const SOURCE_TAB_RESTORE_WAIT: Duration = Duration::from_secs(30);
 
+fn source_restart_wait() -> Duration {
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("CMUX_TEST_SOURCE_RESTART_WAIT_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+    {
+        return Duration::from_millis(ms);
+    }
+    SOURCE_RESTART_WAIT
+}
+
 /// Whether `error` is a source daemon that is not back yet: it does not answer (`Lost`), its
 /// acpmux is not up (`agent_transfer.unavailable`), or it does not have the tab yet
 /// (`agent_transfer.unknown_tab`, only for a tab named by its public id, which a restart keeps).
 fn source_restarting(error: &CallError, by_tab: bool) -> Option<Duration> {
     match error {
-        CallError::Lost(_) => Some(SOURCE_RESTART_WAIT),
+        CallError::Lost(_) => Some(source_restart_wait()),
         CallError::Refused { code, .. } if code == "agent_transfer.unavailable" => {
-            Some(SOURCE_RESTART_WAIT)
+            Some(source_restart_wait())
         }
         CallError::Refused { code, .. } if by_tab && code == "agent_transfer.unknown_tab" => {
-            Some(SOURCE_TAB_RESTORE_WAIT)
+            Some(SOURCE_TAB_RESTORE_WAIT.min(source_restart_wait()))
         }
         CallError::Refused { .. } => None,
     }
@@ -1462,7 +1519,9 @@ fn give_back(args: &Args, records: &Records, record: &mut Record) -> Result<(), 
                 && same_chat(args, record) => {}
         Err(error) => {
             let error = format!("the chat could not be given back here: {}", error.message());
-            return Err(unresolved(record, error));
+            let mut failed = unresolved(record, error).with_step("give_back");
+            failed.side = Some("source");
+            return Err(failed);
         }
     }
     records.clear();
@@ -1484,7 +1543,9 @@ fn commit(
     params.set("to", json!({"cwd": record.cwd}));
     if let Err(error) = call_source(&args.from, "agent-transfer-commit", params) {
         let error = format!("the chat landed there but did not close here: {}", error.message());
-        return Err(unresolved(record, error));
+        let mut failed = unresolved(record, error).with_step("commit");
+        failed.side = Some("source");
+        return Err(failed);
     }
     Ok(commit_landed(args, records, record, bytes, resolved))
 }
@@ -1569,13 +1630,14 @@ fn pin_begin(
 /// and the chat stayed open in two places (kill-mid-move drill off-src, run 46223036523).
 fn slot_tab(from: &std::path::Path, surface: u64, restoring: bool) -> Option<String> {
     let start = Instant::now();
+    let restore_wait = SOURCE_TAB_RESTORE_WAIT.min(source_restart_wait());
     let answer = loop {
         match call_source(from, "agent-transfer-source", json!({"surface": surface})) {
             Ok(answer) => break answer,
             Err(CallError::Refused { code, .. })
                 if restoring
                     && code == "agent_transfer.unknown_tab"
-                    && start.elapsed() < SOURCE_TAB_RESTORE_WAIT =>
+                    && start.elapsed() < restore_wait =>
             {
                 std::thread::sleep(FINISHING_PAUSE);
             }
