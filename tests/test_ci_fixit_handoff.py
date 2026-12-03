@@ -350,7 +350,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(jobs["find"]["permissions"], {"contents": "read"})
         self.assertNotIn("environment", jobs["find"])
         self.assertIn("(vars.FIXIT_HANDOFF || '1') != '0'", jobs["find"]["if"])
-        self.assertEqual(jobs["land"]["environment"], "ci-routing-agent")
+        # A secrets-only environment is a mapping that records no deployment (#67951: deployment: false).
+        environment = jobs["land"]["environment"]
+        self.assertEqual(environment["name"] if isinstance(environment, dict) else environment, "ci-routing-agent")
         self.assertIn("GLAEDA_ROUTE_APP_KEY", json.dumps(jobs["land"]))
         self.assertIn("feat-cmux-next", jobs["land"]["if"])
 
