@@ -286,10 +286,11 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         let stamp = MessagesStamp()
         let list = list
         let chiefs = chiefs
-        let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let searching = !trimmedQuery.isEmpty
         let tiles = pinnedTiles(list, chiefs: chiefs)
         let rows = items(list, chiefs: chiefs, stamp: stamp)
-        let model = rowsList.model(for: HomeRowsList.Key(macID: homeMacID, query: searching ? query : "", macListIn: feed.rows != nil), items: rows)
+        let model = rowsList.model(for: HomeRowsList.Key(macID: homeMacID, query: searching ? trimmedQuery : "", macListIn: feed.rows != nil), items: rows)
         let footer = footerContent(searching: searching, hasTiles: !tiles.isEmpty, hasRows: !rows.isEmpty)
         homeList(model, tiles: tiles, searching: searching, footer: footer, rowsShown: !rows.isEmpty)
         // Each change of the rows is told to the list (in place, a slide in at the top, or the pill).
@@ -432,13 +433,14 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         if !footer.isEmpty {
             list = list.pagedFooter { footerView(footer) }
         }
-        if rowsShown {
-            // A Chief that posts while the reader is away from the top is counted here, never moved
-            // into view (SH-11); at the top it slides in under the grid.
-            list = list.pagedNewestIndicator { newest in
-                NewRowsPill(newest, identifier: "home.newPill") {
-                    $0 == 1 ? String(localized: "1 new conversation") : String(localized: "\($0) new conversations")
-                }
+        // A Chief that posts while the reader is away from the top is counted here, never moved
+        // into view (SH-11); at the top it slides in under the grid. Always set, also with no rows
+        // (the pill shows only while the reader is away and something arrived): with an indicator
+        // the list is the host's one collection view, so rows coming or going never swap it for
+        // another, which lost the search drawer's content scroll view and the scroll position.
+        list = list.pagedNewestIndicator { newest in
+            NewRowsPill(newest, identifier: "home.newPill") {
+                $0 == 1 ? String(localized: "1 new conversation") : String(localized: "\($0) new conversations")
             }
         }
         // R1/R2: rows this phone kept, until the Mac's own rows replace them.
@@ -473,7 +475,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
             .padding(.trailing, 16)
         }
         .buttonStyle(.cmuxPressFill)
-        .contextMenu {
+        .modifier(HomeRowContextMenu(enabled: item.kind != .otherCloud) {
             switch item.kind {
             case .row:
                 HomeRowMenu(id: item.id, isMacChief: item.isMacChief, macChief: sources.mac, isPinned: item.isPinned,
@@ -482,7 +484,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
             case .macChief: CallChiefItem(chief: sources.mac)
             case .otherCloud: EmptyView()
             }
-        }
+        })
         .accessibilityIdentifier(item.identifier)
     }
 
@@ -491,16 +493,16 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         item.swipes.map { swipe in
             switch swipe {
             case .markRead:
-                PagedListAction("Read", systemImage: "message", tint: .blue) { feed.markRead(item.id) }
+                PagedListAction(String(localized: "Read"), systemImage: "message", tint: .blue) { feed.markRead(item.id) }
             case .markUnread:
-                PagedListAction("Unread", systemImage: "message.badge", tint: .blue) { feed.setMarkedUnread(true, item.id) }
+                PagedListAction(String(localized: "Unread"), systemImage: "message.badge", tint: .blue) { feed.setMarkedUnread(true, item.id) }
             case .pin, .unpin:
-                PagedListAction(swipe == .pin ? "Pin" : "Unpin", systemImage: swipe == .pin ? "pin" : "pin.slash", tint: .orange) {
+                PagedListAction(swipe == .pin ? String(localized: "Pin") : String(localized: "Unpin"), systemImage: swipe == .pin ? "pin" : "pin.slash", tint: .orange) {
                     theme.haptics.selection()
                     feed.setPinned(swipe == .pin, item.id)
                 }
             case let .alerts(hidden):
-                PagedListAction(hidden ? "Show Alerts" : "Hide Alerts", systemImage: hidden ? "bell" : "bell.slash", tint: .indigo) {
+                PagedListAction(hidden ? String(localized: "Show Alerts") : String(localized: "Hide Alerts"), systemImage: hidden ? "bell" : "bell.slash", tint: .indigo) {
                     theme.haptics.selection()
                     let chief = item.kind == .cloud ? sources.cloud : sources.mac
                     chief.setMuted(!chief.isMuted)
@@ -1006,6 +1008,16 @@ struct CallChiefItem: View {
 /// avatar, the name (the unread dot before it, the muted bell after it),
 /// where a Chief runs, and a typing or preview bubble above the avatar. A
 /// button of its own: a tap opens this tile only.
+/// A row's context menu, or none: an empty `.contextMenu` still lifts the row on a long press.
+struct HomeRowContextMenu<Menu: View>: ViewModifier {
+    let enabled: Bool
+    @ViewBuilder let menu: () -> Menu
+
+    func body(content: Content) -> some View {
+        if enabled { content.contextMenu { menu() } } else { content }
+    }
+}
+
 struct HomeTile: View, Identifiable {
     let id: String
     let avatar: String
