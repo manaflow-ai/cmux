@@ -45,8 +45,6 @@ pub(super) async fn call(daemon: &Arc<Client>, session: &str, args: &Value) -> V
     let add = AddArgs {
         name: name.to_owned(),
         base: arg(args, "base").map(str::to_owned),
-        branch: None,
-        repo: None,
         share: Vec::new(),
         no_share: false,
     };

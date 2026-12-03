@@ -1,17 +1,8 @@
-//! `acpmux worktree add NAME` (`cmux worktree add`): a second checkout of this folder's
-//! repository in seconds, so an agent fans out branches on one machine instead of cloning.
-//!
-//! - The checkout is `subsession_worktree::ensure_worktree`'s: a git worktree at
-//!   `~/.cmux/worktrees/<project>/<name>` on its own branch, sharing the repository's objects
-//!   (no fetch, no second copy of history). Running it again with the same name gives the same
-//!   worktree, and `worktree list|clean|restore` care for it like any other.
-//! - Installed dependencies follow: each folder in [`SHARED`] the source checkout has and git
-//!   ignores (`node_modules`, `.venv`, `target`) is cloned copy-on-write into the new worktree
-//!   (`cp --reflink=always`; `cp -c` on macOS), so it costs no disk until a file changes and the
-//!   new checkout builds without a reinstall. A disk that cannot clone shares nothing and says
-//!   so: a byte copy of gigabytes is the wait this command exists to remove.
-//!
-//! The clone is a snapshot, never a link: a write in one checkout is never seen in the other.
+//! `acpmux worktree add NAME` (`cmux worktree add`): a second checkout of this folder's repository
+//! in seconds: `subsession_worktree::ensure_worktree`'s git worktree on branch `cmux/<name>`, plus
+//! each ignored dependency folder in [`SHARED`] cloned copy-on-write (`cp --reflink=always`,
+//! `cp -c` on macOS), so it builds without a reinstall. A disk that cannot clone shares nothing
+//! and says so: a byte copy of gigabytes is the wait this command removes. A clone is never a link.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -21,7 +12,7 @@ use anyhow::{Result, anyhow};
 use serde_json::json;
 
 use crate::cli::output::print_json;
-use crate::subsession_worktree::{ensure_worktree, ensure_worktree_with_branch};
+use crate::subsession_worktree::ensure_worktree;
 
 /// The folder names shared by default.
 pub const SHARED: &[&str] = &["node_modules", ".venv", "target"];
@@ -32,17 +23,11 @@ const MAX_SHARED: usize = 64;
 
 #[derive(clap::Args, Debug, PartialEq, Eq)]
 pub struct AddArgs {
-    /// The worktree's name: its folder, and `cmux/<name>` is its branch unless --branch.
+    /// The worktree's name: its folder, and `cmux/<name>` is its branch.
     pub name: String,
     /// The ref or commit a new branch starts at (default: the current branch).
     #[arg(long)]
     pub base: Option<String>,
-    /// The branch name, instead of `cmux/<name>`.
-    #[arg(long)]
-    pub branch: Option<String>,
-    /// A folder of the repository (default: this folder).
-    #[arg(long)]
-    pub repo: Option<PathBuf>,
     /// Share these folder names instead of node_modules, .venv and target (repeatable).
     #[arg(long = "share")]
     pub share: Vec<String>,
@@ -98,22 +83,22 @@ pub fn candidates(top: &Path, names: &[String]) -> Vec<PathBuf> {
     out
 }
 
+/// `cp` that clones copy-on-write or fails, never byte-copies; `tree` copies a folder.
+fn cow_cp(from: &Path, to: &Path, tree: bool) -> bool {
+    let flags: &[&str] = match (cfg!(target_os = "macos"), tree) {
+        (true, true) => &["-c", "-R", "-p"],
+        (true, false) => &["-c"],
+        (false, true) => &["-a", "--reflink=always"],
+        (false, false) => &["--reflink=always"],
+    };
+    let mut cp = Command::new("cp");
+    cp.args(flags).arg(from).arg(to).stdin(Stdio::null()).stdout(Stdio::null());
+    cp.stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+}
+
 /// Clones `from` to the new path `to` copy-on-write; false when the disk cannot (nothing is left).
 fn clone_tree(from: &Path, to: &Path) -> bool {
-    let mut cp = Command::new("cp");
-    if cfg!(target_os = "macos") {
-        cp.args(["-c", "-R", "-p"]);
-    } else {
-        cp.args(["-a", "--reflink=always"]);
-    }
-    let done = cp
-        .arg(from)
-        .arg(to)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
+    let done = cow_cp(from, to, true);
     if !done {
         // What a refused clone left: this command's own new folder, never the source.
         let _ = std::fs::remove_dir_all(to);
@@ -125,15 +110,7 @@ fn clone_tree(from: &Path, to: &Path) -> bool {
 fn can_clone(from: &Path, to: &Path) -> bool {
     let probe = from.join(format!(".cmux-clone-probe-{}", std::process::id()));
     let landed = to.join(format!(".cmux-clone-probe-{}", std::process::id()));
-    let ok = std::fs::write(&probe, b"probe").is_ok() && {
-        let mut cp = Command::new("cp");
-        if cfg!(target_os = "macos") {
-            cp.arg("-c");
-        } else {
-            cp.arg("--reflink=always");
-        }
-        cp.arg(&probe).arg(&landed).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
-    };
+    let ok = std::fs::write(&probe, b"probe").is_ok() && cow_cp(&probe, &landed, false);
     let _ = std::fs::remove_file(&probe);
     let _ = std::fs::remove_file(&landed);
     ok
@@ -216,17 +193,11 @@ impl Made {
 /// The add itself, from `folder` when `--repo` names none.
 pub fn make(args: AddArgs, folder: PathBuf) -> Result<Made> {
     let started = Instant::now();
-    let folder = args.repo.unwrap_or(folder);
     let source = git(&folder, &["rev-parse", "--show-toplevel"])
         .map(PathBuf::from)
         .ok_or_else(|| anyhow!("{} is not in a git repository", folder.display()))?;
-    let ensured = match args.branch.as_deref() {
-        Some(branch) => {
-            ensure_worktree_with_branch(&folder, &args.name, args.base.as_deref(), branch)
-        }
-        None => ensure_worktree(&folder, &args.name, args.base.as_deref()),
-    }
-    .map_err(|e| anyhow!(e))?;
+    let ensured =
+        ensure_worktree(&folder, &args.name, args.base.as_deref()).map_err(|e| anyhow!(e))?;
     let checkout_secs = started.elapsed().as_secs_f64();
     let names: Vec<String> = if args.share.is_empty() {
         SHARED.iter().map(|s| (*s).to_owned()).collect()

@@ -1,12 +1,6 @@
-//! What a red wait names: each failing check with the step that failed in it, so the agent
-//! that waited opens the right log instead of reading every job to find it.
-//!
-//! A check run GitHub Actions made is a job, and its id is the job's
-//! (`GET /repos/O/R/actions/jobs/ID` lists its steps); a workflow run lists its jobs
-//! (`GET /repos/O/R/actions/runs/ID/jobs`). A check another app posted has no steps: its name
-//! and link are what there is. The reads go through the wait's own reader (the same token, the
-//! same conditional cache); one that fails leaves the check named without a step, never a
-//! different verdict.
+//! What a red wait names: each failing check with the step that failed in it (a GitHub Actions
+//! check run is a job, `actions/jobs/ID` lists its steps; another app's check has only its name
+//! and link). A read that fails leaves the check without a step, never a different verdict.
 
 use serde_json::{Value, json};
 
@@ -50,13 +44,14 @@ pub fn failed_step(job: &Value) -> Option<String> {
     named(&bad).or_else(|| named(&|c| c.as_str() == Some("cancelled"))).map(str::to_owned)
 }
 
+fn named(v: &Value, fallback: &str, step: Option<String>) -> Failure {
+    let check = v["name"].as_str().unwrap_or(fallback).to_owned();
+    Failure { check, step, url: v["html_url"].as_str().map(str::to_owned) }
+}
+
 /// A failing check run, before its steps are read.
 pub fn of_check(run: &Value) -> Failure {
-    Failure {
-        check: run["name"].as_str().unwrap_or("check").to_owned(),
-        step: None,
-        url: run["html_url"].as_str().map(str::to_owned),
-    }
+    named(run, "check", None)
 }
 
 /// The job id of a check run GitHub Actions made.
@@ -67,11 +62,7 @@ pub fn job_id(run: &Value) -> Option<u64> {
 }
 
 fn of_job(job: &Value) -> Failure {
-    Failure {
-        check: job["name"].as_str().unwrap_or("job").to_owned(),
-        step: failed_step(job),
-        url: job["html_url"].as_str().map(str::to_owned),
-    }
+    named(job, "job", failed_step(job))
 }
 
 /// A workflow run's failures from its job list: the jobs that failed, each with its step; a

@@ -28,9 +28,7 @@ use crate::cli::output::print_json;
 
 #[derive(Subcommand, Debug, PartialEq, Eq)]
 pub enum WorktreeCmd {
-    /// A new checkout of this folder's repository on its own branch, in seconds: a git
-    /// worktree that shares the repository's history, with the installed dependencies
-    /// (node_modules, .venv, target) cloned copy-on-write where the disk can.
+    /// A new checkout on its own branch in seconds, dependencies cloned copy-on-write.
     #[command(alias = "new")]
     Add(crate::cli::worktree_add::AddArgs),
     /// Every linked worktree and what a cleanup would do with it.

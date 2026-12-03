@@ -633,11 +633,8 @@ pub async fn run(cmd: CiCmd, json_out: bool) -> Result<()> {
             counts.not_modified
         );
         for failure in &failures {
-            println!(
-                "failed: {}{}",
-                failure.line(),
-                failure.url.as_deref().map(|u| format!(" {u}")).unwrap_or_default()
-            );
+            let url = failure.url.as_deref().map(|u| format!(" {u}")).unwrap_or_default();
+            println!("failed: {}{url}", failure.line());
         }
     }
     let what = format!("{repo} {} {id}: {note}", kind_name(args.kind));
