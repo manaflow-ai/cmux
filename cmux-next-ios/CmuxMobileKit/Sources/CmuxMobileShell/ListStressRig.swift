@@ -714,6 +714,7 @@ final class HomeStressHUD {
         probe.shiftDetail = { [hud] shift, detail in hud.shifted(shift, detail) }
         probe.slid = { [hud] frames in hud.slid(frames) }
         probe.held = { [hud] rows in hud.hold(rows) }
+        probe.applied = { [hud] timing in hud.applied(timing) }
         HomeListProbeHook.shared.probe = probe
         label.isAccessibilityElement = true
         label.accessibilityIdentifier = "lab.hud"
@@ -730,6 +731,7 @@ final class HomeStressHUD {
                 }
                 if let memory = HomeListProbeHook.shared.memory?() {
                     hud.inMemory = memory.inMemory
+                    hud.maxInMemory = max(hud.maxInMemory, memory.inMemory)
                     hud.total = memory.total
                 }
                 label.accessibilityValue = hud.json(edge: "end", changes: changes())
