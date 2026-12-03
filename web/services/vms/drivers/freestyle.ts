@@ -76,6 +76,8 @@ import {
 import { devboxForkDaemonReadyCommand, devboxForkReadinessStage } from "../images/remoteState";
 import { recordSpanError, setSpanAttributes, withVmSpan } from "../telemetry";
 import { VM_PROVIDER_CREATE_TIMEOUT_MS } from "../operationTimeouts";
+import { PROVIDER_IDLE_BACKSTOP_SECONDS, VM_IDLE_PAUSE_V2_ENV, vmIdlePauseV2Enabled } from "../idlePausePolicy";
+import { VM_IDLE_PAUSE_MINUTES_KEY } from "../idlePause";
 import { parseSshPublicKey, scpPrepareCommand, SCP_KEY_TTL_SECONDS } from "./scp";
 import {
   CMUX_TUI_PORT,
@@ -233,15 +235,40 @@ export const FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS = 12 * 60 * 60;
 const STAGING_VERCEL_PROJECT_ID = "prj_804LTAUdOwulMvEfcmfnU8bvGo3T";
 
 /** The deployment variables the idle policy reads; tests pass their own. */
-export type FreestyleDeploymentEnvironment = { readonly VERCEL_ENV?: string; readonly VERCEL_PROJECT_ID?: string };
+export type FreestyleDeploymentEnvironment = {
+  readonly VERCEL_ENV?: string;
+  readonly VERCEL_PROJECT_ID?: string;
+  /** The real-idle pause switch (idlePausePolicy.ts). */
+  readonly CMUX_VM_IDLE_PAUSE_V2?: string;
+};
 
 function isProductionDeployment(environment: FreestyleDeploymentEnvironment): boolean {
   return environment.VERCEL_ENV === "production";
 }
 
-/** The create-time idle timeout for a machine of this deployment. */
-export function freestyleIdleTimeoutSeconds(environment: FreestyleDeploymentEnvironment): number {
-  return isProductionDeployment(environment) ? FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS : FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS;
+/**
+ * The create-time idle timeout for a machine of this deployment. With the
+ * real-idle switch on, a production or staging machine gets the provider's
+ * idle timer as a backstop (PROVIDER_IDLE_BACKSTOP_SECONDS), unless it was
+ * created with idle pause Off (`providerMetadata.cmuxIdlePauseMinutes` 0).
+ */
+export function freestyleIdleTimeoutSeconds(
+  environment: FreestyleDeploymentEnvironment,
+  providerMetadata?: Readonly<Record<string, unknown>> | null,
+): number {
+  if (!isProductionDeployment(environment)) return FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS;
+  if (vmIdlePauseV2Enabled(environment) && providerMetadata?.[VM_IDLE_PAUSE_MINUTES_KEY] !== 0) return PROVIDER_IDLE_BACKSTOP_SECONDS;
+  return FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS;
+}
+
+/**
+ * Whether the provider reboots the machine after a host or kernel failure.
+ * With the real-idle switch on it does not: a crashed machine stays stopped
+ * until someone opens it (the open path starts a stopped machine) instead of
+ * running unseen.
+ */
+export function freestyleAutomaticRestart(environment: FreestyleDeploymentEnvironment): boolean {
+  return !vmIdlePauseV2Enabled(environment);
 }
 
 /** The deployment that creates a machine: production, staging, preview or development. */
@@ -1226,7 +1253,11 @@ export class FreestyleProvider implements VMProvider {
       client: freestyleClient,
     },
   ) {
-    this.environment = this.deps.environment ?? { VERCEL_ENV: process.env.VERCEL_ENV, VERCEL_PROJECT_ID: process.env.VERCEL_PROJECT_ID };
+    this.environment = this.deps.environment ?? {
+      VERCEL_ENV: process.env.VERCEL_ENV,
+      VERCEL_PROJECT_ID: process.env.VERCEL_PROJECT_ID,
+      CMUX_VM_IDLE_PAUSE_V2: process.env[VM_IDLE_PAUSE_V2_ENV],
+    };
     this.privateNetworking = new FreestylePrivateNetworking(this.deps.client);
     this.resourceStats = new FreestyleResourceStatsReader(this.deps.client);
     this.healthInventory = freestyleHealthInventory(this.deps.client);
@@ -1294,11 +1325,12 @@ export class FreestyleProvider implements VMProvider {
             // Production: do not let an account/provider idle default turn a
             // persistent machine into a one-shot box. Explicit pause/stop
             // still works. Elsewhere the provider timer is the backstop.
-            idleTimeoutSeconds: freestyleIdleTimeoutSeconds(this.environment),
+            idleTimeoutSeconds: freestyleIdleTimeoutSeconds(this.environment, options.providerMetadata),
             // Be explicit even for normal machines: images created under an
             // account default with automatic restart disabled must not remain
-            // unrecoverable after a provider/VMM failure.
-            automaticRestart: options.runtimeBudgetSeconds === undefined,
+            // unrecoverable after a provider/VMM failure. With the real-idle
+            // switch on, a crashed machine stays stopped until it is opened.
+            automaticRestart: options.runtimeBudgetSeconds === undefined && freestyleAutomaticRestart(this.environment),
             ...(options.runtimeBudgetSeconds !== undefined
               ? { maxRunTotalSeconds: Math.max(0, Math.floor(options.runtimeBudgetSeconds)) }
               : {}),
@@ -1488,7 +1520,7 @@ export class FreestyleProvider implements VMProvider {
   async setRuntimeBudget(vmId: string, remainingSeconds: number | null): Promise<void> {
     const vm = this.deps.client(CREATE_TIMEOUT_MS).vms.ref(vmId);
     if (remainingSeconds === null) {
-      await vm.update({ maxRunTotalSeconds: -1, automaticRestart: true });
+      await vm.update({ maxRunTotalSeconds: -1, automaticRestart: freestyleAutomaticRestart(this.environment) });
       return;
     }
     const data = await vm.data();
@@ -1497,6 +1529,10 @@ export class FreestyleProvider implements VMProvider {
       throw new ProviderError("freestyle", "setRuntimeBudget", new Error("Provider runtime counter is unavailable"));
     }
     await vm.update({ maxRunTotalSeconds: Math.floor(used + remainingSeconds), automaticRestart: false });
+  }
+
+  async setIdleTimeout(vmId: string, seconds: number): Promise<void> {
+    await this.deps.client(CREATE_TIMEOUT_MS).vms.ref(vmId).update({ idleTimeoutSeconds: seconds });
   }
 
   async detachCustomer(vmId: string): Promise<void> {
@@ -1535,7 +1571,9 @@ export class FreestyleProvider implements VMProvider {
           // this explicit wake. A provider rejection is non-fatal: the VM is
           // still awake and the next attach can retry the policy update.
           // Outside production the finite timeout is the backstop; keep it.
-          if (isProductionDeployment(this.environment) && typeof data.idleTimeoutSeconds === "number" && data.idleTimeoutSeconds >= 0) {
+          // With the real-idle switch on, a finite timer is the backstop: keep it
+          // (the status reconciler sets the right value on every running machine).
+          if (isProductionDeployment(this.environment) && !vmIdlePauseV2Enabled(this.environment) && typeof data.idleTimeoutSeconds === "number" && data.idleTimeoutSeconds >= 0) {
             try {
               await vm.update({ idleTimeoutSeconds: FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS });
               span.setAttribute("cmux.vm.idle_timeout_seconds", FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS);
@@ -1807,8 +1845,8 @@ export class FreestyleProvider implements VMProvider {
           const { vm, vmId, data } = await createTrackedFreestyleVm(this.deps.client, fs, {
             snapshotId,
             displayName: "cmux Cloud VM",
-            automaticRestart: true,
-            idleTimeoutSeconds: freestyleIdleTimeoutSeconds(this.environment),
+            automaticRestart: freestyleAutomaticRestart(this.environment),
+            idleTimeoutSeconds: freestyleIdleTimeoutSeconds(this.environment, options?.providerMetadata),
             metadata: freestyleCloudMetadata(this.environment),
             ...freestyleCreateCustomer(options?.customer),
             firewall: { rules: freestyleFirewallRules({ publicDaemonIngress: !networkId, memberIngressNetworkId: options?.network?.memberIngress ? networkId : undefined, networkRules: options?.networkRules }) },

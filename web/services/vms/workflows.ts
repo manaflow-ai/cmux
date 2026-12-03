@@ -180,6 +180,7 @@ import {
   type VmIdlePauseMinutes,
   type VmPauseReason,
 } from "./idlePause";
+import { PROVIDER_IDLE_BACKSTOP_SECONDS, PROVIDER_IDLE_TIMER_OFF, vmIdlePauseV2Enabled } from "./idlePausePolicy";
 
 export {
   homeVolumeNameForUser,
@@ -360,6 +361,15 @@ const UNEXPECTED_WAKE_CLAIM_TTL_MS = 5 * 60 * 1000;
  * each stays inside the route's 300 s `maxDuration`.
  */
 export const UNEXPECTED_WAKE_REPAUSE_LIMIT = 20;
+/**
+ * With the real-idle switch on, the provider list finds every woken machine at
+ * once; twenty at a time in two waves of twenty keeps the same 300 s budget.
+ */
+export const UNEXPECTED_WAKE_REPAUSE_LIMIT_REAL_IDLE = 40;
+/** The provider list read's own budget inside the reconcile run. */
+const PROVIDER_LIST_SWEEP_BUDGET_MS = 60_000;
+/** Idle-timer writes one reconcile run makes; the rest wait for the next run. */
+export const IDLE_BACKSTOP_WRITES_PER_RUN = 60;
 const RESIZE_PENDING_RECOVERY_AFTER_MS = 15 * 60 * 1000;
 const RESIZE_UNCONFIRMED_RECOVERY_AFTER_MS = 30 * 60 * 1000;
 const PREVIEW_ENDPOINT_LEASE_TTL_MS = 12 * 60 * 60 * 1000;
@@ -383,6 +393,13 @@ export type VmProviderStatusReconcileResult = {
   /** Paused rows whose machine woke without a recorded resume and was paused again. */
   readonly repaused: number;
   readonly skippedNoGetStatus: boolean;
+  /**
+   * The real-idle switch's provider sweep (idlePausePolicy.ts): rows whose
+   * status disagreed with the provider's list and were checked first, and
+   * running machines whose provider idle timer was set to the backstop.
+   */
+  readonly providerMismatched?: number;
+  readonly idleTimersSet?: number;
 };
 
 /** A VM control-plane program: typed failures, live services provided by {@link vmWorkflowRuntime}. */
@@ -609,6 +626,8 @@ export function reconcileVmProviderStatuses(input: {
   readonly modelPlane?: VmModelPlaneRevoker;
   /** Wait before re-pausing a machine woken while paused; tests pass 0. */
   readonly unexpectedWakeConfirmMs?: number;
+  /** The real-idle switch (idlePausePolicy.ts); defaults to the deployment's `CMUX_VM_IDLE_PAUSE_V2`. */
+  readonly realIdle?: boolean;
 } = {}): Effect.Effect<VmProviderStatusReconcileResult, VmWorkflowError, VmRepository | VmProviderGateway> {
   return Effect.gen(function* () {
     const providers = yield* VmProviderGateway;
@@ -646,9 +665,16 @@ export function reconcileVmProviderStatuses(input: {
       };
     }
 
-    const candidates = yield* repo.reconciliationCandidates({
+    const realIdle = input.realIdle ?? vmIdlePauseV2Enabled();
+    const sweep = realIdle ? yield* providerListSweep(repo, providers) : null;
+    const oldest = yield* repo.reconciliationCandidates({
       limit: boundedVmStatusReconcileLimit(input.limit),
     });
+    // Rows the provider's list contradicts go first: ordering by updated_at alone
+    // revisits the same unchanged rows every run and never reaches a paused row
+    // whose machine woke later.
+    const mismatchedIds = new Set((sweep?.mismatched ?? []).map((vm) => vm.id));
+    const candidates = [...(sweep?.mismatched ?? []), ...oldest.filter((vm) => !mismatchedIds.has(vm.id))];
     const firstPass = yield* Effect.forEach(
       candidates,
       (vm) => reconcileObservedProviderStatus(repo, providers, getStatus, vm, "provider_status_cron", input.modelPlane, true),
@@ -657,7 +683,10 @@ export function reconcileVmProviderStatuses(input: {
     const outcomes = yield* settleUnexpectedWakes(repo, providers, getStatus, candidates, firstPass, {
       confirmMs: input.unexpectedWakeConfirmMs ?? UNEXPECTED_WAKE_CONFIRM_MS,
       modelPlane: input.modelPlane,
+      limit: realIdle ? UNEXPECTED_WAKE_REPAUSE_LIMIT_REAL_IDLE : UNEXPECTED_WAKE_REPAUSE_LIMIT,
+      concurrency: realIdle ? 20 : 10,
     });
+    const idleTimersSet = sweep ? yield* setIdleBackstops(providers, sweep.running) : 0;
     // Network heal moved here from the create path: re-create the members
     // rule of every owner network this batch touches if it went missing.
     const ensureNetwork = providers.ensureNetwork;
@@ -695,6 +724,7 @@ export function reconcileVmProviderStatuses(input: {
       skipped: tally("skipped"),
       repaused: tally("repaused"),
       skippedNoGetStatus: false,
+      ...(sweep ? { providerMismatched: sweep.mismatched.length, idleTimersSet } : {}),
     };
   });
 }
@@ -3802,6 +3832,83 @@ function reconcileObservedProviderStatus(
   });
 }
 
+type ProviderListSweep = {
+  /** Live rows whose status the provider's list contradicts (paused here, running there, or the reverse). */
+  readonly mismatched: readonly CloudVmRow[];
+  /** Rows running here and there, with the provider's idle timer and the one they should have. */
+  readonly running: readonly { readonly row: CloudVmRow; readonly providerVmId: string; readonly current: number | null; readonly wanted: number }[];
+};
+
+/**
+ * One read of the provider's whole VM list, matched to this
+ * deployment's live rows. Best effort: a failed or partial list still answers
+ * with what it read, and a failure answers nothing, so the run goes on as
+ * before.
+ */
+function providerListSweep(
+  repo: VmRepositoryShape,
+  providers: VmProviderGatewayShape,
+): Effect.Effect<ProviderListSweep | null, never> {
+  return Effect.gen(function* () {
+    if (!providers.listAccountVms || !repo.liveRowsByProviderVmIds) return null;
+    const listed = yield* providers.listAccountVms("freestyle", { deadlineAtMs: Date.now() + PROVIDER_LIST_SWEEP_BUDGET_MS });
+    const states = new Map(listed.vms.map((vm) => [vm.id, vm] as const));
+    const ids = [...states.keys()];
+    const rows: CloudVmRow[] = [];
+    for (let i = 0; i < ids.length; i += 1000) {
+      rows.push(...(yield* repo.liveRowsByProviderVmIds({ provider: "freestyle", providerVmIds: ids.slice(i, i + 1000) })));
+    }
+    const mismatched: CloudVmRow[] = [];
+    const running: { row: CloudVmRow; providerVmId: string; current: number | null; wanted: number }[] = [];
+    for (const row of rows) {
+      const providerVm = row.providerVmId ? states.get(row.providerVmId) : undefined;
+      if (!providerVm || !row.providerVmId || isRetiredProviderRow(row)) continue;
+      const providerRunning = providerVm.state === "running";
+      if ((row.status === "paused" && providerRunning) || (row.status === "running" && (providerVm.state === "paused" || providerVm.state === "stopped"))) {
+        mismatched.push(row);
+      } else if (row.status === "running" && providerRunning) {
+        running.push({
+          row,
+          providerVmId: row.providerVmId,
+          current: providerVm.idleTimeoutSeconds,
+          wanted: vmIdlePauseMinutesFromRow(row) === 0 ? PROVIDER_IDLE_TIMER_OFF : PROVIDER_IDLE_BACKSTOP_SECONDS,
+        });
+      }
+    }
+    yield* Effect.logInfo("Cloud provider list sweep", { listed: listed.vms.length, complete: listed.complete, rows: rows.length, mismatched: mismatched.length });
+    return { mismatched, running };
+  }).pipe(
+    Effect.catchAll((error) => Effect.logWarning("Cloud provider list sweep failed", { error: String(error) }).pipe(Effect.as(null))),
+  );
+}
+
+/**
+ * Give each running machine the provider idle timer it should have: the
+ * backstop, or none for a machine set to Off. A timer that already matches
+ * costs nothing; a failed write is retried next run.
+ */
+function setIdleBackstops(
+  providers: VmProviderGatewayShape,
+  running: ProviderListSweep["running"],
+): Effect.Effect<number, never> {
+  return Effect.gen(function* () {
+    const setIdleTimeout = providers.setIdleTimeout;
+    if (!setIdleTimeout) return 0;
+    const due = running
+      .filter(({ current, wanted }) => wanted < 0 ? current !== null && current >= 0 : current !== wanted)
+      .slice(0, IDLE_BACKSTOP_WRITES_PER_RUN);
+    const done = yield* Effect.forEach(
+      due,
+      ({ row, providerVmId, wanted }) => setIdleTimeout(row.provider, providerVmId, wanted).pipe(
+        Effect.as(1),
+        Effect.catchAll((error) => Effect.logWarning("Cloud idle backstop write failed", { vmId: row.id, error: String(error) }).pipe(Effect.as(0))),
+      ),
+      { concurrency: 5 },
+    );
+    return done.reduce((a: number, b: number) => a + b, 0);
+  });
+}
+
 /**
  * A paused row whose machine runs at the provider, with no resume recorded,
  * was woken by traffic: a client heartbeat or a request to the machine wakes
@@ -3815,7 +3922,12 @@ function settleUnexpectedWakes(
   getStatus: NonNullable<VmProviderGatewayShape["getStatus"]>,
   candidates: readonly CloudVmRow[],
   firstPass: readonly (ProviderStatusReconcileOutcome | "unexpected_wake")[],
-  options: { readonly confirmMs: number; readonly modelPlane?: VmModelPlaneRevoker },
+  options: {
+    readonly confirmMs: number;
+    readonly modelPlane?: VmModelPlaneRevoker;
+    readonly limit?: number;
+    readonly concurrency?: number;
+  },
 ): Effect.Effect<ProviderStatusReconcileOutcome[], never> {
   return Effect.gen(function* () {
     if (!firstPass.includes("unexpected_wake")) return firstPass as ProviderStatusReconcileOutcome[];
@@ -3830,11 +3942,11 @@ function settleUnexpectedWakes(
         if (outcome !== "unexpected_wake") return Effect.succeed(outcome);
         if (hasFreshRepauseClaim(candidates[index]!, nowMs)) return Effect.succeed("skipped" as const);
         woken += 1;
-        return woken > UNEXPECTED_WAKE_REPAUSE_LIMIT
+        return woken > (options.limit ?? UNEXPECTED_WAKE_REPAUSE_LIMIT)
           ? Effect.succeed("skipped" as const)
           : repauseUnexpectedWake(repo, providers, getStatus, candidates[index]!, options.modelPlane);
       },
-      { concurrency: 10 },
+      { concurrency: options.concurrency ?? 10 },
     );
   });
 }
