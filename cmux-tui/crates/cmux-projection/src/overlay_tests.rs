@@ -1888,3 +1888,22 @@ fn sync_status_counts_gitignored_files_apart_once_the_gitignore_is_here() {
     assert_eq!((status.working_set.files, status.working_set.bytes), (1, 9));
     assert_eq!(status.ignored_bytes, 26);
 }
+
+#[test]
+fn a_folder_made_over_a_deleted_lower_file_moves_like_any_new_folder() {
+    // Found by tests/overlay_stress.rs: mkdir of a name the Mac has as a file clears its
+    // whiteout, so the manifest's file showed through `lower()` and the move answered EXDEV.
+    let (state, manifest, fake) = setup(false);
+    let overlay = open(state.path(), &manifest, &fake);
+    let root = overlay.root();
+    overlay.unlink(root, "README.md").unwrap();
+    overlay.mkdir(root, "README.md", 0o755, me()).unwrap();
+    overlay.rename(root, "README.md", root, "docs", 0).unwrap();
+    assert_eq!(overlay.lookup(root, "README.md"), Err(ENOENT));
+    assert_eq!(overlay.lookup(root, "docs").unwrap().kind, Type::Dir);
+    // And back over a deleted lower file, then an exchange with another new folder.
+    overlay.unlink(root, "big.bin").unwrap();
+    overlay.rename(root, "docs", root, "big.bin", 0).unwrap();
+    overlay.mkdir(root, "other", 0o755, me()).unwrap();
+    overlay.rename(root, "big.bin", root, "other", crate::upper::RENAME_EXCHANGE).unwrap();
+}

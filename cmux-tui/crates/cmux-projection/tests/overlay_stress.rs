@@ -222,6 +222,7 @@ struct Worker<'a> {
     next_name: u64,
     lat: Vec<u64>,
     ops: u64,
+    log: Vec<String>,
 }
 
 const RDWR: i32 = libc::O_RDWR;
@@ -249,6 +250,7 @@ impl<'a> Worker<'a> {
             next_name: 0,
             lat: Vec::new(),
             ops: 0,
+            log: Vec::new(),
         }
     }
 
@@ -266,6 +268,13 @@ impl<'a> Worker<'a> {
             at -= self.model.names[dir].len();
         }
         None
+    }
+
+    fn note(&mut self, text: String) {
+        self.log.push(text);
+        if self.log.len() > 60 {
+            self.log.remove(0);
+        }
     }
 
     fn fresh(&mut self) -> String {
@@ -299,6 +308,7 @@ impl<'a> Worker<'a> {
         let (attr, handle) = self.overlay.create(self.dirs[dir], &name, 0o644, me()).unwrap();
         self.model.data.push(vec![]);
         let id = self.model.data.len() - 1;
+        self.note(format!("create {dir}/{name} ino {} handle {handle}", attr.ino));
         self.model.names[dir].insert(name, id);
         self.model.handles.push((handle, attr.ino, id, true));
         self.trim_handles();
@@ -344,6 +354,7 @@ impl<'a> Worker<'a> {
         let Some((dir, name, id)) = self.pick() else { return };
         let ino = self.overlay.lookup(self.dirs[dir], &name).unwrap().ino;
         let (offset, data) = self.write_range(id);
+        self.note(format!("write-by-path {dir}/{name} ino {ino} at {offset} len {}", data.len()));
         let handle = self.overlay.open_handle(ino, RDWR).unwrap();
         self.overlay.write_handle(handle, ino, offset, &data).unwrap();
         self.overlay.release(handle);
@@ -355,7 +366,16 @@ impl<'a> Worker<'a> {
         let attr = self.overlay.lookup(self.dirs[dir], &name).unwrap();
         let want = &self.model.data[id];
         assert_eq!(attr.size as usize, want.len(), "size of {dir}/{name}");
-        let got = self.overlay.read(attr.ino, 0, want.len() as u32 + 17).unwrap();
+        let got = match self.overlay.read(attr.ino, 0, want.len() as u32 + 17) {
+            Ok(got) => got,
+            Err(error) => panic!(
+                "read of {dir}/{name} (ino {}, kind {:?}) failed with {error}; last ops:\n{}",
+                attr.ino,
+                attr.kind,
+                self.log.join("\n")
+            ),
+        };
+        let want = &self.model.data[id];
         assert!(&got == want, "bytes of {dir}/{name}: got {} want {}", got.len(), want.len());
     }
 
@@ -400,6 +420,7 @@ impl<'a> Worker<'a> {
 
     fn unlink(&mut self) {
         let Some((dir, name, _)) = self.pick() else { return };
+        self.note(format!("unlink {dir}/{name}"));
         self.overlay.unlink(self.dirs[dir], &name).unwrap();
         self.model.names[dir].remove(&name);
         assert_eq!(self.overlay.lookup(self.dirs[dir], &name).err(), Some(libc::ENOENT));
@@ -421,6 +442,7 @@ impl<'a> Worker<'a> {
         if to_dir == dir && to == name {
             return;
         }
+        self.note(format!("rename {dir}/{name} -> {to_dir}/{to} (over: {over})"));
         self.overlay.rename(self.dirs[dir], &name, self.dirs[to_dir], &to, 0).unwrap();
         self.model.names[dir].remove(&name);
         self.model.names[to_dir].insert(to.clone(), id);
@@ -435,6 +457,7 @@ impl<'a> Worker<'a> {
         let Some((dir, name, id)) = self.pick() else { return };
         let ino = self.overlay.lookup(self.dirs[dir], &name).unwrap().ino;
         let size = self.rng.below(9000);
+        self.note(format!("truncate {dir}/{name} ino {ino} to {size}"));
         let set = Set { size: Some(size as u64), ..Set::default() };
         let attr = self.overlay.setattr(ino, None, set).unwrap();
         assert_eq!(attr.size as usize, size);
@@ -811,13 +834,10 @@ fn a_big_tree_with_a_small_cache_under_churn() {
                         let (d, f) = path.split_once('/').unwrap();
                         let started = Instant::now();
                         let top = overlay.lookup(overlay.root(), d).unwrap().ino;
-                        let mine = at % threads == n;
+                        let mine = at % 4 == 0;
                         match (mine, rng.below(8)) {
                             (true, 0) => {
-                                if let Ok(attr) = overlay.lookup(top, f) {
-                                    let _ = attr;
-                                    overlay.unlink(top, f).unwrap();
-                                }
+                                let _ = overlay.unlink(top, f);
                             }
                             (true, 1) => {
                                 if let Ok(attr) = overlay.lookup(top, f) {

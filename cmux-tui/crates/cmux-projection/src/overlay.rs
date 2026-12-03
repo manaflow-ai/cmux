@@ -1033,6 +1033,14 @@ impl Overlay {
         self.manifest.resolve(path)
     }
 
+    /// Whether the manifest has a folder at `path` the agent has not hidden. A folder made over
+    /// a deleted lower file is the agent's own and moves freely: only a lower folder is EXDEV.
+    fn lower_folder(&self, path: &str) -> bool {
+        self.lower(path)
+            .and_then(|index| self.manifest.entry(index))
+            .is_some_and(|entry| entry.kind == Kind::Dir)
+    }
+
     fn node(&self, path: &str) -> Option<Node> {
         if let Ok(stat) = self.upper.stat(path) {
             return Some(Node::Upper(stat));
@@ -2416,7 +2424,7 @@ impl Overlay {
         }
         let is_dir = Self::kind(&node, &self.manifest) == Type::Dir;
         // Lower folder moves: EXDEV, tools copy.
-        if is_dir && self.lower(&from).is_some() {
+        if is_dir && self.lower_folder(&from) {
             return Err(EXDEV);
         }
         if exchange {
@@ -2432,7 +2440,7 @@ impl Overlay {
                     if !self.readdir(self.ino_of(&to, &target))?.is_empty() {
                         return Err(ENOTEMPTY);
                     }
-                    if self.lower(&to).is_some() {
+                    if self.lower_folder(&to) {
                         return Err(EXDEV);
                     }
                 }
@@ -2492,7 +2500,7 @@ impl Overlay {
         target: Option<Node>,
     ) -> Result<(), i32> {
         let target = target.ok_or(ENOENT)?;
-        if Self::kind(&target, &self.manifest) == Type::Dir && self.lower(to).is_some() {
+        if Self::kind(&target, &self.manifest) == Type::Dir && self.lower_folder(to) {
             return Err(EXDEV);
         }
         let a = self.ino_of(from, &node);
