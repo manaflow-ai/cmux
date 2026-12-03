@@ -285,7 +285,7 @@ RUN chmod 0755 /usr/local/bin/start-vnc.sh /usr/local/bin/cmux-desktop-boot /usr
 # ride the same toolchain users get. `bun run devbox:pins:check` (web/)
 # compares these with the npm registry and `--write` rewrites them; a pin is
 # always an exact release, never a range or a tag.
-ARG CMUX_IMAGE_CLAUDE_CODE_VERSION=2.1.299
+ARG CMUX_IMAGE_CLAUDE_CODE_VERSION=2.1.335
 ARG CMUX_IMAGE_CODEX_VERSION=0.162.1
 ARG CMUX_IMAGE_OPENCODE_VERSION=1.19.0
 ARG CMUX_IMAGE_PI_VERSION=1.2.0
