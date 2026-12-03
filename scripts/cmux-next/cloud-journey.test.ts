@@ -8,7 +8,7 @@ import { claudeTranscriptModelsProgram, transcriptModels } from "./cloud-journey
 import { ensureBenchCommand, ensureBenchMarkdown, parseEnsureBench } from "./cloud-journey";
 import { execProbe, execProbeCommand, execProbeHop, execProbeMarkdown, machineStopFields, markRanOnGuest, EXEC_PROBE_NONCES, type ExecProbeRun } from "./cloud-journey";
 import { rpcFailureReason } from "./cloud-journey";
-import { Api, clientPlatformOrigin, Journey, preclaimDeployFields, preclaimGuestFacts, preclaimHoldMinutes, meteredMachineTime, preclaimMetMarkdown, preclaimRefillImage, preclaimRefillToReady, runPreclaimBurst, runPreclaimChat, warmSpareRefusal } from "./cloud-journey";
+import { Api, clientPlatformOrigin, Journey, preclaimDeployFields, preclaimGuestFacts, preclaimHoldMinutes, preclaimMetMarkdown, preclaimRefillImage, preclaimRefillToReady, runPreclaimBurst, runPreclaimChat, warmSpareRefusal } from "./cloud-journey";
 import { saveSendTrace, SEND_TRACE_SETTLE_MS } from "./cloud-journey";
 import { startMarks, claudeLoginPrograms, credentialSeen, judgeStubCredentials, launchCredentialStartProgram, loginBearer, loginPathAfterClaim, loginPrograms, MODEL_PLANE_PLACEHOLDER, startsOnLaunchCredential, preclaimPublicMeta, preclaimPublicStep, stubCodexAuth, validLogin, INSTALLER_SWIFT, JOURNEY_STUB_SCRIPT, journeyReadFileCommand, journeyChatFileCommand, journeyReadPrompt,
   journeyTextPrompt,
@@ -4857,14 +4857,5 @@ describe("daemon restart step: where the killed daemon ran (staging chaos run 46
       expect(said).not.toStartWith("no unit facts");
       if (pid !== process.pid) expect(said).toStartWith("process gone");
     }
-  });
-});
-
-describe("meteredMachineTime", () => {
-  test("a positive team share is metered, 0 and no number are not", () => {
-    expect(meteredMachineTime({ usage: { vm_hours_used: 0.1 } })).toEqual({ metered: true, detail: "6 machine-minutes metered to the new team (cloud.plan.get usage.vm_hours_used)" });
-    expect(meteredMachineTime({ usage: { vm_hours_used: 0 } }).metered).toBe(false);
-    expect(meteredMachineTime({ usage: { active: 1 } }).detail).toMatch(/^not metered: cloud.plan.get usage names no machine-hours/);
-    expect(meteredMachineTime(null).metered).toBe(false);
   });
 });

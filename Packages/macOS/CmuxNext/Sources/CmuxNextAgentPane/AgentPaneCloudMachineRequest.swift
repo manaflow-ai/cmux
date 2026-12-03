@@ -317,9 +317,20 @@ public final class AgentPaneCloudMachines {
     /// at sign-in and restore, so a team the account was removed from elsewhere stayed on the Cloud
     /// face and in the start until relaunch (a saved selection falls back to the account's own team
     /// only once the list is read again, `AuthCoordinator.resolvedTeamID`).
-    /// The list reply does not wait for that read (``ActiveTeam/refreshIfOld(age:now:)``); a change
-    /// reaches every page through ``teamWatch``.
     public static let teamsAge: Duration = .seconds(60)
+    private var teamsReadAt: ContinuousClock.Instant?
+
+    /// Runs `read` (the App's team-list read) when the last one started more than ``teamsAge`` ago;
+    /// the list reply does not wait for it, and a change reaches every page through ``teamWatch``.
+    /// True when it started one.
+    @discardableResult
+    public func readTeamsIfOld(now: ContinuousClock.Instant = .now, read: @escaping @MainActor () async -> Void) -> Bool {
+        if let at = teamsReadAt, now >= at, at.duration(to: now) < Self.teamsAge { return false }
+        teamsReadAt = now
+        // task-owner: one bounded team-list read (AuthCoordinator's network timeout), at most one per teamsAge
+        Task { await read() }
+        return true
+    }
 
     public init() {}
 

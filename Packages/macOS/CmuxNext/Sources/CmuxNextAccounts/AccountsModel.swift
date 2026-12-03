@@ -30,10 +30,6 @@ public final class AccountsModel {
     /// A detection has finished. Until then every row reads Checking… and
     /// refuses work, which the palette and CLI meet before the screen opens.
     @ObservationIgnored private var hasDetected = false
-    /// The activation team read in flight, for tests and ``settle()`` callers that need its answer.
-    @ObservationIgnored public private(set) var activationTeamRead: Task<Void, Never>?
-    /// Activation re-reads teams at most this often (coming back from the browser, Cmd-Tab twice).
-    public static let activationTeamReadAge: Duration = .seconds(30)
 
     public init(services: any AccountsServices) {
         self.services = services
@@ -109,23 +105,11 @@ public final class AccountsModel {
     /// in a cmux terminal tab never makes the app inactive): re-detect if a
     /// login or logout ran in a tab meanwhile.
     public func appDidBecomeActive() {
-        readTeamsOnActivation()
         let ended = pendingReauth.subtracting(openingReauth)
         guard !ended.isEmpty else { return }
         for provider in ended { apply(.reauthEnded, to: provider) }
         pendingReauth.subtract(ended)
         refresh()
-    }
-
-    /// Coming back to the app re-reads the account's teams and received invitations, so a team joined
-    /// or an invitation sent in the browser shows in Settings, the palette's Switch Active Team and the
-    /// CLI without the Accounts page reopening or a Refresh (lifecycle flow step 7). Signed out reads
-    /// nothing; reads within ``activationTeamReadAge`` of the last one are skipped.
-    public func readTeamsOnActivation(now: ContinuousClock.Instant = .now) {
-        guard let read = services.activeTeam?.refreshIfOld(age: Self.activationTeamReadAge, now: now) else { return }
-        let teamsModel = teamsModel
-        // task-owner: the roles and invitations read after the bounded team read, at most once per activationTeamReadAge.
-        activationTeamRead = Task { await read.value; await teamsModel.reload() }
     }
 
     /// Starts the provider's own login now. Returns why it did not start
