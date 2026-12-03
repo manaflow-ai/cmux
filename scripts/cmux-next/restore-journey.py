@@ -77,11 +77,12 @@ The seeded state, all named `rj-*` (earlier rj-* workspaces are closed first):
             renamed, a terminal with a marker line), at a third frame;
   agents:   rj-chats (agent chats with the test agent as a Claude Code harness, a non-default
             model picked, and as a Codex harness: two turns and an unsent draft each) and
-            rj-tagents (terminal tabs running `claude` and `codex` stand-ins,
-            rj_fake_cli_agent.py, with launch flags and their account folder in
-            CLAUDE_CONFIG_DIR / CODEX_HOME, one turn each), --agents-per-kind of each; every
+            rj-tagents (terminal tabs running `claude`, `codex` and `agy` stand-ins,
+            rj_fake_cli_agent.py, with launch flags (model and effort) and their account folder in
+            CLAUDE_CONFIG_DIR / CODEX_HOME; agy on its global default model, which another
+            session's pick then changes, one turn each), --agents-per-kind of each; every
             one must be back in its tab, with its transcript, model, draft and flags, signed in,
-            and answer a new turn;
+            and answer a new turn (agy on the model its conversation ran, not the new default);
   cloud:    a Move to Cloud state of made-up machines `rj-<run>-*` (`debug.cloud.move_seed`,
             debug builds only; no Cloud account, machine or network): two moved chats, three move
             Retries, a Bring Back Local Retry, an "Always" folder grant and a dismissed launch offer.
@@ -158,6 +159,9 @@ parser.add_argument("--record-launch", type=float, default=0, metavar="SECONDS",
                     help="each relaunch records every window from its first frame for SECONDS (the app's --record-launch, "
                          "Debug or bench builds) into OUT/launch-frames/VARIANT, and adds the rows of launch_shift.py: what "
                          "moved, flashed or filled in after the first frame, and the first shown chat's layout_watch")
+parser.add_argument("--own-home", action="store_true",
+                    help="the app runs with a HOME of this run's own (not the account's): the terminal agents' "
+                         "CLIs go on PATH in its .zshrc, as in a capture slot's HOME")
 parser.add_argument("--allow-non-slot", action="store_true",
                     help="drive a tagged DEV build that is not in a capture slot (it closes rj-* workspaces, quits and relaunches it)")
 opts = parser.parse_args()
@@ -1142,13 +1146,17 @@ CHAT_PROFILES = {
 CHAT_PICKS = {"rj-claude": {"model": "claude-sonnet-5-5"}, "rj-codex": {}}  # the test agent keeps picks only as Claude
 CLI_AGENTS = {
     # After a reboot a respawned terminal resumes its agent with its flags and account ("Resume
-    # Agents After Restart" is on by default). Claude's runs with its approvals off, so its resume
-    # is typed on the new prompt without Return (#22292: a respawn never starts an agent with its
-    # approvals off by itself); the journey checks it waits there, then presses Return as a
-    # person does. Codex's resume runs by itself.
-    "claude": {"account": "CLAUDE_CONFIG_DIR", "flags": "--dangerously-skip-permissions --model claude-sonnet-5-5",
-               "resume_waits": True},
-    "codex": {"account": "CODEX_HOME", "flags": "-m gpt-5.5 --search"},
+    # Agents After Restart" is on by default), and runs it, approvals flags included (#55601).
+    # A CLI with `resume_waits` would have its resume typed without Return; none has it now.
+    "claude": {"account": "CLAUDE_CONFIG_DIR",
+               "flags": "--dangerously-skip-permissions --model claude-sonnet-5-5 --effort high"},
+    "codex": {"account": "CODEX_HOME", "flags": "-m gpt-5.5 --search -c model_reasoning_effort=xhigh"},
+    # agy keeps its sign-in in ~/.gemini/antigravity-cli and starts on the global default model in
+    # its settings.json; after the seed another session's pick changes that default
+    # (`later_default`), so only the model the conversation ran (its conversation file) brings it
+    # back on its own model.
+    "agy": {"account": None, "flags": "--dangerously-skip-permissions",
+            "default_model": "Gemini 4 Neon (High)", "later_default": "Claude Opus 5.5 (Medium)"},
 }
 CHATS = []  # {"label", "harness", "session", "tab"}
 CHAT_AT_QUIT = {}  # --record-launch: the shown chat page's size and copy writes just before each quit, by variant
@@ -1329,7 +1337,7 @@ def seed_tagents():
     # The CLIs on PATH as a person's shell profile puts them, so a new shell (after a reboot) finds
     # them too. Only a capture slot's own HOME (its lease folder, removed at release).
     home = APP.env.get("HOME", "")
-    if "/cmux-capture/slots/" in home:
+    if "/cmux-capture/slots/" in home or (opts.own_home and home and os.path.realpath(home) != os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)):
         # .zshrc: interactive shells only (a terminal's), not the app's own login-shell probes.
         with open(os.path.join(home, ".zshrc"), "a") as f:
             f.write(f"\nexport PATH={shlex.quote(bindir)}:$PATH  # restore-journey\n")
@@ -1337,7 +1345,14 @@ def seed_tagents():
         say("  not a capture slot HOME: a new shell will not find the test CLIs (reboot rows will fail)")
     first = True
     for provider, spec in CLI_AGENTS.items():
-        account = os.path.join(opts.out, f"rj-account-{provider}")
+        if spec["account"]:
+            account = os.path.join(opts.out, f"rj-account-{provider}")
+        else:
+            # agy: its own folder in the app's HOME (a slot's or the run's own), never a person's.
+            account = os.path.join(home, ".gemini", "antigravity-cli")
+            os.makedirs(account, exist_ok=True)
+            with open(os.path.join(account, "settings.json"), "w") as f:
+                json.dump({"model": spec["default_model"]}, f)
         os.makedirs(account, exist_ok=True)
         open(os.path.join(account, "rj-login"), "w").close()
         for i in range(AGENTS_N):
@@ -1351,8 +1366,9 @@ def seed_tagents():
                 say(f"  {label}: no terminal")
                 continue
             known = {e.get("pid") for e in agent_events()}
+            account_word = f"{spec['account']}={shlex.quote(account)} " if spec["account"] else ""
             write(term, f"export PATH={shlex.quote(bindir)}:$PATH; cd {shlex.quote(opts.out)}; "
-                        f"{spec['account']}={shlex.quote(account)} {provider} {spec['flags']}\n")
+                        f"{account_word}{provider} {spec['flags']}\n")
             start = wait(lambda: next((e for e in agent_events() if e.get("event") == "start" and e.get("pid") not in known
                                        and e.get("provider") == provider), None), 20, 0.5)
             if not start:
@@ -1362,7 +1378,12 @@ def seed_tagents():
             write(term, f"rj tturn {label} {RUN}\n")
             wait(lambda: any(e.get("event") == "answer" and e.get("text") == f"rj tturn {label} {RUN}" for e in agent_events(start["session"])), 15, 0.5)
             TAGENTS.append({"label": label, "provider": provider, "terminal": term, "tab": made.get("tab_id"),
-                            "session": start["session"], "flags": start.get("flags"), "hook": start.get("hook"), "pid": start.get("pid")})
+                            "session": start["session"], "flags": start.get("flags"), "hook": start.get("hook"), "pid": start.get("pid"),
+                            "model": start.get("model")})
+        if spec.get("later_default"):
+            # Another session's model pick rewrites agy's global default.
+            with open(os.path.join(account, "settings.json"), "w") as f:
+                json.dump({"model": spec["later_default"]}, f)
     if ws.get("tab_id"):
         cli("tab", ws["tab_id"], "focus")
 
@@ -1462,6 +1483,12 @@ def tagent_items(label, items, raw):
             items[f"{a}.running"] = (start.get("resumed") is True and start.get("pid") != agent.get("pid")) \
                 or f"the running agent was not resumed after the reboot: {start}"
         items[f"{a}.flags"] = start.get("flags") if start else None
+        if agent["provider"] == "agy":
+            # The model it runs on is its own row: after a reboot its flags also name the
+            # conversation's model (`--model <label>`), which the seeded start took from the default.
+            items[f"{a}.model"] = start.get("model") if start else None
+            if start and start.get("model"):
+                items[f"{a}.flags"] = " ".join(start.get("flags", "").replace(f"--model {start['model']}", "").split())
         items[f"{a}.signed_in"] = bool(start) and start.get("signed_in") is True and not start.get("missing")
         # The seeded turn on screen (spaces out: a wrapped line loses the one at its break).
         items[f"{a}.transcript"] = f"echo: rj tturn {agent['label']} {RUN}".replace(" ", "") in raw[f"{a}.text"].replace(" ", "")
