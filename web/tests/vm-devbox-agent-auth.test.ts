@@ -460,13 +460,17 @@ describe("Claude Code sign-in precedence", () => {
   });
 });
 
-describe("Claude Code 2.1.299 onboarding", () => {
-  // Verified against the pinned native package: CLAUDE_CONFIG_DIR changes
-  // the global .claude.json path, not just settings/credentials. The gate
-  // reads hasCompletedOnboarding from that document (see helper provenance).
+describe("Claude Code >= 2.1.299 onboarding", () => {
+  // Verified against the pinned native package (>= 2.1.299): CLAUDE_CONFIG_DIR
+  // changes the global .claude.json path, not just settings/credentials. The
+  // gate reads hasCompletedOnboarding from that document (see helper provenance).
   test("root and cmux team launches read a complete seed in the selected config home", async () => {
-    expect(readFileSync(path.join(templateDir, "Dockerfile"), "utf8"))
-      .toContain("ARG CMUX_IMAGE_CLAUDE_CODE_VERSION=2.1.299");
+    const pin = /^ARG CMUX_IMAGE_CLAUDE_CODE_VERSION=(\d+\.\d+\.\d+)$/m.exec(
+      readFileSync(path.join(templateDir, "Dockerfile"), "utf8"),
+    )?.[1];
+    expect(pin).toBeDefined();
+    const [major, minor, patch] = pin!.split(".").map(Number);
+    expect(major > 2 || (major === 2 && (minor > 1 || (minor === 1 && patch >= 299)))).toBe(true);
     for (const user of ["root", "cmux"]) {
       const m = machine(user);
       writeFileSync(m.kind, "team\n");

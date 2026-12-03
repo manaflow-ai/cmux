@@ -823,15 +823,15 @@
     },
     {
       "name": "claude",
-      "version": "2.1.299",
-      "url": "https://downloads.claude.ai/claude-code-releases/2.1.299/linux-x64/claude",
-      "sha256": "2d894a4b1bfaaa9aab72aeff7803e3c73bc2510f279a171f6b8f59f72d17d077",
-      "size": 265342136,
+      "version": "2.1.335",
+      "url": "https://downloads.claude.ai/claude-code-releases/2.1.335/linux-x64/claude",
+      "sha256": "bddfd8542422b9ffa26d9d21e5cad439fa825a211ec471cbe36b79ba51fbd848",
+      "size": 420069944,
       "format": "raw",
       "fileName": "claude",
       "bin": { "claude": "claude" },
       "versionArgs": ["--version"],
-      "expect": "2.1.299"
+      "expect": "2.1.335"
     },
     {
       "name": "codex",
