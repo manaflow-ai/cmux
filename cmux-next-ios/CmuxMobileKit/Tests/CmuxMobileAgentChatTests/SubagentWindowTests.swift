@@ -68,6 +68,27 @@ import UIKit
         #expect(Self.shape(agent.items) == Array(Self.expected(2000).suffix(agent.items.count)), "memory holds the newest items, in order")
     }
 
+    /// The transcript's older edge in PagedList's terms (the seam a `.up` PagedList reads): `.more`
+    /// while items wait on disk, `.loading` while a page is on its way back, `.end` once the first
+    /// item is in memory.
+    @Test func theOlderEdgeSaysWhatWaitsOnDisk() async throws {
+        let (store, folder) = Self.windowed(running: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = ChatTranscriptSource.subagent("s", store: store)
+        let earlier = try #require(source.earlier)
+        #expect(earlier.edge() == .more, "older items are on disk")
+        var pages = 0
+        while store.subagentItemsOnDisk("s") > 0, pages < 100 {
+            await store.loadEarlierSubagentItemsNow("s")
+            pages += 1
+        }
+        #expect(store.subagentItemsOnDisk("s") == 0, "every page came back")
+        #expect(earlier.edge() == .end, "the first item is in memory")
+        #expect(Self.shape(store.subagent("s")?.items ?? []) == Self.expected(2000), "every item back, in order")
+        let small = ChatTranscriptSource.subagent("none", store: store)
+        #expect(small.earlier?.edge() == .end, "a subagent with nothing on disk has no older page")
+    }
+
     /// A page of earlier history is built in a store of its own and moved in: a subagent past the
     /// window in that page keeps every item (a window there spilled into a folder that went with
     /// that store).

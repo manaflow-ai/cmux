@@ -713,11 +713,19 @@ path = "tests/test_ci_mac_grants.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_macho_minos_floor_symbols.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_macho_parity.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_macos_cross_shadow_jobs.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_macos_matrix_gate.py"
 lane = "linux-guard"
 
 [[test]]
