@@ -59,6 +59,21 @@ export function writeScrollTop(node: Node, top: number, writer: ScrollWriter): v
   if (Math.abs(to - from) >= 0.01) log.push({ writer, from, to, at: performance.now() });
 }
 
+/** Whether a follow write to `end` would only cut the browser's spring back short. On macOS a trackpad
+ * scroll that reaches a scroller's end stretches it (elastic overscroll), and WebKit reports the stretch
+ * in `scrollTop`, past `scrollHeight - clientHeight`. The browser springs it back to that end on its own
+ * curve. A write that lands at the same end cancels the spring, and the offset snaps up the whole stretch
+ * in one frame. Leo, 2026-11-29 (ask-f2414f5c8e): "i scroll to the bottom it jolts me up a bit to make
+ * sure i am within some pixel amount from the bottom ... just not jolt and force me up as a correction in
+ * the frist place". A write to an end past the stretch (the content grew) still lands. */
+export function springingBackTo(
+  node: Pick<HTMLElement, "scrollTop" | "scrollHeight" | "clientHeight">,
+  end: number,
+): boolean {
+  const physicalEnd = Math.max(0, node.scrollHeight - node.clientHeight);
+  return node.scrollTop > physicalEnd + 0.5 && end >= physicalEnd - 0.5;
+}
+
 /** Moves the scroller's offset by `delta` px. */
 export function writeScrollBy(node: Node, delta: number, writer: ScrollWriter): void {
   writeScrollTop(node, node.scrollTop + delta, writer);

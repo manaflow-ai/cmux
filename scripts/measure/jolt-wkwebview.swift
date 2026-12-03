@@ -45,6 +45,8 @@ let pageScript = """
   window.__watch = () => {
     const w = { tops: [], maxes: [], spacer: [], on: true };
     window.__watched = w;
+    // The transcript's own offset writes from here on (conversation/scrollController.ts), each with the frame it landed in.
+    globalThis.__cmuxScrollTrace = [];
     const tick = () => { const s = document.querySelector(".acpmux-scroll"); if (s) { w.tops.push(Math.round(s.scrollTop * 10) / 10); w.maxes.push(Math.round((s.scrollHeight - s.clientHeight) * 10) / 10); const sp = document.querySelector(".acpmux-spacer"); w.spacer.push(sp ? Math.round(sp.getBoundingClientRect().height * 10) / 10 : -1); } if (w.on) requestAnimationFrame(tick); };
     requestAnimationFrame(tick);
   };
@@ -177,6 +179,9 @@ let pageScript = """
     let tops = (await js("window.__watched.on = false; return window.__watched.tops") as? [Double]) ?? []
     let maxes = (await js("return window.__watched.maxes") as? [Double]) ?? []
     let spacer = (await js("return window.__watched.spacer") as? [Double]) ?? []
+    // Which writer moved the offset, and from where: a "follow" write from past the end is the spring back cut.
+    let writes = (await js("return (globalThis.__cmuxScrollTrace || []).map((w) => ({ writer: w.writer, from: Math.round(w.from * 10) / 10, to: Math.round(w.to * 10) / 10 }))") as? [[String: Any]]) ?? []
+    let cutWrites = writes.filter { w in ((w["from"] as? Double) ?? 0) > ((w["to"] as? Double) ?? 0) + 0.5 && (w["writer"] as? String) == "follow" }.count
     // A fall where the scroll range also shrank is the room under the rows cut (the jolt); a fall with the
     // range unchanged is the reader's own motion (a momentum tail settling).
     var cutFall = 0.0
@@ -184,7 +189,7 @@ let pageScript = """
     var maxFall = 0.0
     for i in tops.indices.dropFirst() { maxFall = max(maxFall, tops[i - 1] - tops[i]) }
     let result: [String: Any] = ["by": by, "stream": opt("stream", "on"), "clickedBy": clickedBy, "click": clickReceipt, "spacer": spacer, "reached": reached, "upBeforeSend": up, "beforeReturn": beforeReturn,
-                                 "maxFall": maxFall, "cutFall": cutFall, "finalGap": gap, "maxes": maxes, "frames": tops.count, "tops": tops]
+                                 "maxFall": maxFall, "cutFall": cutFall, "writes": writes, "followWritesUp": cutWrites, "finalGap": gap, "maxes": maxes, "frames": tops.count, "tops": tops]
     let json = try! JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
     say("JOLT_WKWEBVIEW " + String(decoding: json, as: UTF8.self))
     exit(0)

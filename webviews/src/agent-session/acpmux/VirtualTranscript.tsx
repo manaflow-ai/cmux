@@ -77,7 +77,7 @@ import {
   scrollOrigin,
   writeAnchorScrollTop,
 } from "./conversation/scrollCoordinates";
-import { scrollWrites, writeScrollBy, writeScrollTop } from "./conversation/scrollController";
+import { scrollWrites, springingBackTo, writeScrollBy, writeScrollTop } from "./conversation/scrollController";
 import { AnchoredTranscript, anchoredListEnabled } from "./conversation/AnchoredTranscript";
 import { createFollowGlide, followRoom } from "./conversation/followGlide";
 import { createTailGlide, type PlacedRows, type TailGlide } from "./conversation/tailGlide";
@@ -559,7 +559,9 @@ function settleFollowBottomAt(node: HTMLElement, latest: number): { moved: boole
   const current = node.scrollTop;
   // Where the write lands: a scroller already clamped there is at its end.
   const lands = Math.min(end, Math.max(0, node.scrollHeight - node.clientHeight));
-  const moved = Math.abs(lands - current) > 0.5;
+  // A trackpad's stretch past the end springs back there by itself (`springingBackTo`): writing the end
+  // would snap it up in one frame.
+  const moved = Math.abs(lands - current) > 0.5 && !springingBackTo(node, end);
   if (moved) writeScrollTop(node, end, "follow");
   // Read right after the scroll write, before the origin style write: the page is still laid out,
   // so this forces no layout.
