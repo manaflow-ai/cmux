@@ -2627,6 +2627,7 @@ jobs:
         run: |
           python3 tests/test_swift_test_execution.py
           python3 tests/test_swift_package_execution.py
+          python3 tests/test_swift_static_suites.py
 
       - name: Validate xcodebuild noninteractive crash prompt guard
         if: ${{ !cancelled() && matrix.group == 'app-host-watchdog' }}
