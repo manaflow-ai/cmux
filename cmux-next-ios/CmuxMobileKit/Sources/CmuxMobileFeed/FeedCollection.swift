@@ -956,7 +956,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             _ = FeedListPlan.fresh(plan.inserted, seen: &everShown)
         }
         if !plan.inserted.isEmpty || !plan.reconfigure.isEmpty { scheduleWarmUp(plan.inserted + plan.reconfigure) }
-        if store.olderOnDisk > 0, collectionView.numberOfSections > 1 {
+        if mounted == nil, store.olderOnDisk > 0, collectionView.numberOfSections > 1 {
             let rows = collectionView.numberOfRows(inSection: 1)
             let folds = Set(plan.reconfigure.filter(FeedStacks.isFold))
             if !folds.isEmpty {
@@ -2386,10 +2386,11 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // A page that grows the window without sliding it moves nothing above the reader: it loads
         // during a fling too, as before the cap.
         if nearEnd, store.olderOnDisk > 0, store.olderPageFits {
-            #if DEBUG
-            logEdge("grow old=\(store.olderOnDisk) atRest=\(atRest)")
-            #endif
-            if !atRest { store.loadOlder() }
+            if !atRest, store.loadOlder() {
+                #if DEBUG
+                logEdge("grow old=\(store.olderOnDisk)")
+                #endif
+            }
             return
         }
         guard !committing, !heldUntilRest, !applyScheduled, !batchInFlight, latest.first?.id == store.visibleItems.first?.id,

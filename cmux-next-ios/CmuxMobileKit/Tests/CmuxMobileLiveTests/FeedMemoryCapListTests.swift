@@ -276,13 +276,13 @@ import UIKit
         // The reader reads on for two rounds after the first slide: a second slide keeps their rows too.
         var afterSlide = 0
         for _ in 0..<14 where afterSlide < 3 {
-            if store.newerOnDisk > 0 { afterSlide += 1 }
-            guard afterSlide < 3 else { break }
             await toEnd()
             guard let top = FeedReadBackPillTests.topRow(table) else {
                 states.append("no top")
                 continue
             }
+            // Only a round that read counts toward the rounds after the slide.
+            if store.newerOnDisk > 0 { afterSlide += 1 }
             await round()
             states.append("\(store.olderOnDisk)/\(store.newerOnDisk)/\(store.items.first?.id ?? "-")")
             if store.item(id: top) == nil { dropped.append(top) }

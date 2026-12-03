@@ -5,7 +5,7 @@ import XCTest
 /// landing the chips' place and the first event row are sampled for 3 s: how far the top slid once
 /// it had landed, and whether another row took the first place.
 /// A measurement, run against the merge base and the head on the same host: it fails only when no
-/// way back reaches the top. Prints `MEMCAP-` lines (the console output in the artifact).
+/// way back reaches the top. Prints `MEMCAP-` lines, also attached as the `MEMCAP` text attachment (the run exports no console).
 final class FeedMemCapReturnUITests: XCTestCase {
     @MainActor
     func testReturnsToTheTopFromDeepHoldThere() {

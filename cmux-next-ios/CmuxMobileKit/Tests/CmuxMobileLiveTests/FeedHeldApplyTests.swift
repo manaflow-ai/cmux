@@ -13,7 +13,7 @@ import UIKit
 /// (r15fix2: resize laidOut 0 reconfigured 0 configured 0 heights 8, rows e23 and e24 at 266 and 134 pt for
 /// layouts of 178 and 112).
 @MainActor @Suite(.serialized) struct FeedHeldApplyTests {
-    /// A rotation right after a 1 pt programmatic move (one scroll callback): the relayout waits for rest, and the
+    /// A rotation while a finger is on the list (after a 1 pt move): the relayout waits for rest, and the
     /// settle that waits on `hasPendingWork` returns once it has landed, with every row on screen at its layout's
     /// height for the new width.
     @Test func aRelayoutHeldForRestIsPendingWorkUntilItLands() async throws {
@@ -30,10 +30,21 @@ import UIKit
         await FeedVisibleRowsTests.settle(window, list, rows: n)
         let table = try #require(list.collectionView)
         let before = FeedVisibleRowsTests.counts(list)
-        let t0 = CACurrentMediaTime()
 
+        // A finger on the list while the phone turns: the relayout waits for rest. Held by the seam, not
+        // by the clock (a nudge's `restQuiet` ran out before the apply when other suites kept the main
+        // actor busy, fleet run at c6153b61).
+        list.fingerOnList = { _ in true }
         table.contentOffset.y += 1
         window.frame = CGRect(x: 0, y: 0, width: 874, height: 402)
+        let heldBy = Date().addingTimeInterval(10)
+        while !list.hasPendingWork || !(table.accessibilityValue ?? "").contains("held while scrolling"), Date() < heldBy {
+            window.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+        // The finger lifts with no further event: the rest check releases what waited.
+        list.fingerOnList = { _ in false }
+        let t0 = CACurrentMediaTime()
         await FeedVisibleRowsTests.settle(window, list, rows: n)
 
         let waited = CACurrentMediaTime() - t0
