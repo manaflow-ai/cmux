@@ -3,7 +3,7 @@ run-name: >-
   PagedList stress (iOS) · ${{ inputs.ref || github.head_ref || github.ref_name }}${{ inputs.device && format(' · {0}', inputs.device) || '' }}${{ inputs.runtimes && format(' · {0}', inputs.runtimes) || '' }}
 
 # The shared iPhone infinite-scroll list (PagedList) under load while it is scrolled:
-# PagedListStressUITests' 24 cases (direction down/up x speed slow/medium/fast x load
+# PagedListStressUITests' cases (direction down/up x speed slow/medium/fast x load
 # flood/edits/inserts, a busy main thread, 100,000 rows in a 300-row window, the flood
 # on a list of sections) on an iOS
 # simulator, through the same step the fleet runs (scripts/ci/cmux-next-ios-sim.sh

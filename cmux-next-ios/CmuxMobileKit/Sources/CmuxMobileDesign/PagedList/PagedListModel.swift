@@ -139,6 +139,11 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     /// Rows the disk could not give back (a failed read, a damaged record): dropped from the list
     /// once, never asked for again (tests).
     @ObservationIgnored public private(set) var lostRows = 0
+    /// Times a windowed model's window moved (its newest row changed), and the main-thread time its
+    /// own window work took, in all and at most once (ms): the bench's window-move measure (I9-4).
+    @ObservationIgnored public private(set) var windowMoves = 0
+    @ObservationIgnored public private(set) var windowWorkMs: Double = 0
+    @ObservationIgnored public private(set) var windowWorkMaxMs: Double = 0
     /// The text a failure shows.
     // retry-prompt-ok: the line over the list's own Try Again (PagedList's failed edge), which reads the page again when the reader asks
     @ObservationIgnored public var message: (any Error) -> String = { _ in String(localized: "Check your connection and try again.") }
@@ -480,6 +485,15 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
             edge = sourceEdge
             newerEdge = .end
             return
+        }
+        let started = ContinuousClock.now
+        let wasFirst = windowIDs.first
+        defer {
+            if wasFirst != nil, windowIDs.first != wasFirst { windowMoves += 1 }
+            let spent = ContinuousClock.now - started
+            let ms = Double(spent.components.seconds) * 1000 + Double(spent.components.attoseconds) / 1e15
+            windowWorkMs += ms
+            windowWorkMaxMs = max(windowWorkMaxMs, ms)
         }
         if let start = windowStart, !order.contains(start) { windowStart = nil }
         var ids = order.ids(from: windowStart ?? order.head, count: size)

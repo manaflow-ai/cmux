@@ -167,8 +167,23 @@ public final class PagedListProbe {
     public var slid: ((_ frames: Int) -> Void)?
     /// Rows arrived at the newest end under a resting finger and wait for it to lift.
     public var held: ((_ rows: Int) -> Void)?
+    /// An update that changed the rows shown, and what it cost on the main thread (ms): the diff and
+    /// the anchor before UIKit's snapshot apply, the apply, the layout pass after it, and the
+    /// restore of the reader with the rest of the update (the bench's window-move measure, I9-4).
+    public var applied: ((_ timing: PagedListApplyTiming) -> Void)?
 
     public init() {}
+}
+
+/// What one update of the rows shown cost on the main thread, in milliseconds (``PagedListProbe/applied``).
+public struct PagedListApplyTiming: Sendable {
+    /// Rows came or went (not only values or edges).
+    public var rowsChanged: Bool
+    public var diff: Double
+    public var snapshot: Double
+    public var layout: Double
+    public var restore: Double
+    public var total: Double { diff + snapshot + layout + restore }
 }
 
 /// The list's cell ids: one per row, the paging edges, and the list's own header and footer.
@@ -1058,6 +1073,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         var newOrder: [Item.ID] = []
         var next: [Item.ID: Item] = [:]
         var changed: [CellID] = []
+        let timed = probe?.applied != nil
+        let started = timed ? CACurrentMediaTime() : 0
         querying += 1
         var stillQuerying = true
         defer { if stillQuerying { querying -= 1 } }
@@ -1180,9 +1197,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // arrive at the newest end slide in on the list's spring below. A reorder at rest at the top
         // slides on the collection view's own move animation (the place is taken again after it).
         if slides { kept = nil }
+        let beforeApply = timed ? CACurrentMediaTime() : 0
         dataSource.apply(snapshot, animatingDifferences: slides)
         if !changedHeads.isEmpty { redrawHeads(Set(changedHeads)) }
+        let afterApply = timed ? CACurrentMediaTime() : 0
         collectionView.layoutIfNeeded()
+        let laidOut = timed ? CACurrentMediaTime() : 0
         arriving = false
         // Rows that came or went: put the reader back now, also mid-fling (an `.up` list's older page
         // lands above a reader who is still scrolling into it).
@@ -1226,6 +1246,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         if rowsChanged { reportShift(used, trail: landingTrail) }
         queueReadAhead()
+        if timed {
+            let now = CACurrentMediaTime()
+            probe?.applied?(PagedListApplyTiming(rowsChanged: rowsChanged, diff: (beforeApply - started) * 1000,
+                                                 snapshot: (afterApply - beforeApply) * 1000, layout: (laidOut - afterApply) * 1000,
+                                                 restore: (now - laidOut) * 1000))
+        }
         // A scroll the screen asked for whose row left the list ends here.
         if let seek, dataSource.indexPath(for: seek.id) == nil { endSeek(.notHeld) }
     }
