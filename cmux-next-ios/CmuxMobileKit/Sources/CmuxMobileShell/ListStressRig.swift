@@ -604,10 +604,10 @@ final class ListStressRig: NSObject {
         placed = y
         let timedOut = link.timestamp - (passStart ?? link.timestamp) > 90
         var atEnd = reachedEnd
-        if reachedEnd, direction > 0, !horizontal {
-            // A paged list (PagedList) reads its next page as the reader nears its end: the pass
-            // waits there a moment, goes on when the content grows, and ends when it does not. A
-            // list that holds every row (the old Workspaces list) waits the same frames, once.
+        if reachedEnd, direction > 0, !horizontal, settings.screen == "workspaces" {
+            // The Workspaces list on PagedList reads its next page as the reader nears its end: the
+            // pass waits there a moment, goes on when the content grows, and ends when it does not.
+            // The old list (every row held) waits the same frames, once, so base and head match.
             let height = scrollView.contentSize.height
             if let edgeHeight, height > edgeHeight + 1 {
                 self.edgeHeight = height
