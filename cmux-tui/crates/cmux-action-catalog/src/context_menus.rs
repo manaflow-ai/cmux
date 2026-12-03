@@ -325,6 +325,8 @@ pub const WORKSPACE_MORE: &[Entry] = &[
     A("workspace.duplicate"), A("moveWorkspaceToNewWindow"), S,
     A("workspace.setIcon"), A("editWorkspaceDescription"), A("palette.workspaceStatus"),
     A("markWorkspaceDone"), S,
+    // Dismiss Highlight shows only while the row rings (SidebarContextMenus, cx-epgo); #67066 had left it out.
+    A("notifications.dismissHighlight"),
     A("notifications.toggleWorkspaceMute"), A("workspace.toggleKeepAwake"), A("workspace.hibernate"), S,
     A("reconnectWorkspace"), S,
     A("palette.closeOtherWorkspaces"), A("palette.closeWorkspacesBelow"),

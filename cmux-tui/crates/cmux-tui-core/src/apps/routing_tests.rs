@@ -13,12 +13,21 @@ fn every_stream_the_daemon_publishes_is_in_the_sdks_event_table() {
         .chain(SETTINGS_STREAMS)
         .chain(SETTINGS_AND_THEME_STREAMS)
         .chain(GITHUB_STREAMS)
+        .chain(WINDOW_RECORD_STREAMS)
+        .chain(&[super::super::subscriptions::TERMINAL_INPUT_STREAM])
     {
         assert!(
             declared.contains_key(*stream),
             "{stream} is published to apps but not declared in schema/v2/events.json"
         );
     }
+    assert_eq!(streams(&MuxEvent::WindowRecordsChanged), ["window_record.changed"]);
+    // The typing stream carries a body under its own scope, beside its reads op's.
+    assert_eq!(
+        super::super::subscriptions::own_scope("terminal.input"),
+        Some("terminal_typing:read")
+    );
+    assert_eq!(super::super::subscriptions::own_scope("terminal.changed"), None);
 }
 
 fn settings_changed(keys: &[&str]) -> MuxEvent {

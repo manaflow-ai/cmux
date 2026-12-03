@@ -23,7 +23,14 @@ use super::view_state;
 
 /// Calls one host may have in flight (the VM caps itself at 64 too, but the
 /// VM is untrusted).
-const MAX_INFLIGHT: usize = 64;
+pub(super) const MAX_INFLIGHT: usize = 64;
+
+/// The `app.*` ops the supervisor answers itself, never the provider's `app` family: an app's
+/// storage, a pane's open flow and a view's kept state. A new `app.*` op is one of these, or a
+/// decision recorded here first (provider_tests).
+pub(super) fn supervisor_app_op(op: &str) -> bool {
+    op.starts_with("app.storage.") || pane_flow::owns(op) || op == view_state::OP
+}
 
 fn error(code: &str, message: impl Into<String>) -> Value {
     json!({ "code": code, "message": message.into(), "retryable": false })
@@ -75,6 +82,15 @@ impl Supervisor {
                 return reject(
                     json!({ "code": "scope.missing", "message": reason, "details": { "op": op }, "retryable": false }),
                 );
+            }
+            // A stream op reads its items through a callback (`streams.rs`), never as a call.
+            Decision::Allow(OpClass::Stream) => {
+                return reject(error(
+                    "validation.invalid",
+                    format!(
+                        "{op} opens a stream: pass an item callback (cmux.{op}(params, onItem))"
+                    ),
+                ));
             }
             Decision::Allow(class) => class,
         };
@@ -132,7 +148,7 @@ impl Supervisor {
         }
         // Ops the daemon does not own go to their provider (the Mac app), or
         // fail at once when none is connected (APP-R1).
-        let supervisor_op = op.starts_with("app.storage.")
+        let supervisor_op = supervisor_app_op(&op)
             || op == "net.fetch"
             || signal_sources::owns(&op)
             || self.github_read(&op, &params);
@@ -279,7 +295,13 @@ impl Supervisor {
     }
 
     /// Writes the answer if the host that asked is still the current process.
-    fn answer(&self, key: &HostKey, generation: u64, process: &Arc<HostProcess>, message: ToHost) {
+    pub(super) fn answer(
+        &self,
+        key: &HostKey,
+        generation: u64,
+        process: &Arc<HostProcess>,
+        message: ToHost,
+    ) {
         let outs = {
             let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(host) = inner.hosts.get_mut(key).filter(|h| h.generation == generation) else {

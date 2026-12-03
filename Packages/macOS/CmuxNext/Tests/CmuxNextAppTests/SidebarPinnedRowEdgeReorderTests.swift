@@ -11,8 +11,8 @@ import Testing
 /// second neighbour as soon as it touched it, and a row dragged up had to reach its neighbour's top.
 ///
 /// The real list with the Pinned block's three rows (`SidebarHomePinnedDragHarness`), pressed and dragged with
-/// mouse events; the drop is the one move the document is sent. The rows are pinned links: a pinned workspace never
-/// drags (`aPinnedWorkspaceRowDoesNotLift`).
+/// mouse events; the drop is the one move the document is sent. The rows are pinned links: this harness's table takes
+/// every drop, and a pinned workspace never leaves Pinned (`drag_begin`'s pin tier), so the drop-out tests drag links.
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct SidebarPinnedRowEdgeReorderTests {
     typealias Harness = SidebarHomePinnedDragHarness
@@ -54,22 +54,17 @@ struct SidebarPinnedRowEdgeReorderTests {
 
     static func sent(_ h: Harness) -> String { "\(h.drops.map { "\($0.0) -> \($0.1)" })" }
 
-    /// A pinned workspace never drags, as in classic cmux (Lucas 2026-11-26: "the pinned workspaces should also not be
-    /// movable, even if its moving to unpin"): a press and a long drag lift nothing and send no move.
-    @Test func aPinnedWorkspaceRowDoesNotLift() throws {
+    /// A pinned workspace drags among the pinned (2026-12-01: pinned workspaces could not be rearranged at all; a
+    /// drag only must never pin or unpin, which `drag_begin`'s pin tier keeps): the first pinned workspace dragged
+    /// down past the second goes between the second and third, still in Pinned.
+    @Test func aPinnedWorkspaceRowReordersAmongThePinned() throws {
         defer { Motion.reduceMotionOverride = nil }
         let h = Harness()
         defer { h.close() }
-        let view = try h.item(Harness.pins[0].id)
-        let start = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
-        view.mouseDown(with: try h.mouse(.leftMouseDown, at: start))
-        for down in stride(from: CGFloat(4), through: 120, by: 4) {
-            view.mouseDragged(with: try h.mouse(.leftMouseDragged, at: NSPoint(x: start.x, y: start.y - down)))
-        }
-        #expect(h.list.drag == nil, "the pinned workspace lifted")
-        view.mouseUp(with: try h.mouse(.leftMouseUp, at: NSPoint(x: start.x, y: start.y - 120)))
-        h.finishFlights()
-        #expect(h.drops.isEmpty, "a pinned workspace drag sent a move: \(Self.sent(h))")
+        let first = try Self.frame(h, 0), third = try Self.frame(h, 2)
+        try Self.drag(h, pin: 0, by: third.midY - 2 - first.maxY)
+        #expect(Self.place(h, moved: 0) == 1, "the pinned workspace is not between the second and third pinned rows: \(Self.sent(h))")
+        h.expectEveryRowAtRest("after a pinned workspace dragged down past one row")
     }
 
     /// The first pinned row dragged down until its bottom is 2 pt short of the third row's middle: it passed the
