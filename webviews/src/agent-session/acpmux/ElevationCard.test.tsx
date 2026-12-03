@@ -77,6 +77,7 @@ async function approve(container: HTMLElement, password: string) {
 test("the card shows the exact command, host and reason, and a password field", async () => {
   const container = await render(() => undefined);
   expect(container.querySelector("code")!.textContent).toBe(`sudo fs_usage -w -t 10 'it'\\''s'`);
+  expect(container.querySelector("code")!.textContent).toBe(commandLine(ask.elevation.argv));
   expect(container.textContent).toContain("leos-mbp");
   expect(container.textContent).toContain("See which process writes to disk");
   expect(container.querySelector("input")!.type).toBe("password");
@@ -134,20 +135,10 @@ test("a password that could not be sent stays in the field and marks it", async 
   expect(field.getAttribute("aria-invalid")).toBe("true");
 });
 
-test("commandWords splits only at spaces, so the joined words are the command line again", () => {
-  const line = commandLine(["/bin/sh", "-c", "log collect --device-udid 0000-1C --last 2h"]);
-  expect(commandWords(line)).toEqual([
-    "sudo",
-    "/bin/sh",
-    "-c",
-    "'log",
-    "collect",
-    "--device-udid",
-    "0000-1C",
-    "--last",
-    "2h'",
-  ]);
-  expect(commandWords(line).join(" ")).toBe(line);
+test("commandWords keeps each argument whole, so the joined words are the command line again", () => {
+  const argv = ["/bin/sh", "-c", "log collect --device-udid 0000-1C --last 2h"];
+  expect(commandWords(argv)).toEqual(["sudo", "/bin/sh", "-c", "'log collect --device-udid 0000-1C --last 2h'"]);
+  expect(commandWords(argv).join(" ")).toBe(commandLine(argv));
 });
 
 test("limitText reads a limit in its largest whole unit", () => {

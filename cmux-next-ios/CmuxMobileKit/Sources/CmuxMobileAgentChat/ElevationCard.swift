@@ -73,7 +73,9 @@ public struct ElevationCard: View {
     private var note: String {
         let base = String(localized: "mobile.agentChat.elevation.private", defaultValue: "The agent never sees your password; it goes only to sudo on the Mac, for this one command.", bundle: .module)
         guard let seconds = ask.timeoutSecs, seconds > 0 else { return base }
-        let limit = Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated))
+        // The largest whole unit, as the Mac card's `limitText`: 600 is "10 min", 3661 stays "3661 sec".
+        let unit: Duration.UnitsFormatStyle.Unit = seconds % 3600 == 0 ? .hours : seconds % 60 == 0 ? .minutes : .seconds
+        let limit = Duration.seconds(seconds).formatted(.units(allowed: [unit], width: .abbreviated))
         return String(localized: "mobile.agentChat.elevation.limit", defaultValue: "Stops after \(limit) · \(base)", bundle: .module)
     }
 

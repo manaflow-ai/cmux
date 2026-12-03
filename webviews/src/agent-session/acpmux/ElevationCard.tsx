@@ -4,7 +4,7 @@ import { Surface } from "../../ui/surface/Surface";
 import { toolIcon } from "./conversation/toolRowModel";
 import { usePaneLanguage, useT } from "./i18n";
 import type { AcpmuxSecretAsk } from "./model";
-import { commandLine, commandWords, limitText } from "./elevationCommand";
+import { commandWords, limitText } from "./elevationCommand";
 
 /// An agent's ask to run one command as root (acpmux `hub/elevation.rs`, `request_elevation`),
 /// among the chat's asks above the composer. It is an ask card like the permission card (the `ask`
@@ -67,14 +67,16 @@ export function ElevationCard({
       <Surface.Header icon={toolIcon("execute")}>{title}</Surface.Header>
       {ask.reason && <Surface.Body>{ask.reason}</Surface.Body>}
       <Surface.Inset as="pre" mono scroll className="acpmux-elevation-card-command">
-        {/* Lines break between arguments, never inside one that fits (not after a flag's `-`). */}
+        {/* Lines break only at spaces, never inside a word that fits (not after a flag's `-`). */}
         <code>
-          {commandWords(commandLine(elevation.argv)).map((word, index) => (
-            <React.Fragment key={index}>
-              {index > 0 && " "}
-              <span className="acpmux-elevation-card-word">{word}</span>
-            </React.Fragment>
-          ))}
+          {commandWords(elevation.argv)
+            .flatMap((word) => word.split(" "))
+            .map((word, index) => (
+              <React.Fragment key={index}>
+                {index > 0 && " "}
+                <span className="acpmux-elevation-card-word">{word}</span>
+              </React.Fragment>
+            ))}
         </code>
       </Surface.Inset>
       <p className="acpmux-elevation-card-note">{note}</p>
