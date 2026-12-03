@@ -28,6 +28,8 @@ import Testing
         var held: Set<String> = []
         var gates: [String: CheckedContinuation<Void, Never>] = [:]
         var failsNext = false
+        /// The link is down (the Mac asleep): every read is an interruption until it is back.
+        var unreachable = false
 
         init(_ chats: [AgentChatListing]) { self.chats = chats }
 
@@ -40,12 +42,14 @@ import Testing
         func canListAgentChats(on macID: String) -> Bool { true }
         func agentChats(on macID: String, cursor: String?) async throws -> AgentChatPage {
             listReads += 1
+            if unreachable { throw ConnectionInterrupted() }
             return page(chats, cursor)
         }
         func searchesAgentChats(on macID: String) -> Bool { searches }
         func agentChats(on macID: String, matching search: AgentChatSearch, cursor: String?) async throws -> AgentChatPage {
             searchReads.append(search)
             if held.contains(search.query) { await withCheckedContinuation { gates[search.query] = $0 } }
+            if unreachable { throw ConnectionInterrupted() }
             if failsNext {
                 failsNext = false
                 throw WorkspaceCreationError("The Mac didn't answer", isForPerson: true)
@@ -253,6 +257,23 @@ import Testing
         }
         #expect(model.visible.isEmpty)
         await model.loadMore()
+        #expect(model.visible.map(\.id) == ["c9990"])
+        #expect(model.edge == .end)
+    }
+
+    /// A Mac that searches and is asleep: the search says the Mac can't be reached (never "No
+    /// Results" from the rows the phone holds), and once the list reads the Mac again, the search is
+    /// asked again and its match shows (pair 1 over a real link, 2026-12-03).
+    @Test func aSearchWhileTheMacIsUnreachableSaysSoAndIsAskedAgainWhenItIsBack() async {
+        let mac = Self.mac()
+        let model = await Self.opened(mac)
+        mac.unreachable = true
+        model.query = "needle"
+        await model.searchOnMac()
+        #expect(model.edge == .failed(ConnectionInterrupted.message), "an unreachable Mac read as \(model.edge)")
+        #expect(model.visible.isEmpty)
+        mac.unreachable = false
+        await model.load()
         #expect(model.visible.map(\.id) == ["c9990"])
         #expect(model.edge == .end)
     }
