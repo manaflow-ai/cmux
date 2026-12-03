@@ -959,16 +959,23 @@ impl Overlay {
     fn ino_of(&self, path: &str, node: &Node) -> u64 {
         let mut inner = self.lock();
         let Node::Upper(stat) = node else { return self.name_ino(&mut inner, path) };
-        Self::upper_ino(self, &mut inner, path, (stat.dev, stat.ino))
+        Self::upper_ino(self, &mut inner, path, (stat.dev, stat.ino), stat.nlink)
     }
 
-    fn upper_ino(&self, inner: &mut Inner, path: &str, key: (u64, u64)) -> u64 {
+    fn upper_ino(&self, inner: &mut Inner, path: &str, key: (u64, u64), nlink: u32) -> u64 {
         if let Some(ino) = inner.by_upper.get(&key).copied() {
-            // Another name of a hard-linked file: remember it under this name too.
-            if inner.inos.get(path) != Some(&ino) {
-                inner.inos.insert(path.to_owned(), ino);
+            // The disk reuses a freed file's number for the next new file, so a hit is that
+            // file only when this name has the number already or the file has other names;
+            // else it is a stale entry (its file was deleted a moment ago): drop it.
+            if inner.inos.get(path) == Some(&ino) {
+                return ino;
             }
-            return ino;
+            if nlink > 1 {
+                // Another name of a hard-linked file: remember it under this name too.
+                inner.inos.insert(path.to_owned(), ino);
+                return ino;
+            }
+            inner.by_upper.remove(&key);
         }
         let ino = self.name_ino(inner, path);
         inner.by_upper.insert(key, ino);
@@ -1003,7 +1010,9 @@ impl Overlay {
             if ino <= self.manifest.head_len() as u64 {
                 inner.dead.insert(ino);
             }
-            if let Some(key) = upper {
+            // Only this file's own entry: the disk may already have given its number to a new
+            // file that another thread numbered since.
+            if let Some(key) = upper.filter(|key| inner.by_upper.get(key) == Some(&ino)) {
                 inner.by_upper.remove(&key);
             }
         } else {
@@ -1350,7 +1359,7 @@ impl Overlay {
             .map(|(name, (kind, inode, index))| {
                 let child = join(&path, &name);
                 let ino = match inode {
-                    Some(inode) => self.upper_ino(&mut inner, &child, (dev, inode)),
+                    Some(inode) => self.upper_ino(&mut inner, &child, (dev, inode), u32::MAX),
                     None => self.name_ino(&mut inner, &child),
                 };
                 let attr = index
