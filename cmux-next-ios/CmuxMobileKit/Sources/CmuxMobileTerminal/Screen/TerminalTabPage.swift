@@ -128,6 +128,7 @@ public struct TerminalTabPage: View {
     public var body: some View {
         @Bindable var model = host.model
         EmbeddedTerminalControllerView(host: host, insets: insets, isInteractive: isInteractive)
+            .cmuxFrameProbeMarker("terminal.surface")
             // Zoomed into the grid or mid-swipe, the page is a picture: its
             // composer and key bar are not controls then (R4-3).
             .accessibilityHidden(!isInteractive)
@@ -168,6 +169,7 @@ public struct TerminalTabPage: View {
                             .padding(.bottom, insets.bottom)
                             .transition(.identity)
                             .placeholderBound("terminal.page.connecting", .milliseconds(2000))
+                            .cmuxFrameProbeMarker("terminal.cover")
                         if stage == .stalled {
                             TerminalLoadStalledPanel(state: model.connectionState) { retryAttach() }
                                 .padding(.top, insets.top)

@@ -293,6 +293,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     private var trackedScreen: some View {
         screen
         .overlay(alignment: .topLeading) { StripProbeLabel() }
+        .overlay(alignment: .topLeading) { FrameProbeLabel() }
         .onReceive(NotificationCenter.default.publisher(for: TabsKitStripProbe.pickNotification)) { note in
             guard StripProbe.shared != nil, let id = note.userInfo?["option"] as? String,
                   let option = source.newTabOptions.first(where: { $0.id == id }) else { return }
@@ -325,6 +326,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         .onChange(of: activeID) { old, new in
             if let new {
                 let viewID = tabs.first { $0.id == new }?.viewID ?? new
+                TabsKitFrameProbe.event(viewID == new ? "active:\(new)" : "bound:\(new)")
                 StripProbe.note { log, now in
                     log.newTabOpened(id: new, at: now)
                     log.activated(new, viewID: viewID, at: now)
@@ -401,6 +403,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
                         source.accessory(for: tab, context: contentContext(for: tab.id))
+                            .frameProbeMarker("accessory.\(tab.viewID)")
                     }
                     // A top bar leaves the bottom to the accessory: it rests on the home indicator's inset.
                     .modifier(AccessoryKeyboardPadding(resting: theme.metrics.barEdge == .top ? safeBottom
@@ -607,6 +610,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     }
                 }
                 .frame(width: size.width, height: size.height, alignment: .topLeading)
+                .frameProbeMarker("page.\(tab.viewID)")
                 .offset(x: livePageX(tab.id))
                 .allowsHitTesting(isActive)
                 .accessibilityHidden(!isActive)
@@ -1204,6 +1208,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let from = activeID
         newTabPickedFrom = from
         StripProbe.note { log, now in log.newTabPicked(option.id, from: from, at: now) }
+        FrameProbe.shared?.begin("newtab-\(option.id)", seconds: 3)
         Task {
             _ = await source.createTab(option)
             try? await Task.sleep(for: .seconds(12))

@@ -586,6 +586,17 @@ final class ShellModel {
             terminalTabs.uploaderDirectoryProvider = nil
             terminalTabs.screenTextProvider = nil
             creator.backend = offlineCreation
+            #if DEBUG
+            // `-cmux-mobile-mock-live-terminals` (mock mode): the mock Mac's terminals attach as a live
+            // Mac's do. A tab opened here before the mock Mac made it shows the connecting page,
+            // then the Mac's tab takes it over and its session attaches in place, as on a real Mac
+            // (the New Tab transition's frame test, NewTabTransitionUITests).
+            if mockMode, ProcessInfo.processInfo.arguments.contains("-cmux-mobile-mock-live-terminals") {
+                terminalTabs.sessionProvider = { tab, _ in
+                    tab.isProvisional ? nil : MockTerminalSession(playsIntro: false)
+                }
+            }
+            #endif
         }
     }
 

@@ -243,6 +243,7 @@ struct PagedTabStrip: View {
         .opacity(0.38 + 0.62 * Double(emphasis))
         .fixedSize(horizontal: true, vertical: false)
         .frame(maxWidth: chipMaxWidth)
+        .frameProbeMarker("chip.\(entry.viewID)")
         .accessibilityIdentifier(entry.id == Self.newTabID ? Self.newTabID : "tabs.strip.chip.\(entry.id)")
         .accessibilityLabel(label(entry))
         // Where the chip sits from the current tab. It changes on every page, and that is what makes
