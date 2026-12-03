@@ -367,8 +367,10 @@ public final class LiveCoordinator {
         // Feed is hidden (FeedGate) none of it is read or kept.
         let archive: FeedArchive? = feedEnabled ? FeedArchive.forAccount(userID) : nil
         feedStore.useReadMarks(readMarks ?? .forAccount(userID))
-        // Events past the Feed's window wait on disk while the app runs, not in memory.
-        feedStore.useSpill(.inCaches("feed", scope: userID))
+        // Events past the Feed's window wait on disk while the app runs, not in memory. While the
+        // Feed is hidden no spill is set up: rows past the window (only asks reach the store then)
+        // are dropped, nothing goes to disk.
+        feedStore.useSpill(feedEnabled ? .inCaches("feed", scope: userID) : nil)
         feedStore.replaceAll(archive?.load() ?? [])
         // Every Feed write of a display frame (ledger reads, tree changes, Needs You sets from
         // each Mac, answers) shares one derived pass: a busy Mac sends many a frame.
