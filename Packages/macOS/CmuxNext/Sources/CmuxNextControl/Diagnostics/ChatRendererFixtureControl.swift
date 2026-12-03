@@ -23,7 +23,7 @@ public struct ChatRendererFixtureControl {
         .mainActor(name) { call in .value(try run(call.params, enabled: gate.isEnabled, lookup: lookup)) }
     }
 
-    public static func run(_ params: [String: JSONValue], enabled: Bool, lookup: @escaping Lookup) throws -> JSONValue {
+    static func run(_ params: [String: JSONValue], enabled: Bool, lookup: @escaping Lookup) throws -> JSONValue {
         guard enabled else { throw ControlError(code: PerfProbes.disabledCode, message: "Performance probes are off") }
         guard let tab = params["tab"]?.stringValue, !tab.isEmpty,
               let session = params["session"]?.stringValue, !session.isEmpty,
