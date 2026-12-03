@@ -182,5 +182,24 @@ class MacShot(unittest.TestCase):
         self.assertIn('die "no Mac screenshot', body)
 
 
+class PullFileAndTuiBuild(unittest.TestCase):
+    """ios-live pull_file and host.sh tui_client_env: preview-pool rsync and fail-fast local cmux-tui builds."""
+
+    def test_pull_file_passes_pool_flag_and_no_auto_lease_to_rsync(self):
+        text = (ROOT / "scripts" / "ios-live" / "ios-live").read_text()
+        body = text[text.index("pull_file() {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn("pool_flag", body)
+        self.assertIn("REACH_AUTO_LEASE=0", body)
+        self.assertIn('reach${f:+ $f}', body)
+
+    def test_tui_client_env_fails_fast_instead_of_returning_zero_on_build_failure(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        body = text[text.index("tui_client_env() {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertNotIn("build-cmux-tui-client.sh --print-path; } | tail -n 1)\" || return 0", body)
+        self.assertIn("return 1", body)
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())
