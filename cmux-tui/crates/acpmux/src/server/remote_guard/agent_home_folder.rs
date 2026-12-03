@@ -49,6 +49,22 @@ pub(super) async fn start_folder(
     }
 }
 
+/// Marks `dir`, a scratch folder this daemon just made, as made by acpmux (`trust.rs`
+/// `made_by_cmux`): the folder of a chat the person gave no folder is trusted as the app's
+/// agent-home is. A marker already there is kept; anything else in its place (a link, a folder)
+/// is no marker, so the folder is asked about as any other.
+pub(super) fn mark_made_by_acpmux(dir: &std::path::Path) -> std::io::Result<()> {
+    match crate::home_fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dir.join(crate::trust::AGENT_HOME_MARKER))
+    {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 /// A workspace key that names a folder: 1 to 128 of `[A-Za-z0-9_-]` (the app's `AgentHome.isSafeID`,
 /// cmux-tui-core `agent_start::safe_id`).
 pub(super) fn safe_key(key: &str) -> bool {
@@ -144,8 +160,7 @@ pub(super) fn make(base: &Path, key: &str) -> Result<PathBuf, String> {
     if canonical != current {
         return Err(format!("{} is spelled {} on disk", current.display(), canonical.display()));
     }
-    super::mark_made_by_acpmux(&current)
-        .map_err(|error| format!("{}: {error}", current.display()))?;
+    mark_made_by_acpmux(&current).map_err(|error| format!("{}: {error}", current.display()))?;
     Ok(current)
 }
 

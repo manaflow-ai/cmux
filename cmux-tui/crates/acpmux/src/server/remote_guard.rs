@@ -92,6 +92,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 mod agent_home_folder;
+use agent_home_folder::mark_made_by_acpmux;
 mod cancel_owner;
 mod chat_folder;
 pub(crate) use chat_folder::CHAT_FOLDER_REASON;
@@ -1566,22 +1567,6 @@ fn peer_scratch_root() -> Result<PathBuf, RpcError> {
     .map_err(|e| {
         RpcError::invalid_params(format!("the peer's scratch root could not be made: {e}"))
     })
-}
-
-/// Marks `dir`, a scratch folder this daemon just made, as made by acpmux (`trust.rs`
-/// `made_by_cmux`): the folder of a chat the person gave no folder is trusted as the app's
-/// agent-home is. A marker already there is kept; anything else in its place (a link, a folder)
-/// is no marker, so the folder is asked about as any other.
-fn mark_made_by_acpmux(dir: &std::path::Path) -> std::io::Result<()> {
-    match crate::home_fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(dir.join(crate::trust::AGENT_HOME_MARKER))
-    {
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(e) => Err(e),
-    }
 }
 
 /// A session name as one folder name: letters, digits, `.`, `-` and `_`; anything
