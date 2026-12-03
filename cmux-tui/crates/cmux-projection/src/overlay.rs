@@ -985,7 +985,9 @@ impl Overlay {
     fn ino_of(&self, path: &str, node: &Node) -> u64 {
         let mut inner = self.lock();
         let Node::Upper(stat) = node else { return self.name_ino(&mut inner, path) };
-        Self::upper_ino(self, &mut inner, path, (stat.dev, stat.ino), stat.nlink)
+        // A folder has no other names, however many links its `..` entries make.
+        let nlink = if stat.is_dir() { 1 } else { stat.nlink };
+        Self::upper_ino(self, &mut inner, path, (stat.dev, stat.ino), nlink)
     }
 
     fn upper_ino(&self, inner: &mut Inner, path: &str, key: (u64, u64), nlink: u32) -> u64 {
@@ -1401,7 +1403,10 @@ impl Overlay {
             .map(|(name, (kind, inode, index))| {
                 let child = join(&path, &name);
                 let ino = match inode {
-                    Some(inode) => self.upper_ino(&mut inner, &child, (dev, inode), u32::MAX),
+                    Some(inode) => {
+                        let nlink = if kind == Type::Dir { 1 } else { u32::MAX };
+                        self.upper_ino(&mut inner, &child, (dev, inode), nlink)
+                    }
                     None => self.name_ino(&mut inner, &child),
                 };
                 let attr = index
