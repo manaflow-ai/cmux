@@ -1,91 +1,11 @@
 // RFD 0051 route 2: Swift calling the Rust FFI through the checked-in uniffi binding on Linux.
 // The reliability projection drives scripted transports, so it proves controller logic only; these
-// tests link libcmux_mobile_link_ffi.a and cross the boundary for real: strings, records, enums,
-// objects, errors lifted from Rust, a Swift callback Rust calls (and its error), and an async call.
+// tests link libcmux_mobile_link_ffi.a and cross the boundary for real: strings, records, enums and a
+// u64. The surface is the 2026-11-22 FFI's: no mailbox, signer callback or async call exists there.
 // Run with rust/scripts/build-linux-ffi.sh (the manifest only defines this target under its env).
-import Crypto
 import Foundation
 import Testing
 import CmuxMobileLinkFFI
-
-private struct Vectors {
-    let mac: String
-    let phone: String
-    let macIdentityKey: String
-    let macBoxKey: String
-    let macBoxSignature: String
-    let phoneIdentityScalar: String
-    let phoneIdentityKey: String
-
-    static func load(filePath: String = #filePath) throws -> Vectors {
-        // Tests/CmuxMobileLinkFFILinuxTests/<file> -> cmux-next-ios
-        let root = URL(fileURLWithPath: filePath)
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
-        let url = root.appendingPathComponent("rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json")
-        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] ?? [:]
-        func field(_ key: String) throws -> String {
-            guard let value = json[key] as? String else { throw FixtureMissing(key: key) }
-            return value
-        }
-        return Vectors(
-            mac: try field("mac"), phone: try field("phone"), macIdentityKey: try field("macIdentityKey"),
-            macBoxKey: try field("macBoxKey"), macBoxSignature: try field("macBoxSignature"),
-            phoneIdentityScalar: try field("phoneIdentityScalar"), phoneIdentityKey: try field("phoneIdentityKey"))
-    }
-}
-
-private struct FixtureMissing: Error { let key: String }
-
-private func hexBytes(_ hex: String) -> Data {
-    var out = Data(capacity: hex.count / 2)
-    var index = hex.startIndex
-    while index < hex.endIndex {
-        let next = hex.index(index, offsetBy: 2)
-        out.append(UInt8(hex[index..<next], radix: 16)!)
-        index = next
-    }
-    return out
-}
-
-/// The phone identity key as the app's signer would be, but in software: Rust calls back into it.
-private final class SoftwareSigner: MailboxSigner, @unchecked Sendable {
-    private let key: P256.Signing.PrivateKey
-    private let lock = NSLock()
-    private var count = 0
-    var calls: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return count
-    }
-
-    init(scalarHex: String) throws {
-        key = try P256.Signing.PrivateKey(rawRepresentation: hexBytes(scalarHex))
-    }
-
-    func sign(message: Data) throws -> Data {
-        lock.lock()
-        count += 1
-        lock.unlock()
-        return try key.signature(for: message).rawRepresentation
-    }
-}
-
-private final class RefusingSigner: MailboxSigner, @unchecked Sendable {
-    func sign(message: Data) throws -> Data {
-        throw MailboxSignError.Failed(message: "refused on purpose")
-    }
-}
-
-private let now: UInt64 = 1_792_540_900
-
-private func spec(_ v: Vectors) -> MailboxItemSpec {
-    MailboxItemSpec(
-        id: "7c1e9a52-3b44-4d0e-9d6a-1f2e3d4c5b6a", mac: v.mac, phone: v.phone, kind: "completed",
-        target: MailboxTarget(sessionId: "s1", permissionId: nil, conversationId: nil, tabId: nil, notificationId: nil),
-        action: .text(text: "ship it", steer: nil), approvalJson: nil, nonce: nil, issuedAt: now - 10,
-        lifetimeSecs: nil)
-}
 
 @Suite struct LinuxLinkageTests {
     @Test func aStringComesBackFromRust() {
@@ -113,35 +33,5 @@ private func spec(_ v: Vectors) -> MailboxItemSpec {
     @Test func aU64ComesBackStable() {
         #expect(rowLayoutFingerprint(text: "hello") == rowLayoutFingerprint(text: "hello"))
         #expect(rowLayoutFingerprint(text: "hello") != rowLayoutFingerprint(text: "hello!"))
-    }
-
-    @Test func rustErrorsLiftToSwiftErrors() throws {
-        let v = try Vectors.load()
-        #expect(throws: MailboxError.UntrustedBoxKey) {
-            // A box key with no signature and no pinned identity proves nothing.
-            try mailboxTrustedBoxKey(mac: v.mac, boxKey: v.macBoxKey, boxSignature: nil, pinnedIdentity: nil)
-        }
-    }
-
-    @Test func rustCallsASwiftSigner() throws {
-        let v = try Vectors.load()
-        let boxKey = try mailboxTrustedBoxKey(
-            mac: v.mac, boxKey: v.macBoxKey, boxSignature: v.macBoxSignature, pinnedIdentity: v.macIdentityKey)
-        let signer = try SoftwareSigner(scalarHex: v.phoneIdentityScalar)
-        let sealed = try mailboxBuild(spec: spec(v), boxKey: boxKey, signer: signer, now: now)
-        #expect(signer.calls >= 1)
-        #expect(sealed.mac == v.mac)
-        #expect(sealed.phone == v.phone)
-        #expect(sealed.expiresAt == now - 10 + 540)
-        #expect(!sealed.sealed.isEmpty)
-    }
-
-    @Test func aSwiftSignerErrorReachesRustAndComesBack() throws {
-        let v = try Vectors.load()
-        let boxKey = try mailboxTrustedBoxKey(
-            mac: v.mac, boxKey: v.macBoxKey, boxSignature: v.macBoxSignature, pinnedIdentity: v.macIdentityKey)
-        #expect(throws: (any Error).self) {
-            try mailboxBuild(spec: spec(v), boxKey: boxKey, signer: RefusingSigner(), now: now)
-        }
     }
 }
