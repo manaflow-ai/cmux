@@ -254,11 +254,11 @@ public final class BrowserToolbarButtonsView: NSStackView {
         }
     }
 
-    /// Width of the buttons shown at collapse `level`.
-    func width(collapse level: Int) -> CGFloat {
+    /// Width of the buttons shown at collapse `level`, `button` square and `spacing` apart (the chrome's toolbar
+    /// metrics, on the window's pixels).
+    func width(collapse level: Int, button: CGFloat, spacing: CGFloat) -> CGFloat {
         let count = BrowserToolbarButton.allCases.filter { $0.isShown(at: level, facts, pinned: pinned) }.count
-        let scale = OmnibarStyle.scale(of: self)
-        return CGFloat(count) * OmnibarStyle.buttonSize(scale: scale) + CGFloat(max(0, count - 1)) * OmnibarStyle.buttonSpacing(scale: scale)
+        return CGFloat(count) * button + CGFloat(max(0, count - 1)) * spacing
     }
 
     @objc private func pressed(_ sender: NSButton) {

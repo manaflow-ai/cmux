@@ -18,8 +18,8 @@ logging its `visibilitychange`, `freeze` and `resume` events with wall time and 
   stream    a muted canvas `captureStream()` video  the policy keeps it awake: its video plays on (`PageProbe.mediaPlays`)
   agent     a plain page an agent keeps calling    must answer each call and never freeze
 
-`probe` is served from `localhost` and `video` from `[::1]`, every other page from `127.0.0.1`, so each of the two
-pages that must freeze has a renderer process of its own, whose CPU is read with `ps` over the window.
+Each page is served from a site of its own (`<role>.localhost`), so each of the eight, the seven hidden ones included,
+has a renderer process of its own, whose CPU is read with `ps` over the window.
 
 Each tab is opened in turn, which hides the one before it as a person's new tab does. Then the shown tab shows and the
 script waits until `probe` and `video` froze (`debug.surfaces` hibernation.frozen) or `--freeze-wait` passes. Over
