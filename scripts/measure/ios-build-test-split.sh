@@ -10,15 +10,22 @@
 #   bash scripts/measure/ios-build-test-split.sh [SUITE] [RUNS]
 #   cmux-ci test --setup kernel-free --timeout 5400 -- bash scripts/measure/ios-build-test-split.sh
 #
-# Writes split.json and the table to $FAST_CHECKS_OUT (or the temp dir) and the table to stdout.
+# Writes split.json, the table and the xcodebuild logs to $FAST_CHECKS_OUT (or artifacts/ios-build-test-split) and the
+# table to stdout.
 set -uo pipefail
 
 suite="${1:-CmuxMobileChiefTests}"
 runs="${2:-3}"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
+. scripts/measure/remove-scratch.sh
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/ios-split.XXXXXX")"
-out="${FAST_CHECKS_OUT:-$tmp}"
+# Both DerivedData folders go on every exit, not only after the last run (mktemp-trap.test.py);
+# measure_remove_scratch also removes a tree with read-only files in it.
+trap 'measure_remove_scratch "$tmp"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+out="${FAST_CHECKS_OUT:-$root/artifacts/ios-build-test-split}"
 mkdir -p "$out"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 echo "host $(hostname -s), $(sysctl -n hw.physicalcpu) cores, $(xcodebuild -version | head -1), suite $suite, runs $runs"
