@@ -848,6 +848,20 @@ mod driver_cut {
         }
     }
 
+    /// The chat's row on each side, for a failure to show where it stands.
+    async fn rows(sides: &[Side; 2], id: &str) -> Value {
+        let mut rows = Vec::new();
+        for side in sides {
+            let mut rpc = Rpc::connect(&side.daemon.socket).await;
+            let info = rpc.call("_acpmux/info", json!({"sessionIds": [id], "row": true})).await;
+            let r = &info["rows"][0];
+            rows.push(json!({"id": r["sessionId"], "status": r["status"], "moving": r["moving"],
+                "movedTo": r["movedTo"], "lane": r["lane"]["state"], "events": r["eventCount"],
+                "residency": r["residency"]["resident"], "hidden": r["hidden"], "keys": r.as_object().map(|o| o.keys().filter(|k| k.contains("mov") || k.contains("rans") || k.contains("park") || k.contains("clos")).cloned().collect::<Vec<_>>())}));
+        }
+        Value::Array(rows)
+    }
+
     /// Waits for one live chat and nothing frozen; the time it took.
     async fn settle(sides: &[Side; 2], id: &str) -> Result<(usize, Duration), String> {
         let started = Instant::now();
@@ -856,19 +870,9 @@ mod driver_cut {
                 return Ok((side, started.elapsed()));
             }
             if started.elapsed() > SETTLE {
-                let mut rows = Vec::new();
-                for side in sides {
-                    let mut rpc = Rpc::connect(&side.daemon.socket).await;
-                    let info =
-                        rpc.call("_acpmux/info", json!({"sessionIds": [id], "row": true})).await;
-                    let r = &info["rows"][0];
-                    rows.push(json!({"id": r["sessionId"], "status": r["status"], "moving": r["moving"],
-                        "movedTo": r["movedTo"], "lane": r["lane"]["state"], "events": r["eventCount"],
-                        "residency": r["residency"]["resident"], "hidden": r["hidden"], "keys": r.as_object().map(|o| o.keys().filter(|k| k.contains("mov") || k.contains("rans") || k.contains("park") || k.contains("clos")).cloned().collect::<Vec<_>>())}));
-                }
                 return Err(format!(
                     "no live chat {SETTLE:?} after the cut (lost or stuck moving); rows {}",
-                    Value::Array(rows)
+                    rows(sides, id).await
                 ));
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1053,7 +1057,14 @@ mod driver_cut {
         // Resume: the move again, from where the chat is, to the other side.
         let (from, to) = (live, 1 - live);
         let resumed = Instant::now();
-        finish(spawn_move(&sides[from], &sides[to], &id), Duration::from_secs(90)).await?;
+        if let Err(why) =
+            finish(spawn_move(&sides[from], &sides[to], &id), Duration::from_secs(90)).await
+        {
+            return Err(format!(
+                "{outcome}, then the resume failed: {why}; rows {}",
+                rows(sides, &id).await
+            ));
+        }
         let resume = resumed.elapsed();
         let (now, _) = settle(sides, &id).await?;
         if now != to {
