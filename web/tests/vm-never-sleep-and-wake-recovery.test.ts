@@ -283,6 +283,8 @@ describe("wake path recovery instead of failing with 502 / 409", () => {
     readonly statuses: VMStatus[];
     readonly resumeBehavior: (attempt: number) => Effect.Effect<VMHandle, VmProviderOperationError>;
     readonly overrides?: ReadonlyMap<string, boolean>;
+    /** From this probe on (0-based), getStatus never answers. */
+    readonly hangFromProbe?: number;
   }) {
     const row = input.row ?? makeRow({ status: "paused" });
     const overrideReads: Array<readonly string[] | undefined> = [];
@@ -314,12 +316,15 @@ describe("wake path recovery instead of failing with 502 / 409", () => {
     } as unknown as VmRepositoryShape;
 
     const providers = {
-      getStatus: () =>
-        Effect.sync(() => {
-          const next = input.statuses[Math.min(statusIdx, input.statuses.length - 1)]!;
+      getStatus: () => Effect.suspend(() => {
+        if (input.hangFromProbe !== undefined && statusIdx >= input.hangFromProbe) {
           statusIdx += 1;
-          return next;
-        }),
+          return Effect.never;
+        }
+        const next = input.statuses[Math.min(statusIdx, input.statuses.length - 1)]!;
+        statusIdx += 1;
+        return Effect.succeed(next);
+      }),
       resume: (_p: string, _id: string, opts?: ResumeOptions) => {
         resumeAttempts += 1;
         resumeOptionsSeen.push(opts);
@@ -335,7 +340,7 @@ describe("wake path recovery instead of failing with 502 / 409", () => {
       Layer.succeed(VmRepository, repo),
       Layer.succeed(VmProviderGateway, providers),
     );
-    return { layer, paused, resumeOptionsSeen, idlePauseWrites, statusesRecorded, overrideReads, getResumeAttempts: () => resumeAttempts };
+    return { layer, paused, resumeOptionsSeen, idlePauseWrites, statusesRecorded, overrideReads, getResumeAttempts: () => resumeAttempts, getProbes: () => statusIdx };
   }
 
   test("recovers without pausing when provider resume() errors but VM is already running", async () => {
@@ -453,6 +458,52 @@ describe("wake path recovery instead of failing with 502 / 409", () => {
     expect(h.idlePauseWrites).toEqual([]);
   });
 
+  test("a resume that answers starting and then falls back to paused gets the single retry, not a rollback", async () => {
+    const creating = { provider: "freestyle", providerVmId: "vm-1", status: "creating", image: "devbox", createdAt: 0 } as VMHandle;
+    const running = { ...creating, status: "running" } as VMHandle;
+    const h = wakeHarness({
+      // preflight, then the settle wait after the starting handle.
+      statuses: ["paused", "creating", "paused"],
+      resumeBehavior: (attempt) => Effect.succeed(attempt === 1 ? creating : running),
+    });
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.fork(
+          resumeVm({ userId: "user-1", billingTeamId: "team-1", teamIds: ["team-1"], providerVmId: "vm-1", maxActiveVms: 5 }).pipe(Effect.provide(h.layer)),
+        );
+        yield* TestClock.adjust("10 seconds");
+        return yield* Fiber.join(fiber);
+      }).pipe(Effect.provide(TestContext.TestContext)),
+    );
+    expect(result).toEqual({ id: "vm-1", status: "running" });
+    expect(h.getResumeAttempts()).toBe(2);
+    expect(h.paused).toEqual([]);
+  });
+
+  test("the settle wait ends at 90 seconds even when every status probe hangs", async () => {
+    const creating = { provider: "freestyle", providerVmId: "vm-1", status: "creating", image: "devbox", createdAt: 0 } as VMHandle;
+    const h = wakeHarness({
+      statuses: ["paused"],
+      // The preflight answers; every probe in the settle wait hangs.
+      hangFromProbe: 1,
+      resumeBehavior: () => Effect.succeed(creating),
+    });
+
+    const done = await Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.fork(
+          resumeVm({ userId: "user-1", billingTeamId: "team-1", teamIds: ["team-1"], providerVmId: "vm-1", maxActiveVms: 5 }).pipe(Effect.provide(h.layer)),
+        );
+        // Probe timeouts (5 s each) plus 2 s sleeps used to stretch 45 attempts to ~5 minutes.
+        yield* TestClock.adjust("100 seconds");
+        return yield* Fiber.poll(fiber);
+      }).pipe(Effect.provide(TestContext.TestContext)),
+    );
+    expect(done._tag).toBe("Some");
+    expect(h.paused).toEqual(["vm-1"]);
+  });
+
   test("a start error whose machine goes from creating back to paused gets the single retry, not a rollback", async () => {
     const h = wakeHarness({
       // preflight, then the probe after the error, then the settle wait.
@@ -518,7 +569,7 @@ describe("never-sleep explicit override", () => {
 describe("never-sleep review follow-ups", () => {
   function cronHarness(input: {
     readonly row: CloudVmRow;
-    readonly overrides?: () => Effect.Effect<ReadonlyMap<string, boolean>, unknown>;
+    readonly overrides?: (input?: { teamIds?: readonly string[] }) => Effect.Effect<ReadonlyMap<string, boolean>, unknown>;
     readonly applyFails?: boolean;
   }) {
     const applied: string[] = [];
@@ -579,6 +630,19 @@ describe("never-sleep review follow-ups", () => {
     reason,
     run: { checked: 1, elapsedMs: 1 },
     ...(policyAppliedAt !== undefined ? { policyAppliedAt } : {}),
+  });
+
+  test("the cron reads never-sleep settings only for its batch's owner and billing teams", async () => {
+    const reads: Array<readonly string[] | undefined> = [];
+    const h = cronHarness({
+      row: makeRow({ status: "running", ownerTeamId: "team-owner", billingTeamId: "team-billing" }),
+      overrides: (input) => Effect.sync(() => {
+        reads.push(input?.teamIds);
+        return new Map<string, boolean>();
+      }),
+    });
+    await runAt(h.layer);
+    expect(reads.map((ids) => [...(ids ?? [])].sort())).toEqual([["team-billing", "team-owner"]]);
   });
 
   test("the cron applies the provider policy the first time it sees a never-sleep machine", async () => {
