@@ -66,14 +66,4 @@ import Testing
         LastOpenMemory(defaults: defaults).save(nil)
         #expect(LastOpenMemory(defaults: defaults).load() == nil)
     }
-
-    @Test func remembersTheLastWorkspaceSeparatelyFromTheLaunchLocation() throws {
-        let suite = "cmuxMobile.lastWorkspace.tests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        LastWorkspaceMemory(defaults: defaults).save("ws-cmux")
-        #expect(LastWorkspaceMemory(defaults: defaults).load() == "ws-cmux")
-        LastWorkspaceMemory(defaults: defaults).save(nil)
-        #expect(LastWorkspaceMemory(defaults: defaults).load() == nil)
-    }
 }

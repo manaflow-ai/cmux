@@ -8,7 +8,6 @@ nonisolated enum PageInfoStrings {
     static var notSecure: String { String(localized: "pageInfo.chip.notSecure", defaultValue: "Not secure", table: "PageInfo", bundle: .localizedModule) }
     static var dangerous: String { String(localized: "pageInfo.chip.dangerous", defaultValue: "Dangerous", table: "PageInfo", bundle: .localizedModule) }
     static var file: String { String(localized: "pageInfo.chip.file", defaultValue: "File", table: "PageInfo", bundle: .localizedModule) }
-    static var product: String { String(localized: "pageInfo.chip.product", defaultValue: "cmux", table: "PageInfo", bundle: .localizedModule) }
 
     // Connection
     static var secureSummary: String { String(localized: "pageInfo.security.secure", defaultValue: "Connection is secure", table: "PageInfo", bundle: .localizedModule) }

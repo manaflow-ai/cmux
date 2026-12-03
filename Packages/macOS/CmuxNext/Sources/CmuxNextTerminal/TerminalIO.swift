@@ -76,9 +76,10 @@ public nonisolated protocol TerminalIO: Sendable {
     func reconnectRequested() async
 
     /// The surface's mirror cannot be trusted any more (a local-history
-    /// restore did not match the owner's check): a daemon IO asks for a full
-    /// snapshot. Ordered with `write`.
-    func resyncRequested() async
+    /// restore did not match the owner's check, or the screen differs from
+    /// the owner's idle screen digest): a daemon IO asks for a full snapshot
+    /// with `reason`. Ordered with `write`.
+    func resyncRequested(reason: TerminalResyncReason) async
 
     /// The name the typing probe gives this IO's terminal (``TypingLatencyProbe/Source``): the same one
     /// the attachment that sends its keys uses, so an echo counts only for the terminal that typed.
@@ -102,7 +103,7 @@ public extension TerminalIO {
     func focusGained() async {}
     func takeOverSize(setLatest: Bool) async {}
     func reconnectRequested() async {}
-    func resyncRequested() async {}
+    func resyncRequested(reason: TerminalResyncReason) async {}
     nonisolated var typingProbeSource: TypingLatencyProbe.Source? { nil }
     nonisolated var predictsEcho: Bool { false }
 }
@@ -138,6 +139,9 @@ public nonisolated enum TerminalIOEvent: Sendable, Equatable {
     /// Another view sets the terminal's grid and it does not fit this one: the view says for whom
     /// and offers Take over. Nil clears it.
     case sizedFor(TerminalSizedFor?)
+    /// The owner's idle screen digest at this point of the stream: the session compares the surface's own
+    /// screen with it and asks for a snapshot when they differ (``TerminalScreenDigestCheck``).
+    case screenDigest(TerminalScreenDigestScreen)
 }
 
 /// "Sized for <device> · cols×rows" over a terminal whose grid another view sets

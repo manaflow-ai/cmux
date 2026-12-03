@@ -84,6 +84,14 @@ class Test(unittest.TestCase):
         self.assertEqual(mod.added_findings(merge_out + "y.xcstrings: key missing fr\n", base_out),
                          ["y.xcstrings: key missing fr"])
 
+    def test_strings_awaiting_review_are_no_finding(self):
+        # cmux#73193: three new keys with machine translations failed on localization_catalog.py's review note, a
+        # count it reports and never fails; raising its baseline instead turns the base's debt ratchet red.
+        note = "note: more strings await review than the baseline records: {} needs_review 1169 -> {}\n"
+        self.assertEqual(mod.added_findings(note.format("A.xcstrings:", 1242), note.format("A.xcstrings:", 1218)), [])
+        self.assertEqual(mod.added_findings("A.xcstrings: identical 25 -> 51\n", "A.xcstrings: identical 25 -> 50\n"),
+                         ["A.xcstrings: identical 25 -> 51"])
+
     def test_info_matches_the_prepush_gates(self):
         spec = importlib.util.spec_from_file_location("prepush", ROOT / "scripts/cmux-next/prepush-gate.py")
         prepush = importlib.util.module_from_spec(spec)

@@ -11,7 +11,7 @@
 # reset (gh_budget_wait.sh); the job's timeout leaves 20 after them.
 # nightly-next runs are pushes to nightly-next; their PRs merge into feat-cmux-next.
 set -euo pipefail
-read -ra feeds <<< "$NIGHTLY_FEEDS"
+read -ra feeds < <(printf '%s\n' "$NIGHTLY_FEEDS")
 # `prefetch` (nightly-next-one's one-job.sh deltas-start, in the background beside the bundle's checks, with no
 # token): only the git fetch of the span the notes cover, from the same live-feed commit as below, so this
 # step's own fetch finds it there. Run 44893172356 spent 30 s of this step's 91 s on it (2026-11-21).
