@@ -369,7 +369,12 @@ public final class FeedStore {
     @ObservationIgnored private var arrivalIDs: Set<String> = []
     /// Events newer than the window and not in memory: the newer spill's and the arrivals. A Feed with
     /// some has more above its first row (`loadNewer`).
-    public private(set) var newerOnDisk = 0
+    public private(set) var newerOnDisk = 0 {
+        didSet { if (newerOnDisk > 0) != hasNewerOnDisk { hasNewerOnDisk = newerOnDisk > 0 } }
+    }
+    /// `newerOnDisk > 0`, observed apart: it changes only when the count crosses 0 (the list's
+    /// update reads it, not each arrival's count).
+    public private(set) var hasNewerOnDisk = false
     public private(set) var isLoadingNewer = false
     /// A return to the newest events (`restoreWindow` with newer events on disk) is running.
     @ObservationIgnored private var returningToNewest = false

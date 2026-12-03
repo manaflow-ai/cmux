@@ -67,7 +67,7 @@ struct FeedCollection: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: FeedCollectionController, context: Context) {
         // Read so the list updates when the newer stack empties with no row changed (its commit then
         // marks the window as the Feed's top again).
-        _ = self.context.store.newerOnDisk
+        _ = self.context.store.hasNewerOnDisk
         context.coordinator.update(items: items, header: header, signature: headerSignature, headerContent: headerContent)
         // Room under the last row for the New Task button that floats over the list's bottom (the
         // list owns its bottom inset: a keyboard over it replaces the room).
@@ -905,6 +905,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         }
         // The window is the Feed's top again once an apply with nothing above it is in.
         settleNewest()
+        // A filter while newer events wait on disk asks for no newer page: once the list rests, the
+        // edges are checked (a filter switch brings no touch, and may leave no row to show).
+        if plan.orderChanged, store.newerOnDisk > 0, store.filter != .all { watchForRest() }
         if let anchor {
             // Only events never shown before count as new (an undone Done or a filter switch does not).
             let fresh = FeedListPlan.fresh(plan.inserted, seen: &everShown)
@@ -2317,7 +2320,11 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private func requestEdgePages(top: Int, end: Int) {
         guard let view = collectionView, view.numberOfSections > 1, store.olderOnDisk > 0 || store.newerOnDisk > 0 else { return }
         let rows = view.numberOfRows(inSection: 1)
-        guard rows > 0 else { return }
+        guard rows > 0 else {
+            // No row to show (a filter that matches nothing in the window): newer matches may wait on disk.
+            returnToNewestAtTop(view)
+            return
+        }
         let nearEnd = end >= rows - Self.loadOlderLead
         // A page that grows the window without sliding it moves nothing above the reader: it loads
         // during a fling too, as before the cap.
@@ -2330,17 +2337,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         let visible = (view.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.map(\.row)
         guard let first = visible.min(), let last = visible.max() else { return }
         let reach = Self.loadOlderLead + Self.edgeMargin
-        // At the list's top, at rest, with newer events on disk and no newer page to ask for (the
-        // window's rows end within reach below: a short or folded window; or a filter, whose page may
-        // add no row to show and so never asks for the next): the Feed returns to its newest, as a
-        // jump does. The rows the reader is on are the window's top, so no place is lost.
-        if store.newerOnDisk > 0, view.contentOffset.y + view.adjustedContentInset.top <= 0.5, !isMoving(view),
-           store.filter != .all || last + reach >= rows {
-            jumpReturn = true
-            store.restoreWindow()
-            syncAtTop()
-            return
-        }
+        // No newer page to ask for: the window's rows end within reach below (a short or folded
+        // window), or a filter shows them (its page may add no row to show and so never asks for the next).
+        if store.filter != .all || last + reach >= rows, returnToNewestAtTop(view) { return }
         // Within reach of both edges at once (few rows: long runs folded): a page at one edge would
         // bring the other edge's request, which undoes it, again and again with the reader still.
         // Neither slides; the window stays at the cap, as a short list's does.
@@ -2359,6 +2358,19 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
            let bound = rowTime(last + reach) {
             store.loadNewer(keepingThrough: bound)
         }
+    }
+
+    /// At the list's top, at rest, with newer events on disk: the Feed returns to its newest, as a jump
+    /// does. The rows the reader is on are the window's top, so no place is lost. True if it asked.
+    @discardableResult
+    private func returnToNewestAtTop(_ view: UITableView) -> Bool {
+        guard store.newerOnDisk > 0, view.contentOffset.y + view.adjustedContentInset.top <= 0.5, !isMoving(view),
+              !heldUntilRest, !applyScheduled, !batchInFlight, latest.first?.id == store.visibleItems.first?.id,
+              latest.last?.id == store.visibleItems.last?.id else { return false }
+        jumpReturn = true
+        store.restoreWindow()
+        syncAtTop()
+        return true
     }
 
     /// Clears the marks of a window away from the Feed's top once the rows committed were taken with
@@ -2383,7 +2395,11 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private func checkEdgePages() {
         guard let view = collectionView else { return }
         let rows = (view.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.map(\.row)
-        guard let low = rows.min(), let high = rows.max() else { return }
+        guard let low = rows.min(), let high = rows.max() else {
+            // No row to show still asks: newer matches of a filter may wait on disk.
+            if view.numberOfSections > 1, view.numberOfRows(inSection: 1) == 0 { requestEdgePages(top: 0, end: 0) }
+            return
+        }
         requestEdgePages(top: low, end: high)
     }
 

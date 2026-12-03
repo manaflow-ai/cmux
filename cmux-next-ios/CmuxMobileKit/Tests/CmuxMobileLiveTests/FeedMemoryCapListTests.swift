@@ -95,19 +95,37 @@ import UIKit
         try await rig.newest()
     }
 
-    /// A filter while deep: a newer page may add no row to show, so none is asked for; at the list's
-    /// top, at rest, the Feed returns to its newest (review 10: the newest were out of reach).
+    /// A filter while deep (every tenth event an error): a newer page may add no row to show, so none
+    /// is asked for; at the list's top, at rest, the Feed returns to its newest (review 10: the
+    /// newest were out of reach).
     @Test func aFilteredListAtTheWindowsTopReturnsToTheNewest() async throws {
-        let rig = try await Rig.deep({ FeedReadBackPillTests.item($0) }, reader: "e2700")
+        let rig = try await Rig.deep({ Self.failing($0, when: $0 % 10 == 0) }, reader: "e2700")
         defer { rig.close() }
-        rig.store.filter = .finished
+        rig.store.filter = .errors
         rig.update()
         await rig.quiet()
         let table = rig.table
         table.contentOffset.y = -table.adjustedContentInset.top
         await rig.quiet()
         rig.list.scrollViewDidEndDecelerating(table)
-        try await rig.newest()
+        try await rig.newest(top: "e2990")
+    }
+
+    /// A filter that matches nothing in the window while its matches wait on disk above it: the list
+    /// shows no row (no cell asks for a page, no touch comes), and once it rests the Feed returns to
+    /// its newest (review 11: "No matching events" with the matches on disk).
+    @Test func aFilterWithNoMatchInTheWindowReturnsToTheNewest() async throws {
+        let rig = try await Rig.deep({ Self.failing($0, when: $0 >= 2900) }, reader: "e2700")
+        defer { rig.close() }
+        rig.store.filter = .errors
+        rig.update()
+        try await rig.newest(top: "e2999")
+    }
+
+    private static func failing(_ index: Int, when fails: Bool) -> FeedItem {
+        var item = FeedReadBackPillTests.item(index)
+        if fails { item.kind = .failed }
+        return item
     }
 
     /// A window of one chat's run is two rows (its newest event and the fold line): no newer page
@@ -172,7 +190,7 @@ import UIKit
 
         /// The return to the newest runs to the end: the newest event is the list's first row, at the
         /// top, and the list is at the Feed's top.
-        func newest(sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        func newest(top: String = "e2999", sourceLocation: SourceLocation = #_sourceLocation) async throws {
             let deadline = Date().addingTimeInterval(30)
             while store.newerOnDisk > 0 || store.isLoadingNewer, Date() < deadline {
                 update()
@@ -183,7 +201,7 @@ import UIKit
             #expect(store.newerOnDisk == 0, "the newest stayed on disk: \(store.newerOnDisk)", sourceLocation: sourceLocation)
             #expect(store.items.first?.id == "e2999", sourceLocation: sourceLocation)
             #expect(store.items.count <= FeedStore.memoryCap, sourceLocation: sourceLocation)
-            #expect(FeedReadBackPillTests.topRow(table) == "e2999",
+            #expect(FeedReadBackPillTests.topRow(table) == top,
                     "the list shows \(FeedReadBackPillTests.topRow(table) ?? "none") at the top, not the newest", sourceLocation: sourceLocation)
             #expect(control.atTop, "the list is not at the Feed's top after the return", sourceLocation: sourceLocation)
         }
