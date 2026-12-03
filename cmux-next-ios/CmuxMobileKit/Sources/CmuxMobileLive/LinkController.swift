@@ -62,6 +62,10 @@ public final class LinkController {
     /// A heartbeat is armed: it probes the link on its beats.
     var isBeating: Bool { heartbeatTask.map { !$0.isCancelled } ?? false }
     @ObservationIgnored private var probeTask: Task<Void, Never>?
+    /// The first dial since the link was last up, and how many dials since: what
+    /// the person waited for and how many tries it took (`link_up` telemetry).
+    @ObservationIgnored private var firstDialAt: ContinuousClock.Instant?
+    @ObservationIgnored private var dialsSinceUp = 0
     /// Foreground silence is detected within 5 s: 2.5 s of quiet until a
     /// probe, 2 s for any inbound frame, and 0.5 s grace for the FFI
     /// boundary. A link that received a frame within the beat is not probed.
@@ -403,6 +407,8 @@ public final class LinkController {
             let forceRefresh = refreshTokenNextDial
             refreshTokenNextDial = false
             ConnectTimeline.shared.mark("dial_start", detail: transport.rawValue)
+            if firstDialAt == nil { firstDialAt = .now }
+            dialsSinceUp += 1
             events.dialStarted(transport: transport, endpoint: endpoint)
             let events = events
             // The token, the dial and the coordinator's first channels start
@@ -482,7 +488,7 @@ public final class LinkController {
             }
             probeTask?.cancel()
             probeTask = nil
-            probe(generation: generation, timeout: Self.resumeProbeTimeout(link, backgrounded: machine.isBackgrounded))
+            probe(generation: generation, timeout: Self.resumeProbeTimeout(link, backgrounded: machine.isBackgrounded), scaled: false)
             // Resumed in the background for a hold (a call, a notification
             // action): the link stays watched until the hold parks it again.
             if machine.isBackgrounded { startHeartbeat(generation: generation) }
@@ -654,9 +660,18 @@ public final class LinkController {
         run(.quickProbe(generation: machine.generation))
     }
 
-    private func probe(generation: Int, timeout: Duration) {
+    private func probe(generation: Int, timeout floor: Duration, scaled: Bool = true) {
         // No probe while the park is being asked for (see `park`).
         guard let link, phase.isConnected, generation == machine.generation, probeTask == nil, parkTask == nil else { return }
+        // Every probe waits at least three of the link's smoothed round trips (at most 5 s,
+        // the Rust link's ``MacLink/probeTimeout(floor:)``), not only the standby's. The fixed
+        // 1.5 to 2 s timeouts never fit a slow link: at about 200 kbit/s, or behind a busy
+        // stream, the round trip passes a second, every heartbeat probe timed out, and each
+        // timeout redialed and re-attached every surface, which filled the slow link again.
+        // A healthy link (round trip under the floor's third) keeps the floor. A parked
+        // link's resume keeps its own RTT-based hedge (`scaled: false`): a redial is raced
+        // beside it and the old link stays the standby.
+        let timeout = scaled ? link.probeTimeout(floor: floor) : floor
         let clock = clock
         probeStarts += 1
         lastProbeTimeout = timeout
@@ -757,6 +772,11 @@ public final class LinkController {
     /// Both adoption paths start liveness only after the machine is connected.
     private func connected(_ link: any MacLink, generation: Int, path: LinkPathKind) {
         send(.dialSucceeded(generation: generation, path: path))
+        if let started = firstDialAt {
+            events.linkUp(after: ContinuousClock.now - started, dials: dialsSinceUp, path: path)
+        }
+        firstDialAt = nil
+        dialsSinceUp = 0
         onLink?(link)
         guard generation == machine.generation, phase.isConnected else { return }
         probe(generation: generation, timeout: machine.isBackgrounded ? Self.backgroundProbeTimeout : Self.foregroundProbeTimeout)
