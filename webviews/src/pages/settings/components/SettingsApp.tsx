@@ -1,5 +1,6 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
 import { Activity, useCallback, useDeferredValue, useEffect, useRef, useState, lazy, Suspense } from "react";
+import { useStableCallback } from "../../../agent-session/acpmux/stableCallback";
 import { useSettingsRouter, useSettingsState, useStore, useRowState } from "../context";
 import { installKeyboard, runPageCommand } from "../keyboard";
 import { CLOUD_MODELS_FOCUS, parseLocation, sectionHref } from "../router";
@@ -197,6 +198,9 @@ export function SettingsApp() {
     keepSearch();
     clearField();
   };
+  // The category list takes one select for the page's life (its latest is read on a click), so a
+  // keystroke, which draws this page again, draws none of its ~30 router links.
+  const selectSection = useStableCallback(select);
   const submit = () => {
     const exact = exactSettingsDestination(query, state.host?.dev_build === true);
     if (exact) return go(exact.section, exact.card);
@@ -241,7 +245,7 @@ export function SettingsApp() {
             thing"): the window already says Settings, and Personalization's card holds the doctor's
             findings. */}
         <ScrollArea fade className="sidebar-scroll" viewportClassName="sidebar-scroll-viewport">
-          <SectionList current={searching ? null : section} onSelect={select} />
+          <SectionList current={searching ? null : section} onSelect={selectSection} />
         </ScrollArea>
       </aside>
       <main className="content" ref={content}>
