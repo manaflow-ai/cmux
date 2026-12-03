@@ -1,0 +1,201 @@
+{
+ "title": "The Updated card at sidebar widths 180, 216, 300 and 480 pt (Leo 2026-12-01: \"i just wanna make sure it's responsive to when i resize the sidebar\"). Record it with: cmux-ci capture SHA --state scripts/cmux-next/media/states/updated-card-sidebar-widths.json",
+ "settings": {},
+ "steps": [
+  {
+   "title": "Launch",
+   "wait": 3
+  },
+  {
+   "title": "Pretend this build was just updated: the Updated card",
+   "rpc": {
+    "method": "debug.updater",
+    "params": {
+     "action": "updated",
+     "previous": "0.0.1"
+    }
+   },
+   "wait": 3
+  },
+  {
+   "title": "Sidebar 180 pt",
+   "rpc": {
+    "method": "debug.update_surfaces",
+    "params": {
+     "action": "sidebar-width",
+     "width": 180
+    }
+   },
+   "wait": 1.5,
+   "shot": false
+  },
+  {
+   "title": "The Updated card at a 180 pt sidebar",
+   "rpc": {
+    "method": "debug.window_snapshot",
+    "params": {
+     "kind": "main",
+     "path": "{collect}"
+    }
+   },
+   "wait": 0.3,
+   "collect": "updated-card-180.png"
+  },
+  {
+   "title": "Sidebar 216 pt",
+   "rpc": {
+    "method": "debug.update_surfaces",
+    "params": {
+     "action": "sidebar-width",
+     "width": 216
+    }
+   },
+   "wait": 1.5,
+   "shot": false
+  },
+  {
+   "title": "The Updated card at a 216 pt sidebar",
+   "rpc": {
+    "method": "debug.window_snapshot",
+    "params": {
+     "kind": "main",
+     "path": "{collect}"
+    }
+   },
+   "wait": 0.3,
+   "collect": "updated-card-216.png"
+  },
+  {
+   "title": "Sidebar 300 pt",
+   "rpc": {
+    "method": "debug.update_surfaces",
+    "params": {
+     "action": "sidebar-width",
+     "width": 300
+    }
+   },
+   "wait": 1.5,
+   "shot": false
+  },
+  {
+   "title": "The Updated card at a 300 pt sidebar",
+   "rpc": {
+    "method": "debug.window_snapshot",
+    "params": {
+     "kind": "main",
+     "path": "{collect}"
+    }
+   },
+   "wait": 0.3,
+   "collect": "updated-card-300.png"
+  },
+  {
+   "title": "Sidebar 480 pt",
+   "rpc": {
+    "method": "debug.update_surfaces",
+    "params": {
+     "action": "sidebar-width",
+     "width": 480
+    }
+   },
+   "wait": 1.5,
+   "shot": false
+  },
+  {
+   "title": "The Updated card at a 480 pt sidebar",
+   "rpc": {
+    "method": "debug.window_snapshot",
+    "params": {
+     "kind": "main",
+     "path": "{collect}"
+    }
+   },
+   "wait": 0.3,
+   "collect": "updated-card-480.png"
+  },
+  {
+   "title": "Sidebar 216 pt",
+   "rpc": {
+    "method": "debug.update_surfaces",
+    "params": {
+     "action": "sidebar-width",
+     "width": 216
+    }
+   },
+   "wait": 1.5,
+   "shot": false
+  },
+  {
+   "title": "The Updated card at a 216 pt sidebar",
+   "rpc": {
+    "method": "debug.window_snapshot",
+    "params": {
+     "kind": "main",
+     "path": "{collect}"
+    }
+   },
+   "wait": 0.3,
+   "collect": "updated-card-216.png"
+  },
+  {
+   "title": "Dark",
+   "rpc": {
+    "method": "debug.appearance",
+    "params": {
+     "mode": "dark"
+    }
+   },
+   "wait": 2,
+   "shot": false,
+   "optional": "debug.appearance is DEBUG only"
+  },
+  {
+   "title": "Sidebar 180 pt, dark",
+   "rpc": {
+    "method": "debug.update_surfaces",
+    "params": {
+     "action": "sidebar-width",
+     "width": 180
+    }
+   },
+   "wait": 1.5,
+   "shot": false
+  },
+  {
+   "title": "The Updated card at a 180 pt sidebar, dark",
+   "rpc": {
+    "method": "debug.window_snapshot",
+    "params": {
+     "kind": "main",
+     "path": "{collect}"
+    }
+   },
+   "wait": 0.3,
+   "collect": "updated-card-180-dark.png"
+  },
+  {
+   "title": "Sidebar 480 pt, dark",
+   "rpc": {
+    "method": "debug.update_surfaces",
+    "params": {
+     "action": "sidebar-width",
+     "width": 480
+    }
+   },
+   "wait": 1.5,
+   "shot": false
+  },
+  {
+   "title": "The Updated card at a 480 pt sidebar, dark",
+   "rpc": {
+    "method": "debug.window_snapshot",
+    "params": {
+     "kind": "main",
+     "path": "{collect}"
+    }
+   },
+   "wait": 0.3,
+   "collect": "updated-card-480-dark.png"
+  }
+ ]
+}
