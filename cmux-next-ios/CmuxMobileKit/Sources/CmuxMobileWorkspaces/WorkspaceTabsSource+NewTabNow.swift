@@ -101,7 +101,8 @@ extension WorkspaceTabsSource {
             guard let self else { return }
             let made = await self.requestTab(pending.option, openingAs: id)
             guard self.newTabsNow[id] != nil else { return }
-            if made == nil {
+            // The Mac's reason when it gave one (`requestTab` put it there), else a plain line.
+            if made == nil, self.newTabNowFailures[id] == nil {
                 self.newTabNowFailures[id] = "\(self.macName) didn't open this tab."
             }
         }
@@ -221,9 +222,13 @@ struct NewTabNowFailure: View {
                 Text(message)
                     .font(.headline)
                     .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("newTabNow.reason")
                 HStack(spacing: 12) {
+                    // Bordered, not prominent: the app's tint is white in dark mode, and a prominent
+                    // button's label disappeared on it.
                     Button("Try Again", systemImage: "arrow.clockwise") { source.askMac(for: tabID) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.bordered)
+                        .fontWeight(.semibold)
                         .accessibilityIdentifier("newTabNow.retry")
                     Button("Close", role: .cancel) { source.dropNewTabNow(tabID) }
                         .buttonStyle(.bordered)
