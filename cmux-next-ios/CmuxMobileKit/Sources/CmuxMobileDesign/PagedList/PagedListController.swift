@@ -1833,7 +1833,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             return
         }
         laying = true
-        defer { laying = false }
+        defer {
+            laying = false
+            // Only a pass of the list's own layout: a pass run from the inset callback comes before
+            // UIKit's own follow-up move of the offset (the same rule as #73462's).
+            if collectionView.laying > 0 {
+                geometryAtPass = (collectionView.bounds.size, collectionView.adjustedContentInset)
+            }
+        }
         // Inside an update that keeps the reader with its own anchor, the update places them once its
         // layout is done; this pass only sizes (the bottom gap below). The bottom edge's move waits for
         // the next pass, which answers it.
@@ -2163,7 +2170,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             // It decides whether the list follows its newest row as a finger's does: left as it was,
             // a list scrolled from code down from its top still followed its newest row, and every
             // row that arrived took the follow path (I7-6 probe 9f2d4695: 329 updates in 22 s).
-            if !spring.isRunning, !arriving { personMoves = true }
+            // Only the reader's: not UIKit's own move for a keyboard, an inset, a frame or a content
+            // size that changed since the last pass, nor one inside the list's slide, arrival, seek or
+            // owed corrections (#73462's `isReadersMoveAtRest`, the same predicate).
+            if isReadersMoveAtRest(delta), !arriving { personMoves = true }
             note("n", delta)
         }
         pullToRefresh?.scrolled()
@@ -2338,6 +2348,17 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         menuOpen || seek != nil || scrollingToTop || spring.isRunning
             || (!endingScroll && (collectionView.isTracking || collectionView.isDecelerating || movedFromOutside))
     }
+
+    /// A move of the offset at rest that the list didn't make and UIKit didn't make for a geometry
+    /// change: the list's size and insets are as its last pass left them, no slide or seek runs, no
+    /// correction is owed. A screen's scroll from code, VoiceOver's, a rig's display link.
+    private func isReadersMoveAtRest(_ delta: CGFloat) -> Bool {
+        abs(delta) > 0.01 && loaded && collectionView.window != nil && !spring.isRunning && seek == nil
+            && querying == 0 && !scrollingToTop && abs(ledger.pending) < 0.5
+            && collectionView.bounds.size == geometryAtPass.size && collectionView.adjustedContentInset == geometryAtPass.insets
+    }
+    /// The list's size and insets at its last own layout pass.
+    private var geometryAtPass: (size: CGSize, insets: UIEdgeInsets) = (.zero, .zero)
 
     /// The offset moved in the last ``outsideMoveWindow`` by no one in the list: no finger, no fling,
     /// no correction, slide or layout of its own (a screen's scroll from code, VoiceOver, an
