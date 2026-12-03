@@ -9,18 +9,21 @@
 # the R2 save" step (rm -rf "$REGISTRY/src") or its R2 registry restore then removes crate sources under a running
 # build, and cargo fails with "could not parse/generate dep info at: .../target/debug/deps/<crate>-*.d ... No such file
 # or directory" or "could not execute process `rustc ...`" with a cwd under ~/.cargo/registry/src. cmux#73072 made
-# runner-cargo-home.sh see the elastic slots; jobs that never ran it still shared ~/.cargo, and on 2026-12-02 the
-# PR pipeline's linux shards (ci/steps.toml's cargo steps), fast-tier, cmux-tui-sdks and cmux-tui-windows-check jobs
-# failed that way.
+# runner-cargo-home.sh see the elastic slots; a job that never runs it still shares ~/.cargo, and so does a job that
+# strips or restores the registry before it.
 #
 # Derived, not listed:
 # - A job can take a Linux label when its runs-on (with its matrix, when runs-on reads one) names a Linux label,
 #   pool or variable, or names no macOS or Windows one (a label from an input or another job's output counts).
-# - A step uses cargo when it is Swatinem/rust-cache, a local composite action whose steps use cargo before they
-#   give the runner its own CARGO_HOME (cargo-build-r2's registry restore and strip among them), or a run block that
-#   runs cargo (a version query aside), spells the cargo registry under CARGO_HOME (the R2 registry key and its
-#   restore path), or runs a repository script that does either. Scripts are found by content: a script that runs
-#   cargo, a shell script that runs one by its path, and the step table runner (ci/steps.toml's steps).
+# - A step uses cargo when it is Swatinem/rust-cache, a local composite action that uses cargo before it gives the
+#   runner its own CARGO_HOME (cargo-build-r2 keys, restores and strips the registry), or a run block that runs a
+#   cargo command that compiles or fills the registry (build, test, check, clippy, nextest, run, install, fetch, ...;
+#   not --version, metadata or tree), names the registry under CARGO_HOME (an R2 registry key, restore or strip), or
+#   runs a repository shell script that does either: one that runs cargo itself, one that runs such a script, and
+#   ci/run, the step table's runner, when the table's steps run cargo. A script counts where a step runs it (as a
+#   command, or the argument of bash, python3, exec, source, timeout and the like), not where a step names it (cp, grep,
+#   git checkout). A Python script is not judged by its text: the ones that run cargo do so in some modes only (plan,
+#   route and report modes run none), and every job that compiles through one sets up Rust first.
 # - A step gives the runner its own CARGO_HOME when it is a local composite action that does so before any cargo
 #   use (runner-cargo-home, setup-cmux-tui-rust), runs runner-cargo-home.sh, or writes a CARGO_HOME other than the
 #   shared $HOME/.cargo to GITHUB_ENV. A container job runs under the container's own HOME and is listed apart.
@@ -40,44 +43,62 @@ NWS="[^ ${TAB}]"
 # Ubuntu awk, and gawk read these alike). Before cargo: a character that cannot be part of a longer word or path
 # (.cargo, $cargo_home); after the subcommand: one that cannot continue it.
 PRE='[^A-Za-z0-9_.$-]'
-SUB='(build|test|run|check|clippy|nextest|metadata|install|zigbuild|fetch|doc|bench|xtask|tree|update|llvm-cov|deny|fmt|rustc|ndk|xwin|binstall|vendor|package|publish|generate-lockfile|hack|chef|auditable|udeps|machete|insta|dist|about|bloat|expand|semver-checks|audit|sort)'
+SUB='(build|test|check|clippy|nextest|run|rustc|doc|bench|install|zigbuild|xwin|llvm-cov|ndk|fetch|vendor|package|publish|hack|chef|auditable|xtask|insta|udeps|semver-checks|bloat|expand)'
 FLAGS="(${WS}+[+]${NWS}+)?(${WS}+-${NWS}+)*"
 END='[^A-Za-z0-9_-]'
-export CARGO_USE_RE="${PRE}cargo${FLAGS}${WS}+${SUB}${END}|[\$][{]?(CARGO|cargo)[}]?[\"']?${FLAGS}${WS}+${SUB}${END}|[[(][\"']cargo[\"']${WS}*[],]|${PRE}(wasm-pack${WS}+(build|test)|maturin${WS}+(build|develop))${END}"
-# Python: cargo as an argument list's program (["cargo", ...] or "cargo", "build"), never a docstring's prose.
-export CARGO_PY_RE="[[(][\"']cargo[\"']${WS}*[],]|[\"']cargo[\"']${WS}*,${WS}*[\"']${SUB}[\"']"
+export CARGO_USE_RE="${PRE}cargo${FLAGS}${WS}+${SUB}${END}|[\$][{]?(CARGO|cargo)[}]?[\"']?${FLAGS}${WS}+${SUB}${END}|[[(][\"']cargo[\"']${WS}*,${WS}*[\"']${SUB}[\"']|${PRE}(wasm-pack${WS}+(build|test)|maturin${WS}+(build|develop))${END}"
 export CARGO_REGISTRY_RE='CARGO_HOME(:-[^}]*)?[}]?/registry'
 export CARGO_VERSION_RE="cargo(${WS}+[+]${NWS}+)?(${WS}+[a-z-]+)?${WS}+(--version|-V)"
 
-# Files that run cargo (or spell its registry), one repo-relative path a line. Comment lines and echo/printf text
-# do not count, nor does a version query.
-read -r -d '' DIRECT_AWK <<'AWK' || true
-BEGIN { use_re = ENVIRON["CARGO_USE_RE"]; py_re = ENVIRON["CARGO_PY_RE"]; reg_re = ENVIRON["CARGO_REGISTRY_RE"]; version_re = ENVIRON["CARGO_VERSION_RE"] }
-FNR == 1 { hit = 0; py = (FILENAME ~ /[.]py$/ || $0 ~ /^#!.*python/) }
-hit { next }
-{
-  l = " " $0 " "
-  if (l ~ /^[ \t]*(#|\/\/)/) next
-  if (l ~ reg_re) { print FILENAME; hit = 1; next }
-  if (py) { if (l ~ py_re) { print FILENAME; hit = 1 }; next }
-  sub(/[ \t;&|(](echo|printf)[ \t].*$/, " ", l)
-  gsub(version_re, " ", l)
-  if (l ~ use_re) { print FILENAME; hit = 1 }
-}
-AWK
-
-# Whether text t names path p as a whole path, not as the start of a longer name (run_x.py for run, x.sh.bak).
-read -r -d '' HAS_PATH_AWK <<'AWK' || true
-function has_path(t, p, any_before,   i, at, before, after) {
+# Shared by the programs below.
+read -r -d '' LIB_AWK <<'AWK' || true
+# Whether line l runs path p: an occurrence that is the whole path (not run_x.py for run, nor x.sh.bak), with only
+# a command start, a launcher (bash, python3, exec, source, timeout, ...), its flags or NAME=value words before it.
+# sib: p is a file name and the occurrence follows a slash (a script's sibling, "$(dirname "$0")/x.sh").
+function runs_path(l, p, sib,   at, i, before, after) {
   at = 0
-  while ((i = index(substr(t, at + 1), p)) > 0) {
+  while ((i = index(substr(l, at + 1), p)) > 0) {
     at += i
-    before = (at > 1) ? substr(t, at - 1, 1) : ""
-    after = substr(t, at + length(p), 1)
-    if ((any_before || before !~ /[A-Za-z0-9_.-]/) && after !~ /[A-Za-z0-9_.\/-]/) return 1
+    before = (at > 1) ? substr(l, at - 1, 1) : ""
+    after = substr(l, at + length(p), 1)
+    if (after ~ /[A-Za-z0-9_.\/-]/) continue
+    if (sib) { if (before != "/") continue }
+    else if (before ~ /[A-Za-z0-9_.-]/) continue
+    if (launches(substr(l, 1, at - 1))) return 1
   }
   return 0
 }
+function launches(pre,   changed) {
+  pre = " " pre
+  # The path's own prefix: quotes, a slash, ./ or ../, $VAR, ${...}, ${{ ... }} or $(...); never a plain folder
+  # (scripts/ci/run is not ci/run).
+  while (sub(/(["'\/]|[.][.]?\/|[$][A-Za-z_][A-Za-z0-9_]*|[$][{][^{}][^}]*[}]|[$][{][{][^}]*[}][}]|[$][(][^()]*[)])$/, "", pre)) ;
+  do {
+    changed = 0
+    if (sub(/[ \t]+$/, "", pre)) changed = 1
+    if (sub(/[ \t]-[-A-Za-z0-9_=.,]*$/, "", pre)) changed = 1
+    if (sub(/[ \t][A-Za-z_][A-Za-z0-9_]*=("[^"]*"|'[^']*'|[^ \t"']+)$/, "", pre)) changed = 1
+    if (sub(/[ \t][0-9]+[smh]?$/, "", pre)) changed = 1
+  } while (changed)
+  if (pre ~ /^[ \t]*$/) return 1
+  return pre ~ /([;&|({!]|[$][(]|[ \t\/](then|do|else|if|while|until|exec|source|[.]|python3?|bash|sh|env|time|timeout|nice|sudo|run|bun|node|xargs|[A-Za-z0-9_-]*retry[A-Za-z0-9_.-]*|timeout[.]sh))$/
+}
+# A line as the matchers read it: padded, its echo or printf text and a cargo version query gone.
+function plain(l) {
+  l = " " l " "
+  sub(/[ \t;&|(](echo|printf)[ \t].*$/, " ", l)
+  gsub(version_re, " ", l)
+  return l
+}
+AWK
+
+# Shell scripts and step tables that run cargo themselves (or name its registry), one repo-relative path a line.
+read -r -d '' DIRECT_AWK <<'AWK' || true
+BEGIN { use_re = ENVIRON["CARGO_USE_RE"]; reg_re = ENVIRON["CARGO_REGISTRY_RE"]; version_re = ENVIRON["CARGO_VERSION_RE"] }
+FNR == 1 { hit = ($0 ~ /^#!.*(python|node|bun)/) }
+hit { next }
+/^[ \t]*(#|\/\/)/ { next }
+$0 ~ reg_re || plain($0) ~ use_re { print FILENAME; hit = 1 }
 AWK
 
 # Shell scripts that run one of DIRECT_LIST's files: by its repo path, or a sibling by its name.
@@ -86,26 +107,26 @@ BEGIN {
   n = 0
   while ((getline l < ENVIRON["DIRECT_LIST"]) > 0) {
     if (l == "") continue
-    n++; d[n] = l; isdirect[l] = 1
+    n++; d[n] = l; listed[l] = 1
     dir[n] = l; sub(/\/[^\/]*$/, "", dir[n])
     base[n] = l; sub(/^.*\//, "", base[n])
   }
 }
-FNR == 1 { hit = (FILENAME in isdirect); mydir = FILENAME; sub(/\/[^\/]*$/, "", mydir) }
+FNR == 1 { hit = (FILENAME in listed) || ($0 ~ /^#!.*(python|node|bun)/); mydir = FILENAME; sub(/\/[^\/]*$/, "", mydir) }
 hit { next }
+!index($0, "/") || /^[ \t]*#/ { next }
 {
-  l = $0
-  if (!index(l, "/") || l ~ /^[ \t]*#/) next
   for (i = 1; i <= n; i++) {
-    if (has_path(l, d[i], 0) || (dir[i] == mydir && has_path(l, "/" base[i], 1))) { print FILENAME; hit = 1; break }
+    if (!index($0, base[i])) continue
+    if (runs_path($0, d[i], 0) || (dir[i] == mydir && runs_path($0, base[i], 1))) { print FILENAME; hit = 1; break }
   }
 }
 AWK
 
 # The scan. SCAN_MODE=action reads .github/actions/*/action.yml and prints "name<TAB>class": P when its steps give
 # the runner its own CARGO_HOME before any cargo use, U when a cargo use comes first, N for neither.
-# SCAN_MODE=workflow reads workflows and prints, for each job that can take a Linux label and uses cargo:
-# status, file, job line, job, use line, use, own-home line, own-home source.
+# SCAN_MODE=workflow reads workflows and prints, for each job that can take a Linux label and uses cargo or sets up
+# Rust: status, file, job line, job, use line, use, own-home line, own-home source ("-" for none).
 read -r -d '' SCAN_AWK <<'AWK' || true
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 function unquote(s) { s = trim(s); if (s ~ /^".*"$/ || s ~ /^'.*'$/) s = substr(s, 2, length(s) - 2); return s }
@@ -122,21 +143,7 @@ function own_home(v) {
   v = unquote(nocomment(v))
   return v != "" && v !~ /^([$][{]?HOME[}]?|~|[$][{][{] *env[.]HOME *[}][}]|\/home\/[^\/]+)\/[.]cargo\/?$/
 }
-function clean(t, strip,   n, i, a, out, l) {
-  n = split(t, a, "\n"); out = ""
-  for (i = 1; i <= n; i++) {
-    l = " " a[i] " "
-    if (l ~ /^[ \t]*#/) continue
-    if (strip) {
-      sub(/[ \t;&|(](echo|printf)[ \t].*$/, " ", l)
-      gsub(version_re, " ", l)
-      gsub(/ci\/run[ \t]+route/, " ", l)
-    }
-    out = out l "\n"
-  }
-  return out
-}
-function classify(uses, run, cond,   u, name, t, raw, i) {
+function classify(uses, run, cond,   u, name, n, i, k, a, raw, l) {
   if (cond ~ /runner[.]environment[ \t]*!=[ \t]*'self-hosted'/) return ""
   if (uses != "") {
     u = tolower(uses)
@@ -149,13 +156,19 @@ function classify(uses, run, cond,   u, name, t, raw, i) {
     return ""
   }
   if (run == "") return ""
-  raw = clean(run, 0)
+  n = split(run, a, "\n"); raw = ""
+  for (i = 1; i <= n; i++) if (a[i] !~ /^[ \t]*#/) raw = raw " " a[i] " \n"
   if (raw ~ /runner-cargo-home[.]sh/) return "P\trunner-cargo-home.sh"
   if (raw ~ /CARGO_HOME=/ && raw ~ /GITHUB_ENV/ && raw !~ /([$][{]?HOME[}]?|~)\/[.]cargo\/?[ \t"'}]/) return "P\tCARGO_HOME to GITHUB_ENV"
   if (raw ~ reg_re) return "U\tcargo registry path"
-  t = clean(run, 1)
-  if (t ~ use_re) return "U\tcargo"
-  for (i = 1; i <= n_scripts; i++) if (has_path(t, scripts[i], 0)) return "U\tscript " scripts[i]
+  for (i = 1; i <= n; i++) {
+    if (a[i] ~ /^[ \t]*#/) continue
+    l = plain(a[i])
+    gsub(/ci\/run[ \t]+route/, " ", l)
+    if (l ~ use_re) return "U\tcargo"
+    if (!index(l, "/")) continue
+    for (k = 1; k <= n_scripts; k++) if (index(l, scripts[k]) && runs_path(l, scripts[k], 0)) return "U\tscript " scripts[k]
+  }
   return ""
 }
 function linux_capable(   t, free) {
@@ -164,7 +177,7 @@ function linux_capable(   t, free) {
   if (t ~ /[Ll]inux|LINUX|cmux-gcp-|cmux-owned-build|cmux-has-netem/) return 1
   free = t; gsub(/[$][{][{][^}]*[}][}]/, " ", free)
   if (free ~ /ubuntu/) return 1
-  if (t ~ /macos|MACOS|_MAC|cmux-mac|mac-(gateway|gui|nightly|std)|glaeda|[Ww]indows|WINDOWS|darwin/) return 0
+  if (t ~ /[Mm][Aa][Cc][Oo][Ss]|_MAC|cmux-mac|mac-(gateway|gui|nightly|std)|glaeda|[Ww]indows|WINDOWS|darwin/) return 0
   return 1
 }
 function new_step(rest) {
@@ -178,7 +191,7 @@ function step_key(s,   k, v) {
   else if (k == "run") {
     if (match(v, /^&[A-Za-z0-9_-]+/)) { ranchor = substr(v, 2, RLENGTH - 1); v = trim(substr(v, RLENGTH + 1)) }
     if (match(v, /^[*][A-Za-z0-9_-]+/)) { runbuf = run_anchor[substr(v, 2, RLENGTH - 1)]; skey = ""; return }
-    runbuf = (v ~ /^[|>]/) ? "" : v
+    runbuf = (v ~ /^[|>]/) ? "" : unquote(v)
   }
 }
 function step_line(sd,   rest) {
@@ -220,26 +233,25 @@ function action_class(   i, covered, cls) {
   }
   print job "\t" cls
 }
-function end_job(   i, covered, how, first, gap, prov, status) {
+function end_job(   i, covered, how, first, gap, prov, status, at, own) {
   end_step()
   if (job == "") return
   if (MODE == "action") { action_class(); job = ""; return }
   if (nev && !reusable && linux_capable()) {
     covered = own_home(wf_home) || own_home(job_home)
-    how = covered ? "env CARGO_HOME" : ""
+    how = covered ? "the job's env CARGO_HOME" : "-"
     first = 0; gap = 0; prov = 0
     for (i = 1; i <= nev; i++) {
       if (ev_kind[i] == "P") { if (!covered) { covered = 1; prov = i }; continue }
       if (!first) first = i
       if (!covered && !ev_own[i]) { gap = i; break }
     }
-    if (first) {
-      status = container ? "CONTAINER" : (gap ? "GAP" : "COVERED")
-      if (how == "" && ev_own[first]) how = "the step's env CARGO_HOME"
-      i = gap ? gap : first
-      # No empty field: the reader splits on tabs, which collapse.
-      print status "\t" file "\t" jline "\t" job "\t" ev_line[i] "\t" ev_detail[i] "\t" (prov ? ev_line[prov] "\t" ev_detail[prov] : "-\t" (how == "" ? "-" : how))
-    }
+    if (how == "-" && first && ev_own[first] && !prov) how = "the step's env CARGO_HOME"
+    status = container ? "CONTAINER" : (gap ? "GAP" : "COVERED")
+    at = gap ? gap : first
+    # No empty field: the reader splits on tabs, and bash's read folds empty tab-separated fields.
+    own = prov ? ev_line[prov] "\t" ev_detail[prov] : "-\t" how
+    print status "\t" file "\t" jline "\t" job "\t" (at ? ev_line[at] "\t" ev_detail[at] : "-\t-") "\t" own
   }
   job = ""
 }
@@ -249,7 +261,7 @@ BEGIN {
   f = ENVIRON["CARGO_SCRIPTS"]
   if (f != "") while ((getline l < f) > 0) if (l != "") scripts[++n_scripts] = l
   f = ENVIRON["ACTION_CLASSES"]
-  if (f != "") while ((getline l < f) > 0) { split(l, p, "\t"); aclass[p[1]] = p[2] }
+  if (f != "") while ((getline l < f) > 0) { split(l, parts, "\t"); aclass[parts[1]] = parts[2] }
 }
 FNR == 1 {
   end_job(); file = FILENAME; top = ""; wf_home = ""; akey = ""; split("", run_anchor); split("", runs_anchor)
@@ -282,9 +294,9 @@ AWK
 
 # scan ROOT OUT: writes the inventory of ROOT's workflows to OUT (and OUT.scripts, OUT.actions beside it).
 scan() {
-  local root="$1" out="$2" d
+  local root="$1" out="$2" d round
   local dirs=()
-  # The folders workflows run scripts from (a workflow names a script in another folder rarely, and never one that
+  # The folders workflows run scripts from (a workflow runs a script from another folder rarely, and none that
   # runs cargo on Linux today).
   for d in scripts ci .github/scripts cmux-tui/scripts cmux-tui/bindings cmux-tui/build-support cmux-next-ios/scripts; do
     if [ -d "$root/$d" ]; then dirs+=("$d"); fi
@@ -292,13 +304,14 @@ scan() {
   : > "$out.candidates"
   if [ "${#dirs[@]}" -gt 0 ]; then
     { (cd "$root" && find "${dirs[@]}" \( -name node_modules -o -name target -o -name .build \) -prune -o -type f -print) \
-        | grep -E '[.](sh|bash|py|toml)$|(^|/)[^./]+$' \
+        | grep -E '[.](sh|bash|toml)$|(^|/)[^./]+$' \
         | grep -v -E '(^|/)(test_[^/]*|[^/]*_test[.][a-z]+|[^/]*[.]test[.][a-z]+)$|(^|/)tests?/' \
         | sort > "$out.candidates"; } || true
   fi
   : > "$out.direct"
   if [ -s "$out.candidates" ]; then
-    (cd "$root" && tr '\n' '\0' < "$out.candidates" | xargs -0 -r awk "$DIRECT_AWK") | sort -u > "$out.direct"
+    (cd "$root" && tr '\n' '\0' < "$out.candidates" | xargs -0 -r awk "$LIB_AWK
+$DIRECT_AWK") | sort -u > "$out.direct"
   fi
   # A step table (toml) is not run by its path; its runner is: the table's cargo is ci/run's.
   {
@@ -306,37 +319,40 @@ scan() {
     if grep -q -E '^ci/steps' "$out.direct"; then echo "ci/run"; fi
   } | sort -u > "$out.scripts"
   # Then every shell script that runs one of those, until no more are found.
-  { grep -E '[.](sh|bash)$' "$out.candidates" || true; } > "$out.shell"
-  local round
+  { grep -v -E '[.]toml$' "$out.candidates" || true; } > "$out.shell"
   for round in 1 2 3 4 5 6; do
-    [ -s "$out.scripts" ] && [ -s "$out.shell" ] || break
-    (cd "$root" && tr '\n' '\0' < "$out.shell" | DIRECT_LIST="$out.scripts" xargs -0 -r awk "$HAS_PATH_AWK
+    if [ ! -s "$out.scripts" ] || [ ! -s "$out.shell" ]; then break; fi
+    (cd "$root" && tr '\n' '\0' < "$out.shell" | DIRECT_LIST="$out.scripts" xargs -0 -r awk "$LIB_AWK
 $CALLS_AWK") | sort -u | comm -13 "$out.scripts" - > "$out.more"
-    [ -s "$out.more" ] || break
+    if [ ! -s "$out.more" ]; then break; fi
     sort -u "$out.scripts" "$out.more" -o "$out.scripts"
   done
+  # Twice, so an action that uses another local action reads that one's class.
   : > "$out.actions"
   if [ -d "$root/.github/actions" ]; then
-    (cd "$root" && find .github/actions -name 'action.y*ml' | sort | tr '\n' '\0' \
-      | SCAN_MODE=action xargs -0 -r awk "$HAS_PATH_AWK
-$SCAN_AWK") > "$out.actions"
+    for round in 1 2; do
+      (cd "$root" && find .github/actions -name 'action.y*ml' | sort | tr '\n' '\0' \
+        | SCAN_MODE=action CARGO_SCRIPTS="$out.scripts" ACTION_CLASSES="$out.actions" xargs -0 -r awk "$LIB_AWK
+$SCAN_AWK") > "$out.actions.next"
+      mv "$out.actions.next" "$out.actions"
+    done
   fi
   (cd "$root" && find .github/workflows -maxdepth 1 -name '*.y*ml' | sort | tr '\n' '\0' \
-    | SCAN_MODE=workflow CARGO_SCRIPTS="$out.scripts" ACTION_CLASSES="$out.actions" xargs -0 -r awk "$HAS_PATH_AWK
+    | SCAN_MODE=workflow CARGO_SCRIPTS="$out.scripts" ACTION_CLASSES="$out.actions" xargs -0 -r awk "$LIB_AWK
 $SCAN_AWK") > "$out"
 }
 
 describe() { # one inventory line, readable
-  local status="$1" file="$2" jline="$3" job="$4" uline="$5" use="$6" pline="$7" prov="$8"
-  local from="$prov"
+  local status="$1" file="$2" jline="$3" job="$4" uline="$5" use="$6" pline="$7" prov="$8" first from
+  first="first cargo use at line $uline ($use)"
+  [ "$uline" != "-" ] || first="no cargo use of its own before or after"
+  from="$prov"
   [ "$pline" = "-" ] || from="line $pline ($prov)"
   case "$status" in
-    COVERED) printf 'covered    %s:%s %s: first cargo use at line %s (%s); own CARGO_HOME from %s\n' \
-               "$file" "$jline" "$job" "$uline" "$use" "$from" ;;
-    CONTAINER) printf 'container  %s:%s %s: cargo at line %s (%s) runs under the container HOME\n' \
-               "$file" "$jline" "$job" "$uline" "$use" ;;
+    COVERED) printf 'covered    %s:%s %s: %s; own CARGO_HOME from %s\n' "$file" "$jline" "$job" "$first" "$from" ;;
+    CONTAINER) printf 'container  %s:%s %s: %s, under the container HOME\n' "$file" "$jline" "$job" "$first" ;;
     GAP) printf 'GAP        %s:%s %s: line %s (%s) uses cargo before the job has a CARGO_HOME of its own\n' \
-               "$file" "$jline" "$job" "$uline" "$use" ;;
+           "$file" "$jline" "$job" "$uline" "$use" ;;
   esac
 }
 
@@ -346,13 +362,13 @@ fail() { echo "FAIL: $*" >&2; errors=$((errors + 1)); }
 # ---- Self-test: a small tree, so the parser's every rule is pinned before it judges the repository. ----
 fx="$TMP/fx"
 mkdir -p "$fx/.github/workflows" "$fx/.github/actions/runner-cargo-home" "$fx/.github/actions/provide" \
-  "$fx/.github/actions/build" "$fx/scripts/ci" "$fx/ci"
+  "$fx/.github/actions/build" "$fx/.github/actions/nested" "$fx/scripts/ci" "$fx/ci"
 # Fixture paths are written @S@/NAME (its scripts folder), @A@/NAME (actions), @W@/NAME (workflows), so this file
 # spells no repository path (the shell guards' reads map would take one for this guard's input).
 put() {
   local to
   to="$(printf '%s' "$1" | sed -e 's#@S@#scripts/ci#; s#@A@#.github/actions#; s#@W@#.github/workflows#')"
-  sed -e 's#@S@#scripts/ci#g; s#@W@#.github/workflows#g' > "$fx/$to"
+  sed -e 's#@S@#scripts/ci#g; s#@A@#.github/actions#g; s#@W@#.github/workflows#g' > "$fx/$to"
 }
 put @A@/runner-cargo-home/action.yml <<'YAML'
 name: own home
@@ -379,7 +395,7 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/../runner-cargo-home/runner-cargo-home.sh"
 YAML
 put @A@/build/action.yml <<'YAML'
-name: builds
+name: keys the registry
 runs:
   using: composite
   steps:
@@ -387,6 +403,13 @@ runs:
       shell: bash
       run: |
         echo "registry=${CARGO_HOME:-$HOME/.cargo}/registry" >> "$GITHUB_OUTPUT"
+YAML
+put @A@/nested/action.yml <<'YAML'
+name: uses the registry action
+runs:
+  using: composite
+  steps:
+    - uses: ./@A@/build
 YAML
 put @S@/build-it.sh <<'SH'
 #!/usr/bin/env bash
@@ -401,20 +424,21 @@ put @S@/wrap2.sh <<'SH'
 #!/usr/bin/env bash
 exec bash @S@/wrap.sh "$@"
 SH
-put @S@/build-it.sh.txt <<'SH'
-cargo build
+put @S@/mentions.sh <<'SH'
+#!/usr/bin/env bash
+cp @S@/build-it.sh "$RUNNER_TEMP/"
+grep -q cargo @S@/wrap.sh
 SH
 put @S@/talk.sh <<'SH'
 #!/usr/bin/env bash
 echo "a cargo test command needs rustup"
+cargo metadata --format-version 1 --no-deps
+cargo tree -e normal
 SH
-put @S@/lists.py <<'PY'
-"""cargo test runs in prose here and is not a use."""
-import subprocess
-subprocess.run(["cargo", "metadata", "--no-deps"], check=True)
-PY
-put @S@/prose.py <<'PY'
-"""cargo test runs in prose only."""
+put @S@/modes.py <<'PY'
+import subprocess, sys
+if sys.argv[1] == "run":
+    subprocess.run(["cargo", "build"], check=True)
 PY
 put ci/steps.toml <<'TOML'
 [step.a]
@@ -452,10 +476,31 @@ jobs:
     runs-on: cmux-linux
     steps:
       - run: bash @S@/wrap.sh
-  via-python:
+  via-wrapper:
     runs-on: cmux-linux
     steps:
-      - run: python3 -I "$GITHUB_WORKSPACE/@S@/lists.py"
+      - run: |
+          if ! out="$(bash @S@/timeout.sh --kill-after=5 300 "${{ github.workspace }}/@S@/wrap2.sh" x)"; then exit 1; fi
+  sourced:
+    runs-on: cmux-linux
+    steps:
+      - run: source "$GITHUB_WORKSPACE/@S@/build-it.sh"
+  mentioned:
+    runs-on: cmux-linux
+    steps:
+      - run: |
+          cp @S@/build-it.sh "$RUNNER_TEMP/"
+          git checkout "$SHA" -- @S@/wrap.sh
+          bash @S@/mentions.sh
+  python-modes:
+    runs-on: cmux-linux
+    steps:
+      - run: python3 -I "$GITHUB_WORKSPACE/@S@/modes.py" plan
+  python-after-setup:
+    runs-on: cmux-linux
+    steps:
+      - uses: ./.github/actions/provide
+      - run: python3 @S@/modes.py run
   placed:
     runs-on: ${{ needs.machine.outputs.label }}
     steps:
@@ -468,17 +513,17 @@ jobs:
   near-miss:
     runs-on: cmux-linux
     steps:
-      - run: python3 @S@/run_x.py && cp @S@/build-it.sh.bak /tmp
+      - run: python3 @S@/run_x.py && bash @S@/build-it.sh.bak
   quiet:
     runs-on: cmux-linux
     steps:
       - run: |
           bash @S@/talk.sh
-          python3 @S@/prose.py
           echo "cargo test is how"
           cargo --version
           cargo -V
           rustc -Vv
+          cargo metadata --format-version 1
   env-home:
     runs-on: cmux-linux
     env:
@@ -490,6 +535,10 @@ jobs:
     steps:
       - uses: ./.github/actions/build
       - uses: ./.github/actions/runner-cargo-home
+  action-nested:
+    runs-on: cmux-linux
+    steps:
+      - uses: ./.github/actions/nested
   action-provide:
     runs-on: ${{ inputs.runs-on }}
     steps:
@@ -568,14 +617,15 @@ absent() { # JOB
   ! grep -q -E "^[A-Z]+${TAB}[^${TAB}]*${TAB}[0-9]+${TAB}$1${TAB}" "$TMP/fx.out" \
     || fail "self-test: job $1 should not be listed: $(grep -E "${TAB}$1${TAB}" "$TMP/fx.out" | tr '\t' ' ')"
 }
-grep -q -E "^runner-cargo-home${TAB}P$" "$TMP/fx.out.actions" || fail "self-test: runner-cargo-home should provide: $(cat "$TMP/fx.out.actions" | tr '\t\n' ' ;')"
-grep -q -E "^provide${TAB}P$" "$TMP/fx.out.actions" || fail "self-test: an action that installs the toolchain, then runs runner-cargo-home.sh, should provide"
-grep -q -E "^build${TAB}U$" "$TMP/fx.out.actions" || fail "self-test: an action that keys the cargo registry should use cargo"
+for want in runner-cargo-home:P provide:P build:U nested:U; do
+  grep -q -x -F "${want%%:*}${TAB}${want##*:}" "$TMP/fx.out.actions" \
+    || fail "self-test: action ${want%%:*} should be ${want##*:}: $(tr '\t\n' ' ;' < "$TMP/fx.out.actions")"
+done
 fx_dir="scripts/ci"
-for s in "$fx_dir/build-it.sh" "$fx_dir/wrap.sh" "$fx_dir/wrap2.sh" "$fx_dir/lists.py" "ci/run"; do
+for s in "$fx_dir/build-it.sh" "$fx_dir/wrap.sh" "$fx_dir/wrap2.sh" "ci/run"; do
   grep -q -x -F "$s" "$TMP/fx.out.scripts" || fail "self-test: $s should be a cargo script: $(tr '\n' ' ' < "$TMP/fx.out.scripts")"
 done
-for s in "$fx_dir/talk.sh" "$fx_dir/prose.py" "$fx_dir/build-it.sh.txt"; do
+for s in "$fx_dir/talk.sh" "$fx_dir/mentions.sh" "$fx_dir/modes.py"; do
   ! grep -q -x -F "$s" "$TMP/fx.out.scripts" || fail "self-test: $s should not be a cargo script"
 done
 expect COVERED covered
@@ -583,13 +633,18 @@ expect GAP gap-plain
 expect GAP late
 absent mac
 expect GAP via-script
-expect GAP via-python
+expect GAP via-wrapper
+expect GAP sourced
+absent mentioned
+absent python-modes
+expect COVERED python-after-setup
 expect GAP placed
 expect GAP table
 absent near-miss
 absent quiet
 expect COVERED env-home
 expect GAP action-use
+expect GAP action-nested
 expect COVERED action-provide
 expect GAP rust-cache
 expect GAP shared-env
@@ -614,18 +669,28 @@ echo "ok: self-test ($(wc -l < "$TMP/fx.out" | tr -d ' ') fixture jobs listed)"
 # ---- The repository. ----
 scan "$ROOT" "$TMP/repo"
 covered=0; gaps=0; boxed=0
-echo "inventory: jobs that can take a Linux label and use cargo ($(wc -l < "$TMP/repo.scripts" | tr -d ' ') cargo scripts, $(grep -c -E "${TAB}U$" "$TMP/repo.actions" || true) cargo actions)"
+echo "inventory: jobs that can take a Linux label and use cargo or set up Rust" \
+  "($(wc -l < "$TMP/repo.scripts" | tr -d ' ') shell scripts run cargo; actions that use it first:" \
+  "$({ grep -E "${TAB}U$" "$TMP/repo.actions" || true; } | cut -f1 | tr '\n' ' '))"
 while IFS="$TAB" read -r status file jline job uline use pline prov; do
   describe "$status" "$file" "$jline" "$job" "$uline" "$use" "$pline" "$prov"
   case "$status" in
     COVERED) covered=$((covered + 1)) ;;
     CONTAINER) boxed=$((boxed + 1)) ;;
-    GAP) gaps=$((gaps + 1)); fail "$file:$jline $job: line $uline ($use) runs before the job has a CARGO_HOME of its own; add \`uses: ./.github/actions/runner-cargo-home\` before it (after the toolchain install), or set up Rust with setup-cmux-tui-rust" ;;
+    GAP) gaps=$((gaps + 1)) ;;
   esac
 done < <(sort -t "$TAB" -k1,1 -k2,2 -k3,3n "$TMP/repo")
-grep -q -E "^setup-cmux-tui-rust${TAB}P$" "$TMP/repo.actions" \
+while IFS="$TAB" read -r status file jline job uline use pline prov; do
+  fail "$file:$jline $job: line $uline ($use) runs before the job has a CARGO_HOME of its own; add" \
+    "\`uses: ./.github/actions/runner-cargo-home\` before it (after the toolchain install), or set up Rust with" \
+    "setup-cmux-tui-rust first"
+done < <(grep -E "^GAP${TAB}" "$TMP/repo" | sort -t "$TAB" -k2,2 -k3,3n || true)
+if [ "$gaps" -gt 0 ]; then
+  echo "the cargo scripts: $(tr '\n' ' ' < "$TMP/repo.scripts")"
+fi
+grep -q -x -F "setup-cmux-tui-rust${TAB}P" "$TMP/repo.actions" \
   || fail "setup-cmux-tui-rust no longer gives the runner its own CARGO_HOME before any cargo use: $(grep -E '^setup-cmux-tui-rust' "$TMP/repo.actions" || echo 'not found')"
-grep -q -E "^runner-cargo-home${TAB}P$" "$TMP/repo.actions" || fail "runner-cargo-home does not run runner-cargo-home.sh"
+grep -q -x -F "runner-cargo-home${TAB}P" "$TMP/repo.actions" || fail "runner-cargo-home does not run runner-cargo-home.sh"
 [ "$covered" -ge 20 ] || fail "only $covered covered Rust jobs found; this scan is reading the wrong files"
 echo "summary: $covered covered, $boxed in containers, $gaps gaps"
 if [ "$errors" -gt 0 ]; then
