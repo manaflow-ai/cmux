@@ -167,7 +167,8 @@ struct DemoDriver {
         case "ws-terminal-reattach":
             // The zsh tab, attached, then its link drops and stays down past the
             // quiet bound (`QuietStatusGate.threshold`): a reattach that is not a
-            // blip (TerminalDockInsetUITests). Reconnect in the page menu ends it.
+            // blip. Its "Reconnecting to Demo Mac… · Retry" line shows by the
+            // composer; Retry ends it.
             shell.store.requestOpen(tabID: "t-zsh", in: "ws-cmux")
             shell.tab = .workspaces
             await pause(1.0)
