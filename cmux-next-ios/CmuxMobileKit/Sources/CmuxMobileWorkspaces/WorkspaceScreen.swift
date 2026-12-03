@@ -65,6 +65,9 @@ public struct WorkspaceScreen: View {
     @State private var inNavigationTransition = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    /// Dev switches for the grid's pane stacks, read live (no relaunch).
+    @AppStorage(CmuxMobilePreferences.Key.devPaneTabs) private var paneTabs = TabsKitStackControl.cornerChevron.rawValue
+    @AppStorage(CmuxMobilePreferences.Key.devPaneStacks) private var paneStacks = "on"
     #if DEBUG
     private let director = WorkspaceDemoDirector.shared
     #endif
@@ -94,6 +97,8 @@ public struct WorkspaceScreen: View {
     public var body: some View {
         TabsView(source: source, isShowingOverview: $showsGrid)
             .tabsKitTheme(.mobile)
+            .environment(\.tabsKitStacksEnabled, paneStacks != "off")
+            .environment(\.tabsKitStackControl, TabsKitStackControl(rawValue: paneTabs) ?? .cornerChevron)
             .overlay(alignment: .top) {
                 // Select Tabs puts its Close | More where Back is.
                 if showsGrid, !source.isSelectingTabs {

@@ -102,4 +102,25 @@ struct TabStacksTests {
         #expect(r.b.minY == tall.card(2).minY - 6 && r.b.maxY == tall.card(5).maxY + OverviewLayout.titleRow + 2 + 6)
         #expect(r.c.maxX == tall.card(6).maxX + 6)
     }
+
+    /// Variant C's folder tabs: every card row, the first included, sits 20 pt lower per row,
+    /// and a stack's rows still join across the wider gap.
+    @Test func folderTabHeadroomMovesEveryRow() {
+        let plain = OverviewLayout(size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34, count: 7)
+        var tabbed = plain
+        tabbed.stackHeadroom = 20
+        #expect(tabbed.top == plain.top + 20)
+        #expect(tabbed.pitch == plain.pitch + 20)
+        #expect(tabbed.card(2).minY == plain.card(2).minY + 40)
+        #expect(tabbed.contentHeight == plain.contentHeight + 20 + 20 * CGFloat(plain.rows - 1))
+        let r = StackOutlineRects.make(layout: tabbed, first: 1, count: 3, pad: 6)
+        #expect(r.pieces(maxGap: OverviewLayout.rowGap + tabbed.stackHeadroom + 2, overlap: 20).bridges.count == 1)
+        #expect(r.pieces(maxGap: OverviewLayout.rowGap + 2, overlap: 20).bridges.isEmpty)
+    }
+
+    /// The dev switch's values are the variants' letters.
+    @Test func stackControlRawValuesAreTheSwitchValues() {
+        #expect(TabsKitStackControl.allCases.map(\.rawValue) == ["a", "b", "c", "d"])
+        #expect(TabsKitStackControl(rawValue: "b") == .titleCapsule)
+    }
 }

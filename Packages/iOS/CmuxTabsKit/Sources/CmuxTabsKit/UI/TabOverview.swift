@@ -57,6 +57,9 @@ struct TabCard<Content: View>: View {
     /// How far left of the corner the close button sits (a stack's first
     /// card keeps its chevron in the corner).
     var closeInset: CGFloat = 0
+    /// A stack's front card in variant B: its "3 ⌄" capsule after the title
+    /// (drawn here; the grid's control layer above takes the tap).
+    var titleStack: (count: Int, isOpen: Bool)? = nil
     /// Close buttons and title rows (`CardChrome`).
     var closeOpacity: Double
     var titleOpacity: Double
@@ -95,7 +98,12 @@ struct TabCard<Content: View>: View {
                     .foregroundStyle(theme.colors.label)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                if let titleStack {
+                    StackTitleCapsule(count: titleStack.count, isOpen: titleStack.isOpen)
+                        .layoutPriority(1)
+                }
             }
+            .padding(.horizontal, titleStack == nil ? 0 : 4)
             .frame(width: width, height: m.titleRow)
             // A title never draws past its own card into a neighbour's.
             .clipped()
@@ -184,6 +192,7 @@ struct TabOverview<Source: TabsDataSource>: View {
     var onPressChanged: (String?) -> Void = { _ in }
 
     @Environment(\.tabsKitTheme) private var theme
+    @Environment(\.tabsKitStackControl) private var stackControl
     /// A card dragged from its lifted context-menu preview to another slot.
     @State private var dragging: String?
     /// Select Tabs mode and its selection.
@@ -405,10 +414,11 @@ struct TabOverview<Source: TabsDataSource>: View {
         let r = card.departed?.rect ?? layout.card(index)
         let copy = { DepartingCard(id: tab.id, tab: tab, rect: r) }
         // A stack's first card has its chevron in the corner, its close button to the left.
-        let anchorsStack = card.departed == nil && !card.folded && stacks.stack(anchoredAt: index) != nil
-        let closeInset = anchorsStack ? StackChevron.closeInset : 0
+        let leadStack = card.departed == nil && !card.folded ? stacks.stack(anchoredAt: index) : nil
+        let closeInset = leadStack != nil && stackControl == .cornerChevron ? StackChevron.closeInset : 0
+        let titleStack = stackControl == .titleCapsule ? leadStack.map { (count: $0.members.count, isOpen: $0.isOpen) } : nil
         TabCard(title: tab.title, systemImage: tab.systemImage, pageSize: layout.size, width: r.width, height: r.height,
-                radius: layout.cardRadius, showsClose: !selecting, closeInset: closeInset, closeOpacity: chrome.closeOpacity,
+                radius: layout.cardRadius, showsClose: !selecting, closeInset: closeInset, titleStack: titleStack, closeOpacity: chrome.closeOpacity,
                 titleOpacity: chrome.titleOpacity, titleOffset: chrome.titleOffset,
                 contentHidden: tab.id == hiddenTabId, accessibilityValue: source.cardAccessibilityValue(for: tab.id),
                 onOpen: { onSelect(tab.id) },
@@ -500,7 +510,9 @@ struct TabOverview<Source: TabsDataSource>: View {
     private func encasement(_ stack: TabStackPlan.Stack) -> some View {
         let rects = StackOutlineRects.make(layout: layout, first: stack.anchor, count: stack.slots, pad: Self.encasementPad)
         return StackEncasement(rects: rects, radius: layout.cardRadius + Self.encasementPad,
-                               maxGap: OverviewLayout.rowGap + 2, onTap: { onToggleStack(stack.id) })
+                               maxGap: OverviewLayout.rowGap + layout.stackHeadroom + 2,
+                               folderTab: stackControl == .folderTab ? (title: stack.title, count: stack.members.count, isOpen: stack.isOpen) : nil,
+                               onTap: { onToggleStack(stack.id) })
             .zIndex(-1)
             .opacity(selecting ? 0.4 : 1)
             .allowsHitTesting(gridInteractive && !selecting)

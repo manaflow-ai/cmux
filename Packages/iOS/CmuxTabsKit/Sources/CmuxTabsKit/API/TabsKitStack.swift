@@ -24,3 +24,19 @@ public struct TabsKitStack: Hashable, Sendable {
         self.frontTabID = frontTabID
     }
 }
+
+/// Where a stack's open and fold control sits on its front card in the grid
+/// (`tabsKitStackControl`). Every variant keeps the card's close button in
+/// its corner, and tapping the glass encasement also opens and folds. The
+/// raw values are the letters the four were proposed under (PR #53539).
+public enum TabsKitStackControl: String, CaseIterable, Sendable {
+    /// A: a chevron button in the corner, the close button to its left.
+    case cornerChevron = "a"
+    /// B: a "3 ⌄" capsule after the title, in the title row under the card.
+    case titleCapsule = "b"
+    /// C: a folder tab on the encasement above the card ("docs · 3 ⌄");
+    /// rows sit `folderTabHeadroom` further apart to make room for it.
+    case folderTab = "c"
+    /// D: a "▢ 3 ⌄" badge at the card's top leading corner, across from the close button.
+    case countBadge = "d"
+}

@@ -26,7 +26,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["home-pull-refresh", "ws-agent-idle", "ws-browser-idle", "tailscale-phone-off", "tailscale-mac-off", "tailscale-unreachable", "tailscale-no-answer", "tailscale-fallback", "tailscale-tour", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-first-launch-handoff", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "home-showcase", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "offline-held", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-saved-copy", "ws-terminal-composer", "ws-terminal-cancel-send", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "live-screens", "live-attach", "chief-list", "chief-list-placed", "chief-list-cloud-only", "switcher-retry", "switcher-retry-chat", "pane-stacks", "pane-stacks-page", "pane-stacks-lone", "pane-stacks-many", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline"]).union(feedClosedTabsNames)
+    nonisolated static let names: Set<String> = Set(["home-pull-refresh", "ws-agent-idle", "ws-browser-idle", "tailscale-phone-off", "tailscale-mac-off", "tailscale-unreachable", "tailscale-no-answer", "tailscale-fallback", "tailscale-tour", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-first-launch-handoff", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "home-showcase", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "offline-held", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-saved-copy", "ws-terminal-composer", "ws-terminal-cancel-send", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "live-screens", "live-attach", "chief-list", "chief-list-placed", "chief-list-cloud-only", "switcher-retry", "switcher-retry-chat", "pane-stacks", "pane-stacks-page", "pane-stacks-lone", "pane-stacks-many", "pane-stacks-switches", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline"]).union(feedClosedTabsNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -272,7 +272,7 @@ struct DemoDriver {
             // Opens Chief and leaves it to real touches (verify/imsg-parity.sh).
             shell.tab = .home
             shell.homePath.append(ChiefRoute())
-        case "pane-stacks", "pane-stacks-page", "pane-stacks-lone", "pane-stacks-many": await paneStacks(name)
+        case "pane-stacks", "pane-stacks-page", "pane-stacks-lone", "pane-stacks-many", "pane-stacks-switches": await paneStacks(name)
         case "ws-terminal": await workspaceTerminal()
         case "ws-terminal-saved-copy":
             // Leo, 2026-11-30 (TestFlight, Kumquat "Connecting…"): "this is still the fucked up version of
@@ -1244,6 +1244,21 @@ struct DemoDriver {
         await pause(2.5)
         step("grid")
         WorkspaceDemoDirector.shared.post(.showGrid(true))
+        guard variant == "pane-stacks-switches" else { return }
+        // The dev switches flipped live on the open grid, as Settings › Developer › Switches
+        // writes them: each variant, then stacks off and on again, with no relaunch.
+        let defaults = UserDefaults.standard
+        let tabsKey = CmuxMobilePreferences.Key.devPaneTabs, stacksKey = CmuxMobilePreferences.Key.devPaneStacks
+        defaults.removeObject(forKey: tabsKey)
+        defaults.removeObject(forKey: stacksKey)
+        await pause(4.0)
+        for (key, value) in [(tabsKey, "b"), (tabsKey, "c"), (tabsKey, "d"), (stacksKey, "off"), (stacksKey, "on"), (tabsKey, "a")] {
+            step("switch \(key)=\(value)")
+            defaults.set(value, forKey: key)
+            await pause(4.0)
+        }
+        defaults.removeObject(forKey: tabsKey)
+        defaults.removeObject(forKey: stacksKey)
     }
 
     /// A workspace first opens on its layout's top-left pane's active tab (user 2026-11-11), and

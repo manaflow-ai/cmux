@@ -73,6 +73,79 @@ final class PaneStacksUITests: XCTestCase {
         }
     }
 
+    // MARK: Dev switches (`devswitch.tabs.paneTabs` a|b|c|d, `devswitch.tabs.paneStacks` on|off)
+
+    @MainActor func testE_VariantA_Light() { runVariant("a", dark: false) }
+    @MainActor func testE_VariantA_Dark() { runVariant("a", dark: true) }
+    @MainActor func testE_VariantB_Light() { runVariant("b", dark: false) }
+    @MainActor func testE_VariantB_Dark() { runVariant("b", dark: true) }
+    @MainActor func testE_VariantC_Light() { runVariant("c", dark: false) }
+    @MainActor func testE_VariantC_Dark() { runVariant("c", dark: true) }
+    @MainActor func testE_VariantD_Light() { runVariant("d", dark: false) }
+    @MainActor func testE_VariantD_Dark() { runVariant("d", dark: true) }
+
+    /// Stacks off: the same seven tabs, each its own card, no encasement and no stack control.
+    @MainActor func testF_StacksOff_Light() { runStacksOff(dark: false) }
+    @MainActor func testF_StacksOff_Dark() { runStacksOff(dark: true) }
+
+    /// The switches flipped live on the open grid (the demo writes them as Settings does): A, then
+    /// B, C, D, stacks off, stacks on, A again, every 4 s with no relaunch. A frame each second.
+    @MainActor
+    func testG_LiveSwitches() {
+        let app = launch("pane-stacks-switches", dark: false)
+        defer { app.terminate() }
+        XCTAssertTrue(app.staticTexts["7 Tabs"].firstMatch.waitForExistence(timeout: 60), "the 7-tab grid\n\(app.debugDescription)")
+        var sawOff = false, sawOn = false
+        for second in 0 ..< 30 {
+            attach("live-\(String(format: "%02d", second))")
+            let count = chevrons(app).count
+            if count == 0 { sawOff = true } else if count == 2 { sawOn = true }
+            pause(1.0)
+        }
+        XCTAssertTrue(sawOn, "stacks shown at some point")
+        XCTAssertTrue(sawOff, "stacks switched off live, no relaunch")
+    }
+
+    @MainActor
+    private func runVariant(_ v: String, dark: Bool) {
+        let p = "\(v)-\(dark ? "dark" : "light")"
+        let app = launch("pane-stacks", dark: dark, extra: ["-devswitch.tabs.paneTabs", v, "-devswitch.tabs.paneStacks", "on"])
+        defer { app.terminate() }
+        XCTAssertTrue(app.staticTexts["7 Tabs"].firstMatch.waitForExistence(timeout: 60), "the 7-tab grid\n\(app.debugDescription)")
+        pause(2.0)
+        attach("\(p)-0-folded")
+        XCTAssertEqual(chevrons(app).count, 2, "two stacks\n\(app.debugDescription)")
+        XCTAssertEqual(closeButtons(app).count, 4, "every card keeps its close button")
+        guard let first = chevrons(app).first else { return }
+        first.tap()
+        burst("\(p)-1-opening")
+        pause(1.0)
+        attach("\(p)-2-open")
+        XCTAssertEqual(chevrons(app).first?.value as? String, "Open")
+        chevrons(app).first?.tap()
+        burst("\(p)-3-folding")
+        pause(1.0)
+        attach("\(p)-4-folded-again")
+        // Both open.
+        chevrons(app).first?.tap()
+        pause(1.2)
+        if chevrons(app).count > 1 { chevrons(app)[1].tap() }
+        pause(1.2)
+        attach("\(p)-5-both-open")
+    }
+
+    @MainActor
+    private func runStacksOff(dark: Bool) {
+        let p = "off-\(dark ? "dark" : "light")"
+        let app = launch("pane-stacks", dark: dark, extra: ["-devswitch.tabs.paneStacks", "off"])
+        defer { app.terminate() }
+        XCTAssertTrue(app.staticTexts["7 Tabs"].firstMatch.waitForExistence(timeout: 60), "the 7-tab grid\n\(app.debugDescription)")
+        pause(2.0)
+        attach("\(p)-0-grid")
+        XCTAssertEqual(chevrons(app).count, 0, "no stacks\n\(app.debugDescription)")
+        XCTAssertEqual(closeButtons(app).count, 6, "six cards on screen (logs, the seventh, is below)")
+    }
+
     // MARK: The drawing
 
     @MainActor
@@ -152,13 +225,13 @@ final class PaneStacksUITests: XCTestCase {
     // MARK: Helpers
 
     @MainActor
-    private func launch(_ demo: String, dark: Bool) -> XCUIApplication {
+    private func launch(_ demo: String, dark: Bool, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-demo", demo,
                                 "-AppleInterfaceStyle", dark ? "Dark" : "Light",
                                 // The app's own Appearance setting (RootView applies it to its windows).
-                                "-cmuxMobile.settings.appearance", dark ? "dark" : "light"]
+                                "-cmuxMobile.settings.appearance", dark ? "dark" : "light"] + extra
         app.launch()
         return app
     }

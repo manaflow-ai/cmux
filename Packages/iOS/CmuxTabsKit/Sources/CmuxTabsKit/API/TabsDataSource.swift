@@ -224,6 +224,11 @@ extension EnvironmentValues {
     /// The host moves the whole screen in a navigation transition (a swipe back): the accessory
     /// keeps the keyboard height it last rode until this goes false, so it slides with the page.
     @Entry public var tabsKitHoldsKeyboard: Bool = false
+    /// Whether the grid groups a stack's tabs (`TabsDataSource.stack(of:)`) into one card. Off:
+    /// every tab is its own card, as without stacks.
+    @Entry public var tabsKitStacksEnabled: Bool = true
+    /// Where a stack's open and fold control sits on its front card (`TabsKitStackControl`).
+    @Entry public var tabsKitStackControl: TabsKitStackControl = .cornerChevron
 }
 
 /// Where and how a tab's live page is shown.

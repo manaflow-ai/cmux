@@ -6,6 +6,14 @@ import Foundation
 /// `@AppStorage(CmuxMobilePreferences.Key...)` so a change applies at once.
 public enum CmuxMobilePreferences {
     public enum Key {
+        /// Dev switch (Settings › Developer › Switches): where a pane stack's open and fold control
+        /// sits on the tab grid, "a" (chevron by the close button, the default), "b" (capsule after
+        /// the title), "c" (folder tab on the glass) or "d" (count badge at the top left)
+        /// (CmuxTabsKit `TabsKitStackControl`, PR #53539). Read live by `WorkspaceScreen`.
+        public static let devPaneTabs = "devswitch.tabs.paneTabs"
+        /// Dev switch: "on" (the default) groups a Mac pane's tabs into one stack card on the tab
+        /// grid; "off" shows every tab as its own card.
+        public static let devPaneStacks = "devswitch.tabs.paneStacks"
         public static let terminalFontSize = "cmuxMobile.settings.terminalFontSize"
         public static let wrapCode = "cmuxMobile.settings.wrapCode"
         public static let keyClicks = "cmuxMobile.settings.keyClicks"
