@@ -16,6 +16,7 @@ workspace = true
 testing = ["dep:rcgen"]
 
 [dependencies]
+cmux-egress.workspace = true
 anyhow.workspace = true
 async-trait = "0.1"
 base64.workspace = true
