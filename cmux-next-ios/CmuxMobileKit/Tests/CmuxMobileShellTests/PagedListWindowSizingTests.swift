@@ -89,12 +89,13 @@ import UIKit
         }
 
         /// Sizes `rows` ahead, as a windowed model asks before a move, and waits for it to finish.
-        func premeasure(_ rows: Range<Int>) -> Bool {
-            var finished = false
-            controller.premeasure(rows.map { Row(id: $0, long: long) }) { finished = true }
+        /// Whether they were sized (nil: no answer).
+        func premeasure(_ rows: Range<Int>) -> Bool? {
+            var sized: Bool?
+            controller.premeasure(rows.map { Row(id: $0, long: long) }) { sized = $0 }
             let deadline = Date().addingTimeInterval(5)
-            while !finished, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
-            return finished
+            while sized == nil, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            return sized
         }
 
         func close() { window.isHidden = true }
@@ -165,7 +166,7 @@ import UIKit
         defer { host.close() }
         host.scroll(toTopOf: 145)
         let sizedBefore = host.controller.premeasures
-        try #require(host.premeasure(150 ..< 200), "sizing the rows ahead never finished")
+        try #require(host.premeasure(150 ..< 200) == true, "sizing the rows ahead never finished")
         #expect(host.controller.premeasures - sizedBefore == 50, "sized \(host.controller.premeasures - sizedBefore) of 50 rows ahead")
         host.controller.measuredIDs = []
         host.show(50 ..< 200)
@@ -186,7 +187,7 @@ import UIKit
         let host = Host(rows: 0 ..< 150)
         defer { host.close() }
         host.controller.cachesHeights = false
-        #expect(host.premeasure(150 ..< 200), "the list never answered")
+        #expect(host.premeasure(150 ..< 200) == false, "the list did not answer that it sized nothing")
         #expect(host.controller.premeasures == 0)
     }
 }
