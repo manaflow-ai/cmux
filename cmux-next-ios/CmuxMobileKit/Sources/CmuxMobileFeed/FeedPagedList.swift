@@ -292,8 +292,38 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
     func setMoving(_ isMoving: Bool) {
         guard moving != isMoving else { return }
         moving = isMoving
-        syncWebBodies()
+        syncWebBodies(force: true)
         if !isMoving { applyHeldHeights() }
+    }
+
+    /// When the list's offset last moved (anyone's move: a finger, a fling, a rig's display link, the list's own).
+    @ObservationIgnored private var lastScroll: CFTimeInterval = 0
+    @ObservationIgnored private var settleTask: Task<Void, Never>?
+    /// How long the list stays put before it counts as still, as the Feed's table had it: a scroll that turns
+    /// around or pauses for a frame or two is not a list at rest (rows taking web views and new heights at
+    /// every turn of listperf's feed-ref scroll were a tenth of the Feed's main thread, I8).
+    static let stillAfter: CFTimeInterval = 0.15
+
+    /// The list is at rest and has not moved for ``stillAfter``: rows may take web views, held heights land.
+    private var still: Bool { !moving && CACurrentMediaTime() - lastScroll >= Self.stillAfter }
+
+    /// The offset moved: once it stays put for ``stillAfter``, the rows on screen take their web views and the
+    /// heights held meanwhile land.
+    private func markScrolled() {
+        lastScroll = CACurrentMediaTime()
+        guard settleTask == nil else { return }
+        settleTask = Task { @MainActor [weak self] in
+            // A bounded debounce, not synchronization: `stillAfter` without an offset move is still.
+            while let self, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(Int(Self.stillAfter * 1000)))
+                if CACurrentMediaTime() - self.lastScroll >= Self.stillAfter { break }
+            }
+            guard let self else { return }
+            self.settleTask = nil
+            guard !self.moving else { return }
+            self.syncWebBodies(force: true)
+            self.applyHeldHeights()
+        }
     }
 
     private func scrolled() {
@@ -303,6 +333,7 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
             traceRestMove(list)
         }
         #endif
+        markScrolled()
         holdKeptTop()
         syncWebBodies()
     }
@@ -326,15 +357,21 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
     /// is: on screen `visible` (it takes one only once the list is still), within a screen `near`, any other
     /// (off screen, waiting for reuse) `none`, showing its body's text at the same height. Out of the window (a
     /// chat pushed over the Feed, another tab) rows keep what they hold (`kept`).
-    func syncWebBodies() {
+    func syncWebBodies(force: Bool = false) {
         guard let list else { return }
         if list.window == nil || list.isHidden {
+            webSyncedAt = nil
             for cell in webRows.allObjects { cell.setWebDemand(.kept, mayTake: false) }
             return
         }
         let bounds = list.bounds
+        // While the list moves no row may take a web view, so the demands only say which rows keep one: a row
+        // gives its back once it is a screen away. Measured every scroll step it was the Feed's largest cost
+        // of a scroll (a Time Profiler of listperf feed-ref, I8): once per third of a screen is enough.
+        let settled = still
+        if !force, !settled, let at = webSyncedAt, abs(bounds.minY - at) < bounds.height / 3 { return }
+        webSyncedAt = bounds.minY
         let near = bounds.insetBy(dx: 0, dy: -bounds.height)
-        let settled = !moving
         // From the rows the list shows, at their rows' own rects: a reused cell waiting hidden in the
         // collection view, or one an accessibility walk prepared at another row's frame, is no row on screen
         // and takes no web view (each is a WebContent process).
@@ -349,6 +386,9 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
             webRows.remove(cell)
         }
     }
+
+    /// Where the list was at the last full ``syncWebBodies(force:)`` (nil: out of its window since).
+    @ObservationIgnored private var webSyncedAt: CGFloat?
 
     /// Row views that were given a web demand: they give it back when their row leaves the screen.
     @ObservationIgnored private let webRows = NSHashTable<FeedRowCell>.weakObjects()
@@ -393,7 +433,7 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
     }
 
     private func applyHeldHeights() {
-        guard !moving, !heldHeights.isEmpty else { return }
+        guard still, !heldHeights.isEmpty else { return }
         let held = heldHeights
         heldHeights.removeAll()
         for (id, body) in held {
@@ -404,7 +444,7 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
         schedulePublish()
     }
 
-    var rowsSettled: Bool { !moving }
+    var rowsSettled: Bool { still }
 
     // MARK: Row state
 
