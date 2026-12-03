@@ -46,12 +46,39 @@ import os
     /// This build's helper, looked up once (off the main actor), then kept.
     func foundHelper() async -> BrowserCaptureHelper? {
         if let helper { return helper }
-        guard let lookup else { return nil }
-        // task-owner: the one lookup of the helper's bundle; it ends on its own and later callers await its value
-        let found = self.found ?? Task { await lookup() }
-        self.found = found
+        guard let found = lookUpHelper() else { return nil }
         helper = await found.value
         return helper
+    }
+
+    /// Starts the one lookup of the helper now, when it has not begun (``prepareLocation(engine:)`` waits for it before
+    /// Chromium starts); nil with no lookup.
+    @discardableResult
+    func lookUpHelper() -> Task<BrowserCaptureHelper?, Never>? {
+        guard let lookup else { return nil }
+        if let found { return found }
+        // task-owner: the one lookup of the helper's bundle; it ends on its own and later callers await its value
+        let found = Task { await lookup() }
+        self.found = found
+        return found
+    }
+
+    /// Whether pages' location comes from the helper's worker (``prepareLocation(engine:)``), for this app run.
+    private(set) var servesLocation = false
+    /// Pages cmux allowed their location while the worker had not yet said whether the helper can read it
+    /// (CEFPageCapture+Location.swift).
+    var locationAllowances: [PageLocationAllowance] = []
+
+    /// Before Chromium starts (`CEFRuntime.start`, once the library loaded): pages' location comes from the helper's
+    /// worker, under the helper's own Location Services grant (§7.2), when `engine` (the loaded shim) takes captures
+    /// from the helper and this build's helper reads location (``BrowserCaptureHelper/readsLocation``). Otherwise Chromium's own location source runs in cmux, as before, and
+    /// the start does not look the helper up at all. Only ever turns it on: a second start's call once Chromium runs
+    /// gets 0 from the shim and leaves the answer the first one got.
+    func prepareLocation(engine: CEFShimCapture?) async {
+        guard let engine, engine.isSupported, let use = engine.useHelperLocation, await foundHelper()?.readsLocation == true,
+              use() == 1 else { return }
+        servesLocation = true
+        logger.notice("pages' location comes from the Screen Sharing helper")
     }
 
     private enum Worker {
@@ -134,6 +161,8 @@ import os
         worker = .none
         workerGeneration += 1
         workerSawGrantOff = false
+        // Pages' location sessions ended with it (the shim tells Chromium); a page asks again for a new one.
+        locationAllowances.removeAll()
         if case .starting(let waiters) = previous { waiters.forEach { $0.resume(returning: false) } }
         let grants = grantWaiters
         grantWaiters.removeAll()
@@ -185,8 +214,13 @@ import os
                 // The grant could not be read.
                 grantWaiters.removeFirst().resume(returning: nil)
             }
+        case .location(let status, let services):
+            // The helper's Location Services status, on a session's open and on every change (the shim tells Chromium).
+            locationStatus(status: status, services: services)
+        case .locationRefused(let browser):
+            locationRefused(browser: browser)
         case .other:
-            // started, stopped, ended: the shim ends Chromium's devices itself.
+            // started, stopped, ended, position, location_error: the shim ends Chromium's devices and hands it fixes itself.
             break
         }
     }
@@ -200,10 +234,16 @@ nonisolated enum CEFPageCaptureWorkerLine: Sendable {
     case permissions(screenRecording: Bool)
     /// The answer to the `sources` request `id`.
     case sources(id: Int32, [BrowserCaptureSource])
-    /// An error. `id` names the `sources` request it answers; `unaddressed` when the line names no request at all
-    /// (a grant that could not be read), apart from one whose id is not a request number.
+    /// An error. `id` names the `sources` request it answers, only when the line says so (`of`): a capture's start
+    /// with the same number answers its own. `unaddressed` when the line names no request at all (a grant that could
+    /// not be read).
     case error(code: String?, id: Int32?, unaddressed: Bool)
-    /// started, stopped, ended.
+    /// The helper's Location Services status.
+    case location(status: Int, services: Bool)
+    /// A refused location session open, for the tab `browser`. A refused watch with no session (no `id`) is the
+    /// page's own denial and reads as ``other``.
+    case locationRefused(browser: Int32?)
+    /// started, stopped, ended, position, location_error.
     case other
 
     /// The line `json` holds: one key naming what the worker said, with an object body; nil for anything else.
@@ -220,7 +260,12 @@ nonisolated enum CEFPageCaptureWorkerLine: Sendable {
             guard let id = (body["id"] as? NSNumber)?.int32Value else { return nil }
             self = .sources(id: id, Self.sources(body))
         case "error":
-            self = .error(code: body["code"] as? String, id: (body["id"] as? NSNumber)?.int32Value, unaddressed: body["id"] == nil)
+            let sourcesID = body["of"] as? String == "sources" ? (body["id"] as? NSNumber)?.int32Value : nil
+            self = .error(code: body["code"] as? String, id: sourcesID, unaddressed: body["id"] == nil)
+        case "location":
+            self = .location(status: (body["status"] as? NSNumber)?.intValue ?? 0, services: body["services"] as? Bool ?? true)
+        case "location_refused":
+            self = body["id"] != nil ? .locationRefused(browser: (body["browser"] as? NSNumber)?.int32Value) : .other
         default: self = .other
         }
     }
