@@ -161,3 +161,24 @@ fn a_holder_that_drops_every_link_is_relinked_with_growing_waits() {
     assert!(relinks >= 3, "the daemon still relinks a dropped holder: {relinks}");
     assert!(relinks <= 20, "{relinks} links in 1 s to a holder that drops each one");
 }
+
+/// A shell that died with its holder (gone, or a zombie nobody reaped yet)
+/// is gone; a running one is not.
+#[test]
+fn a_dead_or_zombie_shell_is_gone_and_a_running_one_is_not() {
+    let mut child = std::process::Command::new("/bin/sh")
+        .args(["-c", "exit 0"])
+        .spawn()
+        .expect("spawn a shell");
+    let pid = i32::try_from(child.id()).expect("pid");
+    // Not reaped yet: a zombie once it exits.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !super::shell_gone(pid) {
+        assert!(std::time::Instant::now() < deadline, "the exited shell never read as gone");
+        std::thread::yield_now();
+    }
+    child.wait().expect("reap");
+    assert!(super::shell_gone(pid), "a reaped shell is gone");
+    assert!(!super::shell_gone(i32::try_from(std::process::id()).expect("pid")));
+    assert!(!super::shell_gone(0));
+}
