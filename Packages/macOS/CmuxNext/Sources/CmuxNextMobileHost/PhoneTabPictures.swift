@@ -49,6 +49,8 @@ public final class PhoneTabPictures {
     private var turns: [String: UInt64] = [:]
     /// The surface each tab's pictures went out as, by the app's tab key.
     private var surfaces: [String: UInt64] = [:]
+    /// Bumped by each ``dropThumbnail(tab:)`` of a tab: a thumbnail whose encode began before it is not offered.
+    private var thumbnailDrops: [String: UInt64] = [:]
     /// Each live page's favicon follow, by the app's tab key.
     private var favicons: [String: Task<Void, Never>] = [:]
 
@@ -135,11 +137,11 @@ public final class PhoneTabPictures {
         guard let surface = phoneSurface(key) else { return }
         surfaces[key] = surface
         let encode = encode, fit = CGSize(width: Self.thumbnailWidth, height: .greatestFiniteMagnitude)
-        let quality = Self.thumbnailQuality
+        let quality = Self.thumbnailQuality, drops = thumbnailDrops[key]
         // task-owner: one encode per leave picture; ends on its own.
         Task { [weak self] in
             let encoded = await Task.detached(priority: .utility) { encode(image, fit, quality) }.value
-            guard let self, let encoded else { return }
+            guard let self, let encoded, self.thumbnailDrops[key] == drops else { return }
             self.offer(surface: surface, part: .thumb, data: encoded.data, width: encoded.width, height: encoded.height)
         }
     }
@@ -171,6 +173,7 @@ public final class PhoneTabPictures {
     /// leaves the phones' cache folder and the host's replay, so no hostd started from now gets it; its favicon stays.
     /// A running hostd keeps the thumbnail it read until the tab's next one or its close (no line clears one part).
     public func dropThumbnail(tab key: String) {
+        thumbnailDrops[key] = (thumbnailDrops[key] ?? 0) &+ 1 // an encode begun before this drop is not offered
         guard let surface = surfaces[key] else { return }
         let part = "\(surface)-\(Part.thumb.rawValue)"
         turns[part] = (turns[part] ?? 0) &+ 1

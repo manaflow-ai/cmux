@@ -80,7 +80,7 @@ extension TabContentCache {
         }) else { return nil }
         let fitted = await PreviewImageCache.fit(image, PreviewImageCache.pagePixelSize)
         let blank = await ThumbnailStats.measure(fitted)?.isBlank == true
-        guard accepts() else { return nil }
+        guard accepts(), browsers[key]?.tab.state.url?.absoluteString == capture.url else { return nil } // still at the URL asked at: a page that navigated meanwhile dropped its picture (`forgetPagePicture(kept:)`), and this one, of the page it left, never comes back
         // Kept compressed, once per tab, for the tab's life: a hibernated Chromium tab wakes to it (fork API 24 pictures
         // no hidden page); decoded 640 px pictures in the 16 MB budget kept only about 14 pages' (fleet e2fb152d, 05f0ba3c).
         pageThumbnails.insertCompressingLater(fitted, for: key)  // nobody who waits for this picture waits for its encode

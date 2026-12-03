@@ -13,8 +13,9 @@ final class BrowserPageLoads {
     /// Each committed main-frame URL once, as soon as its document replaces the old one (before it
     /// finishes loading): the host's `browser.siteEngines` check for a page that navigated.
     var onPageCommitted: ((URL) -> Void)?
-    /// A main-frame commit replaced a page this tab had committed since it was followed (never its first commit: a
-    /// restored or woken page committing the page it slept on), as soon as the new document replaces the old one.
+    /// A new document replaced, at another URL, a page this tab had committed since it was followed, after the tab's
+    /// first load ended (never a restored or woken page's own first load, its redirects included), as soon as it
+    /// commits. A URL change with no new document (pushState, a fragment, an address echo) replaces nothing.
     var onPageReplaced: (() -> Void)?
     /// A typed https upgrade in flight (Chrome's http fallback).
     var httpsFallback = HTTPSUpgradeFallback()
@@ -22,8 +23,10 @@ final class BrowserPageLoads {
     private var recordedTitle: String?
     private var finishedURL: URL?
     private var committedURL: URL?
-    /// The main-frame URL committed last since the tab was followed (`onPageReplaced`).
+    /// The URL of the document committed last since the tab was followed, and the navigation that committed it
+    /// (`onPageReplaced`).
     private var pageURL: URL?
+    private var pageNavigation: BrowserNavigationID?
     private weak var tab: (any BrowserTab)?
     private var observation: ObservationLoop?
 
@@ -60,11 +63,7 @@ final class BrowserPageLoads {
                 committedURL = url
                 onPageCommitted(url)
             }
-            if url != pageURL {
-                // The main queue's next turn, after this observation: its work reads no state into the observed read.
-                if pageURL != nil, onPageReplaced != nil { MainDelivery().later { [weak self] in self?.onPageReplaced?() } }
-                pageURL = url
-            }
+            notePage(state, url: url)
         }
         guard case .finished = state.phase, let url = state.url else { return }
         if let history {
@@ -82,6 +81,24 @@ final class BrowserPageLoads {
         if let onPageFinished, url != finishedURL {
             finishedURL = url
             onPageFinished(url)
+        }
+    }
+
+    /// A new document is a navigation's commit, seen once (`.committed` with a navigation not counted yet); a URL change
+    /// with no commit (pushState, a fragment, an address echo) keeps the document. Until the tab's first load ended
+    /// (`hasEndedLoad`) every document only moves the baseline: a restored or woken page's own load, and a client
+    /// redirect in it, replace nothing it had. A document seen only finished (its commit and end in one turn) is the
+    /// baseline when there is none.
+    private func notePage(_ state: BrowserTabState, url: URL) {
+        if state.phase == .committed, let id = state.activeNavigation, id != pageNavigation {
+            pageNavigation = id
+            if state.hasEndedLoad, let before = pageURL, before != url, onPageReplaced != nil {
+                // The main queue's next turn, after this observation: its work reads no state into the observed read.
+                MainDelivery().later { [weak self] in self?.onPageReplaced?() }
+            }
+            pageURL = url
+        } else if pageURL == nil {
+            pageURL = url
         }
     }
 }
