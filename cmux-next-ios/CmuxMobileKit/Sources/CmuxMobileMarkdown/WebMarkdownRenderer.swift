@@ -929,6 +929,10 @@ public final class WebMarkdownUIView: UIView {
     #if DEBUG
     /// The height its web view drew the current body at (tests: a drawing taller than its row stays hidden).
     var drawnBodyHeight: CGFloat? { drawnHeight }
+    /// A drawn height waiting for its scroll view to rest (tests: none goes in while the list moves).
+    var waitingHeight: CGFloat? { heldHeight }
+    /// The web view it holds now (tests: its page's height message, injected).
+    var heldWebView: PooledWebView? { web }
     /// Web views it has taken since it was made (tests: a cell built for a row off screen never takes one).
     private(set) var attachCount = 0
     #endif
