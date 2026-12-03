@@ -91,7 +91,7 @@ import Testing
                                            commit: "6c1a5ab8bf34b8f11a80c202460d56504d292edb", member: member)
         let policy = CrashReportingPolicy(bundleID: "com.cmuxterm.app.nightly", shortVersion: "1.0.0", build: "7",
                                           isDebugBuild: false, telemetryOptIn: true, managedDisablesTelemetry: false,
-                                          processEnvironment: [:])
+                                          processEnvironment: [:], processName: "cmux")
         let event = Event(level: .error)
         CrashEventLabels(policy: policy).apply(to: event, identity: identity)
         #expect(event.tags?["reporter"] == "Leo")
@@ -114,7 +114,7 @@ import Testing
 
     @Test func theReporterUsesTheMemberSetAfterSignIn() {
         let policy = CrashReportingPolicy(bundleID: "com.cmuxterm.app.nightly", shortVersion: "1", build: "1", isDebugBuild: false,
-                                          telemetryOptIn: true, managedDisablesTelemetry: false, processEnvironment: [:])
+                                          telemetryOptIn: true, managedDisablesTelemetry: false, processEnvironment: [:], processName: "cmux")
         let reporter = CrashReporter(policy: policy, identity: CrashReportIdentity(installID: "i", commit: "c"))
         reporter.setTeamMember(CrashTeamMember(id: "u", name: "Austin"))
         let event = Event(level: .error)
