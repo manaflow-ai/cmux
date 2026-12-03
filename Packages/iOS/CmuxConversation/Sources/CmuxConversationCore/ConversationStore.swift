@@ -105,7 +105,7 @@ public final class ConversationStore {
     /// store would take its updates.
     public var hasPrimaryObserver: Bool { primaryObserver != nil }
 
-    /// Whether a screen that claimed this store (``claimPrimary(_:_:)``) is still alive. A screen
+    /// Whether a screen that claimed this store (``claimPrimary(_:heldOpenRowIDs:_:)``) is still alive. A screen
     /// that left (Home's Chief screen popped) leaves its observer behind, but not itself.
     public var hasLivePrimaryOwner: Bool { primaryOwner != nil }
 
@@ -113,9 +113,11 @@ public final class ConversationStore {
     public private(set) weak var primaryOwner: AnyObject?
 
     /// Sets `onChange` for `owner`.
-    public func claimPrimary(_ owner: AnyObject, _ observer: @escaping @MainActor (ConversationStoreChange) -> Void) {
+    public func claimPrimary(_ owner: AnyObject, heldOpenRowIDs: (@MainActor () -> Set<String>)? = nil,
+                             _ observer: @escaping @MainActor (ConversationStoreChange) -> Void) {
         primaryOwner = owner
         primaryObserver = observer
+        self.heldOpenRowIDs = heldOpenRowIDs
     }
 
     /// Clears `onChange` only while `owner` still holds it (a newer screen keeps its own).
@@ -123,6 +125,7 @@ public final class ConversationStore {
         guard primaryOwner === owner else { return }
         primaryOwner = nil
         primaryObserver = nil
+        heldOpenRowIDs = nil
     }
 
     func notify(_ change: ConversationStoreChange) {
@@ -1220,7 +1223,8 @@ public final class ConversationStore {
 
     /// Rows the interface holds open (selection, reveal, reply, edit): any trim the store makes on
     /// its own (a gap refresh in `attach(refresh:)`) keeps them, as the interface's trims do.
-    public var heldOpenRowIDs: (@MainActor () -> Set<String>)?
+    /// Set by the primary owner (`claimPrimary`), so only the screen that drives the store pins.
+    public private(set) var heldOpenRowIDs: (@MainActor () -> Set<String>)?
 
     /// Rows the window keeps below the reader when it bounds itself (`trimNewer`): several
     /// screens, so the reader's own scroll never reaches the edge before `loadNewer` lands.
@@ -1428,6 +1432,9 @@ public final class ConversationStore {
     /// Observers get `.reset`.
     public func showNewest() {
         guard isDetached else { return }
+        // The snapshot of the newest takes the window's rows first (a change this same turn has
+        // not been saved yet), so the newest never shows an older version of one.
+        saveTranscript()
         newerGeneration += 1
         newerTask?.cancel()
         newerTask = nil

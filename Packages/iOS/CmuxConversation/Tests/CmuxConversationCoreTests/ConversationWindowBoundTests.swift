@@ -235,7 +235,7 @@ import Testing
         edited.text = "edited inside the window"
         store.apply(.message(edited, eventSeq: 401))
         #expect(store.message(id: "m210")?.text == "edited inside the window")
-        store.saveTranscript()
+        // The same turn as the edit: no save has run yet.
         store.showNewest()
         #expect(!store.isDetached)
         #expect(store.message(id: "m210")?.text == "edited inside the window")

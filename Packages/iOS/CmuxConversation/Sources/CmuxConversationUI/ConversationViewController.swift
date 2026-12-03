@@ -432,10 +432,11 @@ public final class ConversationViewController: UIViewController {
         }
         installCatchUp()
         installNewestIndicator()
-        store.heldOpenRowIDs = { [weak self] in self?.heldOpenRowIDs() ?? [] }
         observeKeyboardFrames()
         installTranslation()
-        store.claimPrimary(self) { [weak self] change in self?.storeDidChange(change) }
+        store.claimPrimary(self, heldOpenRowIDs: { [weak self] in self?.heldOpenRowIDs() ?? [] }) { [weak self] change in
+            self?.storeDidChange(change)
+        }
         store.prepareLiveMessage = { [weak self] message in self?.bubbleTextPreparation(for: message) }
         store.start()
         rebuild(change: .reset)
