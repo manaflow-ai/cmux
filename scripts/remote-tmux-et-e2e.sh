@@ -59,7 +59,11 @@ log "=== attaching session '$SESSION' over the et transport"
 # The etserver port goes in transport_port, not port. `port` is the ssh port, and one-shot
 # discovery still rides ssh, so putting 2039 there sends ssh at the etserver and it answers
 # with `kex_exchange_identification: Connection reset by peer`.
-RESULT="$(cli rpc remote.tmux.attach \
+#
+# The CLI gives up on a response after 15 seconds unless told otherwise, and the attach can take
+# longer: its own deadline is 60 seconds, and it pauses for up to two more minutes while a login
+# waits for a security-key tap. The subshell keeps the longer budget to this one call.
+RESULT="$(export CMUXTERM_CLI_RESPONSE_TIMEOUT_SEC=200; cli rpc remote.tmux.attach \
   "{\"host\":\"$HOST\",\"session\":\"$SESSION\",\"transport\":\"et\",\"transport_port\":$PORT}" 2>&1)"
 log "attach result: $(printf '%s' "$RESULT" | head -c 300)"
 

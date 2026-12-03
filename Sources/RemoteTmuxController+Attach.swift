@@ -314,7 +314,7 @@ extension RemoteTmuxController {
             let connections = pending.map(\.connection)
             group.addTask {
                 await Self.waitOutFirstAttachDeadline(
-                    .milliseconds(Int(timeoutSeconds * 1_000)), connections: connections, clock: clock)
+                    .milliseconds(Int(timeoutSeconds * 1_000)), connections: { connections }, clock: clock)
                 return (UUID(), false)
             }
             var results: [UUID: Bool] = [:]
@@ -362,22 +362,35 @@ extension RemoteTmuxController {
     /// ``RemoteTmuxControlConnection/transportLoginWindow``. A deadline that ends the attach in
     /// that time kills the process the tap is meant for. So when `limit` passes while one of
     /// `connections` is holding, this waits for the hold to end, then gives the attach a fresh
-    /// `limit`: a login that finished still has to publish, and one whose window closed has already
-    /// ended its connection, which settles the attach on its own.
+    /// `limit`. A login that already finished inside the window, whether it began before the
+    /// window or during it, gets a fresh `limit` too: either way the login has just finished and
+    /// the attach still has its own work to do. A login whose window closed has already ended its
+    /// connection, which settles the attach on its own. With no login ending in the window, the
+    /// deadline is just `limit`.
+    ///
+    /// `connections` is read at each deadline rather than once, because an attach can create its
+    /// connection after the deadline started (`remote.tmux.attach` runs an ssh preflight first).
     static func waitOutFirstAttachDeadline(
         _ limit: Duration,
-        connections: [RemoteTmuxControlConnection],
+        connections: @MainActor () -> [RemoteTmuxControlConnection],
         clock: any Clock<Duration>
     ) async {
         while !Task.isCancelled {
+            let holdsEndedBefore = connections().reduce(0) { $0 + $1.transportLoginHoldsEnded }
             do {
                 try await clock.sleep(for: limit)
             } catch {
                 return
             }
-            guard let held = connections.first(where: { $0.isHoldingForTransportLogin }) else { return }
-            held.record("first-attach-deadline-waiting-for-login")
-            await held.waitUntilTransportLoginSettles()
+            if let held = connections().first(where: { $0.isHoldingForTransportLogin }) {
+                held.record("first-attach-deadline-waiting-for-login")
+                await held.waitUntilTransportLoginSettles()
+                continue
+            }
+            guard connections().reduce(0, { $0 + $1.transportLoginHoldsEnded }) > holdsEndedBefore else { return }
+            for connection in connections() {
+                connection.record("first-attach-deadline-restarted-after-login")
+            }
         }
     }
 

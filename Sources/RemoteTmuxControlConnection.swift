@@ -374,6 +374,11 @@ final class RemoteTmuxControlConnection {
     /// ``RemoteTmuxController/waitOutFirstAttachDeadline(_:connections:clock:)``.
     var isHoldingForTransportLogin: Bool { transportLoginWindowTask != nil }
 
+    /// How many holds this connection has ended, across all its spawns, however they ended. A
+    /// first-attach deadline compares it across a window to learn whether a login finished inside
+    /// it, whether that login began before the window or during it.
+    private(set) var transportLoginHoldsEnded = 0
+
     /// Returns once the current hold ends: control mode arrived, the window closed, or the spawn was
     /// torn down. Returns at once when nothing is held, and when the calling task is cancelled.
     func waitUntilTransportLoginSettles() async {
@@ -396,6 +401,7 @@ final class RemoteTmuxControlConnection {
 
     /// Ends the current hold, if any, and releases everyone waiting on it.
     private func endTransportLoginHold() {
+        if transportLoginWindowTask != nil { transportLoginHoldsEnded += 1 }
         transportLoginWindowTask?.cancel()
         transportLoginWindowTask = nil
         let waiters = Array(transportLoginSettleWaiters.values)

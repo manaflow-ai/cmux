@@ -510,3 +510,117 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
         )
     }
 }
+
+/// `remote.tmux.attach` gives the whole attach one deadline, ssh preflight included. It must not run
+/// out while the control connection's own login is still waiting for a tap, and it must still end
+/// an attach whose preflight never answers.
+@MainActor
+@Suite(.serialized) struct RemoteTmuxControlAttachDeadlineTests {
+    private typealias Fixture = RemoteTmuxReconnectAttemptTeardownTests
+
+    @MainActor private final class Outcome {
+        var result: Result<[String]?, any Error>?
+    }
+
+    private func writeSSH(_ body: String, in root: URL) throws -> URL {
+        let url = root.appendingPathComponent("ssh")
+        try "#!/bin/sh\n\(body)\n".write(to: url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        return url
+    }
+
+    private func startAttach(
+        _ controller: RemoteTmuxController, host: RemoteTmuxHost, clock: SidebarTestManualClock
+    ) -> (Task<Void, Never>, Outcome) {
+        let outcome = Outcome()
+        let task = Task {
+            do {
+                outcome.result = .success(try await controller.attachControlStreamWhenReady(
+                    host: host, sessionName: "work", clock: clock))
+            } catch {
+                outcome.result = .failure(error)
+            }
+        }
+        return (task, outcome)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aLoginStillRunningAtTheDeadlineKeepsTheAttach() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("remote-tmux-attach-deadline-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        // The preflight answers at once: tmux 3.4, and the session exists.
+        let ssh = try writeSSH("""
+        case "$*" in
+          *display-message*) printf '3.4\\n' ;;
+        esac
+        exit 0
+        """, in: root)
+        let client = try Fixture.securityKeyClient(in: root, connectingLaunches: [])
+
+        let controller = RemoteTmuxController()
+        let host = RemoteTmuxHost(destination: "attach-deadline-\(UUID().uuidString)@example.test")
+        controller.transportRegistry.transports[host.connectionHash] =
+            RemoteTmuxSSHTransport(host: host, sshExecutablePath: ssh.path)
+        let clock = SidebarTestManualClock()
+        let connection = RemoteTmuxControlConnection(
+            host: host, sessionName: "work",
+            transportProfile: Fixture.SelfAuthenticatingProfile(executable: client.path),
+            transportLoginClock: clock)
+        try connection.start()
+        defer { connection.stop() }
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            connection.isHoldingForTransportLogin
+        }, "the client's prompt never reached the connection")
+        // The attach reuses this live connection instead of spawning its own.
+        controller.cacheConnection(connection)
+
+        let (task, outcome) = startAttach(controller, host: host, clock: clock)
+        defer { task.cancel() }
+        // The login window and the attach deadline.
+        try #require(await waitForSleepers(clock, count: 2), "the attach deadline never started")
+        clock.advance(by: RemoteTmuxController.controlAttachDeadline)
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            outcome.result != nil
+                || connection.snapshot().recentEvents.contains("first-attach-deadline-waiting-for-login")
+        }, "the deadline neither passed nor waited for the login")
+        #expect(outcome.result == nil, "the attach ended while its login could still finish")
+
+        try Fixture.tap(1, in: root)
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { outcome.result != nil },
+                     "the attach never finished after the tap")
+        if case let .failure(error) = outcome.result {
+            Issue.record("the tapped attach failed: \(error)")
+        }
+        #expect(connection.connectionState == .connected)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aPreflightThatNeverAnswersStillEndsAtTheDeadline() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("remote-tmux-attach-silent-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        // An ssh that never answers and ignores the polite signal, like a stuck proxy.
+        let ssh = try writeSSH("trap '' TERM\nsleep 30 &\nwait $!", in: root)
+
+        let controller = RemoteTmuxController()
+        let host = RemoteTmuxHost(destination: "attach-silent-\(UUID().uuidString)@example.test")
+        controller.transportRegistry.transports[host.connectionHash] =
+            RemoteTmuxSSHTransport(host: host, sshExecutablePath: ssh.path)
+        let clock = SidebarTestManualClock()
+
+        let (task, outcome) = startAttach(controller, host: host, clock: clock)
+        defer { task.cancel() }
+        try #require(await waitForSleepers(clock, count: 1), "the attach deadline never started")
+        clock.advance(by: RemoteTmuxController.controlAttachDeadline)
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { outcome.result != nil },
+                     "the attach outlived its deadline")
+        guard case let .failure(error) = outcome.result else {
+            Issue.record("a preflight that never answered must not succeed")
+            return
+        }
+        #expect(error is RemoteTmuxAttachDeadlineExceeded, "unexpected error: \(error)")
+    }
+}

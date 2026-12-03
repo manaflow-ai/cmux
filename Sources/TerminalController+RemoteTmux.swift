@@ -282,7 +282,15 @@ extension TerminalController {
         ) else {
             return v2Error(id: id, code: "invalid_params", message: String(localized: "socket.remoteTmux.sessionRequired", defaultValue: "session is required"))
         }
-        return v2VmCall(id: id, timeoutSeconds: 60) {
+        // No socket-level limit: the attach owns its deadline, which bounds the ssh preflight and
+        // pauses while the transport's own login is still running. A fixed limit here cancelled a
+        // login that needed longer than 60 seconds for its security-key tap.
+        return v2VmCall(id: id, timeoutSeconds: nil, mapError: { error in
+            guard let exceeded = error as? RemoteTmuxAttachDeadlineExceeded else { return nil }
+            return self.v2Error(
+                id: id, code: "timeout",
+                message: "remote tmux attach timed out after \(Int(exceeded.deadline.components.seconds)) seconds")
+        }) {
             guard let controller = await MainActor.run(body: { AppDelegate.shared?.remoteTmuxController }) else {
                 throw RemoteTmuxError.unreachable("app not ready")
             }
