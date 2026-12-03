@@ -317,7 +317,7 @@ impl Daemon {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        let _ = std::fs::remove_file(&stderr);
+        // Kept until the daemon is dropped, not unlinked here: a failure reads its log lines.
         // A connect proves only the bind (`daemon.rs`): the daemon may still save its generated
         // web config to config.json after it, over a test's own edit of that file (a harness
         // `session_move_as` adds then found unknown). It answers only once serving, after its saves.
@@ -333,6 +333,7 @@ impl Drop for Daemon {
         let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = std::fs::remove_dir_all(&self.home);
+        let _ = std::fs::remove_file(self.home.with_extension("stderr"));
     }
 }
 

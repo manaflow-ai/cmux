@@ -899,7 +899,10 @@ mod driver_cut {
     }
 
     fn spawn_move(from: &Side, to: &Side, id: &str) -> tokio::process::Child {
-        let mut command = daemon_env::tokio_command(&from.daemon.home, daemon_env::Agents::Deny);
+        // Launches allowed, as for the daemon: a CLI whose daemon died starts the next one on its
+        // home, racing the test's own restart, and a daemon it starts with launches denied
+        // refuses every later prompt ("agent launch is disabled").
+        let mut command = daemon_env::tokio_command(&from.daemon.home, daemon_env::Agents::StandIn);
         command
             .args(["--json", "session", "move", id, "--machine", "target", "--cwd"])
             .arg(&to.folder)
@@ -913,6 +916,8 @@ mod driver_cut {
             )
             .env("ACPMUX_HOME", &from.daemon.home)
             .env("ACPMUX_SOCKET", &from.daemon.socket)
+            .env("ACPMUX_AGENT_HOSTS", "0")
+            .env("ACPMUX_LOGIN_ENV", "0")
             .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
