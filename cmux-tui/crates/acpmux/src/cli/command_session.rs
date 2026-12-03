@@ -4,7 +4,43 @@
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
 
-use crate::cli::command::{CloseArgs, MoveSessionsArgs, PlaceSessionArgs, RebalanceArgs, StopIf};
+use crate::cli::command::{CloseArgs, MoveSessionsArgs, PlaceSessionArgs, StopIf};
+
+/// `session rebalance`: one pass of the lane rebalancer on this host (`crate::rebalance`).
+#[derive(Args, Debug, Clone, PartialEq, Eq)]
+pub struct RebalanceArgs {
+    /// Say what would move and where, and change nothing.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Move even while the registry's lane_overflow.rebalance.enabled is off.
+    #[arg(long, conflicts_with = "dry_run")]
+    pub force: bool,
+    /// The most sessions this pass moves (the registry's max_moves, else 4).
+    #[arg(long, value_name = "N")]
+    pub max_moves: Option<usize>,
+    /// The longest each move waits for a turn that started meanwhile to end, in seconds.
+    #[arg(long, value_name = "SECS", default_value_t = 60)]
+    pub timeout: u64,
+    /// Move a receipt's session back where it came from (the id a pass printed, in
+    /// rebalance.jsonl).
+    #[arg(long, value_name = "RECEIPT", conflicts_with_all = ["dry_run", "force", "max_moves"])]
+    pub undo: Option<String>,
+    /// Run the pass for a peer host from this hub: its sessions read with `session info`, each
+    /// moved with `session move HOST/ID` (the registry switch is read for that host).
+    #[arg(long, value_name = "HOST", conflicts_with = "undo")]
+    pub machine: Option<String>,
+}
+
+/// `session move-leftovers`: the copies earlier moves left beside a folder.
+#[derive(Args, Debug, Clone, PartialEq, Eq)]
+pub struct MoveLeftoversArgs {
+    /// Remove the copies that can go (without it nothing changes).
+    #[arg(long)]
+    pub remove: bool,
+    /// Also look in this folder (copies sit beside the folder they were made for).
+    #[arg(long = "in", value_name = "DIR")]
+    pub dirs: Vec<PathBuf>,
+}
 
 /// `session auto-settle`'s choice: the settings decide, or this chat never settles on its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
@@ -244,6 +280,11 @@ pub enum SessionCmd {
     /// worktree, a plain folder under the home maps to the same path under the machine's home. The
     /// chat here never runs again, and `resolve` and agent links lead to its new place.
     Move(MoveSessionsArgs),
+    /// List the copies of a checkout that earlier versions of `session move` left beside a
+    /// folder (`NAME.moved.XXXXXX`), and with --remove remove those that lose nothing: clean git
+    /// checkouts no chat here runs in, whose commits are also elsewhere.
+    #[command(name = "move-leftovers")]
+    MoveLeftovers(MoveLeftoversArgs),
     /// Place an existing chat as the place menu does: `--mode auto`, `--mode cloud` or `--mode machine --machine NAME`. A chat moves only between turns (mid-turn it
     /// moves after the turn); a move that leaves something behind lists it and needs `--yes`;
     /// each move writes one line in the chat. `--undo` moves back; `--status` reads the pin.

@@ -206,6 +206,16 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "session move-leftovers",
+        &[
+            ("List the copies earlier moves left beside a folder", "acpmux session move-leftovers"),
+            (
+                "Remove the ones that lose nothing, looking in ~/work too",
+                "acpmux session move-leftovers --remove --in ~/work",
+            ),
+        ],
+    ),
+    (
         "session resume",
         &[
             ("Run the prompts a failed turn held", "acpmux session resume coord"),

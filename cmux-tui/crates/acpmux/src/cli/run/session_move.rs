@@ -39,7 +39,9 @@
 //!    that is not an owner/name remote) has nowhere to push: its branches and tags go as a `git
 //!    bundle` over the move's ssh and become a fresh repository at the same path under the
 //!    target's home (`BUNDLE_SCRIPT`,
-//!    `UNBUNDLE_SCRIPT`), with no remote added anywhere; its changes go the same way.
+//!    `UNBUNDLE_SCRIPT`), with no remote added anywhere; its changes go the same way. A folder
+//!    there that already holds anything is reused when that loses nothing, else one copy is
+//!    made beside it whose objects are hard links (`session_move_unbundle.rs`).
 //! 5. The rest of the move is `session transfer`'s (`transfer.rs`, `hub/transfer_out.rs`), with
 //!    the target daemon's own local socket reached through an `ssh -L` forward
 //!    (`ssh_forward.rs`): the bundle is paged across, imported there in its new folder, then
@@ -88,8 +90,16 @@ pub(crate) mod snapshot;
 #[path = "session_move_steps.rs"]
 mod steps;
 use steps::move_steps;
+#[path = "session_move_leftovers.rs"]
+pub(super) mod leftovers;
 #[path = "session_move_target_ask.rs"]
 mod target_ask;
+#[path = "session_move_unbundle.rs"]
+mod unbundle;
+#[path = "session_move_worktree_script.rs"]
+mod worktree_script;
+use unbundle::unbundle_folder;
+pub(crate) use worktree_script::WORKTREE_SCRIPT;
 
 /// `--timeout`'s default: the longest an `--after-turn` move waits for the running turn.
 pub(crate) const DEFAULT_TURN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
@@ -458,6 +468,54 @@ impl Outcome {
             env_lacking: Vec::new(),
         }
     }
+}
+
+/// `session move` as parsed (`MoveSessionsArgs`): `--abort` ends stale moves, else the move.
+pub(super) async fn run_parsed(
+    parsed: crate::cli::command::MoveSessionsArgs,
+    json_out: bool,
+) -> Result<()> {
+    let crate::cli::command::MoveSessionsArgs {
+        sessions,
+        host,
+        all_idle,
+        interrupt,
+        after_turn,
+        timeout,
+        leave_dirty,
+        carry_changes,
+        cwd,
+        dry_run,
+        from,
+        slow_ok,
+        abort,
+        take_back,
+        from_snapshot,
+        as_harness,
+        send_env,
+    } = parsed;
+    if abort {
+        return end_stale(&sessions, from.as_deref(), take_back, json_out).await;
+    }
+    let args = MoveArgs {
+        sessions,
+        host: host.unwrap_or_default(),
+        all_idle,
+        interrupt,
+        after_turn,
+        turn_timeout: std::time::Duration::from_secs(timeout),
+        leave_dirty,
+        carry_changes,
+        cwd,
+        dry_run,
+        resume_there: false,
+        from,
+        slow_ok,
+        from_snapshot,
+        as_harness,
+        send_env,
+    };
+    run(args, json_out).await
 }
 
 pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
@@ -862,6 +920,7 @@ async fn prepare(
     remote: &RemoteDaemon,
     args: &MoveArgs,
     source: &Source,
+    dst: &Client,
     o: &mut Outcome,
 ) -> Result<(Value, bool)> {
     let checkout = checkout_unless_named(cwd, args, source).await?;
@@ -895,7 +954,8 @@ async fn prepare(
         record.set("commit", json!(read.0));
         record.set("bundled", json!(true));
         base = Some((read.0.clone(), *dirty, c.top.clone()));
-        bundle = Some(read);
+        // The folders chats there run in: never reused for this one.
+        bundle = Some((read, unbundle::busy_folders(dst).await));
     }
     if let (Folder::Plain { .. }, None, None) = (&folder, &checkout, &args.cwd) {
         // Not in a git checkout, and the folder is not named on the target: its files go too
@@ -993,8 +1053,8 @@ async fn prepare(
             (Folder::Plain { cwd }, None) if packed.is_some() => {
                 files::unpack_folder(&host, cwd, packed.as_deref().unwrap_or_default())
             }
-            (Folder::Bundle { top, branch, subdir, .. }, Some((commit, bytes))) => {
-                unbundle_folder(&host, top, branch, subdir, &commit, &bytes)
+            (Folder::Bundle { top, branch, subdir, .. }, Some(((commit, bytes), busy))) => {
+                unbundle_folder(&host, top, branch, subdir, &commit, &bytes, busy.as_deref())
             }
             _ => {
                 prepare_folder(&host, &folder, pin.as_ref().map(|(r, c)| (r.as_str(), c.as_str())))
@@ -1215,30 +1275,6 @@ git bundle create "$s/b" --branches --tags 2>"$s/err" || { cat -- "$s/err" >&2; 
 base64 <"$s/b" | tr -d '\n'
 echo"#;
 
-/// The fixed script that makes a bundled checkout on the target: its top folder, branch, the
-/// commit it is at and the chat's subfolder on four lines of stdin, then the bundle's bytes. A
-/// fresh repository of its own, no remote: into the folder when it is missing or empty, else a
-/// new one beside it (never into anything already there). Prints the chat's folder.
-pub(crate) const UNBUNDLE_SCRIPT: &str = r#"read -r d || exit 2; read -r branch || exit 2; read -r at || exit 2; read -r sub
-case "$d" in /*) ;; *) exit 2;; esac
-case "$branch" in ""|-*) exit 2;; esac
-if [ -e "$d" ] && [ -n "$(ls -A -- "$d" 2>/dev/null)" ]; then
-  d=$(mktemp -d "$d.moved.XXXXXX") || exit 1
-else
-  mkdir -p -- "$d" || exit 1
-fi
-b=$(mktemp) || exit 1
-trap 'rm -f -- "$b"' EXIT
-cat >"$b" || exit 1
-git init -q -- "$d" >/dev/null || exit 1
-git -C "$d" symbolic-ref HEAD "refs/heads/$branch" || exit 1
-git -C "$d" fetch -q --update-head-ok "$b" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' || exit 1
-git -C "$d" reset -q --hard || exit 1
-head=$(git -C "$d" rev-parse HEAD) || exit 1
-if [ "$head" != "$at" ]; then echo "the new repository is at $head, not $at" >&2; exit 4; fi
-if [ -n "$sub" ]; then mkdir -p -- "$d/$sub" || exit 1; fi
-cd -- "$d/$sub" && pwd -P"#;
-
 /// [`BUNDLE_SCRIPT`] on the source (this machine, or the ssh host `ssh`): the checkout's HEAD
 /// and the bundle's bytes.
 fn read_bundle(ssh: Option<&str>, top: &Path) -> Result<(String, Vec<u8>)> {
@@ -1272,38 +1308,6 @@ fn parse_bundle(out: &crate::cli::hosts::RemoteOut) -> Result<(String, Vec<u8>)>
         bail!("it answered an empty bundle");
     }
     Ok((head, bytes))
-}
-
-/// Makes the bundled checkout `top` on `branch` at `commit` on the ssh host `host` (this machine
-/// when empty) through [`UNBUNDLE_SCRIPT`]; returns the chat's folder there (`subdir` inside).
-fn unbundle_folder(
-    host: &str,
-    top: &str,
-    branch: &str,
-    subdir: &str,
-    commit: &str,
-    bundle: &[u8],
-) -> Result<String> {
-    let mut input = format!("{top}\n{branch}\n{commit}\n{subdir}\n").into_bytes();
-    input.extend_from_slice(bundle);
-    let out = if host.is_empty() {
-        run_here(UNBUNDLE_SCRIPT, &input)?
-    } else {
-        crate::cli::hosts::Remote::exec(
-            &crate::cli::hosts::SshRemote(host),
-            UNBUNDLE_SCRIPT,
-            Some(&input),
-        )?
-    };
-    let host = if host.is_empty() { "this machine" } else { host };
-    if !out.ok {
-        return Err(folder_failure(host, &out));
-    }
-    let path = out.stdout.lines().last().unwrap_or_default().trim().to_owned();
-    if !(path.starts_with('/') && crate::cli::hosts::plain_path(&path)) {
-        bail!("{host} answered no plain folder path for the chat");
-    }
-    Ok(path)
 }
 
 /// This machine's daemon as a target (`--machine local`): its home and local socket.
@@ -1464,46 +1468,6 @@ fn parse_about(stdout: &str) -> Result<RemoteDaemon> {
 const PLAIN_SCRIPT: &str = r#"read -r d || exit 2; mkdir -p -- "$d" && cd -- "$d" && pwd -P"#;
 /// What the folder scripts write on stderr for the person to read: shown even when they succeed.
 pub(crate) const FOLDER_NOTE: &str = "acpmux move: ";
-/// With a `ref` and `at` line (a snapshot of a shared branch), a detached checkout of the commit
-/// `at`, fetched from origin's `ref`; never a checkout of the branch itself.
-pub(crate) const WORKTREE_SCRIPT: &str = r#"read -r repo; read -r branch; read -r url; read -r sub
-read -r ref || true; read -r at || true
-PATH="$HOME/.local/bin:$PATH"
-dir=
-if [ -n "$at" ]; then
-  short=$(printf '%.12s' "$at")
-  if command -v wt >/dev/null 2>&1; then
-    out=$(wt new "$repo" --at "$at" --name "move-$short" 2>/dev/null) && dir=$(printf '%s\n' "$out" | tail -n 1)
-    if [ -z "$dir" ] || [ ! -d "$dir" ]; then
-      dir=
-      echo "acpmux move: wt new --at $short failed (wt's mirror has no commit that is on no branch); cloning $url and fetching $ref instead" >&2
-    fi
-  else
-    echo "acpmux move: no wt on PATH; cloning $url and fetching $ref instead" >&2
-  fi
-  if [ -z "$dir" ]; then
-    base="$HOME/Projects/checkouts/$(printf '%s' "$repo" | tr / -)"
-    mkdir -p -- "$base" || exit 1
-    dir=$(mktemp -d "$base/move-$(printf '%.12s' "$at").XXXXXX") || exit 1
-    git clone -q --no-checkout -- "$url" "$dir" || exit 1
-    git -C "$dir" fetch -q origin "$ref" || exit 1
-    git -C "$dir" -c advice.detachedHead=false checkout -q --detach "$at" || exit 1
-  fi
-elif command -v wt >/dev/null 2>&1; then
-  out=$(wt new "$repo" "$branch") || exit 1
-  dir=$(printf '%s\n' "$out" | tail -n 1)
-else
-  # A fresh clone of its own, never one another chat or lane may be writing in.
-  base="$HOME/Projects/checkouts/$(printf '%s' "$repo" | tr / -)"
-  mkdir -p -- "$base" || exit 1
-  dir=$(mktemp -d "$base/$(printf '%s' "$branch" | tr / -).XXXXXX") || exit 1
-  git clone -q --branch "$branch" -- "$url" "$dir" || exit 1
-fi
-# A sparse checkout may leave the chat's subfolder out: check it out too.
-if [ -n "$sub" ] && [ ! -d "$dir/$sub" ]; then
-  git -C "$dir" sparse-checkout add -- "$sub" >/dev/null 2>&1 || true
-fi
-cd -- "$dir/$sub" && pwd -P"#;
 
 /// Makes `folder` on the ssh host `host` (this machine when empty) and returns its path there.
 /// `at`: a snapshot's ref and commit, checked out detached instead of the branch.
