@@ -46,9 +46,10 @@ pub const CHECK_SPACING_MS: u64 = 250;
 pub const NEEDS_YOU: &str = "needs_you";
 
 /// The request keys the window owns; a list's own parameters may not use them.
-const RESERVED: [&str; 10] = [
+const RESERVED: [&str; 11] = [
     "limit",
     "count",
+    "total",
     "anchor",
     "complete",
     "keep",
@@ -584,6 +585,11 @@ impl PagedWindow {
         window.insert("limit".into(), json!(limit));
         window.insert("count".into(), json!(self.prefix.len()));
         window.insert("complete".into(), json!(self.loaded && self.complete));
+        if self.loaded {
+            // The list's length at the last reply: a check whose list grew or shrank is not
+            // `unchanged` (the daemon's `Held::total`).
+            window.insert("total".into(), json!(self.total));
+        }
         if let Some(anchor) = self.prefix.last() {
             window.insert("anchor".into(), json!(anchor));
         }

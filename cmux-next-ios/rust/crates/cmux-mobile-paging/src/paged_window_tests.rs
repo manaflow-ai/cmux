@@ -81,6 +81,7 @@ fn the_first_read_asks_for_a_page_and_holds_nothing() {
     assert_eq!(w["limit"], json!(DEFAULT_PAGE));
     assert_eq!(w["count"], json!(0));
     assert_eq!(w["complete"], json!(false));
+    assert!(w.get("total").is_none(), "nothing held: no total");
     assert_eq!(w["prefix"], json!([]));
     assert_eq!(w["rows"], json!([]));
     assert!(w.get("keep").is_none() && w.get("anchor").is_none());
@@ -133,6 +134,7 @@ fn a_check_lists_sticky_needed_and_the_band_with_their_digests_and_keep() {
     assert_eq!(w["count"], json!(4));
     assert_eq!(w["anchor"], json!("d"));
     assert_eq!(w["complete"], json!(true));
+    assert_eq!(w["total"], json!(4), "the last reply's total");
     assert_eq!(w["keep"], json!({"focus": "b", "through": "d", "below": 2}));
     assert_eq!(w["sticky_digest"], json!("00000000000000aa"));
     assert_eq!(w["groups_digest"], json!("00000000000000bb"));

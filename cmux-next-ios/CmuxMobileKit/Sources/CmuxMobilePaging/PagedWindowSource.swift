@@ -256,22 +256,7 @@ public final class PagedWindowSource<Item: Identifiable & Equatable & Sendable>:
     /// The core's edits as the model's changes: inserted rows take their bodies, or a placeholder
     /// until a read brings one.
     private func listChanges(_ edits: [PagedEdit], bodies: [String: PagedBody]) -> [PagedListChange<Item>] {
-        let item = { [self] (id: String) in bodies[id].flatMap(decode) ?? placeholder(id) }
-        return edits.compactMap { edit in
-            switch edit {
-            case .remove(let ids):
-                return .remove(ids)
-            case .insert(let ids, let after):
-                let items = ids.map(item)
-                if let after { return .insert(items, after: after) }
-                return .newest(items)
-            case .move(let id, let after):
-                return .move(id, after: after)
-            case .update(let ids):
-                let items = ids.compactMap { bodies[$0].flatMap(decode) }
-                return items.isEmpty ? nil : .update(items)
-            }
-        }
+        PagedListChange.changes(of: edits, value: { [self] id in bodies[id].flatMap(decode) }, placeholder: { [self] id in placeholder(id) })
     }
 
     private func emit(_ batch: [PagedListChange<Item>]) {
@@ -326,6 +311,34 @@ public final class PagedWindowSource<Item: Identifiable & Equatable & Sendable>:
     }
 
     private static var now: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
+}
+
+extension PagedListChange where Item.ID == String {
+    /// The paging core's edits (a window's, or the Feed merge's) as a PagedList model's changes.
+    /// An inserted row takes `value(id)`, else `placeholder(id)`; an update lists only the rows
+    /// `value` gives.
+    @MainActor
+    public static func changes(
+        of edits: [PagedEdit],
+        value: (String) -> Item?,
+        placeholder: (String) -> Item
+    ) -> [PagedListChange<Item>] {
+        edits.compactMap { edit in
+            switch edit {
+            case .remove(let ids):
+                return .remove(ids)
+            case .insert(let ids, let after):
+                let items = ids.map { value($0) ?? placeholder($0) }
+                if let after { return .insert(items, after: after) }
+                return .newest(items)
+            case .move(let id, let after):
+                return .move(id, after: after)
+            case .update(let ids):
+                let items = ids.compactMap(value)
+                return items.isEmpty ? nil : .update(items)
+            }
+        }
+    }
 }
 
 public enum PagedWindowSourceError: Error, Equatable, Sendable {

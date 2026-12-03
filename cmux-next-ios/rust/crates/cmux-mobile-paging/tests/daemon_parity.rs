@@ -169,6 +169,7 @@ impl List {
             count: request["count"].as_u64().expect("count") as usize,
             anchor: text(&request["anchor"]),
             complete: request["complete"].as_bool().expect("complete"),
+            total: request.get("total").and_then(Value::as_u64).map(|total| total as usize),
         };
         let keep = request.get("keep").map(|keep| daemon::Keep {
             focus: text(&keep["focus"]),
@@ -198,8 +199,14 @@ impl List {
         let order: Vec<&str> = self.order.iter().map(String::as_str).collect();
         let sticky = self.sticky_places();
         let sticky_digest = self.sticky_digest();
-        let listing =
-            daemon::Listing { order: &order, sticky: &sticky, needed: &[], sticky_digest, groups_digest: 7 };
+        let listing = daemon::Listing {
+            order: &order,
+            sticky: &sticky,
+            needed: &[],
+            keyed_end: None,
+            sticky_digest,
+            groups_digest: 7,
+        };
         let ask = daemon::Ask {
             limit: request["limit"].as_u64().expect("limit") as usize,
             held: &held,
