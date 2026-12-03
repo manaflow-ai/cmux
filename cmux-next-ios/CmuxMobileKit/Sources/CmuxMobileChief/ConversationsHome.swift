@@ -922,6 +922,10 @@ public final class HomeListProbeHook {
     public var probe: PagedListProbe?
     /// Home's model's row values in memory and rows known (the HUD's MEM-CAP readout).
     public var memory: (@MainActor () -> (inMemory: Int, total: Int))?
+    /// Home's model has rows past the list's older or newer end it has not drawn yet (a page to
+    /// read, or a windowed model's rows on disk): the list rig's pass carries on to the real end,
+    /// as base's whole list was scrolled end to end.
+    public var hasMore: (@MainActor (_ older: Bool) -> Bool)?
 
     public init() {}
 }

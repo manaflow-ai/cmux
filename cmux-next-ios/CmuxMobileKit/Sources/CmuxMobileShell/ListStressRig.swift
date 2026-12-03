@@ -619,6 +619,10 @@ final class ListStressRig: NSObject {
         if horizontal { scrollView.contentOffset.x = y } else { scrollView.contentOffset.y = y }
         placed = y
         let timedOut = link.timestamp - (passStart ?? link.timestamp) > 90
+        // Home on PagedList reads its rows a page at a time (and a windowed model reads its rows on
+        // disk back): the end of what is drawn is not the list's end while more is coming, so the
+        // pass waits there for it, as base's pass scrolled every row of its whole list.
+        if reachedEnd, !timedOut, settings.screen == "home", HomeListProbeHook.shared.hasMore?(direction > 0) == true { return }
         guard reachedEnd || timedOut else { return }
         link.invalidate()
         self.link = nil
