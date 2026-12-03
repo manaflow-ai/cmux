@@ -31,14 +31,20 @@ impl Fake {
     }
 
     pub(crate) fn verbs(&self) -> Vec<String> {
-        self.ran.iter().map(|words| words.get(1).cloned().unwrap_or_default()).collect()
+        self.ran.iter().map(|words| verb_of(words)).collect()
     }
+}
+
+/// The step's `cloud VERB`, after any global (`--idempotency-key K`) before it.
+fn verb_of(args: &[String]) -> String {
+    let at = args.iter().position(|word| word == "cloud").unwrap_or(0);
+    args.get(at + 1).cloned().unwrap_or_default()
 }
 
 impl Runner for Fake {
     fn cmux(&mut self, args: &[String]) -> Ran {
         self.ran.push(args.to_vec());
-        let verb = args.get(1).cloned().unwrap_or_default();
+        let verb = verb_of(args);
         let Some((_, list)) = self.answers.iter_mut().find(|(name, _)| *name == verb) else {
             return Ran {
                 code: 1,
@@ -103,6 +109,7 @@ fn wait_and_timeout_are_taken_out_and_a_name_is_made_when_none_is_given() {
             timeout: Duration::from_secs(60),
             name: "vm-abc".into(),
             configured: true,
+            key: None,
         }))
     );
     let named = parse(&strings(&["--name=dev", "--wait", "--persistent"]), || unreachable!());
@@ -113,6 +120,7 @@ fn wait_and_timeout_are_taken_out_and_a_name_is_made_when_none_is_given() {
             timeout: DEFAULT_TIMEOUT,
             name: "dev".into(),
             configured: false,
+            key: None,
         }))
     );
     assert!(matches!(
@@ -214,6 +222,25 @@ fn a_vm_with_no_config_is_ready_once_running() {
     assert_eq!(answer["stages"], json!({"created": 0, "running": 0, "total": 0}));
     assert!(answer.get("claim_to_bound").is_none());
     assert_eq!(fake.verbs(), strings(&["new-machine", "list-machines"]));
+}
+
+/// A driver that died mid-create asks the same `vm new --wait` again with the same key: the
+/// create carries it (the app joins or replays that create, no second machine), the waits never.
+#[test]
+fn the_callers_key_goes_with_the_create_only() {
+    let request = parse(&strings(&["--wait"]), || "vm-made".into()).unwrap().unwrap();
+    let request = NewWait { key: Some("place-move-1".into()), ..request };
+    let mut fake = Fake::new(vec![
+        ("new-machine", vec![json!({"machine_id": "vm-2", "status": "provisioning"})]),
+        ("list-machines", vec![listed(&[row("vm-2", "vm-made", "running")])]),
+    ]);
+    let answer = new_and_wait(&mut fake, &request).unwrap();
+    assert_eq!(answer["machine_id"], "vm-2");
+    assert_eq!(
+        fake.ran[0][..4],
+        strings(&["--idempotency-key", "place-move-1", "cloud", "new-machine"])
+    );
+    assert!(fake.ran[1..].iter().all(|step| !step.contains(&"--idempotency-key".to_owned())));
 }
 
 #[test]

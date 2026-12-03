@@ -256,7 +256,7 @@ impl Daemon {
         if let Some(path) = path {
             command.env("PATH", path);
         }
-        command.args(["daemon", "run", "--log", "warn"]);
+        command.args(["daemon", "run", "--log", "info"]);
         // The key comes from a file, not a pipe: the daemon reads fd 3 to its end, and a pipe's
         // write end, made without close-on-exec, was inherited by whatever another test thread
         // spawned meanwhile, so the daemon waited (before it listens) until that process

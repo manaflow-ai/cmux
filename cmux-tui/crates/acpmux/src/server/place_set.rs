@@ -27,7 +27,7 @@
 //!
 //! A move in flight is kept on disk too (`place_pending.rs`): a daemon that dies meanwhile takes
 //! it up on its next start ([`resume`]): one that was waiting for the turn or cut mid-move goes
-//! on; one cut while its machine started says why in one line.
+//! on; one cut while its machine started finds that machine by the create's key and goes on.
 //! The pin is the chat's own metadata (`SessionMeta::place_mode`), so it moves with the chat; a
 //! chat with none reads as `place_pin::effective` says (pinned here until this machine's
 //! one-time migration ran, `hub/place_migrate.rs`; Auto after it), so nothing moves unasked.
@@ -389,11 +389,11 @@ async fn run_move(
             let machine = match p.machine.clone() {
                 Some(machine) => machine,
                 // Started now, mid-turn too: the machine boots while the turn runs. A Cancel
-                // asked meanwhile waits for it to be made, then pauses it: a create killed
-                // half way could leave a machine no one knows the id of.
+                // asked meanwhile waits for it to be made, then pauses it. The create runs under
+                // the move's key, on disk before it starts (`p.move_id`): a daemon killed half
+                // way asks again with that key as it starts ([`resume`]) and gets that machine.
                 None => {
-                    let machine = pm::machine_of(&cmux(&pm::cloud_new_words(), MOVE_LIMIT).await?)
-                        .map_err(|e| format!("its Cloud machine did not start: {e}"))?;
+                    let machine = create(p).await?;
                     p.machine = Some(machine.clone());
                     p.stage = Stage::Waiting;
                     pending::save(p).map_err(|e| format!("could not keep the move: {e}"))?;
@@ -407,6 +407,44 @@ async fn run_move(
             moved(cmux_until(&words, MOVE_LIMIT, Some((cancel, &session, hub))).await.map(|_| ()))
         }
     }
+}
+
+/// The move's fresh machine: `cmux vm new --wait` under the move's create key, so asking again
+/// for a move whose create was cut (this daemon killed while the machine was made) finds the
+/// machine that create made, never a second one.
+async fn create(p: &Pending) -> Result<String, String> {
+    let answer = cmux(&pm::cloud_new_words(&pm::create_key(&p.move_id)), MOVE_LIMIT).await?;
+    pm::machine_of(&answer).map_err(|e| format!("its Cloud machine did not start: {e}"))
+}
+
+/// How often a move taken up while its machine started asks for that machine before it gives up
+/// ([`adopt`]): the app that makes it may still be starting beside this daemon.
+const ADOPT_TRIES: u32 = 4;
+const ADOPT_GAP: Duration = Duration::from_secs(5);
+
+/// A move cut while its fresh machine started ([`Stage::Starting`]): the create asked again under
+/// the same key joins the one still running or answers the one that ended, so the machine is
+/// this move's, by its id, saved before anything else runs. A daemon killed meanwhile used to
+/// end the move with that id unknown, leaving the machine running with no chat on it.
+async fn adopt(p: &mut Pending) -> Result<(), String> {
+    let mut last = String::new();
+    for attempt in 0..ADOPT_TRIES {
+        if attempt > 0 {
+            tokio::time::sleep(ADOPT_GAP).await;
+        }
+        match create(p).await {
+            Ok(machine) => {
+                tracing::info!(session = %p.session_id, %machine, "place_set: a cut create's machine found by its key");
+                p.machine = Some(machine);
+                p.stage = Stage::Waiting;
+                return pending::save(p).map_err(|e| format!("could not keep the move: {e}"));
+            }
+            Err(e) => last = e,
+        }
+    }
+    Err(format!(
+        "this machine stopped while its Cloud machine started, and that machine was not found: {last}"
+    ))
 }
 
 /// `_acpmux/place_cancel {sessionId}`: stops the chat's move in flight. Honoured while nothing
@@ -510,7 +548,7 @@ async fn pause(id: &str, machine: &str) {
 /// Takes up every move a previous daemon left (`place_pending.rs`), once this daemon's chats
 /// are read: one waiting for its chat's turn or cut mid-move goes on (a move cut mid-move ended
 /// as a failure before, leaving the person to ask again); one cut while its fresh machine started
-/// ends with one line saying so; one whose chat left already is done.
+/// finds that machine by the create's key and goes on too; one whose chat left already is done.
 pub(crate) fn resume(hub: &Arc<Hub>) {
     for p in pending::all() {
         let owner = hub.clone();
@@ -535,6 +573,10 @@ async fn resume_one(hub: &Arc<Hub>, mut p: Pending) {
             pending::clear(&id);
         }
         _ if closed => {
+            // A create cut half way made a machine all the same: found by its key, then paused.
+            if p.machine.is_none() && p.stage == Stage::Starting && adopt(&mut p).await.is_err() {
+                tracing::warn!(session = %id, "place_set: a cut create's machine was not found");
+            }
             if let Some(machine) = &p.machine {
                 pause(&id, machine).await;
             }
@@ -554,9 +596,20 @@ async fn resume_one(hub: &Arc<Hub>, mut p: Pending) {
             finish(hub, &p, outcome).await;
             cancel_done(&id);
         }
+        // Cut while its fresh machine started: that machine is found by the create's key
+        // ([`adopt`]), then the move goes on as the person asked. Not found: the move ends saying
+        // so (the record kept no id, so nothing is left to pause).
         Stage::Starting => {
-            finish(hub, &p, Err("this machine stopped while its Cloud machine started".into()))
-                .await;
+            set_stand(&id, Some(Stand::Moving));
+            if let Err(reason) = adopt(&mut p).await {
+                finish(hub, &p, Err(reason)).await;
+                return;
+            }
+            saved_peers_up(hub).await;
+            let cancel = cancel_of(&id);
+            let outcome = run_move(hub, &mut p, true, &cancel).await;
+            finish(hub, &p, outcome).await;
+            cancel_done(&id);
         }
     }
 }

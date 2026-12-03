@@ -241,8 +241,18 @@ pub fn plan(
 /// The fresh machine of a Cloud move: `cmux vm new --wait`, the create and wait a hybrid start's
 /// driver runs (cmux-tui `cli/vm_ready.rs` `new_and_wait`, `cli/chat_start/hybrid_start.rs`
 /// `ready_machine`). The app's sign-in carries it; acpmux reads no credential.
-pub fn cloud_new_words() -> Vec<String> {
-    ["vm", "new", "--wait", "--json"].map(str::to_owned).to_vec()
+///
+/// `key` ([`create_key`]) is kept on disk before the create runs: the same words asked again
+/// (a daemon that died while the machine was made, taking its move up) join or replay that one
+/// create (the app's `action.run` idempotency), so its machine is found, never made twice or
+/// left with an id no one knows.
+pub fn cloud_new_words(key: &str) -> Vec<String> {
+    ["vm", "new", "--wait", "--json", "--idempotency-key", key].map(str::to_owned).to_vec()
+}
+
+/// The create key of move `move_id`'s fresh machine ([`cloud_new_words`]).
+pub fn create_key(move_id: &str) -> String {
+    format!("place-move-{move_id}")
 }
 
 /// The move onto that machine: the app's Move to Cloud as the hybrid driver runs it
