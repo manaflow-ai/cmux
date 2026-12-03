@@ -314,7 +314,9 @@ work as for SwiftUI rows.
   for 0.1 s, so reorders wait as under a finger and the rest check lands them, and it decides whether the
   list follows its newest row as a finger's scroll does: only a move at rest with the list's size and
   insets as its last pass left them, no slide, seek or owed correction (UIKit's own move for a keyboard,
-  an inset or a frame never ends following; `PagedListFollowGeometryTests`) (the list it replaced did the
+  an inset or a frame never ends following; `PagedListFollowGeometryTests`). The same move reports the
+  row being read (`onReading`), so a windowed model moves its window with a VoiceOver or code scroll
+  (`PagedListCodeScrollWindowTests`: 2,000 rows read to the end from code, never more than the window held) (the list it replaced did the
   same; listperf otherwise measured every live reorder landing mid-scroll).
 
 ## Heights per text size
