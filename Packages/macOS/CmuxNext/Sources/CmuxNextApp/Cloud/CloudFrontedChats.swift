@@ -71,7 +71,7 @@ extension CloudFrontedChats {
         }
         let liveTabMissing = session.map { $0.daemon.store.liveTabListRevision != nil && $0.daemon.store.liveTreeLists(tab: front.key) == false } ?? false, reconnect = fronts.reconnecting(front.machine)
         let state = CloudFrontedChatAvailability.state(machineName: session?.machine.title ?? services.machines.machineName(front.machine), hasSession: session != nil, status: session?.machine.shownStatus, resuming: session?.resuming ?? false, connected: session?.daemon.connection != nil, linkEnded: reconnect?.showsNotice ?? (session?.linkEnded != nil), liveTabMissing: liveTabMissing, signedIn: services.cloud.isSignedIn, restoring: services.cloud.auth.isRestoring, listLoaded: services.cloud.hasLoadedCurrentMachines, listed: services.cloud.listedMachineIDs.contains(front.machine))
-        return CloudFrontedChatAvailability.notice(for: state, sight: reconnect?.sight, onResume: { [weak session] in session?.attach(origin: .user) }, onReconnect: reconnect == nil ? { [weak session] in session?.retry() } : nil, onNewTab: { [weak fronts] in fronts?.gone(front.tab) })
+        return CloudFrontedChatAvailability.notice(for: state, sight: reconnect?.sightChanged, onResume: { [weak session] in session?.attach(origin: .user) }, onReconnect: { [weak session] in session?.retry() }, onNewTab: { [weak fronts] in fronts?.gone(front.tab) })
     }
 
     /// The page of Mac tab `mac` while it shows Cloud chat `front` in place: the Cloud tab's own page. The Mac tab

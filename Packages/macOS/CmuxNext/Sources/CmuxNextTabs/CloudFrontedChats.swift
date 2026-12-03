@@ -189,6 +189,9 @@ public final class CloudFrontedReconnect {
         if visible { retry.setInSight(true) }
     }
 
+    /// What its notices tell their sight to (``sight(_:)``), holding it weakly.
+    public var sightChanged: @MainActor (Bool) -> Void { { [weak self] visible in self?.sight(visible) } }
+
     /// Its attempt: `connect` while a notice of the machine is in sight, else the reconnect pauses until one is.
     func attempt(_ connect: @escaping @MainActor () -> Void) {
         retry.setAttempt { [weak self] in

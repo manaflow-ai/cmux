@@ -91,13 +91,13 @@ public enum CloudFrontedChatAvailability {
         return .connecting(machine: machineName)
     }
 
-    /// Builds the notice view for `state`. `sight` follows whether it is in sight (the machine's reconnect runs only then);
-    /// `onReconnect` nil: an ended link that connects again on its own, with no button.
+    /// Builds the notice view for `state`. `sight`: the machine's ended link connects again on its own while a notice of it is
+    /// in sight (told here), so the notice has no Reconnect; without it an ended link offers Reconnect (`onReconnect`).
     public static func notice(
         for state: CloudFrontedChatUnavailableState,
         sight: (@MainActor (Bool) -> Void)? = nil,
         onResume: @escaping @MainActor () -> Void,
-        onReconnect: (@MainActor () -> Void)?,
+        onReconnect: @escaping @MainActor () -> Void,
         onNewTab: @escaping @MainActor () -> Void
     ) -> CloudFrontedChatNoticeView {
         let notice = switch state {
@@ -110,7 +110,7 @@ public enum CloudFrontedChatAvailability {
         // retry-prompt-ok: only a link refused for good offers it (no new connect changes the refusal); the person clicks
         // once they fixed what refused it. Any other ended link connects again on its own (CloudFrontedReconnect).
         case .disconnected(let name):
-            CloudFrontedChatNoticeView(message: "Couldn't connect to \(name)", actionTitle: "Reconnect", onAction: onReconnect)
+            CloudFrontedChatNoticeView(message: "Couldn't connect to \(name)", actionTitle: sight == nil ? "Reconnect" : nil, onAction: onReconnect)
         case .chatEnded:
             CloudFrontedChatNoticeView(message: "This Cloud chat ended", actionTitle: "New Tab", onAction: onNewTab)
         case .machineDeleted:
