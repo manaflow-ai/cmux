@@ -3,7 +3,7 @@ import XCTest
 /// Each terminal tab's Chat or Terminal face is kept across a real relaunch (Leo, 2026-11-17: "A tab
 /// reopens on Chat or Terminal, whichever you left it on."). Mock data with
 /// `CMUX_MOBILE_MOCK_TERMINAL_AGENTS=1` lists two workspaces whose terminal runs Claude Code
-/// (tab link 16) or Codex (tab link 32); Settings → Terminal → Terminal and Chat Toggle is on. The
+/// (tab link 16) or Codex (tab link 32); the Terminal and Chat toggle is on. The
 /// person shows Claude Code's chat and Codex's terminal (through its chat and back), the app is
 /// terminated and launched again, and each tab opens on the face it was left on. The faces go
 /// through the file a signed-in account keeps (`KeptTerminalChats`, under the mock account).
