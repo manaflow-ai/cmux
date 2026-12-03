@@ -333,7 +333,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         // One synchronous swap: the old view leaves (its panes stay mounted, paused) and the new
         // one draws in the same frame, its sidebar row already listed (a listed one pays no walk of every row) and selected.
         DebugWorkspaceSwitch.kind(self, controller === reserved ? "reserved" : controller === warmed ? "prewarmed" : controller === kept ? "warm" : "cold")
-        DebugWorkspaceSwitch.mark(self, "content")
+        DebugWorkspaceSwitch.mark(self, "content"); prewarm.didShow(workspace.id) // a rest's guess came true; resting shown, its sidebar neighbors attach ahead
         sidebar.sameTurn.syncNow(rows: sidebar.sameTurn.listsAnotherSpace(than: state.profileID.rawValue) || ((controller !== kept || controller === reserved) && !sidebar.model.lists(SidebarWorkspaceID(workspace.id))))
         DebugWorkspaceSwitch.mark(self, "sidebar")
         // Catch up parked workspace theme/background before unhiding its view, so no stale color shows on switch.
