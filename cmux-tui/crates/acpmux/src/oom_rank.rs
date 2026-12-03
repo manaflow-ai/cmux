@@ -15,7 +15,7 @@
 //!   The floor is not readable, so it tries [`DAEMON_STEPS`] lowest first.
 //! - Every agent host, background-task runner and directly started harness
 //!   raises its own to at least [`AGENT`] ([`raise_agent`],
-//!   [`agent_at_exec`]): raising never needs a privilege, so the agents are
+//!   [`agent_at_exec`]); a background-task runner to [`TASK`] ([`raise_task`]): raising never needs a privilege, so the agents are
 //!   killable as before, now ahead of the daemon and of the person's own
 //!   programs (200), and never inherit the daemon's protection.
 //!
@@ -32,6 +32,13 @@
 /// The `oom_score_adj` agents run at, at least: above systemd's default for a
 /// user's programs (200), so a runaway agent is ended before them too.
 pub const AGENT: i32 = 500;
+
+/// The `oom_score_adj` a background task's runner (and so its command) runs at, at least: above
+/// [`AGENT`]. A session's tasks slice may use the whole room beside Claude Code's tool cgroup
+/// (`session_budget::tasks_room`), so the two together can fill the session slice; the kernel then
+/// ends a background build or lint, not the harness (fs-agent-lane-56, 2026-11-30: 68 kills in 3 h
+/// at a fixed 5.48 GiB tasks share while the host had 51 GB free).
+pub const TASK: i32 = 800;
 
 /// What the daemon asks for, lowest first; the first the kernel takes stays.
 pub const DAEMON_STEPS: [&[u8]; 4] = [b"-900", b"-500", b"0", b"100"];
@@ -93,7 +100,13 @@ fn lower(was: i32, mut write: impl FnMut(&[u8]) -> bool) -> i32 {
 /// This process (an agent host, a task runner): its `oom_score_adj` raised to
 /// [`AGENT`] when lower. The value it now runs at.
 pub fn raise_agent() -> Option<i32> {
-    imp::raise_agent()
+    imp::raise_to(AGENT, b"500")
+}
+
+/// A background task's runner: its `oom_score_adj` raised to [`TASK`] when lower, so what it runs
+/// is ended before any harness of its session. The value it now runs at.
+pub fn raise_task() -> Option<i32> {
+    imp::raise_to(TASK, b"800")
 }
 
 /// A harness the daemon starts itself: raised to [`AGENT`] at its exec, so it
@@ -106,7 +119,7 @@ pub fn agent_at_exec(cmd: &mut tokio::process::Command) {
     // spawn: a harness whose value could not be raised starts as before.
     unsafe {
         cmd.pre_exec(|| {
-            imp::raise_agent();
+            imp::raise_to(AGENT, b"500");
             Ok(())
         });
     }
@@ -172,9 +185,10 @@ mod imp {
         Some(super::Protection { was, now: read().unwrap_or(was) })
     }
 
-    pub(super) fn raise_agent() -> Option<i32> {
-        if read().is_some_and(|now| now < super::AGENT) {
-            write(b"500");
+    /// Raised to `to` (written as `text`) when lower. Allocation-free, for `agent_at_exec`.
+    pub(super) fn raise_to(to: i32, text: &[u8]) -> Option<i32> {
+        if read().is_some_and(|now| now < to) {
+            write(text);
         }
         read()
     }
@@ -185,7 +199,7 @@ mod imp {
     pub(super) fn protect_daemon() -> Option<super::Protection> {
         None
     }
-    pub(super) fn raise_agent() -> Option<i32> {
+    pub(super) fn raise_to(_to: i32, _text: &[u8]) -> Option<i32> {
         None
     }
 }

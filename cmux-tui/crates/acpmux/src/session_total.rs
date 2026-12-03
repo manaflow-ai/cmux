@@ -19,8 +19,8 @@
 //!   the watcher starts.
 //! - A session's background task scopes (`acpmux-agent-host-*.scope`) join one more slice inside
 //!   it, `acpmuxsessions-<id>-tasks.slice` ([`tasks_slice_name`]), at the session's total less
-//!   `HARNESS_RESERVE`, less the share Claude Code's tool cgroup beside them gets
-//!   (`session_budget::tasks_room`, [`tasks_total`]). Each task scope had that ceiling on its own before, so
+//!   `HARNESS_RESERVE` (`session_budget::session_room`, [`tasks_total`]); a task ranks first for
+//!   the OOM killer when it and Claude Code's tool cgroup fill the slice together. Each task scope had that ceiling on its own before, so
 //!   two of them filled the session slice together and the kernel ended processes across it (p4's
 //!   census, 2026-11-29: 68 kills at a session slice's cap in 10 h on 23 slots, vm-75b809b6 4 of 4
 //!   by two task scopes). Now the tasks share the ceiling and the harness keeps its reserve.
@@ -51,13 +51,16 @@ pub(crate) fn tasks_slice_name(session: &str) -> Option<String> {
     slice_name(session).map(|s| s.replace(".slice", "-tasks.slice"))
 }
 
-/// The ceiling all of a session's task scopes share, from the session's `total`: the room left
-/// after `HARNESS_RESERVE` (at most half) and Claude Code's tool cgroup
-/// (`session_budget::tasks_room`), so tasks and tools together never take the room the harness
-/// runs in. CPU and task counts stay the session slice's. Off (no group) when the total has no
-/// memory.
+/// The ceiling all of a session's task scopes share, from the session's `total`: the whole room
+/// left after `HARNESS_RESERVE` (at most half, `session_budget::session_room`), the same ceiling
+/// Claude Code's tool cgroup beside it gets, so either borrows what the other leaves idle. A fixed
+/// 4 tenths (`session_budget::tasks_room`) killed one session's background build 68 times in 3 h on
+/// fs-agent-lane-56 (2026-11-30) at 5.48 GiB while its tool share sat idle and the host had 51 GB
+/// free. When both fill at once the session slice's OOM kill ends a task first: task runners run
+/// at `oom_rank::TASK`, above the harness's `oom_rank::AGENT`. CPU and task counts stay the session
+/// slice's. Off (no group) when the total has no memory.
 pub(crate) fn tasks_total(total: &Total) -> Total {
-    let memory_max = crate::session_budget::tasks_room(total.memory_max);
+    let memory_max = crate::session_budget::session_room(total.memory_max);
     Total { memory_max, tasks_max: None, cpu_quota: 0 }
 }
 

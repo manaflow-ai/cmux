@@ -96,14 +96,14 @@ fn a_sessions_tasks_share_one_slice_inside_its_slice_at_the_total_less_the_reser
     let total =
         Total { memory_max: 16 * gib, tasks_max: Some(512), cpu_quota: 2400, ..Default::default() };
     let tasks = tasks_total(&total);
-    // 14 GiB of room: 4 tenths for the tasks, 6 for Claude Code's tool cgroup, never more.
-    assert_eq!(tasks.memory_max, 14 * gib - 14 * gib / 10 * 6);
-    let tools = crate::session_budget::tool_room(16 * gib);
-    assert!(tasks.memory_max + tools <= 14 * gib);
+    // 14 GiB of room, all of it the tasks' to borrow while Claude Code's tool cgroup is idle
+    // (fs-agent-lane-56, 2026-11-30: 68 kills at a fixed 4 tenths); never the harness's reserve.
+    assert_eq!(tasks.memory_max, 14 * gib);
+    assert!(tasks.memory_max <= total.memory_max - 2 * gib);
     // CPU and task counts stay the session slice's alone.
     assert_eq!((tasks.tasks_max, tasks.cpu_quota), (None, 0));
     // A small total keeps half for its harness; no memory total, no group.
-    assert_eq!(tasks_total(&Total { memory_max: 2 * gib, ..total }).memory_max, gib - gib / 10 * 6);
+    assert_eq!(tasks_total(&Total { memory_max: 2 * gib, ..total }).memory_max, gib);
     assert!(!tasks_total(&Total { memory_max: 0, ..total }).on());
 
     let joined = busctl_args(&group, &tasks).join(" ");

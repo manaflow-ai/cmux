@@ -13,8 +13,9 @@
 //! - `GOMAXPROCS`: one per [`GO_WORKER_BYTES`] of room, at most the scope's cores.
 //! - `CARGO_BUILD_JOBS`: one rustc per [`RUSTC_JOB_BYTES`] of room, at most the scope's cores.
 //!
-//! - `CLAUDE_CODE_TOOL_MEMORY_LIMIT`: the tool cgroup's share of the room, in bytes
-//!   (`session_budget::tool_room`; the tasks slice beside it gets the rest). Claude Code then runs
+//! - `CLAUDE_CODE_TOOL_MEMORY_LIMIT`: the whole room, in bytes (`session_budget::session_room`),
+//!   the tasks slice beside it having the same ceiling: either borrows what the other leaves idle,
+//!   and when both fill the session slice a background task is ended first (`oom_rank::TASK`). Claude Code then runs
 //!   every command it starts (Bash, MCP and LSP servers, hooks, subagents) in its own tool cgroup
 //!   beside the harness's scope (`<session slice>/claude-code-bash`), capped there, and tells the
 //!   agent a command died at the limit. Before, they ran in the harness's `run-r*.scope` itself, so
@@ -32,7 +33,7 @@
 // Only Linux reads a session scope's budget; the rest is its arithmetic.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
-use crate::session_budget::{Budget, tasks_room, tool_room};
+use crate::session_budget::{Budget, session_room, tasks_room, tool_room};
 
 const GIB: u64 = 1 << 30;
 /// `GOMEMLIMIT`'s share of the room, in tenths.
@@ -51,9 +52,10 @@ pub(crate) fn for_budget(budget: &Budget, host_cores: u64) -> Vec<(&'static str,
     if budget.memory_max == 0 {
         return Vec::new();
     }
-    let tools = tool_room(budget.memory_max);
-    let mut vars = sized(tools, budget, host_cores);
-    vars.push((KEYS[3], tools.to_string()));
+    let mut vars = sized(tool_room(budget.memory_max), budget, host_cores);
+    // The ceiling is the whole room, like the tasks slice's (`session_total::tasks_total`): either
+    // borrows what the other leaves idle; the share above only sizes the Go and cargo values.
+    vars.push((KEYS[3], session_room(budget.memory_max).to_string()));
     vars
 }
 

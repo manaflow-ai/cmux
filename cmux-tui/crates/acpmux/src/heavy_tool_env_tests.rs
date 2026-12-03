@@ -21,7 +21,8 @@ fn lane_19s_slot_sizes_tsgolint_and_cargo_to_its_room() {
     // 4 rustc at 2 GB in 8.7 GiB, not 24 at once, nor the tasks share's 2.
     assert_eq!(get(&vars, "CARGO_BUILD_JOBS"), "4");
     let room = (16_900u64 << 20) - 2 * G;
-    assert_eq!(get(&vars, "CLAUDE_CODE_TOOL_MEMORY_LIMIT"), (room / 10 * 6).to_string());
+    // The tool cgroup's ceiling is the whole room; the share only sizes the values above.
+    assert_eq!(get(&vars, "CLAUDE_CODE_TOOL_MEMORY_LIMIT"), room.to_string());
 
     // A background task runs in the tasks slice, the other 4 tenths (5.8 GiB).
     let tasks = for_tasks(&budget(16_900 << 20, 2400), 32);
@@ -72,7 +73,7 @@ fn a_small_scope_still_runs_one_job_and_keeps_half_for_the_agent() {
     assert_eq!(get(&for_tasks(&budget(2 * G, 800), 8), "GOMEMLIMIT"), "286MiB");
     assert_eq!(get(&vars, "GOMAXPROCS"), "1");
     assert_eq!(get(&vars, "CARGO_BUILD_JOBS"), "1");
-    assert_eq!(get(&vars, "CLAUDE_CODE_TOOL_MEMORY_LIMIT"), (G / 10 * 6).to_string());
+    assert_eq!(get(&vars, "CLAUDE_CODE_TOOL_MEMORY_LIMIT"), G.to_string());
 }
 
 #[test]
