@@ -67,6 +67,16 @@
       ]
     },
     {
+      "id": "terminals-after-mac-reregisters",
+      "title": "A workspace opens from the Mac answering now, not an old registration of the same machine, so its terminal tabs name that Mac and attach",
+      "source": ["regression:26"],
+      "kit": ["CmuxMobileModelTests/ReregisteredMacWorkspaceTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/AppStore.swift"
+      ]
+    },
+    {
       "id": "terminal-key-row-layout",
       "title": "The terminal key row shows keyboard up or down, sits above the composer and over the keyboard, never over terminal text",
       "source": ["regression:2"],
