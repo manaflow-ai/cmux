@@ -42,7 +42,7 @@ pub(crate) struct ProgramResumeState {
 /// shell started a command since (OSC 133 `C`). A prompt counts as its end
 /// only after that start, so the prompt it was typed on never does.
 struct ResumeWatch {
-    line: serde_json::Value,
+    line: Value,
     typed_at_ms: u64,
     command_started: bool,
 }
@@ -185,12 +185,7 @@ impl Mux {
 
     /// Watch the resume typed on terminal `terminal_id` (stable host id),
     /// whose ledger line is `line`, until the shell's next prompt.
-    pub(in crate::mux) fn watch_resume(
-        &self,
-        terminal_id: String,
-        line: serde_json::Value,
-        typed_at_ms: u64,
-    ) {
+    pub(in crate::mux) fn watch_resume(&self, terminal_id: String, line: Value, typed_at_ms: u64) {
         let watch = ResumeWatch { line, typed_at_ms, command_started: false };
         self.program_resume
             .lock()
