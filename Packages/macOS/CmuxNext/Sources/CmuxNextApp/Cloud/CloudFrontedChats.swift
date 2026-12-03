@@ -58,20 +58,20 @@ extension CloudFrontedChats {
         return Dictionary(uniqueKeysWithValues: machineIDs.map { id in
             let session = services.machines.session(id), store = session?.daemon.store, revision = store?.liveTabListRevision
             let liveTabs = (store != nil && revision != nil) ? Dictionary(uniqueKeysWithValues: fronts.cloudTabKeys(onMachine: id).map { ($0, store?.liveTreeLists(tab: $0) == true) }) : [:]
-            return (id, CloudFrontedChatMachineSnapshot(listLoaded: cloud.hasLoadedCurrentMachines, listed: cloud.listedMachineIDs.contains(id), signedIn: cloud.isSignedIn, restoring: cloud.auth.isRestoring, hasSession: session != nil, status: session?.machine.shownStatus, linkPhase: session?.linkPhase, linkEnded: session?.linkEnded, resuming: session?.resuming ?? false, connected: session?.daemon.connection != nil, liveTabListRevision: revision, liveTabs: liveTabs))
+            return (id, CloudFrontedChatMachineSnapshot(listLoaded: cloud.hasLoadedCurrentMachines, listed: cloud.listedMachineIDs.contains(id), signedIn: cloud.isSignedIn, restoring: cloud.auth.isRestoring, hasSession: session != nil, status: session?.machine.shownStatus, linkPhase: session?.linkPhase, linkEnded: session?.linkEnded, resuming: session?.resuming ?? false, connected: session?.daemon.connection != nil, liveTabListRevision: revision, liveTabs: liveTabs, reconnectNotice: fronts.reconnecting(id)?.showsNotice ?? false))
         })
     }
 
-    /// Notice shown in a Mac tab fronting `front` when the Cloud chat's page is unavailable, requesting a reconnect when running and disconnected.
+    /// Notice shown in a Mac tab fronting `front` when the Cloud chat's page is unavailable; an ended link connects again on its own while shown (``CloudFrontedReconnect``), a refused one offers Reconnect.
     static func unavailableNotice(for mac: AgentTabKey, front: Front, services: AppServices) -> CloudFrontedChatNoticeView {
         let tabs = services.agentTabs; if tabs.tabStores[mac] == nil, let (_, store) = tabs.record(for: mac) { tabs.track(mac.key, in: store, machine: mac.machine) }
-        let fronts = tabs.frontedChats, session = services.machines.session(front.machine); var retryingNow = false
+        let fronts = tabs.frontedChats, session = services.machines.session(front.machine)
         if let session, session.daemon.connection == nil, session.machine.status.isLive, !session.resuming {
-            if session.linkEnded != nil { if !session.linkRefusal.refused, fronts.claimAutoRetry(machine: front.machine) { retryingNow = true; session.retry() } } else { session.connect(origin: .user) }
-        }
-        let liveTabMissing = session.map { $0.daemon.store.liveTabListRevision != nil && $0.daemon.store.liveTreeLists(tab: front.key) == false } ?? false
-        let state = CloudFrontedChatAvailability.state(machineName: session?.machine.title ?? services.machines.machineName(front.machine), hasSession: session != nil, status: session?.machine.shownStatus, resuming: session?.resuming ?? false, connected: session?.daemon.connection != nil, linkEnded: session?.linkEnded != nil && !retryingNow, liveTabMissing: liveTabMissing, signedIn: services.cloud.isSignedIn, restoring: services.cloud.auth.isRestoring, listLoaded: services.cloud.hasLoadedCurrentMachines, listed: services.cloud.listedMachineIDs.contains(front.machine))
-        return CloudFrontedChatAvailability.notice(for: state, onResume: { [weak session] in session?.attach(origin: .user) }, onReconnect: { [weak session] in session?.retry() }, onNewTab: { [weak fronts] in fronts?.gone(front.tab) })
+            if session.linkEnded == nil { session.connect(origin: .user) } else if session.linkRefusal.refused { fronts.clearAutoRetry(machine: front.machine) } else { fronts.reconnect(machine: front.machine) { [weak session] in session?.connect() } }
+        } else if session?.machine.status.isLive != true { fronts.clearAutoRetry(machine: front.machine) }
+        let liveTabMissing = session.map { $0.daemon.store.liveTabListRevision != nil && $0.daemon.store.liveTreeLists(tab: front.key) == false } ?? false, reconnect = fronts.reconnecting(front.machine)
+        let state = CloudFrontedChatAvailability.state(machineName: session?.machine.title ?? services.machines.machineName(front.machine), hasSession: session != nil, status: session?.machine.shownStatus, resuming: session?.resuming ?? false, connected: session?.daemon.connection != nil, linkEnded: reconnect?.showsNotice ?? (session?.linkEnded != nil), liveTabMissing: liveTabMissing, signedIn: services.cloud.isSignedIn, restoring: services.cloud.auth.isRestoring, listLoaded: services.cloud.hasLoadedCurrentMachines, listed: services.cloud.listedMachineIDs.contains(front.machine))
+        return CloudFrontedChatAvailability.notice(for: state, sight: reconnect?.sightChanged, refused: session?.linkRefusal.refused == true, onResume: { [weak session] in session?.attach(origin: .user) }, onReconnect: { [weak session] in session?.retry() }, onNewTab: { [weak fronts] in fronts?.gone(front.tab) })
     }
 
     /// The page of Mac tab `mac` while it shows Cloud chat `front` in place: the Cloud tab's own page. The Mac tab
