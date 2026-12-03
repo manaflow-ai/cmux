@@ -53,9 +53,9 @@ env:
 jobs:
   build:
     if: github.event_name == 'workflow_dispatch'
-    # An ephemeral fleet Linux VM, one label, no variable (linux-pickers-gone; carries #72377). Not a cmux-linux slot:
-    # the measured ref's build scripts and proc macros run here, and acpmux's release rustc outgrows a slot's 14 GiB
-    # (cmux-tui-spec.yml's acpmux-tests notes). No secret here; the binaries run only on the Cloud machine.
+    # The fleet Linux label, one label, no variable (linux-pickers-gone; carries #72377): where both jobs were placed
+    # on 2026-12-01, with no slot memory cap. Not a cmux-linux slot: acpmux's release rustc outgrows a slot's 14 GiB
+    # (cmux-tui-spec.yml's acpmux-tests notes). No secret here; the built binaries run only on the Cloud machine.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: RUNNER_POOLS.linux_8, the label both jobs ran on 2026-12-01 (linux-pickers-gone)
     timeout-minutes: 40
     outputs:
