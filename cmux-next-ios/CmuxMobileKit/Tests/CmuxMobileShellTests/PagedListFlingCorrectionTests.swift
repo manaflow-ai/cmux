@@ -119,12 +119,13 @@ import UIKit
 
         /// One display frame of a fling: the deceleration's step, the layout pass, the commit, and the
         /// run loop turn in which UIKit prepares cells ahead of the scroll (sizing them outside a pass).
-        /// `between` runs after the step and before the pass. Returns how far row `item` moved on
+        /// `between` runs after the step and before the pass (before the step, `changeFirst`). Returns how far row `item` moved on
         /// screen, less the step (0: the fling's step moved it and nothing else).
-        func frame(step: CGFloat, holding item: Int, between: () -> Void = {}) throws -> CGFloat {
+        func frame(step: CGFloat, holding item: Int, changeFirst: Bool = false, between: () -> Void = {}) throws -> CGFloat {
             let before = try #require(top(item))
+            if changeFirst { between() }
             list.contentOffset.y += step
-            between()
+            if !changeFirst { between() }
             list.layoutIfNeeded()
             CATransaction.flush()
             RunLoop.main.run(until: Date().addingTimeInterval(0.016))
@@ -163,8 +164,7 @@ import UIKit
                 worstAt = "frame \(index) row \(reading) step \(step)"
             }
             let owed = host.controller.owedCorrection
-            #expect(owed.rows == 0, "frame \(index): \(owed.rows) rows still owe a correction")
-            #expect(abs(owed.pending) <= 0.5, "frame \(index): \(owed.pending) pt of correction still owed")
+            #expect(abs(owed) <= 0.5, "frame \(index): \(owed) pt of correction still owed into the next frame")
         }
         #expect(measuredAbove > 0, "no row above the reader measured on the way up")
         #expect(abs(worstFrame) <= 0.5, "the row being read moved \(worstFrame) pt beyond the fling's step (\(worstAt))")
@@ -194,7 +194,9 @@ import UIKit
             // The row cut by the top edge, or the row above it, every frame to a new height.
             let grows = reading - 1 - (index % 2)
             let height = (index / 2).isMultiple(of: 2) ? 3 * Self.rowHeight : 2 * Self.rowHeight
-            let moved = try host.frame(step: step, holding: reading) {
+            // Half the frames grow it before the fling's step, so the step runs the same way as a
+            // correction still owed (a step down a `.down` list, a row above grown taller).
+            let moved = try host.frame(step: step, holding: reading, changeFirst: index % 4 >= 2) {
                 host.grown.heights[grows] = height
             }
             if abs(moved) > abs(worstFrame) {
@@ -208,6 +210,46 @@ import UIKit
         if probed {
             #expect(abs(host.worst) <= 0.5, "the measure read a \(host.worst) pt shift: \(host.worstDetail)")
         }
+    }
+
+    /// A fling's step carries the row being read past the top edge, and that row grows in the same
+    /// frame: it is above the reader now, so the rows below it stay put (the layout's own correction),
+    /// and the row under it moves by the step alone. Holding the row the last frame read undid that
+    /// correction and moved every row below by the growth.
+    @Test(arguments: [true, false])
+    func aRowAFlingCarriesPastTheTopEdgeThatGrowsMovesNothingBelowIt(probed: Bool) throws {
+        let host = Host(probed: probed, cachesHeights: false)
+        try host.jump(to: 120)
+        host.list.deceleratesInTests = true
+        defer { host.list.deceleratesInTests = false }
+        // Row 120's top 4 pt below the top edge, as the last frame left it.
+        let minY = try #require(host.attributes(120)?.frame.minY)
+        host.list.contentOffset.y = minY - 4 - host.list.adjustedContentInset.top
+        host.settle()
+        let moved = try host.frame(step: 10, holding: 121) {
+            host.grown.heights[120] = 2 * Self.rowHeight
+        }
+        let grown = try #require(host.attributes(120)?.frame.height)
+        #expect(abs(grown - 2 * Self.rowHeight) < 0.5, "row 120 measured \(grown) pt: the growth did not land")
+        #expect(abs(moved) <= 0.5, "the row under the grown row moved \(moved) pt beyond the fling's step")
+    }
+
+    /// An `.up` list (a chat) at its newest row: a drag leaves the newest end, and the newest row grows
+    /// in the same frame (a streaming reply). A row below the reader grows downward: the rows the reader
+    /// sees move by the drag alone.
+    @Test func anUpListLeavingItsNewestEndWhileTheNewestRowGrowsMovesTheReaderByTheDragAlone() throws {
+        let host = Host(probed: true, cachesHeights: false, direction: .up)
+        host.list.tracksInTests = true
+        defer { host.list.tracksInTests = false }
+        let newest = 399
+        let reading = try #require(host.reading())
+        try #require(reading < newest, "the reader is on the newest row itself")
+        let moved = try host.frame(step: -20, holding: reading) {
+            host.grown.heights[newest] = 2 * Self.rowHeight
+        }
+        #expect(abs(moved) <= 0.5, "the row being read moved \(moved) pt beyond the drag")
+        let next = try host.frame(step: -20, holding: reading)
+        #expect(abs(next) <= 0.5, "the row being read moved \(next) pt beyond the next drag step")
     }
 }
 #endif

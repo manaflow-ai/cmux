@@ -72,6 +72,22 @@ struct PagedListShiftLedgerTests {
         #expect(!again)
     }
 
+    /// A fling's own step the same way as a correction still owed, smaller than it, is the fling's:
+    /// taken for part of the correction, it was never explained and the next pass undid it. A set that
+    /// moves by a whole correction (all that is pending, or one row's) still pays it.
+    @Test func aScrollsStepPaysOnlyAWholeCorrection() {
+        var ledger = PagedListShiftLedger()
+        ledger.sized(item: 7, by: 74, aboveReader: true)
+        ledger.sized(item: 8, by: 30, aboveReader: true)
+        let step = ledger.pays(6, exactly: true)
+        #expect(!step)
+        let oneRow = ledger.pays(30, exactly: true)
+        #expect(oneRow)
+        let rest = ledger.pays(74, exactly: true)
+        #expect(rest)
+        #expect(ledger.pending == 0)
+    }
+
     @Test func aSampleStartsTheNextIntervalEmpty() {
         var ledger = PagedListShiftLedger()
         ledger.sized(item: 3, by: 20, aboveReader: true)

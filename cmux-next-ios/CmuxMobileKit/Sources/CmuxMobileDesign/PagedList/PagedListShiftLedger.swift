@@ -43,8 +43,13 @@ struct PagedListShiftLedger {
 
     /// Whether an offset move of `delta` pays a pending correction (UIKit may pay several rows'
     /// corrections one at a time or together); takes it from what is pending when it does.
-    mutating func pays(_ delta: CGFloat) -> Bool {
+    /// `exactly`: the move is a set of the offset the scroll made (a finger's or a fling's step, which
+    /// UIKit's own correction can look like), which pays only a whole correction: all that is pending,
+    /// or one row's. A step smaller than what is pending, the same way, taken for a part of it, was
+    /// never explained, and the next pass undid it (a fling that stalled a frame).
+    mutating func pays(_ delta: CGFloat, exactly: Bool = false) -> Bool {
         guard pending != 0, delta * pending > 0, abs(delta) <= abs(pending) + 0.5 else { return false }
+        if exactly, abs(delta - pending) >= 0.5, !owed.values.contains(where: { abs(delta - $0) < 0.5 }) { return false }
         pending = abs(pending - delta) < 0.5 ? 0 : pending - delta
         return true
     }
