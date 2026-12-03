@@ -45,16 +45,8 @@ public final class BillingModel {
     /// The current restore attempt.
     public private(set) var restore: BillingRestorePhase = .idle
 
-    /// Whether the plans screen offers purchases in this app
-    /// (``BillingPurchaseAvailability``). When false it shows the current
-    /// plan read-only.
-    public var offersPurchases: Bool {
-        BillingPurchaseAvailability.offersPurchases(bundleIdentifier: bundleIdentifier, account: account, offers: offers)
-    }
-
     private let api: any BillingAPI
     private let store: any StoreKitClient
-    private let bundleIdentifier: String?
     private let deliverer: BillingTransactionDeliverer
     private let analytics: (any AnalyticsEmitting)?
     private var listenerTask: Task<Void, Never>?
@@ -82,17 +74,9 @@ public final class BillingModel {
     ///   - api: The billing routes.
     ///   - store: The StoreKit seam.
     ///   - analytics: The product analytics emitter; nil sends nothing.
-    ///   - bundleIdentifier: The app's bundle id, for ``offersPurchases``;
-    ///     nil keeps purchases offered.
-    public init(
-        api: any BillingAPI,
-        store: any StoreKitClient,
-        analytics: (any AnalyticsEmitting)?,
-        bundleIdentifier: String? = nil
-    ) {
+    public init(api: any BillingAPI, store: any StoreKitClient, analytics: (any AnalyticsEmitting)?) {
         self.api = api
         self.store = store
-        self.bundleIdentifier = bundleIdentifier
         self.deliverer = BillingTransactionDeliverer(api: api, store: store)
         self.analytics = analytics
     }
@@ -403,18 +387,13 @@ public final class BillingModel {
         }
         guard generation == accountGeneration else { return }
         let byID = Dictionary(products.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let loaded = account.products
+        offers = account.products
             .compactMap { reference in
                 byID[reference.productID].map {
                     BillingOffer(planID: reference.planID, product: $0, billingPeriod: reference.billingPeriod)
                 }
             }
             .sorted { ($0.planID, $0.billingPeriod) < ($1.planID, $1.billingPeriod) }
-        // StoreKit can answer a reload with no products for a moment (the
-        // plans screen's refresh on appear, ios-billing job 139465607159):
-        // offers from an earlier load stay on screen, as after a thrown read.
-        if loaded.isEmpty, !offers.isEmpty { return }
-        offers = loaded
         if offers.isEmpty {
             offersFailure = .productUnavailable
             await captureProductsFailed(reason: BillingFailure.productUnavailable.analyticsReason, generation: generation)
