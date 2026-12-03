@@ -235,6 +235,7 @@ export function kv(stdout: string): Record<string, string> {
 }
 
 type Clone = { vm: Vm; vmId: string; name: string };
+type ProviderCloneBudget = { left: number; unfinished: string[] };
 type Report = { checks: Record<string, { ok: boolean; detail: string; warned?: boolean }>; pending: readonly string[]; [key: string]: unknown };
 
 function check(report: Report, name: string, ok: boolean, detail: string): void {
@@ -380,8 +381,11 @@ export function edgeRuleResolveProblems(facts: Record<string, string>): string[]
  * `control` runs the same clone on another snapshot (the live image) and records into its own report, under its
  * own name and log prefix, so its lines never read as the candidate's.
  */
-async function edgeRuleChecks(fs: ReturnType<typeof freestyleClient>, ledger: Ledger, tag: string, snapshotId: string, report: Report, control?: { suffix: string; label: string }): Promise<void> {
-  const name = `cmuxnp-dev-vmimg-${tag}-smoke-${control?.suffix ?? "edge"}`;
+export async function edgeRuleChecks(
+  fs: ReturnType<typeof freestyleClient>, ledger: Ledger, tag: string, snapshotId: string, report: Report,
+  { budget, control, backoffMs }: { budget: ProviderCloneBudget; control?: { suffix: string; label: string }; backoffMs?: number },
+): Promise<void> {
+  const namePrefix = `cmuxnp-dev-vmimg-${tag}-smoke-${control?.suffix ?? "edge"}`;
   const label = control?.label ?? "edge-rule-guest";
   const record = control
     ? (key: string, ok: boolean, detail: string) => {
@@ -389,20 +393,28 @@ async function edgeRuleChecks(fs: ReturnType<typeof freestyleClient>, ledger: Le
         console.log(`INFO ${label} ${key}: ${ok ? "pass" : "fail"}: ${detail.split("\n").slice(0, 3).join(" | ").slice(0, 400)}`);
       }
     : (key: string, ok: boolean, detail: string) => check(report, key, ok, detail);
-  const { vm, vmId, t0 } = await createVm(fs, ledger, { name, snapshotId, tlsRules: edgeRuleCreateRules() });
+  // Replace an unreachable clone before there is a resolver result. A guest exit
+  // and its DNS output are evidence for the image gate, even when the exit is red.
+  const { clone, firstExecMs, guest } = await measureCloneRetrying(async (attempt) => {
+    const name = attempt ? `${namePrefix}r${attempt}` : namePrefix;
+    const { vm, vmId, t0 } = await createVm(fs, ledger, { name, snapshotId, tlsRules: edgeRuleCreateRules() })
+      .catch(providerUnfinished(undefined, `${label} create`));
+    const clone = { vm, vmId, name };
+    const firstExecMs = await firstExec(vm, t0).catch(providerUnfinished(clone, `${label} first exec`));
+    await run(vm, `mkdir -p /etc/cmux && touch ${SELF_UPDATE_OFF}`).catch(providerUnfinished(clone, `${label} setup exec`));
+    const guest = await run(vm, edgeRuleGuestCommand(), 180_000).catch(providerUnfinished(clone, `${label} resolver exec`));
+    return { clone, firstExecMs, guest };
+  }, (c) => deleteVm(c.vm, c.vmId, c.name, ledger), budget, backoffMs);
   try {
-    const firstExecMs = await firstExec(vm, t0);
-    await run(vm, `mkdir -p /etc/cmux && touch ${SELF_UPDATE_OFF}`);
-    const guest = await run(vm, edgeRuleGuestCommand(), 180_000);
     const facts = edgeRuleFacts(guest.stdout);
-    report.edgeRule = { vmId, firstExecMs, facts };
+    report.edgeRule = { vmId: clone.vmId, firstExecMs, facts };
     for (const [key, value] of Object.entries(facts)) console.log(`INFO ${label} ${key}: ${value}`);
     const problems = edgeRuleResolveProblems(facts);
     record("edge-rule-resolve", guest.code === 0 && problems.length === 0, problems.join("\n") || `${facts["resolve-public"]} | ${facts["resolve-api"]} | edge ${facts["resolve-edge"]} ${facts["edge-https"]}`);
-    const probe = await agentBindProbe(vm);
+    const probe = await agentBindProbe(clone.vm);
     record("edge-rule-bind-probe", probe.ok, probe.detail);
   } finally {
-    await deleteVm(vm, vmId, name, ledger);
+    await deleteVm(clone.vm, clone.vmId, clone.name, ledger);
   }
 }
 
@@ -430,7 +442,8 @@ export function excuseLiveFailing(report: Report, live: Record<string, CheckResu
 }
 
 /** When an edge-rule check failed: the same clone on production's boot image, then excuseLiveFailing. */
-async function edgeRuleLiveControl(fs: ReturnType<typeof freestyleClient>, ledger: Ledger, tag: string, snapshotId: string, outDir: string, report: Report): Promise<void> {
+async function edgeRuleLiveControl(fs: ReturnType<typeof freestyleClient>, ledger: Ledger, tag: string, snapshotId: string, outDir: string, report: Report, budget: ProviderCloneBudget): Promise<void> {
+  if (report.error) return;
   if (EDGE_RULE_CHECKS.every((n) => report.checks[n]?.ok !== false)) return;
   let live: Report | null = null;
   try {
@@ -438,7 +451,7 @@ async function edgeRuleLiveControl(fs: ReturnType<typeof freestyleClient>, ledge
     if (image.snapshotId === snapshotId) return;
     console.log(`INFO edge-rule live control: the same clone on production's boot image ${image.id} (${image.snapshotId})`);
     const control: Report = { checks: {}, pending: [] };
-    await edgeRuleChecks(fs, ledger, tag, image.snapshotId, control, { suffix: "edge-live", label: "edge-rule-live" });
+    await edgeRuleChecks(fs, ledger, tag, image.snapshotId, control, { budget, control: { suffix: "edge-live", label: "edge-rule-live" } });
     live = control;
     report.edgeRuleLive = { image: image.id, checks: control.checks, facts: (control.edgeRule as { facts?: unknown } | undefined)?.facts };
   } catch (error) {
@@ -455,7 +468,7 @@ export const PROVIDER_RETRIES = 3;
  * Measures one clone, replacing it when the provider never finished it (deleting the unfinished one),
  * at most `retries` times across the whole smoke (`budget.left`). An image failure is never retried.
  */
-export async function measureCloneRetrying(measure: (attempt: number) => Promise<{ clone: Clone; row: Record<string, number | string> }>, discard: (clone: Clone) => Promise<void>, budget: { left: number; unfinished: string[] }, backoffMs = 10_000): Promise<{ clone: Clone; row: Record<string, number | string> }> {
+export async function measureCloneRetrying<T>(measure: (attempt: number) => Promise<T>, discard: (clone: Clone) => Promise<void>, budget: ProviderCloneBudget, backoffMs = 10_000): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await measure(attempt);
@@ -690,11 +703,11 @@ export async function smoke(options: { snapshotId: string; tag: string; clones: 
   const report: Report = { snapshotId: options.snapshotId, checks: {}, pending: PENDING_BIND_AGENT_CHECKS };
   const kept: Clone[] = [];
   const rows: Array<Record<string, number | string>> = [];
+  const budget: ProviderCloneBudget = { left: PROVIDER_RETRIES, unfinished: [] };
+  report.providerUnfinished = budget.unfinished;
   try {
     // One at a time: creating them at once made every create wait about 13 s at the provider (run
     // 42012003953, against about 0.5 s each one by one), and create latency is what this measures.
-    const budget = { left: PROVIDER_RETRIES, unfinished: [] as string[] };
-    report.providerUnfinished = budget.unfinished;
     for (let i = 1; i <= options.clones; i++) {
       const { clone, row } = await measureCloneRetrying(
         (attempt) => measureClone(fs, ledger, `cmuxnp-dev-vmimg-${options.tag}-smoke-${i}${attempt ? `r${attempt}` : ""}`, options.snapshotId),
@@ -713,8 +726,6 @@ export async function smoke(options: { snapshotId: string; tag: string; clones: 
     }
     report.clones = rows;
     report.latency = summarize(rows);
-    report.providerLatency = providerLatency(rows, budget.unfinished);
-    console.log(`INFO provider-latency ${JSON.stringify(report.providerLatency)}`);
     const late = lateListeners(rows);
     check(report, "daemon-listening", daemonListening(rows), JSON.stringify({ ...imageLatency(rows), ...(late.length ? { lateListeners: late } : {}) }));
     if (late.length) console.log(`::warning title=Image daemon slow to listen::${late.length} clone(s) listened after the 30 s poll: ${late.join("; ")}`);
@@ -775,15 +786,17 @@ export async function smoke(options: { snapshotId: string; tag: string; clones: 
     };
     // The edge-rule clone needs the dev API for its bind probe, as the agent probe does.
     const edgeRule = async () => {
-      await edgeRuleChecks(fs, ledger, options.tag, options.snapshotId, report).catch((error: unknown) => {
-        check(report, "edge-rule-resolve", false, `edge-rule clone failed: ${String(error).slice(0, 400)}`);
+      await edgeRuleChecks(fs, ledger, options.tag, options.snapshotId, report, { budget }).catch((error: unknown) => {
+        report.error = `edge-rule clone failed: ${String(error).slice(0, 400)}`;
+        console.error(`SMOKE FAILED: ${report.error}`);
       });
     };
+    const edgePhase = options.agentProbe ? timed("edgeRuleCloneMs", edgeRule)() : undefined;
+    // Let a replacement finish before cleanup even if a different clone fails.
     await Promise.all([timed("idleClone1Ms", () => idlePhase(kept[0].vm, report, options.idleSeconds))(), timed("checksClone2Ms", onClone2)(),
-      ...(rebindClone ? [timed("rebindClone3Ms", () => daemonRebindHold(rebindClone.vm, report))()] : []),
-      ...(options.agentProbe ? [timed("edgeRuleCloneMs", edgeRule)()] : [])]);
+      ...(rebindClone ? [timed("rebindClone3Ms", () => daemonRebindHold(rebindClone.vm, report))()] : [])]).finally(() => edgePhase);
     report.phasesMs = phases;
-    if (options.agentProbe && options.edgeBaseline === "live") await edgeRuleLiveControl(fs, ledger, options.tag, options.snapshotId, options.outDir, report);
+    if (options.agentProbe && options.edgeBaseline === "live") await edgeRuleLiveControl(fs, ledger, options.tag, options.snapshotId, options.outDir, report, budget);
     if (options.resizeProbe) {
       report.resize = await resizeProbe(kept[0].vm).catch((error: unknown) => { throw new Error(`resize-probe: ${String(error)}`); });
       // The clone booted from the snapshot before the probe grew it: an image whose snapshot carries a grown builder's
@@ -797,6 +810,8 @@ export async function smoke(options: { snapshotId: string; tag: string; clones: 
     report.error = String(error);
     console.error(`SMOKE FAILED: ${report.error}`);
   } finally {
+    report.providerLatency = providerLatency(rows, budget.unfinished);
+    console.log(`INFO provider-latency ${JSON.stringify(report.providerLatency)}`);
     for (const c of kept) await deleteVm(c.vm, c.vmId, c.name, ledger);
     // A clone whose worker failed after its create is in the ledger but not in `kept`.
     for (const row of ledger.live().filter((r) => r.kind === "vm" && r.name.startsWith(`cmuxnp-dev-vmimg-${options.tag}-smoke-`))) {
