@@ -177,8 +177,11 @@ import UIKit
         transcript.settle()
         #expect(!transcript.surface.following)
         let before = try #require(transcript.reading())
+        let reloads = transcript.controller.transcriptList.applies
         transcript.store.apply(.batch((60..<63).flatMap { SmoothChatTests.turn($0) }))
         transcript.settle()
+        #expect(transcript.controller.transcriptList.shownIDs.contains("a-t62"),
+                "the new turns reached the list (reloads \(transcript.controller.transcriptList.applies - reloads), store's last \(transcript.store.turns.last?.id ?? "-"), window \(transcript.scroll.window != nil))")
         let after = try #require(transcript.controller.transcriptList.cell(for: before.id))
         let moved = (after.frame.minY - transcript.scroll.contentOffset.y) - before.y
         #expect(abs(moved) <= 0.5, "the row being read moved \(moved) pt")

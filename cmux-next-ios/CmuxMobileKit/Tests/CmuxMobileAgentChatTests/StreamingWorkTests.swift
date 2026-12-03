@@ -59,7 +59,9 @@ import UIKit
             if index % 250 == 249 {
                 // Nothing lost or stale: the streamed list shows what a list built now shows.
                 let fresh = Self.freshRows(store)
-                let ids = list.layout.items.map(\.id)
+                // The rows the list shows (off a window PagedList holds the apply, and the layout
+                // keeps the rows the collection view holds until it comes back).
+                let ids = list.shownIDs
                 #expect(ids == fresh.ids, "after \(index + 1) tokens")
                 #expect(ids.map { list.row($0) } == fresh.rows, "after \(index + 1) tokens")
             }
