@@ -62,6 +62,16 @@ pub(super) fn side_name(target: &str) -> String {
     if slug.is_empty() { "ours".to_owned() } else { slug }
 }
 
+/// The side instance's label for `target`: side-instance.sh takes letters, digits, spaces and `# . _ -`, so
+/// every other character (the `/` of `ours/next`) becomes `-`.
+pub(super) fn label_for(target: &str) -> String {
+    let kept: String = target
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || " #._-".contains(c) { c } else { '-' })
+        .collect();
+    format!("cmux {kept}")
+}
+
 /// side-instance.sh's words for making the copy of `app` and opening it in front.
 pub(super) fn make_args(side: &str, app: &Path, label: &str) -> Vec<String> {
     vec![
@@ -105,7 +115,7 @@ pub(super) fn run(
     dry_run: bool,
 ) -> i32 {
     let side = side_name(target);
-    let label = format!("cmux {target}");
+    let label = label_for(target);
     let started = Instant::now();
     let Some(repo) = super::copy::pull_checkout() else {
         let text = format!(
@@ -209,6 +219,15 @@ mod tests {
         assert_eq!(side_name("ours/next"), "ours-next");
         assert_eq!(side_name("ours/next-wip"), "ours-next-wip");
         assert_eq!(side_name("ours//Odd_Name"), "ours-odd-name");
+    }
+
+    #[test]
+    fn the_label_holds_only_what_side_instance_takes() {
+        assert_eq!(label_for("ours/next"), "cmux ours-next");
+        assert_eq!(label_for("lane/a+b"), "cmux lane-a-b");
+        assert_eq!(label_for("#72473"), "cmux #72473");
+        let ok = |c: char| c.is_ascii_alphanumeric() || " #._-".contains(c);
+        assert!(label_for("feat/x:y@z").chars().all(ok));
     }
 
     #[test]
