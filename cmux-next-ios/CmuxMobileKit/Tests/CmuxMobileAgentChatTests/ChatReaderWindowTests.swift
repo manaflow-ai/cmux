@@ -255,15 +255,29 @@ import UIKit
         #expect(!transcript.surface.following, "the bottom of a reader's window is not the newest turn")
         #expect(worst <= 0.5, "a page or a trim moved the row being read \(worst) pt")
 
+        // A turn that lands behind the window counts on the indicator; turns read back from the
+        // newer disk as the reader scrolls down do not.
+        let list = transcript.controller.transcriptList
+        let unseen = list.newest.unseen
+        store.apply(.batch(SmoothChatTests.turn(500)))
+        transcript.settle()
+        #expect(list.newest.unseen == unseen + 1, "the turn behind the window counts (\(unseen) then \(list.newest.unseen))")
+        let newerBefore = store.turnsOnDiskNewer
+        transcript.controller.scrollTranscript(toContentY: transcript.scroll.contentSize.height, animated: false)
+        transcript.settle { store.turnsOnDiskNewer < newerBefore }
+        transcript.settle()
+        #expect(store.turnsOnDiskNewer < newerBefore, "near the bottom of the window the newer page reads back")
+        #expect(list.newest.unseen == unseen + 1, "turns read back from disk counted as new (\(list.newest.unseen))")
+
         // Jump to latest brings the newest turn on screen.
         transcript.controller.scrollTranscript(toTop: false, animated: false)
         transcript.settle { store.showsNewest && transcript.surface.following }
         transcript.settle()
         #expect(store.showsNewest)
         #expect(transcript.surface.following)
-        let list = transcript.controller.transcriptList
+        #expect(list.newest.unseen == 0, "back on the newest turn nothing is unseen")
         let turns = list.visibleRowIDs.compactMap { list.row($0)?.turnID }
-        #expect(turns.contains("t499"), "the newest turn shows after the jump: \(turns.suffix(3))")
+        #expect(turns.contains("t500"), "the newest turn shows after the jump: \(turns.suffix(3))")
     }
 }
 #endif
