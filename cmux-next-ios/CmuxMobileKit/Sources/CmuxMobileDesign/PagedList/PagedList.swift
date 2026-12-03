@@ -527,7 +527,7 @@ extension PagedList where Item: Sendable {
             guard let model, model.prepareOwner === owner else { return }
             model.prepareOwner = nil
             model.prepare = nil
-        }, screenRows: { [weak model] in model?.screenRows = $0 })
+        }, screenRows: { [weak model] in model?.screenRows = $0 }, owner: { [weak model] in model?.prepareOwner })
     }
 
     /// A list over a ``PagedListModel`` whose rows show in sections: `sections` groups the rows the
@@ -554,7 +554,7 @@ extension PagedList where Item: Sendable {
             guard let model, model.prepareOwner === owner else { return }
             model.prepareOwner = nil
             model.prepare = nil
-        }, screenRows: { [weak model] in model?.screenRows = $0 })
+        }, screenRows: { [weak model] in model?.screenRows = $0 }, owner: { [weak model] in model?.prepareOwner })
     }
 }
 
@@ -646,6 +646,8 @@ struct PagedListWindowPrepare<Item> {
     let detach: @MainActor (AnyObject) -> Void
     /// The rows on screen, as the list reports the row being read.
     let screenRows: @MainActor (Int) -> Void
+    /// The list the model's sizing belongs to now (nil: none).
+    let owner: @MainActor () -> AnyObject?
 }
 
 /// Everything the UIKit side reads from a ``PagedList`` on each update.
@@ -741,7 +743,8 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         if controller.newest.beyondWindow != beyondWindow { controller.newest.beyondWindow = beyondWindow }
         controller.setRefresh(refresh)
         // After every other setting (the sizing ahead reads the height cache and edit settings).
-        if controller.preparesFor !== windowPrepare?.model {
+        // Again when the model's sizing is no one's (another list over it took it, then went away).
+        if controller.preparesFor !== windowPrepare?.model || (windowPrepare.map { $0.owner() == nil } ?? false) {
             controller.detachPrepare?(controller)
             controller.detachPrepare = nil
             controller.reportScreenRows = nil

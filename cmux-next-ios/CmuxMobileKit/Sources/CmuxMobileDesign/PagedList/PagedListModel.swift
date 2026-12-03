@@ -148,9 +148,9 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     @ObservationIgnored var screenRows = 0
     /// The rows read ahead the list said it could not size: no move waits on them.
     @ObservationIgnored private var unsizable: Set<Item.ID> = []
-    /// A move the list asked for at the window's end (``moveWindow(older:end:)``): toward the older
-    /// rows (true) or the newer ones, applied by the next rebuild.
-    @ObservationIgnored private var forcedMove: Bool?
+    /// A move the list asked for at the window's end (``moveWindow(older:end:)``): rows toward the
+    /// older end (negative: the newer), applied by the next rebuild.
+    @ObservationIgnored private var forcedMove: Int?
     /// Rows the reader has gone back against ``headingOlder`` since it last went that way.
     @ObservationIgnored private var backtrack = 0
     /// The rows read ahead the list has sized (``prepare``), and the ones it is sizing.
@@ -394,14 +394,13 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
             let toOther = older ? screen.lowerBound : windowIDs.count - 1 - screen.upperBound
             let end = older ? windowIDs.last : windowIDs.first
             let reach = PagedListMemory.readAhead(window: size)
-            // Not when both ends are near (a screen nearly as tall as the window: the list asks for
-            // both on every step, and moving to one only brings the other near), nor when the move
-            // would take a row on screen out.
-            guard toEnd <= margin, toOther > margin, end != (older ? order.tail : order.head),
-                  clampedShift(older ? reach : -reach, at, count: windowIDs.count) != 0 else { return }
+            // Never so far that the other end comes near (the list asks for both on every step: it
+            // would move back, for good), nor so far that a row on screen leaves the window.
+            let most = min(abs(clampedShift(older ? reach : -reach, at, count: windowIDs.count)), toOther - margin - 1)
+            guard toEnd <= margin, most > 0, end != (older ? order.tail : order.head) else { return }
             headingOlder = older
             backtrack = 0
-            forcedMove = older
+            forcedMove = older ? most : -most
             rebuild()
             return
         }
@@ -608,13 +607,14 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
             return
         }
         let started = ContinuousClock.now
-        let wasFirst = windowIDs.first
+        // A move: the window shifted under a reader in it (not rows arriving at the head, not a jump).
+        var moved = false
         let ready = !stageIDs.isEmpty && stageIDs.isSubset(of: prepared)
         moveWaiting = false
         rebuilding = true
         defer {
             rebuilding = false
-            if wasFirst != nil, windowIDs.first != wasFirst {
+            if moved {
                 windowMoves += 1
                 if prepare != nil { if ready { preparedMoves += 1 } else { unpreparedMoves += 1 } }
             }
@@ -637,10 +637,10 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
                     // Toward the middle (or the end the list asked for) by at most the rows read ahead
                     // (a reader that went on while the move waited is a little past it), so the move
                     // takes only rows in memory; never past the reader.
-                    let reach = PagedListMemory.readAhead(window: size)
-                    let shift = clampedShift(force.map { $0 ? reach : -reach } ?? (middle(at, count: ids.count) - span / 2),
-                                             at, count: ids.count)
+                    let shift = force.map { clampedShift($0, at, count: ids.count) }
+                        ?? clampedShift(middle(at, count: ids.count) - span / 2, at, count: ids.count)
                     if shift != 0 {
+                        moved = true
                         let start = shift > 0 ? ids[shift] : order.walkBack(from: ids[0], steps: -shift)
                         windowStart = start == order.head ? nil : start
                         ids = order.ids(from: windowStart ?? order.head, count: span)
@@ -719,8 +719,11 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     /// The rows on screen in a window of `count` rows whose reported row (the top one) is at `at`:
     /// toward the newer rows from it in an `.up` list, the older ones in a `.down` one.
     private func onScreen(_ at: Int, count: Int) -> ClosedRange<Int> {
-        let rows = max(1, screenRows)
-        return direction == .down ? at ... min(count - 1, at + rows - 1) : max(0, at - rows + 1) ... at
+        guard screenRows > 0 else { return at ... at }
+        // With the row the reported one follows: the list reports the next row when the top one is
+        // cut, and the cut row is still on screen.
+        return direction == .down ? max(0, at - 1) ... min(count - 1, at + screenRows - 1)
+            : max(0, at - screenRows + 1) ... min(count - 1, at + 1)
     }
 
     /// `shift` (rows toward the older end, or the newer one when negative) at most the rows read ahead
