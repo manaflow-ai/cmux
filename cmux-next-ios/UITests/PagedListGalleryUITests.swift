@@ -25,7 +25,7 @@ final class PagedListGalleryUITests: XCTestCase {
         func shot(_ lab: PagedLabDriver, _ state: String, when element: XCUIElement, timeout: TimeInterval = 10) {
             if element.waitForExistence(timeout: timeout) {
                 lab.settle(element)
-                if element.exists { lab.attach("gallery-\(state)-\(look)") } else { missing.append("\(state) (gone before the shot)") }
+                if (try? element.snapshot()) != nil { lab.attach("gallery-\(state)-\(look)") } else { missing.append("\(state) (gone before the shot)") }
             } else {
                 missing.append(state)
             }
@@ -34,8 +34,10 @@ final class PagedListGalleryUITests: XCTestCase {
         func any(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
 
         // The first page: loading, failed, empty.
-        var lab = open("down:slow")
-        shot(lab, "first-loading", when: any(lab.app, "lab.list.loading"), timeout: 5)
+        // A first page that never answers (`firststall`): with `slow` (6 s) a loaded simulator's launch could take
+        // most of the wait, and the state went before the shot.
+        var lab = open("down:firststall")
+        shot(lab, "first-loading", when: any(lab.app, "lab.list.loading"), timeout: 10)
         lab.app.terminate()
         lab = open("down:firstfailstays")
         // The failure shows past the quiet bound (10 s; the list reads the page again on its own meanwhile) and
@@ -145,7 +147,9 @@ final class PagedListGalleryUITests: XCTestCase {
         }
         for direction in ["down", "up"] {
             lab = open("\(direction):normal", ["-cmux-mobile-paged-lab-sections"])
-            shot(lab, "sections-\(direction)", when: any(lab.app, "lab.tiles"))
+            // The tiles head the list: a `.down` list opens on them, an `.up` one at its newest row (the tiles are
+            // pages above), so it is shot when its newest row shows.
+            shot(lab, "sections-\(direction)", when: direction == "down" ? any(lab.app, "lab.tiles") : lab.row(0))
             lab.app.terminate()
         }
         lab = open("grouped:paged", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
@@ -158,7 +162,10 @@ final class PagedListGalleryUITests: XCTestCase {
         lab.app.terminate()
         lab = open("agentchats:slow")
         if any(lab.app, "agentChats.row.chat-0").waitForExistence(timeout: 10) {
-            let loading = any(lab.app, "agentChats.list.edge.loading")
+            // The edge draws one spinner while more pages exist and while one is read (`.more`, `.loading`): either
+            // is this state. Waiting on `.loading` alone missed it when the 6 s page landed first on a loaded simulator.
+            let loading = lab.app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier IN %@", ["agentChats.list.edge.loading", "agentChats.list.edge.more"])).firstMatch
             for _ in 0..<4 where !loading.exists { lab.app.collectionViews["agentChats.list"].swipeUp(velocity: .fast) }
             shot(lab, "agentchats-edge-loading", when: loading, timeout: 3)
         } else {
