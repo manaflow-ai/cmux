@@ -236,6 +236,16 @@ extension View {
         safeAreaInset(edge: .top, spacing: 0) { BannerHost(state: state, retry: retry) }
     }
 
+    /// The banner (``cmuxMobileBanner(_:retry:)``), telling `height` the room it takes (0 when none
+    /// shows), for a list that reaches under the bars and so is not inset by it (Home's): it insets
+    /// its own top by `height` instead.
+    public func cmuxMobileBanner(_ state: ConnectionBannerState?, retry: (() -> Void)? = nil, height: Binding<CGFloat>) -> some View {
+        safeAreaInset(edge: .top, spacing: 0) {
+            BannerHost(state: state, retry: retry)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height.wrappedValue = $0 }
+        }
+    }
+
     /// Shows a toast under the top safe area for 3 s. One at a time; newest replaces.
     public func cmuxMobileToast(_ toast: Binding<CmuxMobileToast?>) -> some View {
         overlay(alignment: .top) { ToastHost(toast: toast) }

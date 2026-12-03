@@ -91,6 +91,14 @@ final class HomeMacDisconnectedUITests: XCTestCase {
         let retry = app.buttons["Retry"].firstMatch
         XCTAssertTrue(retry.exists, "Retry on the toast\n\(app.debugDescription)")
         XCTAssertLessThanOrEqual(toast.frame.maxY, row.frame.minY, "the toast covers no row")
+        // Nor a pinned tile: the grid is the list's header, under the toast's room (the rows reach
+        // under the bars, so the toast's room is the header's, not an inset).
+        let tiles = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ OR identifier == %@", "home.pin.", "home.chief.mac"))
+        for index in 0 ..< min(tiles.count, 6) {
+            let tile = tiles.element(boundBy: index)
+            guard tile.exists, tile.frame.height > 0 else { continue }
+            XCTAssertLessThanOrEqual(toast.frame.maxY, tile.frame.minY + 1, "the toast covers pinned tile \(tile.identifier)")
+        }
     }
 
     @MainActor
