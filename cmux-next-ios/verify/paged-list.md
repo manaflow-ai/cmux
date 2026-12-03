@@ -97,6 +97,10 @@ container safe area when an accessory is set, so the rows still stop under a nav
 The list's bottom inset is the host's only while it has an accessory: a host with only a newest-rows
 indicator leaves the screen's own bottom inset alone (the Feed's inset for an open reply's keyboard),
 and when the accessory goes the host puts the inset it set back to 0, once.
+`.pagedBottomInset(room)` keeps room under the last row clear (a floating button over the list's
+bottom): it is part of the list's bottom inset, added to an accessory's, so the last row scrolls clear of
+it and `PagedListControl.visibleBottom` and `scrollTo(_:at: .visible)` end above it. A plain list sets it
+itself; 0 (the default) gives the inset back once and leaves it to the accessory or the screen.
 
 ## New rows at the newest end
 

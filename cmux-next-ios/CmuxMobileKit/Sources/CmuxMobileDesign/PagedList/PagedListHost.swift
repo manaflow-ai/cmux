@@ -31,6 +31,8 @@ final class PagedListHostController: UIViewController {
     private var hasAccessory = false
     /// The list's bottom inset is the accessory's (the host set it).
     private(set) var ownsBottomInset = false
+    /// The screen's room under the last row (``PagedList/pagedBottomInset(_:)``), added to the accessory's.
+    private(set) var bottomRoom: CGFloat = 0
     private var followsKeyboard = true
     private(set) var accessoryHeight: CGFloat = 0
     /// The accessory's host is tall and transparent: the accessory grows inside it on its own
@@ -160,6 +162,15 @@ final class PagedListHostController: UIViewController {
         view.setNeedsLayout()
     }
 
+    /// The screen's room under the last row (a floating button's): part of the list's bottom inset, so
+    /// the visible area ends above it.
+    func setBottomRoom(_ room: CGFloat) {
+        let room = max(0, room)
+        guard abs(room - bottomRoom) > 0.25 else { return }
+        bottomRoom = room
+        view.setNeedsLayout()
+    }
+
     /// The first page's state over the rows (nil: the rows show).
     func setOverlay(_ content: AnyView?) {
         overlayHost.view.isHidden = content == nil
@@ -188,14 +199,16 @@ final class PagedListHostController: UIViewController {
         }
         // The list's bottom edge is the accessory's top: the keyboard (or the resting place) sets
         // the accessory's bottom, the accessory its height.
-        // The inset is the host's only while it has an accessory: a host with only an indicator leaves
-        // the screen's own bottom inset (the Feed's keyboard inset) alone, and gives back the one it set
-        // (to 0, once) when the accessory goes.
-        if hasAccessory || ownsBottomInset {
-            let inset: CGFloat = hasAccessory
+        // The inset is the host's only while it has an accessory or the screen's room: a host with only
+        // an indicator leaves the screen's own bottom inset (the Feed's keyboard inset) alone, and gives
+        // back the one it set (to 0, once) when both go. The room adds to the accessory's.
+        let owns = hasAccessory || bottomRoom > 0
+        if owns || ownsBottomInset {
+            let accessoryInset: CGFloat = hasAccessory
                 ? max(0, view.bounds.maxY - (dock.frame.maxY - accessoryHeight) - list.safeAreaInsets.bottom)
                 : 0
-            ownsBottomInset = hasAccessory
+            let inset = owns ? accessoryInset + bottomRoom : 0
+            ownsBottomInset = owns
             if abs(list.contentInset.bottom - inset) > 0.25 {
                 list.contentInset.bottom = inset
                 list.verticalScrollIndicatorInsets.bottom = inset

@@ -66,6 +66,7 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     var animatesNewest = true
     var prefetch: (([Item]) -> Void)?
     var cancelPrefetch: (([Item]) -> Void)?
+    var bottomRoom: CGFloat = 0
     var uikitContent: ((Item) -> any UIContentConfiguration)?
     var uikitHeight: ((Item, CGFloat) -> CGFloat?)?
     /// Reads a first page that failed again on its own (``AutoRetry``): a list never asks Try Again
@@ -196,7 +197,7 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
                         sectionSpacing: sectionSpacing, sectionHeader: sectionHeader, sectionFooter: sectionFooter,
                         listHeader: listHeader, listFooter: listFooter, onSelect: onSelect, selectable: selectable, onAway: onAway,
                         onDragBegan: onDragBegan, contextMenu: contextMenu, canEdit: canEdit, isEditing: editMode?.wrappedValue.isEditing ?? false,
-                        holdsReorders: holdsReorders, control: control, uikitContent: uikitContent, uikitHeight: uikitHeight)
+                        holdsReorders: holdsReorders, control: control, uikitContent: uikitContent, uikitHeight: uikitHeight, bottomRoom: bottomRoom)
     }
 
     @ViewBuilder private var plain: some View {
@@ -463,6 +464,16 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
         return copy
     }
 
+    /// Room under the last row that the screen keeps clear (a floating button over the list's
+    /// bottom): part of the list's bottom inset, added to an accessory's, so the last row scrolls clear
+    /// of it and ``PagedListControl/visibleBottom`` and `scrollTo(_:at: .visible)` end above it. 0 (the
+    /// default) leaves the list's bottom inset to the accessory, or to the screen.
+    public func pagedBottomInset(_ inset: CGFloat) -> Self {
+        var copy = self
+        copy.bottomRoom = inset
+        return copy
+    }
+
     /// New rows at the newest end slide in while the reader is there (on by default; Reduce Motion
     /// always puts them in place at once).
     public func pagedAnimatesNewest(_ animates: Bool) -> Self {
@@ -658,6 +669,7 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
     var control: PagedListControl<Item.ID>?
     var uikitContent: ((Item) -> any UIContentConfiguration)?
     var uikitHeight: ((Item, CGFloat) -> CGFloat?)?
+    var bottomRoom: CGFloat = 0
 
     @MainActor
     func makeController() -> PagedListController<Item, Row> {
@@ -706,6 +718,7 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         controller.animatesNewest = animatesNewest
         controller.prefetch = prefetch
         controller.cancelPrefetch = cancelPrefetch
+        controller.bottomRoom = bottomRoom
         if controller.newest.beyondWindow != beyondWindow { controller.newest.beyondWindow = beyondWindow }
         controller.setRefresh(refresh)
         if listHeader != nil || listFooter != nil { controller.redrawChrome() }
@@ -724,6 +737,7 @@ struct PagedListRepresentable<Item: Identifiable & Equatable, Row: View>: UIView
 
     func updateUIView(_ view: PagedListCollectionView, context: Context) {
         config.apply(to: context.coordinator)
+        context.coordinator.applyBottomRoom()
     }
 }
 
@@ -747,6 +761,7 @@ struct PagedListHostRepresentable<Item: Identifiable & Equatable, Row: View>: UI
         host.setAccessory(accessory, background: accessoryBackground, followsKeyboard: followsKeyboard)
         host.setIndicator(indicator, direction: config.direction)
         host.setOverlay(overlay)
+        host.setBottomRoom(config.bottomRoom)
         config.apply(to: context.coordinator)
     }
 }

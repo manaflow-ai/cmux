@@ -467,6 +467,23 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     var animatesNewest = true
     var prefetch: (([Item]) -> Void)?
     var cancelPrefetch: (([Item]) -> Void)?
+    /// The screen's room under the last row (``PagedList/pagedBottomInset(_:)``). A plain list (no
+    /// host) sets it as its bottom inset here; a host adds it to the accessory's.
+    var bottomRoom: CGFloat = 0
+    /// The plain list's bottom inset is the room (this set it).
+    private var ownsBottomRoom = false
+
+    /// A plain list's bottom inset: the screen's room while it has one, given back (to 0, once) when it
+    /// goes; otherwise the screen's own inset stays.
+    func applyBottomRoom() {
+        let owns = bottomRoom > 0
+        guard owns || ownsBottomRoom else { return }
+        ownsBottomRoom = owns
+        let inset = owns ? bottomRoom : 0
+        guard abs(collectionView.contentInset.bottom - inset) > 0.25 else { return }
+        collectionView.contentInset.bottom = inset
+        collectionView.verticalScrollIndicatorInsets.bottom = inset
+    }
     /// Screens ahead of the edge at which the next page is asked for.
     var readAheadScreens: CGFloat = 2
     /// Rows keep their measured height while their value is the same; off for rows whose height

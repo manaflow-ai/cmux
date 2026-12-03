@@ -222,6 +222,62 @@ struct PagedListFocusTests {
         #expect(host.list.contentInset.bottom == 120, "the host reset the screen's inset again")
     }
 
+    // MARK: I7-4 (2), pagedBottomInset
+
+    /// A plain list's room: its bottom inset, out of the visible area (visibleBottom, `.visible`);
+    /// back to 0 once when it goes, and then the screen's own inset stays.
+    @Test func aPlainListsBottomRoomIsOutOfTheVisibleArea() throws {
+        let host = Host()
+        let control = PagedListControl<Int>()
+        host.controller.attach(control)
+        host.controller.update(items: Host.rows(0 ..< 80), edge: .end)
+        host.settle()
+        let before = control.visibleBottom
+        host.controller.bottomRoom = 88
+        host.controller.applyBottomRoom()
+        host.settle()
+        #expect(host.list.contentInset.bottom == 88)
+        #expect(abs(before - control.visibleBottom - 88) < 0.5, "visibleBottom \(control.visibleBottom), was \(before)")
+        // A row below the visible area, scrolled to `.visible`, ends above the room.
+        var result: PagedListScrollResult?
+        control.scrollTo(30, at: .visible, animated: false) { result = $0 }
+        for _ in 0 ..< 10 where result == nil { host.settle() }
+        #expect(result == .arrived)
+        let frame = try #require(control.frame(of: 30))
+        #expect(abs(frame.maxY - control.visibleBottom) < 1, "row 30 ends at \(frame.maxY), the visible area at \(control.visibleBottom)")
+        // The room goes: the inset is given back once, then the screen's own stays.
+        host.controller.bottomRoom = 0
+        host.controller.applyBottomRoom()
+        #expect(host.list.contentInset.bottom == 0)
+        host.list.contentInset.bottom = 40
+        host.controller.applyBottomRoom()
+        #expect(host.list.contentInset.bottom == 40, "the list reset the screen's own inset")
+    }
+
+    /// In a host the room adds to the accessory's inset, and alone (an indicator only) it is the inset.
+    @Test func aHostsBottomRoomAddsToTheAccessory() throws {
+        let host = Host(hosted: true)
+        let pagedHost = try #require(host.host)
+        pagedHost.loadViewIfNeeded()
+        pagedHost.setIndicator({ newest in AnyView(PagedListNewestPill(newest, direction: .down)) }, direction: .down)
+        host.controller.update(items: Host.rows(0 ..< 60), edge: .end)
+        host.settle()
+        pagedHost.setBottomRoom(88)
+        host.settle()
+        #expect(host.list.contentInset.bottom == 88, "an indicator-only host with room: \(host.list.contentInset.bottom)")
+        pagedHost.setAccessory(AnyView(Color.red.frame(height: 60)), followsKeyboard: true)
+        for _ in 0 ..< 10 where pagedHost.accessoryHeight < 1 { host.settle() }
+        host.settle()
+        #expect(pagedHost.accessoryHeight > 50)
+        #expect(abs(host.list.contentInset.bottom - pagedHost.accessoryHeight - 88) < 1,
+                "inset \(host.list.contentInset.bottom), accessory \(pagedHost.accessoryHeight) + room 88")
+        pagedHost.setAccessory(nil, followsKeyboard: true)
+        pagedHost.setBottomRoom(0)
+        host.settle()
+        #expect(host.list.contentInset.bottom == 0)
+        #expect(!pagedHost.ownsBottomInset)
+    }
+
     // MARK: I8-2
 
     /// A plain list with UIKit rows draws each row with the screen's content view at the screen's
