@@ -598,7 +598,7 @@ elif args[0] == "api":
         if state.get("base_checks_read" if base else "checks_read") == "fail":
             server_error()
         # A check given as [name, conclusion] keeps its name.
-        runs = [{"name": c[0], "conclusion": c[1]} if isinstance(c, list) else {"name": f"check-{i}", "conclusion": c}
+        runs = [{"name": c[0], "conclusion": c[1]} if isinstance(c, list) else {"name": f"cmux-next check-{i}", "conclusion": c}
                 for i, c in enumerate(state.get("base_checks" if base else "checks", []))]
         query = dict(part.split("=", 1) for part in endpoint.split("?", 1)[1].split("&") if "=" in part)
         size, number = int(query.get("per_page", 30)), int(query.get("page", 1))
@@ -1116,6 +1116,10 @@ class RePinPublication(unittest.TestCase):
             # 2026-11-29: feat-cmux-next took 111 commits in 46 min, and #66334's head b3d87ee6 was moved for "33
             # commits behind" 16 min after its push, its app compile still running: no head finished its CI.
             "a young head far behind the tip, its checks still running": {"checks": ("success", None), "behind": 33},
+            # 2026-12-01: cmux#70721 was moved again and again for "pr pipeline / linux", red on the base's
+            # bench-relevance-map drift: a PR-only check the pin cannot fail, and no base push runs it.
+            "a failure in a check the pin cannot reach, far behind": {
+                "checks": ("success", ["pr pipeline / linux", "failure"]), "behind": 39},
         }
         for name, options in cases.items():
             with self.subTest(name):
@@ -1221,7 +1225,12 @@ class RePinPublication(unittest.TestCase):
         self.assertTrue(cells, "repin: runs-on reads a matrix value nothing resolves, or is missing")
         for runs_on in cells:
             self.assertNotIn("macos", runs_on)
-        self.assertEqual([s.get("with") for s in job["steps"]], [s.get("with") for s in release["steps"]])
+        # The release workflow also configures the host-mirror checkout with
+        # its push credential. The dispatched re-pin workflow only reads the
+        # base and has no corresponding step, so compare the shared steps.
+        release_shared_steps = [s for s in release["steps"]
+                                if s.get("name") != "Give the mirror checkout the release App's push credential"]
+        self.assertEqual([s.get("with") for s in job["steps"]], [s.get("with") for s in release_shared_steps])
         self.assertEqual(pin_step(job)["run"], pin_step(release)["run"])
         result, state = self.run_repin(workflow=REPIN_WORKFLOW, refs={})
         self.assertEqual(result.returncode, 0, result.stderr)
