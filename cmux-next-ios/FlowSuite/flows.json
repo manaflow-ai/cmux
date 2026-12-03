@@ -420,6 +420,18 @@
       ]
     },
     {
+      "id": "whole-list-in-pages",
+      "title": "A Mac's whole workspace list reaches the phone as pages, so every workspace shows and other requests are not held behind one long line",
+      "source": ["regression:27"],
+      "kit": ["CmuxMobileLiveTests/WholeListPagesTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WholeListPages.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+        "cmux-tui/crates/cmux-tui-core/src/server/list_workspaces_page.rs"
+      ]
+    },
+    {
       "id": "workspace-groups-follow-document",
       "title": "Workspace groups sit in the Workspaces list where the Mac's sidebar document puts them, row for row, with the document's name, color and fold",
       "source": ["pr:73210"],
