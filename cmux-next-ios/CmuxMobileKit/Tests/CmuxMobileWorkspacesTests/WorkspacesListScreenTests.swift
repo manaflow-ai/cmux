@@ -70,7 +70,7 @@ import UIKit
     /// The list rig's down pass (ListStressRig) stopped about 240 rows into a 2,000-row list on the
     /// fleet: a reader who keeps scrolling down a long list reaches its last row, page after page,
     /// with no more than the window in memory.
-    @Test func scrollingDownReadsEveryPageToTheEnd() throws {
+    @Test func scrollingDownReadsEveryPageToTheEnd() async throws {
         let (window, list, _) = try hostWithStore(count: 2000)
         defer { window.isHidden = true }
         func lastHeld() -> Int {
@@ -88,7 +88,13 @@ import UIKit
             steps += 1
         }
         let held = ListRowsLookup.byIdentifier["workspaces.list"]?.ids().count ?? 0
-        let state = ListRowsLookup.byIdentifier["workspaces.list"]?.state() ?? ""
+        var state = ListRowsLookup.byIdentifier["workspaces.list"]?.state() ?? ""
+        if lastHeld() < 1999 {
+            // Diagnosis: the model's own next-page read, called as the list's read-ahead calls it.
+            await ListRowsLookup.byIdentifier["workspaces.list"]?.loadMore()
+            settle(0.3)
+            state += "; after a direct loadMore: " + (ListRowsLookup.byIdentifier["workspaces.list"]?.state() ?? "")
+        }
         #expect(lastHeld() == 1999,
                 "stopped at row \(lastHeld()) after \(steps) steps: offset \(Int(list.contentOffset.y)), content \(Int(list.contentSize.height)), rows held \(held); \(state)")
         #expect(held <= 200 + 2 * WorkspacesListSource.pageSize)
