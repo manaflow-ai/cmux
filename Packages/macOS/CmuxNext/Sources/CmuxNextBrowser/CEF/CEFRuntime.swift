@@ -40,6 +40,9 @@ final class CEFRuntime {
 
     // Routing tables (main thread).
     var tabsByBrowser: [Int32: CEFTab] = [:]
+    /// The focus asks pages kept while their cmux window was not on screen or another window had the keys, by page
+    /// (``windowOcclusionChanged(_:)``, ``windowBecameKey(_:)``).
+    var asksAwaitingWindow: [ObjectIdentifier: CEFAskAwaitingWindow] = [:]
     var hosts: [CEFPaneKey: CEFPaneHost] = [:]
     let extensionActionReads = CEFExtensionActionReads()
     /// Profiles Chromium opened in this process (their files stay open until shutdown, so a deleted one's directory waits for the next launch).
@@ -122,6 +125,8 @@ final class CEFRuntime {
     /// Asks the person for files when a chooser reaches the app with no offer for its tab (the App's
     /// made-ahead panel, as WebKit tabs use); nil cancels such a chooser.
     var fileInput: (any WebFileInputAnswering)?
+    /// What happened to page file choosers that reached the app, for `debug.cef` `file_dialogs` (diagnostics only).
+    var fileDialogTrace = CEFFileDialogTrace()
     /// The pane host that last showed a tab: where tabs from windows cmux
     /// does not host go.
     weak var lastShownHost: CEFPaneHost?
@@ -147,12 +152,17 @@ final class CEFRuntime {
     let devToolsCalls = CEFReplyWaiters<CEFDevToolsKey, String>()
     /// Each browser's DevTools calls and freezes, in the order they were made (``CEFDevToolsCallOrder``).
     let devToolsOrder = CEFDevToolsCallOrder()
+    /// The visibility reads after DevTools thaws (``thawDevToolsFreeze(_:answered:)``, `debug.cef` `thaw_visibility`).
+    var thawVisibilityReads = CEFThawVisibilityReads()
+    /// DevTools freezes sent to each browser (``postDevToolsFreeze(_:)``): a thaw reads its page's visibility only when
+    /// no freeze went after it. Dropped when the browser closes.
+    var devToolsFreezes: [Int32: Int] = [:]
     /// Results Chromium sends while `shim.devToolsCall` is still running: a
     /// method the browser process answers synchronously (for example
     /// `Emulation.setEmitTouchEventsForMouse` or `setGeolocationOverride`)
     /// replies before its caller can wait. Non-nil only during that call.
     var synchronousDevToolsResults: [CEFDevToolsKey: Result<String, any Error>]?
-    /// Calls ``startDevTools(_:method:params:timeout:while:)`` sent whose caller does not wait yet (a page picture
+    /// Calls ``startDevTools(_:method:params:timeout:sentNow:while:)`` sent whose caller does not wait yet (a page picture
     /// asked for in one turn and awaited in a later one), with the answer when it came first. Dropped when the
     /// browser closes or quit begins (the caller then gets `closed`).
     var unawaitedDevTools: [CEFDevToolsKey: Result<String, any Error>?] = [:]
@@ -193,8 +203,14 @@ final class CEFRuntime {
     /// `ChromiumWindowGuard`).
     private(set) lazy var windowGuard: ChromiumWindowGuard = {
         let guard_ = ChromiumWindowGuard(logger: logger) { [weak self] window in self?.isPlacedDevToolsWindow(window) ?? false }
-        guard_.onBecameKey = { [weak self] window in self?.keyReturn.windowBecameKey(window) }
-        guard_.onOcclusionChanged = { window in ChromiumPageWindowVisibility.parentOcclusionChanged(window) }
+        guard_.onBecameKey = { [weak self] window in
+            self?.keyReturn.windowBecameKey(window)
+            self?.windowBecameKey(window)
+        }
+        guard_.onOcclusionChanged = { [weak self] window in
+            ChromiumPageWindowVisibility.parentOcclusionChanged(window)
+            self?.windowOcclusionChanged(window)
+        }
         return guard_
     }()
     /// The one display-change observer (`CEFLayerHosting.displaysChanged` caps each resize wait). Made when CEF is ready.
@@ -502,6 +518,13 @@ final class CEFRuntime {
             let started = clock.now
             try CEFStartSteps.shared.initialize { () throws(BootError) in try initialize(library, prep: prep, environment: environment) }
             state = .ready
+            // In-tree pages need fork API 39; an older engine keeps child-window pages, and says so in debug.cef.
+            InTreePages.shared.engineResolved(CEFInTreeCalls.support(shim: library.shim, apiVersion: library.shim.forkAPIVersion()))
+            // The fork cancels an in-tree page's alert, confirm or prompt that no handler takes: cmux asks them
+            // (`CEFTab+JSDialogs`). Child-window pages keep Chromium's own dialog.
+            library.shim.setJSDialogs(InTreePages.shared.isActive ? 1 : 0)
+            // In tree every chooser goes to the app from the start (`choosersGoToApp`); with the mode off nothing changes here.
+            if InTreePages.shared.isActive { library.shim.setFileDialogs(1); fileDialogTrace.routedToApp = true }
             CEFStartSteps.shared.timed("ready_hooks") {
                 startChildMonitor(); windowGuard.start(); ChromiumPageWindowMain.install()
                 observeDisplays()

@@ -17,6 +17,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
+from test_ci_pr_runs_cancel_superseded import condition, group_of, pr_context  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,20 +63,19 @@ class RunnerSetTests(unittest.TestCase):
         self.assertNotIn("needs", job)
         self.assertNotIn("portable-placement", jobs)
 
-    def test_light_report_jobs_run_on_blacksmith_every_attempt(self) -> None:
+    def test_light_report_jobs_use_their_owned_runner_every_attempt(self) -> None:
         # A few seconds of report or routing work each. They took hosted Ubuntu on attempt 1 until
-        # 2026-11-18, when GitHub-hosted runners left them queued for hours (cmux#45735); Blacksmith
-        # is the rule for all CI, so every attempt reads the declared pool.
+        # 2026-11-18, when GitHub-hosted runners left them queued for hours (cmux#45735). Each
+        # first-party run uses its owned runner on every attempt.
         import json
 
         declared = json.loads((ROOT / ".github" / "runners.json").read_text())["hosted_light_jobs"]
         hosted = "github.run_attempt == 1 && 'ubuntu-24.04'"
-        # The job that holds a pull-requests write token, or runs the checked-out revision's
-        # scripts, retries only on ephemeral Blacksmith; the rest may take the reconciled pool.
-        ephemeral = "|| vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_16 || fromJSON(vars.RUNNER_POOLS).linux_8 }}"
         cases = {
             ("cmux-next.yml", "path_route"): "|| 'cmux-linux' }}",
-            ("ci-guards.yml", "guard-status"): "|| 'cmux-linux' }}",
+            # #70563 moved this Python-only rollup to the owned lane-host pool (a pool runner takes the label
+            # once it has queued a while): docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md.
+            ("ci-guards.yml", "guard-status"): "|| 'cmux-lane-host-linux' }}",
         }
         for (workflow, name), tail in cases.items():
             with self.subTest(job=f"{workflow}#{name}"):
@@ -171,7 +171,8 @@ class RunnerSetTests(unittest.TestCase):
         # run that has spent only the sleep. Leo, 2026-11-05: "i meant can you do all of htem".
         # Since 2026-11-21 the sleep is macos-placement's first step, not a job of its own (cmuxterm-hq#16094:
         # the pr-quiet-period job was 1.64% of pull request runner-minutes and never red).
-        jobs = yaml.safe_load((WORKFLOWS / "cmux-next.yml").read_text())["jobs"]
+        workflow = yaml.safe_load((WORKFLOWS / "cmux-next.yml").read_text())
+        jobs = workflow["jobs"]
         self.assertNotIn("pr-quiet-period", jobs)
         placement = jobs["macos-placement"]
         gate = placement["steps"][0]
@@ -230,8 +231,12 @@ class RunnerSetTests(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertNotIn("macos-placement", ancestors(name), f"{name} waits for the quiet period")
         # The run's group still cancels the whole run, the early Linux jobs included, on a newer push.
-        document = yaml.safe_load((WORKFLOWS / "cmux-next.yml").read_text())
-        self.assertIn("github.event_name == 'pull_request' ||", document["concurrency"]["cancel-in-progress"])
+        concurrency = workflow["concurrency"]
+        opened = pr_context(workflow, "pull_request", number=101, run=1)
+        opened["github"]["event"]["action"] = "opened"
+        updated = pr_context(workflow, "pull_request", number=101, run=2)
+        self.assertEqual(group_of(concurrency, opened), group_of(concurrency, updated))
+        self.assertTrue(condition(concurrency["cancel-in-progress"], updated))
         # The implicit success() reads every ancestor, a skipped macos-placement included (a fork, an unowned
         # pool, a person's re-run), so each job after it says how it treats a skipped or failed need (#35871).
         for name, job in jobs.items():
