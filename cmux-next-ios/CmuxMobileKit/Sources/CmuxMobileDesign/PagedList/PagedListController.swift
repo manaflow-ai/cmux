@@ -677,6 +677,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         var windowY: CGFloat
         var width: CGFloat
         var offsetY: CGFloat
+        /// For a `.down` list following its newest end, whose rows ride its top edge: the list's top in
+        /// the window (its frame) and its top inset, the edge's two parts.
+        var frameTop: CGFloat?
+        var insetTop: CGFloat = 0
     }
     private var shiftSample: ShiftSample?
     /// What the scroll explains since the last sample, and the corrections UIKit still owes.
@@ -1014,8 +1018,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             // layout's offset adjustment: at the top a shrink's would take the offset past the
             // content's start, and UIKit clamps it (the rows went up by the change). Read from the
             // attributes in hand: no layout query from inside a cell's fit.
-            if header, headerHold == nil {
+            // A shrink can't be held at the top (the offset would pass the content's start, which the
+            // bar reads as a pull and opens its search drawer): the rows go up with the header, the
+            // header's own change in view at the newest end, which the measure explains.
+            if header, delta > 0, headerHold == nil {
                 headerHold = collectionView.convert(CGPoint(x: 0, y: attributes.frame.maxY), to: nil).y
+            } else if header {
+                ledger.explain(-delta)
             }
         }
         guard abs(delta) > 0.25 else { return }
@@ -1023,9 +1032,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let above = attributes.frame.minY < readerTop - 0.5
         ledger.sized(item: ledgerKey(attributes), by: delta, aboveReader: above && !header)
         note(header ? "h" : above ? "m" : "m_", delta)
-        // The rows stay put for this frame (the layout's correction), then slide to the new top as
-        // they do for rows that arrive there.
-        if header { spring.run(from: collectionView.contentOffset.y, jump: !animatesNewest || UIAccessibility.isReduceMotionEnabled) }
+        // A header that grew: its rows stay put for this frame, then slide to the new top as they do
+        // for rows that arrive there.
+        if header, delta > 0 { spring.run(from: collectionView.contentOffset.y, jump: !animatesNewest || UIAccessibility.isReduceMotionEnabled) }
     }
 
     /// The list's header changes height while a `.down` list rests at its newest end (Home's tiles
@@ -1039,9 +1048,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             && seek == nil && !scrollingToTop
     }
 
-    /// The rows below a header that changed height at the newest end go back to where they were drawn
-    /// (a correction, in the pass that laid the new height out); the slide then takes the list to its
-    /// new top. For a shrink the offset sits past the content's start until the slide brings it back.
+    /// The rows below a header that grew at the newest end go back to where they were drawn (a
+    /// correction, in the pass that laid the new height out); the slide then takes the list to its new
+    /// top.
     private func holdHeaderRows() {
         guard let hold = headerHold else { return }
         headerHold = nil
@@ -1440,17 +1449,6 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             return pick
         }
         correctOffset(by: delta)
-        // UIKit can answer the correction with a move of its own inside the same set of the offset: a
-        // navigation bar whose search drawer collapses when the list's content goes under it moves
-        // the offset by the drawer's height (Home at its top mid-slide: `r+71,c+71,c+60`, the rows
-        // 60 pt off; lib request I9-3). The row is read again and put back, a few times at most.
-        for _ in 0 ..< 3 {
-            guard let again = windowY(of: pick.id, bottom: anchor.fromBottom) else { break }
-            let rest = again - (pick.windowY + shift)
-            guard abs(rest) > 0.25 else { break }
-            note("r~", rest)
-            correctOffset(by: rest)
-        }
         return pick
     }
 
@@ -1622,14 +1620,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     /// A `.down` list at its newest end rides its top edge, as an `.up` one rides its bottom edge
     /// (``stayOnNewest(edgeMove:)``): when the edge moves (a navigation bar's search drawer that
-    /// collapses or opens, a banner, the refresh slot closing), the newest rows stay right under it.
-    /// The rows going with the edge is the edge's move, not a shift of what is read; the list puts
-    /// the offset at the new top (a correction: whatever else moved them shows in the measure). The
-    /// search's tuck on launch scrolls the list by the drawer's height and the drawer then collapses
-    /// by as much: the rows went with the edge, nothing more (lib request I9-3).
-    private func rideTopEdge(_ move: CGFloat, settles: Bool) {
-        ledger.explain(-move)
-        guard settles else { return }
+    /// collapses or opens, a banner, the refresh slot closing), the list puts the offset at the new
+    /// top so the newest rows sit right under it. The measure judges them against the edge
+    /// (``sampleShift(from:)``), so going with it is no shift and anything else shows. The search's
+    /// tuck on launch scrolls the list by the drawer's height and the drawer then collapses, moving
+    /// the list's frame up as far: the rows end right under the edge (lib request I9-3).
+    private func rideTopEdge() {
         let delta = newestOffset - collectionView.contentOffset.y
         guard abs(delta) > 0.01 else { return }
         correctOffset(by: delta)
@@ -1741,13 +1737,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             if !collectionView.isDecelerating, !spring.isRunning, !arriving { stayOnNewest(edgeMove: edgeMove) }
             kept = nil
         } else if direction == .down, followsNewest {
-            if let topMove {
-                // The rows went with the edge (also mid-slide: the bar opens its search drawer as the
-                // slide scrolls toward the top, Home's `n-7.7` with the spring running). At rest the
-                // list puts them right under it; a running slide retargets to the new top itself.
-                let atRest = !collectionView.isDecelerating && !spring.isRunning && seek == nil && !scrollingToTop
-                rideTopEdge(topMove, settles: atRest)
-            }
+            // At rest the list puts its newest rows right under the moved edge; a running slide
+            // retargets to the new top itself. (The measure judges the rows against the edge.)
+            if topMove != nil, !collectionView.isDecelerating, !spring.isRunning, seek == nil, !scrollingToTop { rideTopEdge() }
             kept = nil
         } else if let edgeMove, pinning == .ridesBottomEdge, !followsNewest, let kept, !keeping {
             // The bottom edge moved (the keyboard, a composer that grew): what the reader sees goes
@@ -1825,8 +1817,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let current = source == "update" ? (readingSample() ?? referenceRow()) : referenceRow()
         querying -= 1
         let offsetY = collectionView.contentOffset.y
+        // A `.down` list at its newest end rides its top edge (a search drawer, a banner, the
+        // refresh slot, by the list's frame or its inset): its rows are judged against the edge.
+        let ridesTop = direction == .down && followsNewest
+        let frameTop = collectionView.convert(CGPoint(x: 0, y: collectionView.bounds.minY), to: nil).y
+        let insetTop = collectionView.adjustedContentInset.top
         defer {
-            shiftSample = current.map { ShiftSample(id: $0.id, next: $0.next, gap: $0.gap, bottom: $0.bottom, windowY: $0.windowY, width: width, offsetY: offsetY) }
+            shiftSample = current.map { ShiftSample(id: $0.id, next: $0.next, gap: $0.gap, bottom: $0.bottom, windowY: $0.windowY, width: width,
+                                                    offsetY: offsetY, frameTop: ridesTop ? frameTop : nil, insetTop: insetTop) }
             if probe?.shiftDetail != nil {
                 previousInterval = "\(source):\(trail.joined(separator: ","))/pending=\(ledger.pending)"
             }
@@ -1843,6 +1841,23 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             let starts = sectionStarts()
             guard let nextPath = dataSource.indexPath(for: next),
                   PagedListAnchorPick.keptItsPlace(oldGap: gap, newGap: flat(nextPath, starts) - flat(indexPath, starts)) else { return }
+        }
+        if let frameBefore = last.frameTop {
+            // The list's view moved in the window (the bar's search drawer collapsing or opening over
+            // a list in the safe area, a banner): its rows went with it, also under a finger.
+            let frameMove = frameTop - frameBefore
+            if abs(frameMove) > 0.01 {
+                ledger.explain(-frameMove)
+                note("eF", frameMove)
+            }
+            // Its top inset moved (a drawer over a list under the bars, the refresh slot): the rows go
+            // with it when the list or UIKit moves the offset to the new top at rest or mid-slide. Under
+            // a finger or a fling UIKit's paired offset move already counts as the scroll's.
+            let insetMove = insetTop - last.insetTop
+            if ridesTop, abs(insetMove) > 0.01, !collectionView.isTracking, !collectionView.isDecelerating {
+                ledger.explain(-insetMove)
+                note("eI", insetMove)
+            }
         }
         let shift = (now - last.windowY) + ledger.explained
         report(shift)
