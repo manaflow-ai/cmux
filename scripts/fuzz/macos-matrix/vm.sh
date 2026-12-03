@@ -313,7 +313,7 @@ case "$BUILD" in
 esac
 export BUILD_ZIP
 
-IFS=, read -r -a majors <<<"$MAJORS"
+IFS=, read -r -a majors < <(printf '%s\n' "$MAJORS")
 if [[ "$SUITE" == exec ]] && ! compile_probe "$RUN/probe-bin"; then
   # No probe, no verdict: every major records the compile failure (and boots no VM).
   for major in "${majors[@]}"; do
