@@ -116,7 +116,7 @@ jobs:
         with:
           name: fixit-handoff-patch
           path: ${{ runner.temp }}/fixit-handoff-patch/fix.patch
-          retention-days: 7
+          retention-days: 1  # retention-class: handoff
 
   land:
     needs: find

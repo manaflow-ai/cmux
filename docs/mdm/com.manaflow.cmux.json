@@ -3697,7 +3697,7 @@
       "type" : "number"
     },
     "browser.links.cmdClick" : {
-      "default" : "linkPlacement",
+      "default" : "backgroundTab",
       "description" : "In Chromium tabs, Download keeps Chrome's default.",
       "enum" : [
         "linkPlacement",

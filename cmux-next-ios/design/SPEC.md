@@ -637,14 +637,14 @@ custom popover. Alerts follow `claude-04-new-session-alert`: title, body, two bu
 
 No carousel and no feature copy. The structure follows Claude's welcome
 (`verify/login-claude-reference.md`): a small brand lockup at the top, one illustration and one
-serif line in the middle, the sign-in stack at the bottom. Layout on `bg`:
+SF Pro headline in the middle, the sign-in stack at the bottom. Layout on `bg`:
 
 - Lockup, centered under the status bar (6 pt): the cmux chevron (the launch mark's image,
   the app icon's chevron layer), 22 pt tall, 7 pt gap, "cmux" in `welcomeWordmark` (`title2` semibold) `label`.
 - Hero, centered in the space between the lockup and the buttons: the illustration (a Mac and an
   iPhone drawn as one 3.3 pt round-capped `label` line, 291 x 233 pt), a gradient `>_` prompt on
   the Mac's screen and the gradient chevron (30 pt, soft `#2AA0F9` glow) on the phone's screen.
-  26 pt below it, centered `welcomeTitle` (`title`, serif, regular) `label`: "Your Macs, in your
+  26 pt below it, centered `welcomeTitle` (`title`, SF Pro semibold; never a serif, Aziz 2026-11-18) `label`: "Your Macs, in your
   pocket."
 - Bottom stack, 20 pt margins, 10 pt spacing, all 52 h capsules (ChatGPT's order, Apple first and
   no smaller than the others, as the HIG requires):
@@ -710,17 +710,49 @@ and code boxes would vanish:
 Each step is a full-screen page in a `NavigationStack` with a back circle; progress is implicit
 (no dots). Skippable steps have a "Not now" `TextCTA` under the primary.
 
-1. Team (only if the user has 2+ teams and none chosen): list of `SidebarTeamRow`s, tap to pick.
+1. Intro, with no page title: a horizontally paged strip of real cmux screenshots (light
+   and dark, from `OnboardingTourShotsUITests` on mock data; never a drawing), one per thing the
+   phone does on the Mac: its terminals, its agent sessions, Chief and its browser. Each page is
+   the screenshot (radius 26 continuous, hairline `separator` stroke) over one short line in
+   `rowTitle`, `label` ("Type, scroll back, stop a process."; Aziz 2026-12-01: a title and a
+   line were excessive). The next page peeks in at the edge; dots under the strip mark the page
+   and move to it on a tap. The current page's line is the page's heading for VoiceOver, said
+   with the page's name ("Your terminals. Type, scroll back, stop a process."; Aziz 2026-11-30:
+   a title over the strip was redundant). Primary "Continue" moves to the next page (VoiceOver
+   hears its line) and leaves the strip from the last one; "Skip" in the navigation bar
+   (trailing) leaves it from any other page for the next planned step (Aziz 2026-12-01). At
+   accessibility sizes the page scrolls and the screenshots keep a readable height.
+2. Team (only if the user has 2+ teams and none chosen): list of `SidebarTeamRow`s, tap to pick.
    Zero teams: "Create your team" with a name field and the color/emoji editor inline.
-2. Pair a Mac (only if the team has no Macs owned by the user): the Codex setup screen
-   (`chatgpt-10-codex-setup-onboarding`): 48 pt `desktopcomputer` glyph, title "Set up cmux on
-   your Mac", two explanatory rows (icon 22 + `body`): "Install cmux on your Mac and sign in with
-   this account." / "Your Mac appears here when it's online." Primary "I'm signed in on my Mac"
-   (goes to 5.6), secondary glass "Email me a download link".
-3. Notifications priming: glyph `bell.badge` 48, title "Know when an agent needs you", rows:
-   "Questions and permission requests", "Finished tasks", "Live Activities for running
-   agents". Primary "Turn on notifications" (system prompt), "Not now".
-4. Done → Shell, Home tab, with a one-time crossfade (`gentle`).
+3. "Connect your Mac" (until a Mac in the chosen space has allowed this iPhone): the welcome
+   art waiting, three numbered steps (sign in to cmux on the Mac with this account; turn on
+   Settings → Mobile → Allow iPhone Connections; click Allow when the Mac asks), then one status
+   row per online Mac in the space that the phone dials (at most `MacLinkPolicy.maxLinks`), each
+   asked at once: "Connecting to <Mac>…", "Allow this iPhone on <Mac>" / "Look for cmux on your
+   Mac", "<Mac> didn't allow this iPhone" with "Ask Again", "Can't reach <Mac>" / "Make sure cmux
+   is open on your Mac" with "Try Again" (a dial failed since the link last connected; it stays
+   through the redials), "Sign in again to reach <Mac>" when the account's session ended (no
+   button: the page's Sign out), "Couldn't connect to <Mac>" with the refusal said as a sentence
+   and "Try Again" unless asking again can't help (a changed Mac key), or "<Mac> is ready". The one button is "Not now"
+   (text) until a Mac allows the phone, then "Continue" (primary), so the app is ready to use when
+   setup ends; Continue focuses a Mac that allowed the phone (the focused one when it did), and
+   VoiceOver hears "<Mac> is ready" when the first one does.
+4. Notifications priming (while the system has not asked; on a build with pushes, and on every
+   DEBUG build so dev builds walk the shipping setup, Aziz 2026-12-01): a real screenshot of
+   three cmux notifications in Notification Center (`OnboardingPushes`, from
+   `OnboardingPushShotUITests` on a simulator; never a drawing), radius 28 continuous, clipped,
+   hairline `separator` stroke. Title "See what needs you, as it happens",
+   one line under it. Primary "Turn on notifications" (system prompt), "Not now".
+5. Plans (only on a build that sells plans, for an account on Free that can buy in the app):
+   title "Keep agents running with your Mac closed" and one line, then a segmented Pro / Max
+   switcher (Pro picked; Go is retired and never offered), Yearly and Monthly cards side by side
+   (yearly first, with a "Save N%" badge from the StoreKit prices when N >= 5), the plan's
+   allowances on one line, then Restore, Terms and Privacy in one row over the renewal
+   disclosure. One primary "Subscribe to <plan>" with the charge under it; "Not now" in the
+   navigation bar. No trial toggle (App Review 3.1.2). At accessibility sizes the primary scrolls
+   with the page.
+After the last planned page: Shell, Home tab, with a one-time crossfade (`gentle`). There is no
+"first agent" page (Aziz 2026-11-28: redundant).
 
 ### 5.6 Pairing a Mac (Codex flow, `chatgpt-05` to `chatgpt-11`)
 
@@ -917,7 +949,7 @@ in the available area (above the composer when one exists): symbol 28 pt `label`
 | Screen | Symbol | Title | Message | Primary | Secondary |
 | --- | --- | --- | --- | --- | --- |
 | Workspaces, no Macs | `desktopcomputer` | Connect your Mac | Open cmux on your Mac and choose Pair iPhone to get a code. | Scan QR code | Enter code manually |
-| Workspaces, Macs offline | `moon.zzz` | Your Macs are asleep | Wake a Mac or open cmux on it to see its workspaces. | (none) | Show offline Macs |
+| Workspaces, Macs offline | `moon.zzz` | Your Macs are offline | Open cmux on a Mac and make sure it's awake and online to see its workspaces. | (none) | Show offline Macs |
 | Mac with no workspaces | `square.stack.3d.up` | No workspaces | Create one on your Mac or start one here. | New workspace | |
 | Feed empty | `bubble.left.and.text.bubble.right` | Nothing yet | Agent updates, questions and finished tasks show up here. | (none) | |
 | Feed filter empty | `line.3.horizontal.decrease` | No matching events | Try another filter. | Show all | |
@@ -1240,7 +1272,7 @@ full spec: `verify/workspaces-design-loop.md`. Code: `CmuxMobileWorkspaces/Works
   it, "Can't connect to <Mac>" + Retry. Team failed → "Couldn't load workspaces" + Retry. Filtered online Mac with none → "No workspaces on <Mac>" + New Workspace; filtered
   offline Mac → "<Mac> is offline"; live, filtered to an online Mac the phone is not linked to
   → "<Mac> isn't connected" + Connect; under All, such a Mac is a "<Mac> · Not connected"
-  line that links it on a tap. Every Mac asleep → "Your Macs are asleep" header above the
+  line that links it on a tap. Every Mac offline → "Your Macs are offline" header above the
   unfolded offline lines. No results → `ContentUnavailableView.search`.
 - Accessibility: one element per row ("cmux, Claude is waiting, Refactor transport layer,
   1 minute ago"), hint "<Mac> is offline" for offline rows, custom actions Rename and Close.
