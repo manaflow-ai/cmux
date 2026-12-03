@@ -21,8 +21,13 @@ extension AgentResumeOffers {
 
     /// Runs `agent hook install <agent>` with the bundled CLI at `cli`: nil when it succeeded, else
     /// its refusal (``SettingsAgentIntegrations/refusal(of:_:)``; empty when it did not answer).
-    public static func install(_ agent: String, cli: URL?,
-                                run: @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = SettingsAgentIntegrations.run) async -> String? {
+    public static func install(_ agent: String, cli: URL?) async -> String? {
+        await install(agent, cli: cli, run: SettingsAgentIntegrations.run)
+    }
+
+    /// ``install(_:cli:)`` with the process runner given (tests).
+    static func install(_ agent: String, cli: URL?,
+                        run: @Sendable (URL, [String]) async throws -> (Int32, Data, Data)) async -> String? {
         guard let cli, let reply = try? await run(cli, ["--json", "agent", "hook", "install", agent]) else { return "" }
         switch SettingsAgentIntegrations.refusal(of: agent, reply) {
         case nil: return nil

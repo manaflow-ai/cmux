@@ -11,7 +11,7 @@ public import Foundation
 @MainActor
 public final class AgentResumeOffers {
     /// One agent to ask about.
-    public struct Offer: Equatable, Sendable {
+    public nonisolated struct Offer: Equatable, Sendable {
         /// The provider id `agent hook install` takes (`antigravity` for `agy`).
         public let agent: String
         /// The agent's own name, for the text.
@@ -24,10 +24,10 @@ public final class AgentResumeOffers {
     }
 
     /// What the person chose.
-    public enum Answer: Equatable, Sendable { case turnOn, never, notNow }
+    public nonisolated enum Answer: Equatable, Sendable { case turnOn, never, notNow }
 
     /// What an answer did, for the notice after it.
-    public enum Outcome: Equatable, Sendable {
+    public nonisolated enum Outcome: Equatable, Sendable {
         /// The hooks are on: the agent resumes from its next session.
         case turnedOn
         /// The install was refused, in the CLI's own words (or empty: no answer).

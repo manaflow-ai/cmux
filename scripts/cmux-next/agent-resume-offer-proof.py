@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """GUI proof: an agent CLI without hooks, started in a terminal, raises the resume offer toast
 ("Turn on resume for Antigravity?": Turn On, Never for Antigravity, close = Not now), and
-Settings > Agents > Agent integrations holds the same choices (Ask to turn on resume, and one Ask
-switch per agent).
+Settings holds the same choices (Offer Resume for Other Agents, Never Offer Resume For; the Agent
+integrations card's Ask switches are covered by webviews/src/pages/settings/agentIntegrations.test.tsx).
 
 Launches the tagged app itself (no activation, a scratch cmux.json, an isolated Chief home). A
 stand-in `agy` (a shell script that prints one line and waits) runs in the first terminal, so the
@@ -10,7 +10,7 @@ daemon sees a command start whose program word is `agy` (Antigravity). Nothing i
 script never presses Turn On. It writes window shots ($NX_CAPTURE) to --out:
 
   1-terminal-agy.png    the main window after `agy` started (with the feature: the toast)
-  2-settings-agents.png the Settings window on Agent integrations, opened
+  2-settings-agents.png the Settings window on the resume rows (--setting)
 
 Run it on a build before the feature too, for the before shots: it checks only that agy started,
 the Settings window opened and both shots were taken.
@@ -28,6 +28,8 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--app", required=True)
 parser.add_argument("--tag", required=True)
 parser.add_argument("--out", required=True)
+parser.add_argument("--setting", default="sessions.askAgentResume",
+                    help="the Settings row to open on (a build before the feature: sessions.resumeAgents)")
 opts = parser.parse_args()
 os.makedirs(opts.out, exist_ok=True)
 SOCKET = f"/tmp/cmux-debug-{opts.tag}.sock"
@@ -161,9 +163,16 @@ try:
     log = open(log_path, "a")
     app = subprocess.Popen([os.path.join(opts.app, "Contents/MacOS/cmux DEV")], env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
     safe_print("launched pid", app.pid, flush=True)
-    terminal = wait(lambda: os.path.exists(SOCKET) and focused_terminal(), 180)
+    up = wait(lambda: os.path.exists(SOCKET) and "error" not in (rpc("snapshot.get") or {"error": 1}), 180)
+    terminal = wait(focused_terminal, 20)
+    if up and not terminal:
+        # A first launch can open on Home (no terminal in front): a new workspace has one.
+        action("workspace.newAtBottom")
+        terminal = wait(focused_terminal, 30)
+    with open(os.path.join(opts.out, "snapshot.json"), "w") as f:
+        json.dump(rpc("snapshot.get"), f, indent=1)
     if not terminal:
-        sys.exit("the tagged app did not come up with a terminal")
+        sys.exit(f"the tagged app did not come up with a terminal (socket answered: {bool(up)})")
     # The shell is ready when its prompt drew; then put the stand-in on PATH and clear the screen.
     wait(lambda: screen_text(terminal).strip(), 30, step=0.5)
     cli("terminal", terminal, "write", "--text", f"export PATH=\"{BIN}:$PATH\"; clear\n")
@@ -174,10 +183,10 @@ try:
     shot(app.pid, "1-terminal-agy.png")
 
     before = {w.get("window_id") for w in windows(app.pid)}
-    action("openSettings", {"route": "#/settings/agents?focus=agents.integrations"})
+    action("openSettings", {"setting": opts.setting})
     settings = wait(lambda: next((w for w in windows(app.pid) if w.get("window_id") not in before), None), 30, step=0.5)
     check(settings is not None, "the Settings window opened")
-    # The card reads `agent hook status` once open, then draws its rows.
+    # The page loads, scrolls to the row and highlights it.
     time.sleep(4.0)
     if settings is not None:
         shot(app.pid, "2-settings-agents.png", settings.get("window_id"))
