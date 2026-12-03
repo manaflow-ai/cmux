@@ -119,10 +119,14 @@ public struct TerminalTabPage: View {
                         TerminalConnectingView(topInset: insets.top, lastFrame: model.coldFrame)
                             .ignoresSafeArea()
                             .padding(.bottom, insets.bottom)
-                            .transition(.identity)
+                            // A held frame goes in one frame; the skeleton, which stands for no
+                            // rows, fades out on the app's 120 ms step as the live rows come (I24).
+                            .transition(Self.coverFades(heldFrame: model.coldFrame != nil) ? .opacity : .identity)
                             .cmuxFrameProbeMarker("terminal.cover")
                     }
                 }
+                .animation(Self.coverFades(heldFrame: model.coldFrame != nil) ? .easeOut(duration: 0.12) : nil,
+                           value: model.connectionState.isAttached)
                 .allowsHitTesting(isInteractive)
                 .accessibilityHidden(!isInteractive)
             }
@@ -134,6 +138,12 @@ public struct TerminalTabPage: View {
                 if shown { host.controller.presentArtifacts() } else { host.controller.dismissArtifacts() }
             }
     }
+}
+
+extension TerminalTabPage {
+    /// Whether the cover leaves with a fade: only the skeleton (no held frame). A held frame is
+    /// the page as it was, and its rows sit where the live rows will not: it goes in one frame.
+    static func coverFades(heldFrame: Bool) -> Bool { !heldFrame }
 }
 
 /// The tab's grid card: the last snapshot of the page (no second live

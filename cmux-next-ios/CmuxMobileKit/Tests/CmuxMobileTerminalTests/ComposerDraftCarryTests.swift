@@ -34,6 +34,21 @@ import Testing
         #expect(after.composerText == "half a command")
     }
 
+    /// A new tab's placeholder had the composer focused (the keyboard up) when the Mac's terminal
+    /// took it over: the live page's composer takes focus as it appears, so the keyboard stays up.
+    @Test func aReplacedPageKeepsTheComposerFocus() {
+        let before = model()
+        before.focusComposer()
+        let after = model()
+        after.adoptComposer(from: before)
+        #expect(after.composerFocusOnAppear)
+        #expect(after.keyboardVisible == before.keyboardVisible)
+        let unfocused = model()
+        let later = model()
+        later.adoptComposer(from: unfocused)
+        #expect(!later.composerFocusOnAppear, "no focus is made up for a page that had none")
+    }
+
     @Test func aSendHeldForAnUnreachableMacComesBackWhenItsSessionIsReplaced() {
         let before = model()
         before.ingest(.connection(.reattaching(mac: "cosmic")))

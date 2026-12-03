@@ -138,7 +138,9 @@ struct PagedTabStrip: View {
             guard dragBase == nil else { return }
             // Off the New Tab chip (its menu dismissed, or the tab it made opened): roll back on
             // the swipe spring rather than jump.
-            if old == Self.newTabID { withAnimation(theme.motion.resolve(theme.motion.swipe)) { rest() } } else { rest() }
+            // The tab a pick made sits where the New Tab chip was, so the row moves only by the
+            // difference, on the page's own 240 ms step (`Motion.newTab`), beside its slide.
+            if old == Self.newTabID { withAnimation(theme.motion.resolve(theme.motion.newTab)) { rest() } } else { rest() }
         }
         .onChange(of: p) { _, _ in if dragBase == nil { rest() } }
         .onChange(of: restToken) { _, _ in withAnimation(theme.motion.resolve(theme.motion.swipe)) { rest() } }
