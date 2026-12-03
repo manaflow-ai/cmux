@@ -9,9 +9,8 @@ extension CEFMessagePump {
     /// `CMUX_NEXT_CEF_PUMP_AT_STEP=0` turns it off for a launch. A `CMUX_NEXT_` launch knob, so the launch strip keeps
     /// it (`LaunchIdentity.inheritedKeys`).
     nonisolated static let stepPassesKey = "CMUX_NEXT_CEF_PUMP_AT_STEP"
-    /// The first fork API it runs with: 40, draw-now (`cmux_browser_in_tree_draw_now`), which it was measured with.
-    /// The app side of draw-now names the same API `CEFInTreeCalls.drawNowForkAPI`; whichever lands second keeps one.
-    nonisolated static let stepPassesForkAPI: Int32 = 40
+    /// The first fork API it runs with: draw-now's (`cmux_browser_in_tree_draw_now`, 40), which it was measured with.
+    nonisolated static let stepPassesForkAPI: Int32 = CEFInTreeCalls.drawNowForkAPI
 
     /// Whether this launch runs the step passes: in-tree pages latched on at launch, an engine with the in-tree calls
     /// at fork API 40 or later, and the knob not `0`.
