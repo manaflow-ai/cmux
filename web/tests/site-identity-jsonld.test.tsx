@@ -138,6 +138,8 @@ describe("site identity JSON-LD", () => {
       "https://www.npmjs.com/package/cmux",
       "https://www.producthunt.com/products/cmux",
     ]);
+    // cmux is not another name for Manaflow; Manaflow is its parent.
+    expect(organization.alternateName).toBeUndefined();
     expect(organization.parentOrganization).toEqual({
       "@type": "Organization",
       name: "Manaflow",
