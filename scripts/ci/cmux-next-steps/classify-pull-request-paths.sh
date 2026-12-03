@@ -16,7 +16,7 @@ if [[ "$EVENT_NAME" == pull_request ]]; then
   # full-ci into feat-cmux-next is one-shot (head_tier.py): only its own labeled event runs the full tier.
   if [[ "${CI_FULL_CI_ONE_SHOT:-1}" != 0 && "${PR_BASE_REF:-}" == feat-cmux-next ]] &&
     ! [[ "${EVENT_ACTION:-}" == labeled && "${EVENT_LABEL:-}" == full-ci ]]; then
-    labels="$(tr ',' '\n' <<< "$labels" | grep -vx full-ci | paste -sd, -)" || labels=""
+    labels="$(tr ',' '\n' < <(printf '%s\n' "$labels") | grep -vx full-ci | paste -sd, -)" || labels=""
   fi
 else
   : > "$changed"
@@ -91,7 +91,7 @@ elif [[ "$EVENT_NAME" == workflow_dispatch && "$TIP_SWIFT_SUITE" == true ]]; the
   priority="" kept="" cut=0
   names_re='^[A-Za-z_][A-Za-z0-9_]*(,[A-Za-z_][A-Za-z0-9_]*){0,39}$'
   if [[ "${TIP_PRIORITY_SUITES:-}" =~ $names_re ]]; then
-    IFS=, read -ra names <<< "$TIP_PRIORITY_SUITES"
+    IFS=, read -ra names < <(printf '%s\n' "$TIP_PRIORITY_SUITES")
     for name in "${names[@]}"; do
       # The broad pass (swift-test-package-tests.sh) skips these, and the swift-test job runs them after it in
       # steps of their own (cmux-next.yml's "Run CloudBringBack cases in fresh processes", "Run the commit-boundary
