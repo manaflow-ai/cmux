@@ -25,6 +25,9 @@ public final class CmuxToastCenter {
         var showsDetails = false
         /// The pointer is on it, as the host last reported: its time does not end it.
         var hovered = false
+        /// Counts the toast's timer starts: a time-up from a start since replaced (a pointer exit that restarted
+        /// it while the fire hopped to the main actor) does nothing.
+        var timerStart = 0
     }
 
     /// Draws the toasts. The app sets its native host once at startup (its composition root), before

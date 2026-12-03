@@ -203,6 +203,32 @@ struct CmuxToastHostReportTests {
         }
     }
 
+    /// An exit that restarted the full time just as the old time was up wins: the toast gets its full time, not an
+    /// end on the stale fire.
+    @Test(.timeLimit(.minutes(1))) func anExitRightAtTheTimeUpGetsTheFullTime() async throws {
+        let host = KeepingToastHost()
+        let clock = ManualClock()
+        let center = CmuxToastCenter(clock: clock, host: host)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.borderless],
+                              backing: .buffered, defer: true)
+        defer { window.closeAfterTest() }
+        let handle = center.show(CmuxToast(id: "t", message: "Saved", duration: .seconds(5), keepsDuration: true), in: window)
+        let serial = try #require(host.shown.last).serial
+        try await clock.waitForSleeper()
+        center.pointer(onToast: serial, true)
+        center.pointer(onToast: serial, false)  // the exit's restart: start 2
+        center.timeUp(serial, start: 1)  // the first start's fire, arriving after it
+        #expect(!handle.isDismissed, "a replaced time-up does nothing")
+        let dismissed = AsyncStream.makeStream(of: CmuxToastDismissReason.self)
+        handle.onDismiss = { dismissed.continuation.yield($0) }
+        try await clock.waitForSleeper()
+        clock.advance(by: .seconds(5))
+        for await reason in dismissed.stream {
+            #expect(reason == .timeout)
+            break
+        }
+    }
+
     /// A repeated toast (the same refusal again) takes the shown one's place: the host is given one
     /// toast, the new one, in a single change.
     @Test func aSameIdToastReplacesTheShownOneInPlace() throws {

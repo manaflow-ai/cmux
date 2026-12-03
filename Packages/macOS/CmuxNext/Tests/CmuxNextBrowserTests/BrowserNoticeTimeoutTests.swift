@@ -89,6 +89,44 @@ import Testing
         #expect(!notice.isHeld && !notice.isTimerRunning)
     }
 
+    /// A notice the pointer still rests on when its time is up gets its full time again, as often as it is up; once
+    /// the pointer is found gone, it ends.
+    @Test func aNoticeThePointerStaysOnGetsItsFullTimeAgain() async throws {
+        let clock = ManualClock()
+        let notice = BrowserNoticeView(clock: clock)
+        var pointerOn = true
+        notice.pointerIsOn = { _ in pointerOn }
+        var timeouts = 0
+        notice.onTimeout = { timeouts += 1 }
+        notice.text = "Opened in WebKit"
+        notice.restartTimer()
+        try await clock.waitForSleeper()
+        notice.pointerChanged(true)
+        for _ in 0..<3 { try await Self.advance(clock, by: .seconds(5)) }
+        #expect(timeouts == 0, "still under the pointer at each time-up, it stays")
+        #expect(notice.isHeld && notice.isTimerRunning)
+        pointerOn = false
+        try await Self.advance(clock, by: .seconds(5))
+        #expect(timeouts == 1, "the pointer is found gone at the next time-up: it ends")
+    }
+
+    /// An exit that restarted the full time just as the old time was up wins: the notice gets the full time.
+    @Test func anExitRightAtTheTimeUpGetsTheFullTime() async throws {
+        let clock = ManualClock()
+        let notice = BrowserNoticeView(clock: clock)
+        var timeouts = 0
+        notice.onTimeout = { timeouts += 1 }
+        notice.restartTimer()
+        try await clock.waitForSleeper()
+        notice.pointerChanged(true)
+        clock.advance(by: .seconds(5))  // the old time is up; its fire has not reached the main actor yet
+        notice.pointerChanged(false)  // the exit restarts the full time first
+        await Self.settle()
+        #expect(timeouts == 0, "the replaced time-up does nothing")
+        try await Self.advance(clock, by: .seconds(5))
+        #expect(timeouts == 1)
+    }
+
     @Test func aStoppedNoticeNeverTimesOut() async throws {
         let clock = ManualClock()
         let notice = BrowserNoticeView(clock: clock)
