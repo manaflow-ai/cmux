@@ -252,9 +252,28 @@ def why_exited(done: subprocess.CompletedProcess, most: int = 300) -> str:
     return said or f"exited {done.returncode} and printed nothing"
 
 
+# A git call that the network cut short says one of these. A partial clone's checkout fetches its blobs then, so
+# one dropped transfer failed the whole look. cmux#72362's ui-proof at d1a7d874 (2026-12-02 12:41Z) ended with
+# 0 screens: "git checkout -q d1a7d874...: error: RPC failed; curl 18 Transferred a partial file | fatal: early EOF".
+TRANSIENT_GIT = re.compile(r"RPC failed|curl \d+|early EOF|unexpected disconnect|the remote end hung up|"
+                           r"Connection (?:reset|timed out|refused)|Could not resolve host|SSL_read|"
+                           r"index-pack failed|could not fetch .* from promisor remote", re.IGNORECASE)
+# How many times a git call the network cut short runs in all, and the wait before each retry (seconds, doubled).
+GIT_TRIES = 3
+GIT_RETRY_WAIT = 2.0
+
+
 def git(repo: Path, *args: str, check: bool = True, env: dict | None = None, timeout: float = GIT_SECONDS) -> str:
-    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, errors="replace",
-                          env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}, timeout=timeout)
+    """git ARGS in REPO, its stdout stripped. A run the network cut short (TRANSIENT_GIT) runs again, GIT_TRIES in
+    all; any other failure is final at once."""
+    for attempt in range(GIT_TRIES):
+        done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, errors="replace",
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}, timeout=timeout)
+        if done.returncode == 0 or attempt == GIT_TRIES - 1 or not TRANSIENT_GIT.search(done.stderr or ""):
+            break
+        log(f"git {' '.join(args[:2])}: the network cut it short ({why_failed(done.stderr, 120)}); "
+            f"try {attempt + 2} of {GIT_TRIES}")
+        time.sleep(GIT_RETRY_WAIT * (2 ** attempt))
     if check and done.returncode != 0:
         raise Usage(f"git {' '.join(args[:3])}: {why_failed(done.stderr, 300)}")
     return done.stdout.strip() if done.returncode == 0 else ""
@@ -268,6 +287,48 @@ def upstream(repo: Path) -> str:
     source is a shallow clone of a bundle with no origin, so `git fetch origin` there dies ("'origin' does not
     appear to be a git repository", step 1ffb1b8f, 2026-11-29); measure/fetch-commit.sh falls back the same way."""
     return "origin" if git(repo, "remote", "get-url", "origin", check=False) else PUBLIC_URL
+
+
+# One remote's fetch ends when it moves no byte for this long, so the next remote gets its turn (fetch-commit.sh's
+# CMUX_MEASURE_FETCH_STALL_S), and an attempt never runs past FETCH_SECONDS.
+FETCH_STALL_S = os.environ.get("CMUX_MEASURE_FETCH_STALL_S") or "60"
+FETCH_SECONDS = 300
+
+
+def fetch_remotes(repo: Path) -> list[str]:
+    """Where a fetch of the upstream repository goes, in order: origin when REPO has one, else the fleet's git cache
+    when the worker names it (CMUX_CI_GIT_PROXY, as measure/fetch-commit.sh and ui-proof-look.sh read it), then the
+    public repository as the bounded fallback. 2026-12-02: the NIGHTLY read-back on cmux-austin-mini-0 (step
+    36a14415) fetched afaeee23 straight from GitHub, which stalled 600 s, and the look ended with 0 shots while the
+    same run's step source came through the cache."""
+    if git(repo, "remote", "get-url", "origin", check=False):
+        return ["origin"]
+    proxy = os.environ.get("CMUX_CI_GIT_PROXY", "").rstrip("/")
+    return ([f"{proxy}/manaflow-ai/cmux.git"] if proxy else []) + [PUBLIC_URL]
+
+
+def fetch_upstream(repo: Path, *refspecs: str, check: bool = True, one_commit: bool = False) -> None:
+    """`git fetch -q --no-tags REMOTE REFSPECS` from each of fetch_remotes until one answers; each attempt is bounded
+    (FETCH_STALL_S with no byte moved, FETCH_SECONDS in all). When every remote failed: Usage naming each one's
+    error, or nothing when not CHECK.
+
+    ONE_COMMIT (a look at one commit, `--source sha:`) in a shallow clone fetches that commit alone (--depth=1):
+    2026-12-02 a NIGHTLY look on cmux26 fetched def23940 into a step's shallow source with no depth, git negotiated
+    the history behind it, and the fetch ran out its 600 s with no shot. A look reads that commit's tree, not its
+    history."""
+    depth = ["--depth=1"] if one_commit and git(repo, "rev-parse", "--is-shallow-repository",
+                                                check=False) == "true" else []
+    errors = []
+    for remote in fetch_remotes(repo):
+        try:
+            git(repo, "fetch", "-q", "--no-tags", *depth, remote, *refspecs, timeout=FETCH_SECONDS,
+                env={"GIT_HTTP_LOW_SPEED_LIMIT": "1", "GIT_HTTP_LOW_SPEED_TIME": FETCH_STALL_S})
+            return
+        except (Usage, subprocess.TimeoutExpired) as error:
+            errors.append(f"{remote}: {str(error)[-200:]}")
+            log(f"fetch {' '.join(refspecs)[:60]} from {remote} failed ({len(errors)} remote(s) tried)")
+    if check:
+        raise Usage(f"git fetch {' '.join(refspecs)[:80]}: every remote failed: {' || '.join(errors)}")
 
 
 def has_commit(repo: Path, sha: str) -> bool:
@@ -346,7 +407,7 @@ def base_tip(repo: Path) -> str:
     ref = f"refs/remotes/origin/{BASE_BRANCH}"
     tip = git(repo, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}", check=False)
     if not SHA.fullmatch(tip):
-        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/heads/{BASE_BRANCH}:{ref}")
+        fetch_upstream(repo, f"+refs/heads/{BASE_BRANCH}:{ref}")
         tip = git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
     return tip
 
@@ -530,7 +591,7 @@ def resolve_source(repo: Path, spec: str) -> dict:
         if not value.isdigit() or int(value) <= 0:
             raise Usage(f"--source pr:N takes a pull request number, not {value!r}")
         ref = f"refs/hot-verify/pr-{int(value)}"
-        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/pull/{int(value)}/head:{ref}")
+        fetch_upstream(repo, f"+refs/pull/{int(value)}/head:{ref}")
         return {"kind": "pr", "pr": int(value), "head": git(repo, "rev-parse", f"{ref}^{{commit}}"),
                 "marker_source": "pr", "tree": None, "notes": notes}
     if kind == "sha":
@@ -539,7 +600,7 @@ def resolve_source(repo: Path, spec: str) -> dict:
         if not has_commit(repo, value):
             if not SHA.fullmatch(value):
                 raise Usage(f"{value} is not in {repo}: give the full 40-hex commit so it can be fetched")
-            git(repo, "fetch", "-q", "--no-tags", upstream(repo), value)
+            fetch_upstream(repo, value, one_commit=True)
         return {"kind": "sha", "head": git(repo, "rev-parse", f"{value}^{{commit}}"), "marker_source": "pr",
                 "tree": None, "notes": notes}
     if kind == "dir":
@@ -949,7 +1010,9 @@ def plan_text(planned: dict) -> str:
 def marker(head: str, app: str, layers: list[str], source: str) -> str:
     """The look's marker line (cmuxterm-hq build-fleet/hot-verify MARKER): checked before it is written."""
     app = re.sub(r"\s+", "-", app.strip()) or "unknown"
-    line = f"<!-- cmux-hot-verify sha={head} app={app} layers={','.join(layers)} source={source} -->"
+    # No layers is "none", as plan_text says it: a look at the NIGHTLY's own commit (scripts/measure/nightly-look.sh)
+    # has none, and 2026-12-03 its read-back on cmux31 stopped at "not a hot-verify marker: ... layers= ..." with 0 shots.
+    line = f"<!-- cmux-hot-verify sha={head} app={app} layers={','.join(layers) or 'none'} source={source} -->"
     if not MARKER.fullmatch(line):
         raise ValueError(f"not a hot-verify marker: {line}")
     return line
@@ -2850,8 +2913,7 @@ def golden_candidates(repo: Path, anchor: str, installed: str | None, notes: lis
     if any(not has_commit(repo, build["commit"]) for build in found):
         # A build of a commit this clone has not fetched yet: feat-cmux-next once, then whatever is still missing
         # is not a candidate.
-        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/heads/{BASE_BRANCH}:refs/remotes/origin/{BASE_BRANCH}",
-            check=False)
+        fetch_upstream(repo, f"+refs/heads/{BASE_BRANCH}:refs/remotes/origin/{BASE_BRANCH}", check=False)
     ranked, seen = [], {installed} if installed else set()
     for build in found:
         commit = git(repo, "rev-parse", "--verify", "-q", f"{build['commit']}^{{commit}}", check=False)
