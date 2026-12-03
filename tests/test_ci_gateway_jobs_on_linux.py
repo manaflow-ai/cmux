@@ -73,12 +73,6 @@ GATEWAY_MAC = frozenset({
     "nightly-pr-build.yml#swift-fleet",
     # Took the gateway by vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'; linux-pickers-gone (cmux-next family) froze it.
     "cmux-next.yml#release-compile-fleet",
-    # The same: on the gateway by vars.CI_EVAL_STEP_GATEWAY, frozen to mac-gateway by #68646 (its three build-fleet jobs).
-    "cmux-next.yml#daemon-test-fleet",
-    "cmux-next.yml#dev-release-fleet",
-    "cmux-next.yml#swift-test-fleet",
-    # #68742: submits one fleet step and ends, from the frozen gateway label, as these jobs do (no route on cmux-linux).
-    "cmux-next-cef-shim-compile.yml#shim-compile-fleet",
 })
 
 MOVED = {
