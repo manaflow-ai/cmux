@@ -268,6 +268,14 @@ import UIKit
         let reading = rows[readAt.item].id
         let before = try #require(top(list, readAt.item))
         rig.port.reset(at: list.contentOffset.y)
+        // A plain observer as well (no hook): the put-back after each apply reaches it (on a membership edit
+        // out of view, the update's own offset set before its pass), so it sees the net move.
+        let watcher = Port()
+        watcher.reset(at: list.contentOffset.y)
+        let plain = list.observe(\.contentOffset, options: []) { [watcher] view, _ in
+            MainActor.assumeIsolated { watcher.notified(view.contentOffset.y) }
+        }
+        defer { plain.invalidate() }
         let start = list.contentOffset.y
         list.deceleratesInTests = true
         defer { list.deceleratesInTests = false }
@@ -288,8 +296,10 @@ import UIKit
         #expect(net > 100, "the offset moved \(net) pt for four rows above")
         #expect(abs(rig.port.scroll) < 0.01, "the notifications read \(rig.port.scroll) pt of scroll in the arrivals")
         #expect(abs((rig.port.scroll + rig.port.corrected) - net) < 0.01, "scroll \(rig.port.scroll) + corrected \(rig.port.corrected) is not the net move \(net)")
+        #expect(abs(watcher.scroll - net) < 0.01, "a plain observer saw \(watcher.scroll) pt of the arrivals' net \(net) pt")
         _ = rig.watch
     }
+
     /// The root of I8-10: the list's own Swift writes of the offset reach every `contentOffset` observer.
     /// A plain observer (no hook) sees each write once, and the moves it sees add up to the offset's net
     /// move: a Swift `=` and `+=`, the list's correction (an update's put-back) and its deliberate move
