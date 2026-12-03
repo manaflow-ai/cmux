@@ -3144,7 +3144,7 @@ use resource_clients::{
     resource_session_id, resource_session_snapshot, resource_terminal_surface,
     resource_terminal_viewer_release, resource_terminal_viewer_resize,
 };
-mod resource_attach;
+pub(crate) mod resource_attach;
 #[cfg(test)]
 use resource_attach::browser_resource_frame;
 use resource_attach::{

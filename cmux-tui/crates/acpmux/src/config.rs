@@ -2126,7 +2126,9 @@ pub use nested_env::{
     scrub_nested_claude_env_for, scrub_nested_claude_env_process, scrub_nested_claude_env_tokio,
     scrub_nested_claude_env_tokio_for,
 };
-pub use nested_env::{is_caller_scoped_key, is_nested_claude_key};
+pub use nested_env::{
+    CHIEF_TOOL_SCOPE_ENV, daemon_start_scrub, is_caller_scoped_key, is_nested_claude_key,
+};
 mod launchers;
 pub use launchers::{is_subrouter_proxy, subrouter_route, verify_launchers, verify_launchers_with};
 pub(crate) use launchers::{user_program, which, which_in};
