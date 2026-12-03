@@ -88,7 +88,16 @@ async fn settle(sides: &[Side; 2], id: &str) -> Result<(usize, Duration), String
             return Ok((side, started.elapsed()));
         }
         if started.elapsed() > SETTLE {
-            return Err(format!("no live chat {SETTLE:?} after the cut (lost or stuck moving)"));
+            let mut rows = Vec::new();
+            for side in sides {
+                let mut rpc = Rpc::connect(&side.daemon.socket).await;
+                let info = rpc.call("_acpmux/info", json!({"sessionIds": [id], "row": true})).await;
+                rows.push(info["rows"][0].clone());
+            }
+            return Err(format!(
+                "no live chat {SETTLE:?} after the cut (lost or stuck moving); rows {}",
+                Value::Array(rows)
+            ));
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -278,7 +287,11 @@ async fn matrix(tag: &str, fault: Fault) {
     let logs = tempfile::tempdir().unwrap();
     let mut sides = pair(tag, logs.path()).await;
     let mut failed = Vec::new();
+    let only = std::env::var("MOVE_MATRIX_CUT").ok();
     for (n, cut) in CUTS.into_iter().enumerate() {
+        if only.as_deref().is_some_and(|only| !format!("{cut:?}").contains(only)) {
+            continue;
+        }
         match case(&mut sides, n, fault, cut).await {
             Ok(line) => eprintln!("MATRIX|{fault:?}|{cut:?}|{n}|PASS|{line}"),
             Err(why) => {
