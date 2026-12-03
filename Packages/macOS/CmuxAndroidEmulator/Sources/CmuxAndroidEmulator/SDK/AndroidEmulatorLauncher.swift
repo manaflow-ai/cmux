@@ -132,6 +132,10 @@ public struct AndroidEmulatorLauncher: Sendable {
         }
         try process.run()
 
+        // Ours only if it registered on the ports reserved for this launch *and* runs this AVD.
+        let isThisLaunch: (RunningEmulator) -> Bool = {
+            $0.grpcPort == grpc && $0.consolePort == console && $0.avdID == avdID
+        }
         do {
             let clock = ContinuousClock()
             let deadline = clock.now + timeout
@@ -139,7 +143,7 @@ public struct AndroidEmulatorLauncher: Sendable {
                 if !process.isRunning {
                     throw LaunchError.exitedEarly(status: process.terminationStatus, log: logBuffer.tail())
                 }
-                if let emulator = RunningEmulator.discover().first(where: { $0.grpcPort == grpc && $0.consolePort == console }) {
+                if let emulator = RunningEmulator.discover().first(where: isThisLaunch) {
                     return (process, emulator)
                 }
                 try await Task.sleep(for: .milliseconds(250))
@@ -149,12 +153,33 @@ public struct AndroidEmulatorLauncher: Sendable {
             // Cancelled, timed out or failed: never leave an unowned VM behind.
             log.fileHandleForReading.readabilityHandler = nil
             if process.isRunning { process.terminate() }
-            // The launcher spawns the VM as a separate process. If it already registered on
-            // the ports reserved for this launch, it is ours and nothing else owns it.
-            if let orphan = RunningEmulator.discover().first(where: { $0.grpcPort == grpc && $0.consolePort == console }) {
-                kill(orphan.pid, SIGTERM)
-            }
+            // The launcher spawns the VM as a separate process; stop it too if it already
+            // registered for this launch.
+            let orphan = RunningEmulator.discover().first(where: isThisLaunch)
+            if let orphan { kill(orphan.pid, SIGTERM) }
+            // Return only once both are gone, so a caller tracking this launch (quit) never
+            // finishes while the VM still runs. Unstructured so cancellation cannot cut it short.
+            let launcherPID = process.processIdentifier
+            await Task {
+                await Self.waitForExit(of: [launcherPID] + [orphan?.pid].compactMap { $0 }, grace: .seconds(3))
+            }.value
             throw error
+        }
+    }
+
+    /// Waits for every pid to exit, sending SIGKILL to any still alive after `grace`.
+    static func waitForExit(of pids: [Int32], grace: Duration) async {
+        func alive() -> [Int32] { pids.filter { kill($0, 0) == 0 } }
+        let deadline = ContinuousClock.now + grace
+        while !alive().isEmpty, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        let survivors = alive()
+        guard !survivors.isEmpty else { return }
+        survivors.forEach { kill($0, SIGKILL) }
+        let killDeadline = ContinuousClock.now + .seconds(1)
+        while !alive().isEmpty, ContinuousClock.now < killDeadline {
+            try? await Task.sleep(for: .milliseconds(100))
         }
     }
 

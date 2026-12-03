@@ -109,6 +109,20 @@ import Testing
         #expect(!noIdle.contains("-idle-grpc-timeout"))
     }
 
+    @Test func cleanupWaitKillsAChildThatIgnoresSIGTERM() async throws {
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/bin/sh")
+        child.arguments = ["-c", "trap '' TERM; while :; do sleep 0.05; done"]
+        try child.run()
+        defer { if child.isRunning { kill(child.processIdentifier, SIGKILL) } }
+        try await Task.sleep(for: .milliseconds(200))  // let the trap install
+        kill(child.processIdentifier, SIGTERM)
+        await AndroidEmulatorLauncher.waitForExit(of: [child.processIdentifier], grace: .milliseconds(300))
+        child.waitUntilExit()
+        #expect(child.terminationReason == .uncaughtSignal)
+        #expect(child.terminationStatus == SIGKILL)
+    }
+
     @Test func heartbeatStaysWellInsideIdleTimeout() {
         #expect(AndroidEmulatorLauncher.heartbeatInterval * 3 < .seconds(AndroidEmulatorLauncher.defaultIdleTimeoutSeconds))
     }
