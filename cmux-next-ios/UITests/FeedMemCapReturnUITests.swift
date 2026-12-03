@@ -21,14 +21,20 @@ final class FeedMemCapReturnUITests: XCTestCase {
         app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
         app.launch()
 
-        // Past the first-run pages while the Feed is not up (no query once the probe has started:
-        // a query on the Feed walks its rows).
+        // The probe's file is found through the simulator's data directory: without it nothing is read.
+        guard ProcessInfo.processInfo.environment["SIMULATOR_SHARED_RESOURCES_DIRECTORY"] != nil else {
+            XCTFail("SIMULATOR_SHARED_RESOURCES_DIRECTORY is not set: the probe's output cannot be read")
+            return
+        }
+        // Past the first-run pages until the probe starts (it writes its first line as the Feed comes
+        // up), and never after 2 minutes: a query on the Feed walks its rows.
         var text = ""
-        let deadline = Date().addingTimeInterval(25 * 60)
+        let t0 = Date()
+        let deadline = t0.addingTimeInterval(25 * 60)
         while Date() < deadline {
             text = Self.probeText(nonce: nonce) ?? ""
             if text.contains("MEMCAP-DONE") { break }
-            if text.isEmpty { app.tapFirstRunSetupPage() }
+            if text.isEmpty, Date().timeIntervalSince(t0) < 120 { app.tapFirstRunSetupPage() }
             sleep(2)
         }
         let attachment = XCTAttachment(string: text.isEmpty ? "no probe output" : text)

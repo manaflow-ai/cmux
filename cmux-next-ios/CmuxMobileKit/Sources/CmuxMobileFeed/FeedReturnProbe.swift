@@ -1,5 +1,5 @@
 // DEBUG only: the Feed's return-to-top probe (MEM-CAP evidence, PR #73376).
-#if DEBUG
+#if DEBUG && os(iOS)
 import os
 import UIKit
 
@@ -12,7 +12,7 @@ import UIKit
 /// Each round: scroll down in bursts (resting between them, as a reader does, so pages load) until a
 /// row #1,100 or older shows; the status bar's return (UIKit asks `scrollViewShouldScrollToTop`, then
 /// scrolls to the top when it says yes); deep again; the "N new" pill's action once it shows. After
-/// each return: the landing (the list at its true top, no jump under way), then every frame for 3 s
+/// each return: the landing (the list at its true top, no jump under way), then every ~16 ms for 3 s (`n=` says how many samples the main thread allowed)
 /// the offset from the top and the first event row (id, top). Lines go to `Documents/memcap-return.txt`
 /// and the log (`dev.cmux.mobile`, `memcap`), the last `MEMCAP-DONE`.
 @MainActor
@@ -76,7 +76,9 @@ final class FeedReturnProbe {
         return String(id.dropFirst("feed.row.".count))
     }
 
-    /// The first event row (section 1, row 0) when it is on screen: its id and its top on screen.
+    /// The first event row (section 1, row 0) when it is on screen: its id and its top on screen. A
+    /// fold line (`feed.fold.*`) is no event row: none then (the stress seed rotates tabs, so row 0 is
+    /// an event).
     private func first() -> (id: String, y: CGFloat)? {
         guard let table, table.numberOfSections > 1, table.numberOfRows(inSection: 1) > 0 else { return nil }
         let path = IndexPath(row: 0, section: 1)
@@ -107,7 +109,7 @@ final class FeedReturnProbe {
             // A reader's pause: the list rests and the pages near the edges come in.
             await pause(0.4)
         }
-        note("MEMCAP-DEEP round=\(round) steps=\(steps) deepest=#\(deepest()) seconds=\(Int(Date().timeIntervalSince(t0)))")
+        note("MEMCAP-DEEP round=\(round) steps=\(steps) deepest=#\(deepest())\(deepest() < 1100 ? " shallow" : "") seconds=\(Int(Date().timeIntervalSince(t0)))")
         await pause(1)
     }
 
@@ -121,10 +123,13 @@ final class FeedReturnProbe {
 
     private func pill(round: Int) async {
         guard let list else { return }
+        // The pill's own condition (`FeedScreen.newPill`): rows new above the reader plus live
+        // events not yet in the list (deep on the head, they wait in the store), the list off its top.
+        func count() -> Int { list.control.newAbove + list.context.store.unseenNewIDs.count }
         let t0 = Date()
-        while list.control.newAbove == 0, Date().timeIntervalSince(t0) < 30 { await pause(0.2) }
-        let count = list.control.newAbove
-        guard count > 0 else {
+        while count() == 0 || list.control.atTop, Date().timeIntervalSince(t0) < 30 { await pause(0.2) }
+        let count = count()
+        guard count > 0, !list.control.atTop else {
             note("MEMCAP-SLIDE round=\(round) via=pill landed=no-pill")
             return
         }
@@ -136,16 +141,21 @@ final class FeedReturnProbe {
     private func measure(_ label: String) async {
         guard let table, let list else { return }
         let t0 = Date()
+        var offsetAt: TimeInterval?
         var landed: TimeInterval?
+        // Landed: the list shows the Feed's top (`atTop`; on the head that waits for the newest events
+        // to come back from disk), no jump under way, the first row on screen.
         while Date().timeIntervalSince(t0) < 60 {
-            if !list.control.jumpingToTop, abs(table.contentOffset.y - topOffset) < 1, first() != nil {
+            if offsetAt == nil, abs(table.contentOffset.y - topOffset) < 1 { offsetAt = Date().timeIntervalSince(t0) }
+            if list.control.atTop, !list.control.jumpingToTop, abs(table.contentOffset.y - topOffset) < 1, first() != nil {
                 landed = Date().timeIntervalSince(t0)
                 break
             }
             await pause(1.0 / 60)
         }
+        let offsetLanded = offsetAt.map { String(format: "%.2f", $0) } ?? "no"
         guard let landed, let start = first() else {
-            note("MEMCAP-SLIDE \(label) landed=no offTop=\(Int(table.contentOffset.y - topOffset))")
+            note("MEMCAP-SLIDE \(label) landed=no offsetLandedAt=\(offsetLanded) atTop=\(list.control.atTop) offTop=\(Int(table.contentOffset.y - topOffset)) first=\(first()?.id ?? "none")")
             return
         }
         func live(_ id: String) -> Int? { id.hasPrefix("stress-live-") ? Int(id.dropFirst("stress-live-".count)) : nil }
@@ -172,8 +182,8 @@ final class FeedReturnProbe {
             }
             last = now
         }
-        let first = "\(start.id)@\(String(format: "%.1f", start.y))"
-        note("MEMCAP-SLIDE \(label) landed=\(String(format: "%.2f", landed))s maxSlide=\(String(format: "%.1f", max(offsetSlide, rowSlide)))pt offsetSlide=\(String(format: "%.1f", offsetSlide)) rowSlide=\(String(format: "%.1f", rowSlide)) firstRow=\(first) firstRowDisplaced=\(displaced) liveArrivals=\(arrivals) n=\(samples) changes=[\(trail.joined(separator: " "))]")
+        let firstLabel = "\(start.id)@\(String(format: "%.1f", start.y))"
+        note("MEMCAP-SLIDE \(label) landed=\(String(format: "%.2f", landed))s offsetLandedAt=\(offsetLanded)s maxSlide=\(String(format: "%.1f", max(offsetSlide, rowSlide)))pt offsetSlide=\(String(format: "%.1f", offsetSlide)) rowSlide=\(String(format: "%.1f", rowSlide)) firstRow=\(firstLabel) firstRowDisplaced=\(displaced) liveArrivals=\(arrivals) n=\(samples) changes=[\(trail.joined(separator: " "))]")
         await pause(1)
     }
 }
