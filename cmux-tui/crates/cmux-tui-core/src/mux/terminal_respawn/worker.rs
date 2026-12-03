@@ -90,7 +90,7 @@ impl Mux {
                     // that ends at once) can come before this thread runs on.
                     let at_ms = crate::session_ledger::now_ms();
                     let typed = prefill.type_on_prompt(&surface, || {
-                        mux.arm_resume_watch(&surface, &prefill, at_ms)
+                        mux.arm_resume_watch(&surface, &prefill, at_ms);
                     });
                     mux.note_resume_outcome(&surface, &prefill, typed, at_ms);
                 }

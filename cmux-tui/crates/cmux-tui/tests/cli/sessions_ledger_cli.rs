@@ -61,19 +61,19 @@ fn resume_exec_leaves_any_other_file_alone() {
     let root = unique_temp_dir("resume-exec-guard");
     let ssh = root.join(".ssh");
     fs::create_dir_all(&ssh).unwrap();
-    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o700)).unwrap();
     let key = ssh.join("id_ed25519");
-    std::fs::write(&key, "private key").unwrap();
-    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(&key, "private key").unwrap();
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
     // The right name in the wrong folder, and a wrong name in the right one.
     let folder = root.join("resume-exec");
     fs::create_dir_all(&folder).unwrap();
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
     let named = ssh.join("AAAAAAAAAAAAAAAA.json");
     let odd = folder.join("notes.json");
     for file in [&named, &odd] {
-        std::fs::write(file, r#"{"argv":["true"]}"#).unwrap();
-        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        fs::write(file, r#"{"argv":["true"]}"#).unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
     }
     for file in [&key, &named, &odd] {
         let out = Command::new(bin()).arg("__resume-exec").arg(file).output().unwrap();
@@ -82,8 +82,8 @@ fn resume_exec_leaves_any_other_file_alone() {
     }
     // The daemon's own file runs once and is gone.
     let real = folder.join("AAAAAAAAAAAAAAAA.json");
-    std::fs::write(&real, r#"{"argv":["true"]}"#).unwrap();
-    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(&real, r#"{"argv":["true"]}"#).unwrap();
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
     let out = Command::new(bin()).arg("__resume-exec").arg(&real).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(!real.exists());

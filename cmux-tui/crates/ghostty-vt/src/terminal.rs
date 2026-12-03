@@ -1372,46 +1372,6 @@ impl Terminal {
         }
     }
 
-    /// Restore the primary screen's OSC 133 phase that a replay cannot carry:
-    /// `at_prompt` true is a prompt (as `A`), false a running command (as
-    /// `C`). For a terminal rebuilt from another parser's replay that also
-    /// handed over its shell state (the terminal host's snapshot); the next
-    /// mark in its output replaces it.
-    pub fn restore_prompt_phase(&mut self, at_prompt: bool) {
-        self.prompt_semantic.restore_primary(if at_prompt {
-            PromptSemantic::Prompt
-        } else {
-            PromptSemantic::Output
-        });
-    }
-
-    /// Take the OSC 133 phases of `previous`, the terminal this one replaces
-    /// with a replay of the same stream (a host's answer to a resize): the
-    /// replay carries no marks, so without this the prompt the shell sits at
-    /// would read as unmarked until its next mark.
-    pub fn carry_prompt_phase_from(&mut self, previous: &Terminal) {
-        self.carry_prompt_phases(previous.prompt_phases());
-    }
-
-    /// The OSC 133 phases of both screens, for [`Self::carry_prompt_phases`]
-    /// on a terminal rebuilt later from this one's replay (a parked mirror).
-    pub fn prompt_phases(&self) -> PromptPhases {
-        self.prompt_semantic.phases()
-    }
-
-    /// Take `phases`, read off the terminal whose replay rebuilt this one.
-    pub fn carry_prompt_phases(&mut self, phases: PromptPhases) {
-        self.prompt_semantic.carry_phases(phases);
-    }
-
-    /// Whether the primary screen's OSC 133 phase was restored or carried
-    /// ([`Self::restore_prompt_phase`], [`Self::carry_prompt_phase_from`])
-    /// and no mark has come since: text on the prompt then has no input
-    /// marks, so [`Self::latest_input_text`] cannot see it.
-    pub fn prompt_phase_is_restored(&self) -> bool {
-        self.prompt_semantic.restored
-    }
-
     /// Whether shell integration itself marked the primary screen as at a
     /// prompt (OSC 133 prompt or input), with no guess from cell contents.
     pub fn prompt_is_marked(&self) -> bool {

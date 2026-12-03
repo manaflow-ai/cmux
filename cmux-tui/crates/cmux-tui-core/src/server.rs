@@ -1455,9 +1455,7 @@ enum Command {
         #[serde(default, deserialize_with = "present_nullable")]
         command: Option<Option<String>>,
     },
-    /// The OSC 7577 resume records (docs/program-resume.md) of one hosted
-    /// terminal (its stable `terminal_id`), or of every terminal: owner pid,
-    /// argv, cwd and state. Never a token.
+    /// OSC 7577 records (docs/program-resume.md) of one terminal or all; never a token.
     ProgramResumeRecords {
         #[serde(default)]
         terminal_id: Option<String>,

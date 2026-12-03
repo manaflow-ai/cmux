@@ -1891,15 +1891,8 @@ pub fn main() -> std::process::ExitCode {
     if let Some(code) = run_folded_host() {
         return code;
     }
-    // A respawned terminal resuming its program (OSC 7577): before any
-    // other setup, so the program starts as from the shell.
-    {
-        let mut args = std::env::args_os().skip(1);
-        if args.next().as_deref() == Some(std::ffi::OsStr::new("__resume-exec"))
-            && let Some(file) = args.next()
-        {
-            return std::process::ExitCode::from(resume_exec::run(&file));
-        }
+    if let Some(code) = resume_exec::from_args() {
+        return std::process::ExitCode::from(code);
     }
     cmux_tui_core::startup_timings::process_mark("process.start");
     // SAFETY: the first statements of main: no other thread runs yet (G4).
@@ -2218,15 +2211,8 @@ fn run_main() {
     if raw_args.first().map(String::as_str) == Some("rd") {
         client_log::exit(cmux_rd_host::run_cli(&raw_args[1..]));
     }
-    // `cmux sessions …`: the agent session ledger (docs/program-resume.md);
-    // a leading `--json` (`cmux --json sessions`) goes to it as typed.
-    let json_words = raw_args.iter().take_while(|word| *word == "--json").count();
-    if raw_args.get(json_words).map(String::as_str) == Some("sessions") {
-        let mut words = raw_args.get(json_words + 1..).unwrap_or_default().to_vec();
-        if json_words > 0 {
-            words.push("--json".to_owned());
-        }
-        client_log::exit(sessions_cli::run(&words));
+    if let Some(code) = sessions_cli::from_args(&raw_args) {
+        client_log::exit(code);
     }
     if remote_cli::is_remote_invocation(&raw_args) {
         discard_provider_secret_environment();

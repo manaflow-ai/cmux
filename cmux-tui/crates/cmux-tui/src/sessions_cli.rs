@@ -26,6 +26,20 @@ Every agent session started on this machine (Claude Code, Codex, Gemini CLI,
 Antigravity, Cursor Agent, OpenCode, Pi, Amp, Muse), in cmux or not: when it
 started and ended, its directory and the command that resumes it.";
 
+/// `cmux sessions …` (a leading `--json`, `cmux --json sessions`, goes to it
+/// as typed): its exit code; `None` for any other command line.
+pub(crate) fn from_args(raw_args: &[String]) -> Option<i32> {
+    let json_words = raw_args.iter().take_while(|word| *word == "--json").count();
+    if raw_args.get(json_words).map(String::as_str) != Some("sessions") {
+        return None;
+    }
+    let mut words = raw_args.get(json_words + 1..).unwrap_or_default().to_vec();
+    if json_words > 0 {
+        words.push("--json".to_owned());
+    }
+    Some(run(&words))
+}
+
 /// Runs `cmux sessions ARGS`; the process exit code.
 pub(crate) fn run(args: &[String]) -> i32 {
     match run_inner(args) {

@@ -5,6 +5,17 @@
 //! enters the directory and becomes the program (execvp), so the program is
 //! the shell's foreground job and no argument is ever shell source.
 
+/// `cmux __resume-exec FILE`, what a respawned terminal resuming its program
+/// (OSC 7577) runs: checked first in `main`, before any other setup, so the
+/// program starts as from the shell. `None` for any other command line.
+pub(crate) fn from_args() -> Option<u8> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() != Some(std::ffi::OsStr::new("__resume-exec")) {
+        return None;
+    }
+    Some(run(&args.next()?))
+}
+
 #[cfg(unix)]
 pub(crate) fn run(path: &std::ffi::OsStr) -> u8 {
     use std::io::Read as _;

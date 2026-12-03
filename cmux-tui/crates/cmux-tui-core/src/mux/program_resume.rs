@@ -394,7 +394,7 @@ impl Mux {
             }
             match record.exited_at_ms {
                 Some(exited) if now.saturating_sub(exited) > EXIT_GRACE_MS => {
-                    gone.push(record.owner_pid)
+                    gone.push(record.owner_pid);
                 }
                 Some(_) => {}
                 None => {
