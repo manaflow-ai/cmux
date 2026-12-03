@@ -541,6 +541,40 @@ struct PagedListModelGuardTests {
         #expect(model.windowMoves == moves + 1, "the move waited with the screen at the window's end")
     }
 
+    /// A live list (Home: a Chief that posts moves to the top, 10 times a second) shifts the rows
+    /// ahead by one with each move out of the window. The sizing running is not restarted for it:
+    /// what it sized counts, the rest is asked for once it answers, and the move that waits goes
+    /// once all but a few rows are sized (it measured none before: every move went unsized).
+    @Test func liveMovesDuringSizingDoNotRestartIt() async {
+        let script = Script()
+        script.pages["first"] = PagedListPage(items: Self.rows(0...399), nextCursor: nil)
+        let model = PagedListModel<Row>(direction: .down, memory: .window(200)) { try await script.page($0) }
+        var asked: [[Int]] = []
+        var answers: [@MainActor (Bool) -> Void] = []
+        model.prepare = { rows, done in
+            asked.append(rows.map(\.id))
+            answers.append(done)
+        }
+        await model.loadFirst()
+        await drain(model)
+        #expect(asked.count == 1)
+        model.reading(130)
+        let moves = model.windowMoves
+        #expect(moves == 0, "the move did not wait")
+        // Rows in the window move to the top while the sizing runs: the rows ahead shift each time.
+        for id in [10, 20, 30] {
+            model.receive([.move(id, after: nil)])
+            await drain(model)
+        }
+        #expect(asked.count == 1, "the sizing was asked again \(asked.count - 1) times while it ran")
+        answers.last?(true)
+        await drain(model)
+        // 47 of the 50 ahead were sized; the 3 that shifted in are asked for, and the move goes.
+        #expect(asked.count == 2, "the rest were not asked for")
+        #expect(model.windowMoves == moves + 1, "the move still waits with 3 rows unsized")
+        #expect(model.preparedMoves == 1)
+    }
+
     /// A list attached after the rows read ahead landed (a source with its first page on hand
     /// stages them as the model is made) is asked to size them at once.
     @Test func aListAttachedLaterIsAskedToSizeTheRowsAlreadyAhead() async {
