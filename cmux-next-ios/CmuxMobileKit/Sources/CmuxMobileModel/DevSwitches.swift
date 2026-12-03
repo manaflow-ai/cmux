@@ -61,6 +61,14 @@ public enum DevSwitches {
         DevSwitch("tabs.history", title: "Tab History", default: "dock", [
             "dock": "Thumb Dock", "today": "Today", "split": "Split Back", "address": "Address Pill", "hold": "Hold Back",
         ]),
+        // How a pane's tabs show in the tab grid (drawn tabs lane).
+        DevSwitch("tabs.paneTabs", title: "Pane Tabs", default: "a", [
+            "a": "Chevron by Close", "b": "Title Capsule", "c": "Folder Tab", "d": "Count Badge",
+        ]),
+        // Whether a pane's tabs stack in one card in the tab grid (drawn tabs lane).
+        DevSwitch("tabs.paneStacks", title: "Pane Stacks", default: "on", [
+            "on": "On", "off": "Off",
+        ]),
     ]
 
     public static let keyPrefix = "devswitch."
