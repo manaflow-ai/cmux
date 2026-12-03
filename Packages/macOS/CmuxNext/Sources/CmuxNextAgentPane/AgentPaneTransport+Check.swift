@@ -229,11 +229,7 @@ extension AgentPaneTransport {
                                    reason: String? = nil, folder: String? = nil) -> Step {
         guard case .refuse(let error, let method, let requestID, let rule) = decision else { return .stop(.invalidFrame) }
         if error == .requestIdInFlight { return refuseInFlight() }
-        if let folder {
-            Self.logger.error("agent pane transport refused frame error=\(error.rawValue, privacy: .public) method=\(method ?? "-", privacy: .public) folder=\(folder, privacy: .public)")
-        } else {
-            Self.logger.error("agent pane transport refused frame error=\(error.rawValue, privacy: .public) method=\(method ?? "-", privacy: .public)")
-        }
+        Self.logger.error("agent pane transport refused frame error=\(error.rawValue, privacy: .public) method=\(method ?? "-", privacy: .public) folder=\(folder ?? "-", privacy: .public)")
         if error == .firstFrameNotInitialize {
             socket.close(code: 1008, reason: "first frame", error: error)
             return .stop(error)
