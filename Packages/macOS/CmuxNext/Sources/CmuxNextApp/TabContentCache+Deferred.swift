@@ -52,7 +52,7 @@ extension TabContentCache {
         page.onStart = { [weak self, weak entry] requested in
             self?.retryChromium(entry?.state.tabKey ?? key, shown: requested, typed: requested != url)
         }
-        entry.state.showNotice(reason.waitingNotice)
+        entry.state.showNotice(reason.waitingNotice, untilResolved: true)  // the page waits until cmux restarts
         return entry
     }
 

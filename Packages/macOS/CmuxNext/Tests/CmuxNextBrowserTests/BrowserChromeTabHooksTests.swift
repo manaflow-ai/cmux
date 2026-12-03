@@ -81,7 +81,7 @@ import Testing
     @Test func aTabsNoticeOutlivesItsPanesChromeUntilThePersonClosesIt() throws {
         let page = Self.tab("x.example")
         let state = BrowserChromeTabState()
-        state.showNotice("waits")
+        state.showNotice("waits", untilResolved: true)
         // The pane's content host holds the chrome, as `PaneController` does; the pane holds the only `BrowserPaneChrome`.
         let host = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
         let window = Self.shown(host)

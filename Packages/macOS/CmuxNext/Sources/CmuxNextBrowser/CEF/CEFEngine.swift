@@ -79,9 +79,12 @@ public final class CEFEngine: BrowserEngine {
     /// Why Chromium cannot open a tab now, nil when it can (or may still
     /// start: idle or loading).
     public var unavailableReason: CEFUnavailableReason? {
+        // A second copy never starts Chromium (`CEFSecondCopy`): a pack still downloading is not why its tabs wait,
+        // and they must not open in WebKit or start a second download into the store the first copy uses.
+        if CEFRuntime.shared.refusedAsSecondCopy { return .profileInUse }
         if let pending = runtimeSource.unavailableReason { return pending }
         switch CEFRuntime.shared.state {
-        case .failed(let message): return CEFRuntime.shared.refusedAsSecondCopy ? .profileInUse : .startFailed(message)
+        case .failed(let message): return .startFailed(message)
         case .shutDown: return .shutDown
         case .idle, .loading, .ready: return nil
         }

@@ -172,6 +172,30 @@ import Testing
         #expect(stateB.noticeText == nil)
     }
 
+    /// A tab that waits for Chromium keeps its notice past its five seconds (#73193): it fades on screen as any notice
+    /// does, but the tab shown again, or a pane rebuilt for it after its workspace hibernated, says why again.
+    @Test func aNoticeItsTabKeepsUntilResolvedFadesButComesBackWithItsTab() async throws {
+        let clock = ManualClock()
+        let (chrome, window, a) = Self.chrome(clock: clock)
+        let b = BrowserChromeTabHooksTests.tab("b.example")
+        defer {
+            window.close()
+            BrowserPageRetirement(tab: a, chrome: chrome).retire()
+            b.close()
+        }
+        let stateA = BrowserChromeTabState(), stateB = BrowserChromeTabState()
+        chrome.bind(a, state: stateA)
+        stateA.showNotice("waits for Chromium", untilResolved: true)
+        try await Self.advance(clock, by: .seconds(5))
+        #expect(chrome.noticeText == nil, "on screen, it fades after its five seconds")
+        #expect(stateA.noticeText == "waits for Chromium", "its tab keeps it: the page still waits")
+        chrome.bind(b, state: stateB)
+        chrome.bind(a, state: stateA)
+        #expect(chrome.noticeText == "waits for Chromium", "the tab shown again says why again")
+        stateA.hideNotice(saying: "waits for Chromium")
+        #expect(stateA.noticeText == nil, "its condition ended: it goes")
+    }
+
     @Test func aNoticeParkedWithItsTabRestartsWhenTheTabReturns() async throws {
         let clock = ManualClock()
         let (chrome, window, a) = Self.chrome(clock: clock)

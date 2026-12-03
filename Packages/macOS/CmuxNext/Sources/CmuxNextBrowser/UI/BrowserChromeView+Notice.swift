@@ -63,10 +63,12 @@ extension BrowserChromeView {
     private func makeNotice() -> BrowserNoticeView {
         let notice = BrowserNoticeView(clock: pageOverlays.clock)
         notice.onClose = { [weak self] in self?.closeNotice() }
-        // Its time ended: it goes as the close button does (from its tab too), unless another notice took its place since.
+        // Its time ended, unless another notice took its place since: one its tab keeps until its condition ends
+        // (`BrowserChromeTabState.showNotice(_:action:untilResolved:)`) only fades, so a pane that shows the tab again
+        // says it again; any other goes as the close button does, from its tab too.
         notice.onTimeout = { [weak self, weak notice] in
             guard let self, let notice, currentNotice === notice else { return }
-            closeNotice()
+            if let kept = boundState?.notice, kept.untilResolved, kept.text == notice.text { hideNotice() } else { closeNotice() }
         }
         pageOverlays.add(notice)
         notice.alphaValue = 0
