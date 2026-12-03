@@ -469,7 +469,6 @@ final class TabContentCache {
         pageRequests.siteEngines.follow(entry.state, page: page) // browser.siteEngines for the pages it reaches (#45018)
         browsers[key] = entry
         openTabFeed.follow(page, key: key) { [weak self] page in self?.suggestionEngine(forPage: page) }
-        phonePictures?.followFavicon(tab: key) { [weak page] in page?.favicon }
         if let tab = page as? CEFTab {
             (tab.onReadyForKeys, tab.onLaunchMark) = ({ [weak self] in self?.onBrowserReady?(key) }, { DebugTimings.markLaunch($0) }) // ready for keys (a restored page: its document loaded); its launch marks
             tab.onLoadingStopped = { [weak self, weak tab] in
