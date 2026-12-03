@@ -190,6 +190,14 @@ reader) and calls `scrollTo` again once the list shows it.
 An animated scroll rides a spring whose target is read each frame, so rows that land or size themselves on the way retarget it; Reduce Motion makes it a jump. The move is the list's own:
 the shift measure counts it as explained, and the place it ends at is kept.
 
+## Moves the list didn't make
+
+An offset set at rest by no one in the list (a screen's `scrollToItem`, VoiceOver's three-finger page, a
+rig's display link, a UI test's scroll) is the reader's move, as a finger's is: whether the list follows
+its newest row is taken again from where it now is, and the place kept is retaken, so rows that arrive
+next leave the reader where they moved to and no layout pass puts the old place back (I8-3). Tests:
+`PagedListOutsideMoveTests`.
+
 ## Holding updates
 
 - **Off screen.** A list with a screen pushed over it is never diffed (only a text size change or

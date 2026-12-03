@@ -1893,12 +1893,18 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 note(kind, delta)
             }
         } else {
+            // At rest, by no one in the list: a screen's or VoiceOver's scroll, a rig's display link
+            // (I8-3). It is the reader's move: whether the list follows its newest row, and the place
+            // it keeps, are taken again from where it is now, as at the end of a scroll.
             note("n", delta)
+            outsideMove = abs(delta) > 0.01
         }
         pullToRefresh?.scrolled()
         // Only the person's moves decide whether the list follows its newest row: the list's own
         // slide or a correction under a resting finger is not them leaving it.
-        if personMoves {
+        let moved = outsideMove
+        outsideMove = false
+        if personMoves || moved {
             let wasFollowing = followsNewest
             // At the end of the rows shown is the newest row only when the list holds it: a windowed
             // list's newer-edge spinner is not followed (its rows come from disk, not live).
@@ -1909,7 +1915,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         updateAway()
         readAheadIfNear()
+        // The place kept is where the reader moved the list (a layout pass would put back the old one).
+        if moved { takePlace() }
     }
+    /// The scroll step being handled moved the offset at rest by no one in the list (``scrollViewDidScroll(_:)``).
+    private var outsideMove = false
 
     /// The row being read, by a hit test at the reader's top edge (cheap enough for every scroll step):
     /// the row there, or the row after it when the top edge cuts it and that row's top shows, as
