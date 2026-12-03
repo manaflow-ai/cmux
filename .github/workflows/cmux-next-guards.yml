@@ -555,7 +555,14 @@ jobs:
         run: |
           # The job ends at 15 minutes; the group gets 13 of them (--deadline: a mini has no GNU timeout), so a stuck
           # step ends in a "timed out" verdict instead of a cancelled job.
-          scripts/ci/guards-local.sh --no-stamp --keep-going --jobs "$(getconf _NPROCESSORS_ONLN)" --group release-notary --deadline 780 --results "$RUNNER_TEMP/release-notary.json" || true
+          # A worker per GiB of the slot's memory, at most one per core. A cmux-linux slot sees every host thread under
+          # a small cgroup memory.max: 96 workers on a 96-thread slot capped at 8 GiB (job 143801484124) and at 2 GiB
+          # (job 143704540939) ran into the 780 s deadline with steps unfinished, where 8 workers on 8 cores finish
+          # all 146 steps in 195 s, peaking at about 1 GiB over idle (run 47000909947). env -u: the script answers a
+          # set CARGO_BUILD_JOBS as is, and that is cargo's count, not this one.
+          workers=$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job 1 --max "$(getconf _NPROCESSORS_ONLN)") \
+            && [ -n "$workers" ] || workers=$(getconf _NPROCESSORS_ONLN)
+          scripts/ci/guards-local.sh --no-stamp --keep-going --jobs "$workers" --group release-notary --deadline 780 --results "$RUNNER_TEMP/release-notary.json" || true
           python3 scripts/ci/guards_new_reds.py --tip "$RUNNER_TEMP/release-notary.json"
 
   # ci-guards.yml's `ci` group (workflow lints, hook trust, runner and cache policy: scripts/ci/guards-local.sh's
