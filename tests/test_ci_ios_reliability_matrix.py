@@ -432,6 +432,20 @@ class MatrixReportTest(unittest.TestCase):
             elif "held" in c:
                 self.assertNotIn(name, names, f"{c['id']}: {name} is back; set gate to true and drop held")
 
+    def test_each_workflow_test_target_exists_or_is_held(self) -> None:
+        # 2026-12-03: the same revert took tests/scroll_to_display.rs; the nightly's scroll gate ran
+        # `cargo test --test scroll_to_display`, cargo refused the missing target, and the protocol job
+        # went red every night. A `--test NAME` in the workflow either names a file that exists or
+        # holds itself on that file's absence (and so gates again once a replay brings it back).
+        root = matrix.CELLS.parents[2]
+        workflow = (root / ".github/workflows/ios-reliability-matrix.yml").read_text()
+        crates = root / "cmux-next-ios/rust/crates"
+        for crate, target in re.findall(r"-p (\S+) --test (\w+)", workflow):
+            rel = f"crates/{crate}/tests/{target}.rs"
+            if (crates / crate / "tests" / f"{target}.rs").is_file():
+                continue
+            self.assertIn(f"[ ! -f {rel} ]", workflow, f"{rel} is missing and its step does not hold on that")
+
 
 if __name__ == "__main__":
     unittest.main()
