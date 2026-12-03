@@ -43,10 +43,21 @@ def tracked(root: Path) -> set[str]:
     return {p for p in out.decode("utf-8", "replace").split("\0") if p}
 
 
+def regular_path(root: Path, path: str) -> bool:
+    """Inputs in a PR tree must resolve to their own path, including parent directories."""
+    candidate = root.resolve() / path
+    try:
+        return candidate.resolve() == candidate and not candidate.is_symlink()
+    except (OSError, RuntimeError):
+        return False
+
+
 def guards(root: Path = ROOT) -> list[str]:
     """The shell guards ci-guards.yml runs."""
+    if not regular_path(root, WORKFLOW):
+        raise ValueError(f"{WORKFLOW} must be a regular file in the repository")
     text = (root / WORKFLOW).read_text(encoding="utf-8")
-    return sorted({g for g in GUARD.findall(text) if (root / g).is_file()})
+    return sorted({g for g in GUARD.findall(text) if regular_path(root, g) and (root / g).is_file()})
 
 
 # A spelled path no file has yet still counts under these trees, when it names a file (an extension): the pull
@@ -74,10 +85,9 @@ def reads(root: Path = ROOT, files: set[str] | None = None) -> dict[str, set[str
 
     def of(path: str) -> set[str]:
         if path not in cache:
-            try:
-                cache[path] = spelled((root / path).read_text(encoding="utf-8", errors="replace"), files)
-            except OSError:
-                cache[path] = set()
+            source = root / path
+            cache[path] = (spelled(source.read_text(encoding="utf-8", errors="replace"), files)
+                           if regular_path(root, path) and source.is_file() else set())
         return cache[path]
 
     out: dict[str, set[str]] = {}
@@ -118,11 +128,17 @@ def changed_paths(paths_file: str | None) -> list[str]:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--paths-file", default=os.environ.get("CI_PATHS_FILE"))
+    parser.add_argument("--root", type=Path, default=ROOT, help="repository to regenerate with --write")
     parser.add_argument("--write", action="store_true", help=f"regenerate {INPUTS} from the guards")
     parser.add_argument("--list", action="store_true", help="print the selection, run nothing")
     args = parser.parse_args(argv)
     if args.write:
-        (ROOT / INPUTS).write_text(render(), encoding="utf-8")
+        output = args.root / INPUTS
+        if not regular_path(args.root, INPUTS):
+            parser.error(f"{INPUTS} must be a regular file in the repository")
+        rendered = render(args.root)
+        if not output.is_file() or output.read_text(encoding="utf-8") != rendered:
+            output.write_text(rendered, encoding="utf-8")
         return 0
     files = changed_paths(args.paths_file)
     chosen = select(files)

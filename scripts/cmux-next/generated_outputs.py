@@ -83,6 +83,10 @@ CAPABILITY_INPUTS = (
     r"|scripts/cmux-next/tests/daemon-capabilities-fresh\.test\.sh$"
 )
 
+# The generator follows shell sources under tests/ and scripts/, starting from ci-guards.yml.
+SHELL_GUARD_INPUTS = (r"\.github/workflows/ci-guards\.yml$|(?:tests|scripts)/.*\.(?:sh|bash)$"
+                      r"|scripts/ci/shell_guards_reading_changes\.py$")
+
 # An input regex that no path matches: only the base autofix writes the output.
 BOT_ONLY = r"(?!)"
 
@@ -94,6 +98,8 @@ OUTPUTS: tuple[tuple[tuple[str, ...], str, str], ...] = (
     # added a target. The base autofix regenerates it after each merge.
     (("Packages/macOS/CmuxNext/ci-target-graph.json",), BOT_ONLY,
      "scripts/cmux-next/ci-target-graph.py; only the base autofix writes it"),
+    (("ci/shell-guard-reads.txt",), SHELL_GUARD_INPUTS,
+     "scripts/ci/shell_guards_reading_changes.py --write (the autofix)"),
     (("plans/cmux-next/daemon-capabilities.json",), CAPABILITY_INPUTS,
      "scripts/cmux-next/check-daemon-capabilities-fresh.py --write (the autofix)"),
     (("plans/cmux-next/action-surfaces.json", "plans/cmux-next/action-catalog.json",

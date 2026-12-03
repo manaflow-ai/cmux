@@ -122,6 +122,7 @@ main() {
     case "$1" in
       Packages/macOS/CmuxNext/ci-target-graph.json | plans/cmux-next/daemon-capabilities.json | cmux-tui/bindings/* | scripts/lint-namespace-types-ratchet.txt \
         | clients/ts/cloud/* | cmux-tui/crates/cmux-cloud-wire/src/generated/*) return 0 ;;
+      ci/shell-guard-reads.txt) return 0 ;;
       # The docs reference pages (base-autofix.sh step 1e1) follow the exports, as the docs shortcuts do.
       web/data/next-docs/settings-reference.generated.json) ((actions_current && settings_current)) ;;
       web/data/next-docs/*.generated.json) ((actions_current)) ;;

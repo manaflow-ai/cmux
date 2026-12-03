@@ -4,7 +4,7 @@
 # commit and never sees the push token.
 #
 # The workflow's Changed areas step decides the repairs (GRAPH, STRINGS, SDK, CAPABILITIES, SHORTCUTS, APPHOST,
-# ACTIONS, SETTINGS, RATCHETS, CLOUD, LOCKS, ACPMUXIR, PHONEAPI, IOSFFI, FMT, CLIPPY: true or false); the Mac job hands on its verdicts
+# ACTIONS, SETTINGS, RATCHETS, CLOUD, LOCKS, ACPMUXIR, PHONEAPI, IOSFFI, SHELLGUARD, FMT, CLIPPY: true or false); the Mac job hands on its verdicts
 # (EXPORTS_VERIFIED, SETTINGS_VERIFIED) and its exports (EXPORTS_DIR, when it made any); the
 # webviews-fmt job hands on WEBVIEWS_PATCH, and the clippy-fix job its cargo clippy --fix (CLIPPY_FIX_DIR). The CI target graph is dumped from REPO's own manifest
 # in the pinned Swift 6.2 Linux container (ci-target-graph.py).
@@ -114,6 +114,7 @@ fi
 [[ "${ACPMUXIR:-}" == true ]] && args+=(--acpmux-ir)
 [[ "${PHONEAPI:-}" == true ]] && args+=(--phone-api)
 [[ "${IOSFFI:-}" == true ]] && args+=(--ios-ffi)
+[[ "${SHELLGUARD:-}" == true ]] && args+=(--shell-guard-reads)
 [[ "${FMT:-}" == true ]] || args+=(--no-fmt)
 # CLIPPY_FIX_DIR: the clippy-fix job's result at this commit (cmux-next-base-autofix.yml): its "fixed:"/"left:" lines
 # (clippy.txt) and its edits (clippy.patch). That job runs on a cmux-linux pool runner, where the base's clippy build

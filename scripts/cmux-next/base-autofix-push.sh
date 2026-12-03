@@ -98,6 +98,7 @@ output_areas() {
       # Grown from the settings schema by cmux-config's writer (base-autofix.sh 5c).
       schemas/settings/published-keys.txt) echo settings ;;
       "$snapshot") echo settings; echo actions ;;
+      ci/shell-guard-reads.txt) echo shellguard ;;
       web/data/cmux-shortcuts.generated.json) echo shortcuts; echo actions ;;
       # The docs reference pages (base-autofix.sh 1e1): the settings reference from the settings export,
       # the others from the action export. Unclaimed, they never landed on a moved tip while the schema

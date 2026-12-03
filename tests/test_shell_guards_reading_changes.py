@@ -45,6 +45,20 @@ class SelectTests(unittest.TestCase):
                      "scripts/install-zig-ci.sh": "x", "tests/test_b.sh": "true\n"})
         self.assertIn("tests/test_a.sh", dict(step.select(["scripts/install-zig-ci.sh"], root)))
 
+    def test_autofix_reads_the_supplied_tree_without_following_symlinks(self) -> None:
+        root = tree({step.WORKFLOW: WORKFLOW, step.INPUTS: "stale\n",
+                     "tests/test_a.sh": "source tests/lib/helper.bash\nsource tests/lib/linked.bash\n",
+                     "tests/lib/helper.bash": "cat scripts/ci/good.py\n",
+                     "tests/test_b.sh": "true\n"})
+        with tempfile.TemporaryDirectory() as directory:
+            outside = Path(directory) / "outside.bash"
+            outside.write_text("cat scripts/ci/outside.py\n")
+            (root / "tests/lib/linked.bash").symlink_to(outside)
+            subprocess.run([sys.executable, "-I", step.__file__, "--root", str(root), "--write"], check=True)
+        output = (root / step.INPUTS).read_text()
+        self.assertIn("scripts/ci/good.py\n", output)
+        self.assertNotIn("scripts/ci/outside.py\n", output)
+
     def test_a_guard_selects_itself_and_nothing_unrelated(self) -> None:
         root = tree({".github/workflows/ci-guards.yml": WORKFLOW, "tests/test_a.sh": "true\n",
                      "tests/test_b.sh": "cat docs/x.md\n", "docs/x.md": "x", "docs/y.md": "y"})

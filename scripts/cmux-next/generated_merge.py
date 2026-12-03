@@ -138,6 +138,7 @@ REGENERATE: dict[str, Regen] = {
     "managed-relay-catalog": here(in_dir("web", "bun", "tools/generate-managed-iroh-relay-catalog.ts")),
     "app-pack": line("built by `cmux app pack`, which needs a cmux CLI build; no merge host has one"),
     # generated_outputs.py OUTPUTS rows.
+    "ci/shell-guard-reads.txt": here((PY, "scripts/ci/shell_guards_reading_changes.py", "--write")),
     "Packages/macOS/CmuxNext/ci-target-graph.json": autofix("scripts/cmux-next/ci-target-graph.py"),
     "plans/cmux-next/daemon-capabilities.json": autofix(
         "check-daemon-capabilities-fresh.py --write; merges per list as a set", "cmux-capabilities-v1"),
