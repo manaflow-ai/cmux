@@ -15,8 +15,13 @@ extension TabStripView {
     /// nothing out and animates nothing: a script that reorders, renames or moves tabs in
     /// background workspaces costs it no work until it shows, then one sync to the final state
     /// (``syncShown(_:)``; CLAUDE.md "Go past Chrome where cmux is scripted"). A strip whose pane leaves after a close
-    /// keeps the tabs it shows until the pane goes (``TabStripSyncHold``).
-    public func syncFromModel() {
+    /// keeps the tabs it shows until the pane goes, and a strip whose pane's selection waits for its content keeps
+    /// what it shows until the pane shows that content (``TabStripSyncHold``).
+    ///
+    /// - Parameter withContent: The pane installs its selection's content in this turn: a hold for that content
+    ///   ends, so the strip and the content commit in one transaction (L4). Only the pane's show passes true.
+    public func syncFromModel(withContent: Bool = false) {
+        if withContent { syncHold.endContentHold() }
         if syncHold.holds(self, atRest: isAtRest(closing: true)) { return }
         layOutPaneIfOneTabChanged()
         let input = ModelSnapshot(model)
@@ -27,6 +32,15 @@ extension TabStripView {
             if isAtRest(), input.differsOnlyInSelection(from: last) { return syncSelection(input) }
         }
         sync(fromModel: true)
+    }
+
+    /// The pane's new selection shows its content at a later display frame (a cold tab, made within the one-new-surface
+    /// budget): the strip keeps the cells and the highlight it shows until the pane's show syncs it with that content
+    /// (``syncFromModel(withContent:)``). Without it the new tab's cell committed in the key's turn and its content
+    /// one frame or more later. Only a shown strip holds: one out of sight syncs when it shows (``syncShown(_:)``).
+    public func holdUntilContentShows() {
+        guard window != nil, isShownInWindow else { return }
+        syncHold.holdForContent()
     }
 
     /// One tab or more: the pane lays out again, since a one-tab pane's row is no band over its chat
