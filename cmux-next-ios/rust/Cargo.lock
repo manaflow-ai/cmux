@@ -522,6 +522,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
+name = "cmux-action-catalog"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-agent-pane-policy"
 version = "0.1.0"
 dependencies = [
@@ -577,6 +584,18 @@ name = "cmux-felt"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "cmux-layout-reducer"
+version = "0.1.0"
+dependencies = [
+ "cmux-action-catalog",
+ "cmux-motion",
+ "serde",
+ "serde_json",
+ "unicode-normalization",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -671,8 +690,10 @@ dependencies = [
 name = "cmux-mobile-link-ffi"
 version = "0.1.0"
 dependencies = [
+ "cmux-layout-reducer",
  "cmux-mobile-host",
  "cmux-mobile-link",
+ "cmux-mobile-workspaces-list",
  "cmux-rd-core",
  "cmux-rd-engine",
  "cmux-rd-ffi",
@@ -691,6 +712,19 @@ dependencies = [
  "url",
  "uuid",
 ]
+
+[[package]]
+name = "cmux-mobile-workspaces-list"
+version = "0.1.0"
+dependencies = [
+ "cmux-layout-reducer",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cmux-motion"
+version = "0.1.0"
 
 [[package]]
 name = "cmux-rd-core"
