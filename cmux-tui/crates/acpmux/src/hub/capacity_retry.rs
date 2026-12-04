@@ -42,10 +42,9 @@ impl Hub {
             return;
         }
         let signed_out = crate::turn_errors::is_route_account_signed_out(error);
-        if !signed_out
-            && !(crate::turn_errors::transient_cause(error) == Some("capacity")
-                || (error.is_empty() && matches!(status, Some(503 | 529))))
-        {
+        let capacity = crate::turn_errors::transient_cause(error) == Some("capacity")
+            || (error.is_empty() && matches!(status, Some(503 | 529)));
+        if !(signed_out || capacity) {
             return;
         }
         let limit = if signed_out { 1 } else { MAX_CAPACITY_RETRIES };
