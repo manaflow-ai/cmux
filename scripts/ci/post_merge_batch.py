@@ -574,15 +574,36 @@ def list_runs(repo: str, branch: str, api=None, before: int = 0, batches: int = 
     return out
 
 
+# A run's jobs are read this many a page, at most JOBS_MAX in all. GitHub answers a full page of a big batch run's
+# jobs (their steps included) with HTTP 502 every time: from 2026-12-03 every tick failed reading batch run
+# 47012618671's (135 jobs) at per_page=100 while per_page=50 answered, so no batch started for over a day and the
+# kit's base reds went unjudged. A page that still fails that way is read again in halves, down to JOBS_PAGE_MIN.
+JOBS_PAGE = 50
+JOBS_PAGE_MIN = 10
+JOBS_MAX = 500
+
+
 def run_jobs(repo: str, run_id: int, api=None) -> list[dict]:
     api = api or gh_api  # looked up per call, so a test's patch of gh_api reaches it
+    size = JOBS_PAGE
+    while True:
+        try:
+            return _run_jobs_paged(repo, run_id, api, size)
+        except RuntimeError as error:
+            if size <= JOBS_PAGE_MIN or not TRANSIENT_READ.search(str(error)):
+                raise
+            size = max(JOBS_PAGE_MIN, size // 2)
+            print(f"run {run_id}'s jobs: {str(error)[-120:]}; reading {size} a page", file=sys.stderr)
+
+
+def _run_jobs_paged(repo: str, run_id: int, api, size: int) -> list[dict]:
     jobs: list[dict] = []
     page = 1
     while True:
-        data = api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={page}") or {}
+        data = api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page={size}&page={page}") or {}
         batch = list(data.get("jobs") or [])
         jobs += batch
-        if len(batch) < 100 or page >= 5:
+        if len(batch) < size or page * size >= JOBS_MAX:
             return jobs
         page += 1
 
