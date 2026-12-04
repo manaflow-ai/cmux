@@ -210,9 +210,11 @@ export function UserBubble({
       <ForkButton onFork={() => undefined} unavailable={t("turn.forkLatestOnly")} />
     ) : null;
   // A prompt whose turn has not ended yet gets Edit and Fork when it ends (editPrompt.ts: both read
-  // the turn summary after it). Their places are kept from the send, so the row never widens and
-  // Copy never jumps left as the turn ends (snappy-bench `compaction`: a `/compact` turn ends within
-  // its watch).
+  // the turn summary after it). Until then they draw dimmed in their places and say why, so the row
+  // never widens and Copy never jumps left as the turn ends (snappy-bench `compaction`: a `/compact`
+  // turn ends within its watch), and the row's last glyph still ends on the bubble's edge. Their
+  // places were invisible boxes before, which left the shown age and Copy two buttons short of the
+  // bubble's edge under every prompt of a running turn (https://github.com/manaflow-ai/cmux/issues/74115).
   const awaitsTurn = own === undefined && !row.failed && !row.queued;
   const keepsEdit =
     awaitsTurn && through === undefined && edit !== undefined && row.steer === undefined && Boolean(row.text);
@@ -343,9 +345,9 @@ export function UserBubble({
                       <Pencil size={ROW_ICON} />
                     </button>
                   )}
-                  {keepsEdit && <ReservedAction />}
+                  {keepsEdit && <UnavailableEdit reason={t("turn.afterTurnEnds")} />}
                   {forkButton}
-                  {keepsFork && <ReservedAction />}
+                  {keepsFork && <ForkButton onFork={() => undefined} unavailable={t("turn.afterTurnEnds")} />}
                   <RewindButton rowId={row.id} />
                   <PinButton rowId={row.id} bookmark />
                 </>
@@ -373,9 +375,22 @@ function shownSkills(row: AcpmuxRow, skills: SkillCatalog): AcpmuxRow {
   };
 }
 
-/// An action's place, kept until the action arrives: a compact icon button's box, unseen and inert.
-function ReservedAction() {
-  return <span className="cv-iconbtn cv-iconbtn--compact cv-iconbtn--reserved" aria-hidden="true" />;
+/// Edit before it can be used: the Edit button's box and glyph, dimmed, its tooltip saying why
+/// (`reason`), as ForkButton's `unavailable` draws Fork. Nothing happens on a click.
+function UnavailableEdit({ reason }: { reason: string }) {
+  const t = useT();
+  return (
+    <button
+      type="button"
+      className="cv-iconbtn cv-iconbtn--compact cv-message-edit"
+      aria-label={`${t("message.edit")}: ${reason}`}
+      title={reason}
+      aria-disabled="true"
+      data-edit-state="unavailable"
+    >
+      <Pencil size={ROW_ICON} />
+    </button>
+  );
 }
 
 function UserFooter({
