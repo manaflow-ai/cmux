@@ -92,6 +92,18 @@ billing on, the lint's subscription rules apply once the judged sources use Stor
 | `metadata.subscription-terms` | 3.1.2 | no store description links the Terms of Use (EULA) |
 | `iap.review-notes` | 2.1(b) | billing off (`BillingGate`): the lane's notes promise "Plan", "Subscribe", "Restore Purchases", "Manage Subscription", the Sandbox or in-app purchases. Billing on: `review-notes-asc.txt` says the app sells nothing, or never names "Plan", "Restore Purchases", "Manage Subscription" or the Sandbox (the 2026-11-07 "could not locate the in-app purchases"). Lane internal-submission reads `review-notes-asc-internal.txt`; when the sources list its bundle (`dev.cmux.app.internal`) in `appsWithoutSubscriptions`, the rule inverts (the notes must name "Plan" and promise no "Subscribe", "Restore Purchases", "Manage Subscription" or Sandbox) and `iap.restore`, `iap.disclosure`, `iap.manage` and `metadata.subscription-terms` do not apply |
 
+Coming Soon (the App Store pause, `ComingSoonGate`, `reviewer-setup.md` "Coming Soon")
+cannot turn the reviewer path red: the gate's UI tests run a Debug build with the mock
+account, and a developer build never reads the remote flag
+`ios-coming-soon-enabled-release` unless the developer switch `coming-soon` says
+`remote` (Rust `coming_soon_fetches`, `coming_soon_shows`), so the switch's default
+`off` is the app whatever production's flag is. In shipping builds the App Review demo
+account is exempt (its server-written `cmuxReviewDemoContent` metadata or its address),
+and Coming Soon's "Sign In" opens the usual sign-in screen, so a reviewer who meets it
+signed out still reaches the app. `UITests/ComingSoonUITests.swift` covers flag off, flag
+on, flag on with the demo account (signed in, and signing in through Coming Soon), an
+offline launch with a stored answer and a first launch offline.
+
 The rules the common-rejections mapping added (Leo, 2026-11-22: "THERE ARE
 ENTIRE REPOS THAT WE CAN MAP FUCKING COMMON REJECTIONS AND APPLY SHIT TO OUR IOS
 APP"):

@@ -17,6 +17,8 @@ struct CmuxMobileApp: App {
     @UIApplicationDelegateAdaptor(CmuxMobileAppDelegate.self) private var appDelegate
     @State private var auth: CmuxMobileAuthModel
     @Environment(\.scenePhase) private var scenePhase
+    /// DEBUG `devswitch.coming-soon` (``ComingSoonGate``); release builds ignore it.
+    @AppStorage(ComingSoonGate.switchKey) private var comingSoonSwitch: String?
 
     init() {
         // Launch to first interaction (LaunchMarks): dyld, static initializers and UIKit's start end here.
@@ -47,6 +49,9 @@ struct CmuxMobileApp: App {
         // value is stored so a later Settings pick or `cmux-dev://switch` link is not hidden behind it.
         DevSwitches.prepareAtLaunch()
         #endif
+        // The App Store pause (Coming Soon): its flag request leaves now, before the first frame;
+        // the last stored answer applies at once and the launch never waits past 1.5 s for it.
+        ComingSoonGate.shared.start()
         // The build's dev tag (Info.plist CmuxMobileDevTag, Debug configuration only): its cloud
         // requests carry `X-Cmux-Build-Space: dev:<slug>` so dev builds never share cloud data. A
         // Debug build (not Demo, which pairs with nightly Macs) without a usable tag refuses every
@@ -122,7 +127,9 @@ struct CmuxMobileApp: App {
             .modifier(ChiefCallCover(
                 controller: ChiefVoice.controller,
                 scenePhase: scenePhase,
-                accountID: auth.isSignedIn ? auth.user?.id : nil
+                // Coming Soon covers the app: the Action Button's Chief call waits as if signed out.
+                accountID: auth.isSignedIn && !ComingSoonGate.shared.shows(exempt: auth.isReviewDemo, devSwitch: comingSoonSwitch)
+                    ? auth.user?.id : nil
             ))
             #if DEBUG
             // Rig: `-cmux-mobile-run-intent new-agent-chat` with CMUX_MOBILE_INTENT_MESSAGE runs the

@@ -16,6 +16,7 @@ use tokio::runtime::Runtime;
 
 mod browser;
 mod classic_leftovers;
+mod coming_soon;
 mod link_side;
 mod terminal_chat;
 mod terminal_prediction;

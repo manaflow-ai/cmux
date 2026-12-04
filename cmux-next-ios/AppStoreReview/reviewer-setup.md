@@ -49,6 +49,37 @@ purchases included, works on the demo account alone.
 Every quoted label must be a string the release app shows; the test reads the
 app source to check.
 
+## Coming Soon (the App Store pause)
+
+The app can show "Coming soon" instead of itself until launch: the remote flag
+`ios-coming-soon-enabled-release` (PostHog, read through cmux.com's
+`/api/client-config`; registry `web/app/lib/feature-flags.ts`). It is off by
+default and while the flag does not exist. The decision is Rust's
+(`cmux-mobile-link-ffi` `coming_soon.rs`); `ComingSoonGate` (CmuxMobileLive)
+fetches it at launch with a 1.5 s timeout and stores the last answer, so an
+offline launch uses the last answer and a first launch with no network is off.
+
+The demo account is exempt, so a review never meets a paused app:
+
+- The exemption is the account, decided by the server: Stack's read-only
+  `cmuxReviewDemoContent` metadata (`CMUXAuthUser.demonstrationContentEnabled`,
+  which no client can set), or the demo account's address
+  (`CmuxMobileAuthModel.isReviewDemoAccount`). Signed in to it, the app opens
+  as usual whatever the flag says.
+- Coming Soon covers sign-in too, so a signed-out reviewer is never stuck:
+  it has "Already have access?" and "Sign In" at the bottom, which opens the
+  usual sign-in screen (with Back). After signing in with the demo account
+  the app opens; any other account sees Coming Soon again, with its address
+  and "Sign Out".
+- Turn the flag on only after the version is approved. Turning it on during
+  a review is safe for the demo account, but the notes do not walk the
+  reviewer through "Sign In" on Coming Soon. If the flag must be on during a
+  review, add that one step to the notes first and say why (2.3.1: every
+  feature the reviewer can meet is described in the notes).
+- DEBUG and Demo builds (the App Review gate's UI tests, every fleet UI
+  test) never read the production flag: the developer switch `coming-soon`
+  is `off` unless set to `on` or `remote`.
+
 ## Before a submission
 
 - The demo account is set up as `cloud-chief-review-account.md` says: it exists in
@@ -56,6 +87,8 @@ app source to check.
   works. If it is not, Home says "Chief isn't available on this account." and the
   reviewer has nothing to message.
 - The demo account email and contact are filled in App Store Connect.
+- The Coming Soon flag (`ios-coming-soon-enabled-release`) is off for the
+  review, or the notes name Coming Soon's "Sign In" (above).
 - The demo account can buy in the Sandbox: production's
   `APPLE_IAP_SANDBOX_ACCOUNT_EMAILS` lists `cmux-rev-0e6ba145@mailinator.com`
   and that account's email is verified (`docs/billing/ios-in-app-purchases.md`,
