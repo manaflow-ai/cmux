@@ -66,7 +66,8 @@ import Testing
     static let pages = [
         "CmuxMobileTerminal/TerminalTabPage.swift", "CmuxMobileTerminal/TerminalScreen.swift",
         "CmuxMobileTerminal/TerminalConnectingView.swift", "CmuxMobileWorkspaces/TerminalTabContent.swift",
-        "CmuxMobileWorkspaces/WorkspaceTabsSource.swift", "CmuxMobileShell/GhosttyTerminalTabContent.swift",
+        "CmuxMobileWorkspaces/WorkspaceTabsSource.swift", "CmuxMobileWorkspaces/WorkspaceTabPage.swift",
+        "CmuxMobileShell/GhosttyTerminalTabContent.swift",
         "CmuxMobileAgentChat/AgentSessionDirectory.swift", "CmuxMobileAgentChat/AgentChatScreen.swift",
     ]
 
@@ -87,7 +88,7 @@ import Testing
     /// terminal content alone (`terminalPage`), never an `.overlay` with a message and a button.
     @Test func theTerminalPageHasNothingOverIt() throws {
         let files = try Self.surfaceCode()
-        let source = try #require(files.first { $0.path == "CmuxMobileWorkspaces/WorkspaceTabsSource.swift" })
+        let source = try #require(files.first { $0.path == "CmuxMobileWorkspaces/WorkspaceTabPage.swift" })
         let start = try #require(source.code.range(of: "private func terminalPage("))
         let rest = source.code[start.upperBound...]
         let end = try #require(rest.range(of: "\n    }\n"))
