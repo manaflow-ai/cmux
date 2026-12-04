@@ -360,7 +360,7 @@ struct DemoDriver {
             shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
         case "start-on-send":
             // An agent tab no one sent a message in (I28): the phone's first message starts its
-            // chat on a scripted Mac (`CMUX_MOBILE_START_SCRIPT`: bound, home, above-home, offline, fail,
+            // chat on a scripted Mac (`CMUX_MOBILE_START_SCRIPT`: bound, trust, home, above-home, offline, fail,
             // older), then the chat runs on the demo agent (AgentChatStartOnSendUITests).
             let script = DemoStartScript(ProcessInfo.processInfo.environment["CMUX_MOBILE_START_SCRIPT"] ?? "bound")
             AgentSessionDirectory.shared.makeSource = { summary in script.source(for: summary) }
@@ -1419,6 +1419,7 @@ final class DemoStartScript {
         let seconds = Double(ProcessInfo.processInfo.environment["CMUX_MOBILE_START_PAUSE"] ?? "") ?? 2
         pause = .milliseconds(Int(seconds * 1000))
         switch script {
+        case "trust": answers = [.untrusted(cwd: "/Users/demo/Projects/cmux"), .bound(session: "demo-session")]
         case "offline": answers = [.offline, .offline, .offline, .bound(session: "demo-session")]
         case "stay-offline": answers = Array(repeating: .offline, count: 400)
         case "home": answers = [.homeUnconfirmed(cwd: "/Users/demo"), .bound(session: "demo-session")]
@@ -1442,6 +1443,7 @@ final class DemoStartScript {
                 }
                 return answers.isEmpty ? .bound(session: "demo-session") : answers.removeFirst()
             },
+            trust: { _, _ in try await Task.sleep(for: .milliseconds(300)) },
             sessionSource: { [self] _ in
                 let session = DemoBoundSession(inner: MockAgentSession(summary: summary, richFirstTurn: true, history: false))
                 bound[tab] = session

@@ -4,8 +4,8 @@ import XCTest
 /// An agent tab no one sent a message in now starts from the phone's first message
 /// (`-cmux-mobile-demo start-on-send`, a scripted Mac's `agent-session-start`, then the demo
 /// agent): the message shows at once with "Starting Claude…", the chat streams, and its approval
-/// is answered on the phone. The other scripts cover the home-folder question, a folder above
-/// home and a failed start (the draft comes back), an offline Mac and an older Mac. Every state is captured light and dark.
+/// is answered on the phone. The other scripts cover the folder-trust ask, a failed start (the
+/// draft comes back), an offline Mac and an older Mac. Every state is captured light and dark.
 final class AgentChatStartOnSendUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -32,6 +32,24 @@ final class AgentChatStartOnSendUITests: XCTestCase {
             allow.tap()
             XCTAssertTrue(allow.waitForNonExistence(timeout: 20), "the approval is answered\n\(app.debugDescription)")
             attach(app, "approval-answered-\(mode)")
+            app.terminate()
+        }
+    }
+
+    @MainActor
+    func testAnUntrustedFolderIsTrustedFromThePhone() {
+        for dark in [false, true] {
+            let app = launch("trust", dark: dark)
+            let mode = dark ? "dark" : "light"
+            send("Read the README", in: app)
+            let trust = app.buttons["Trust"].firstMatch
+            XCTAssertTrue(trust.waitForExistence(timeout: 20), "the folder-trust ask shows\n\(app.debugDescription)")
+            XCTAssertTrue(text(app, "Trust cmux?").exists, "it names the folder\n\(app.debugDescription)")
+            attach(app, "trust-ask-\(mode)")
+            trust.tap()
+            XCTAssertTrue(trust.waitForNonExistence(timeout: 10), "the ask is answered")
+            XCTAssertTrue(text(app, "Starting Claude").waitForNonExistence(timeout: 30), "the chat starts after Trust\n\(app.debugDescription)")
+            attach(app, "trusted-streaming-\(mode)")
             app.terminate()
         }
     }

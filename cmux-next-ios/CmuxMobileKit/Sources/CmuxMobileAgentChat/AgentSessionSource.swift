@@ -333,6 +333,9 @@ public protocol AgentSessionSource: AnyObject {
     func replayRecording() async throws -> AgentReplayRecording
     /// A chat that only shows (a replay): no marks, no retries.
     var isReadOnly: Bool { get }
+    /// The Mac serves this phone under the Mac app's own rules (acpmux `appRules`): the mode
+    /// menu offers every mode the Mac's composer does. Read when the modes are listed.
+    var offersEveryMode: Bool { get }
 }
 
 extension AgentSessionSource {
@@ -343,6 +346,7 @@ extension AgentSessionSource {
     public var isStarting: Bool { false }
     public var awaitsFirstPrompt: Bool { false }
     public var isOffline: Bool { false }
+    public var offersEveryMode: Bool { false }
 }
 
 extension AgentSessionSource {

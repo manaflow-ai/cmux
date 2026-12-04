@@ -16,11 +16,10 @@ private let startLog = Logger(subsystem: "dev.cmux.mobile", category: "agent-sta
 ///   (``Hooks/start``, `agent-session-start`). The queued messages then go to that session
 ///   under their own prompt ids (acpmux runs an id once), and the coordinator rebuilds the
 ///   chat on the session's source once the Mac's tree lists the binding.
-/// - The home folder itself asks the Mac's own "Start in your home folder?" in the chat (the
-///   permission bar); Use Home Folder starts again with it confirmed.
-/// - A folder no agent was trusted in yet: the messages come back, to trust it on the Mac.
+/// - A folder no agent was trusted in yet asks "Trust <folder>?" in the chat (the permission
+///   bar), answered with `acp.trust.set` as the Mac's pane does; Trust starts again.
 /// - The Mac offline: the messages wait ("Waiting for <Mac>…") and go once it is back. A start
-///   that fails, Don't Start, Stop, or a Mac too old to start it: every waiting message comes
+///   that fails, Don't Trust, Stop, or a Mac too old to start it: every waiting message comes
 ///   back to the composer with why. None is ever dropped.
 @MainActor
 public final class StartOnSendAgentSource: AgentSessionSource {
@@ -29,15 +28,19 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         /// `agent-session-start` for this tab; `homeConfirmed` once the person said yes to
         /// starting in the home folder itself.
         public var start: @MainActor (_ homeConfirmed: Bool) async throws -> AppTabStartResult
+        /// The person's trust answer for a folder.
+        public var trust: @MainActor (_ cwd: String, _ trusted: Bool) async throws -> Void
         /// The bound session's source, where the queued messages go.
         public var sessionSource: @MainActor (_ session: String) -> (any AgentSessionSource)?
         /// Waits, bounded, until the Mac can take a start again; false when it did not come back.
         public var waitForMac: @MainActor () async -> Bool
 
         public init(start: @escaping @MainActor (_ homeConfirmed: Bool) async throws -> AppTabStartResult,
+                    trust: @escaping @MainActor (_ cwd: String, _ trusted: Bool) async throws -> Void,
                     sessionSource: @escaping @MainActor (_ session: String) -> (any AgentSessionSource)?,
                     waitForMac: @escaping @MainActor () async -> Bool) {
             self.start = start
+            self.trust = trust
             self.sessionSource = sessionSource
             self.waitForMac = waitForMac
         }
@@ -56,6 +59,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         case idle
         case starting
         case waitingForMac
+        case askingTrust(cwd: String, askID: String)
         case askingHome(cwd: String, askID: String)
         case bound(session: String)
     }
@@ -73,7 +77,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
     private(set) var phase: Phase = .idle
     private var running: Task<Void, Never>?
     private var continuations: [AsyncStream<AgentSessionEvent>.Continuation] = []
-    private var asks = 0
+    private var trustAsks = 0
     /// The person said yes to "Start in your home folder?"; every later start says so.
     private var homeConfirmed = false
     /// The bound session's source, kept until the rebuilt chat holds it.
@@ -102,7 +106,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         switch phase {
         case .starting: AgentStartCopy.starting(summary.agentName)
         case .waitingForMac: AgentStartCopy.waiting(macName)
-        case .idle, .askingHome, .bound: nil
+        case .idle, .askingTrust, .askingHome, .bound: nil
         }
     }
 
@@ -131,6 +135,8 @@ public final class StartOnSendAgentSource: AgentSessionSource {
             enqueue(Waiting(text: text, attachments: attachments, promptID: promptID, at: Date()))
         case .respondPermission(let permissionID, let optionID):
             switch phase {
+            case .askingTrust(let cwd, let askID) where askID == permissionID:
+                answerTrust(cwd: cwd, askID: askID, trusted: optionID == Self.trustOptionID)
             case .askingHome(_, let askID) where askID == permissionID:
                 answerHome(askID: askID, start: optionID == Self.useHomeOptionID)
             default:
@@ -207,8 +213,10 @@ public final class StartOnSendAgentSource: AgentSessionSource {
                 handOver(to: session)
                 return
             case .untrusted(let cwd):
-                let folder = (cwd as NSString).lastPathComponent
-                giveBack(AgentStartCopy.notTrusted(folder.isEmpty ? cwd : folder))
+                trustAsks += 1
+                let askID = "folder-trust-\(trustAsks)"
+                setPhase(.askingTrust(cwd: cwd, askID: askID))
+                emit(.permissionRequest(trustAsk(cwd: cwd, id: askID)))
                 return
             case .homeUnconfirmed(let cwd):
                 if homeConfirmed {
@@ -216,8 +224,8 @@ public final class StartOnSendAgentSource: AgentSessionSource {
                     giveBack(AgentStartCopy.failed(AgentStartCopy.homeTitle))
                     return
                 }
-                asks += 1
-                let askID = "folder-home-\(asks)"
+                trustAsks += 1
+                let askID = "folder-home-\(trustAsks)"
                 setPhase(.askingHome(cwd: cwd, askID: askID))
                 emit(.permissionRequest(homeAsk(cwd: cwd, id: askID)))
                 return
@@ -254,6 +262,23 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         if let first = sending.first { emit(.startState(turnId: first.turnID, label: nil)) }
     }
 
+    private func answerTrust(cwd: String, askID: String, trusted: Bool) {
+        emit(.permissionDecision(permissionId: askID, optionId: trusted ? Self.trustOptionID : Self.dontTrustOptionID))
+        let folder = (cwd as NSString).lastPathComponent
+        setPhase(.starting)
+        running = Task {
+            do {
+                try await hooks.trust(cwd, trusted)
+            } catch {
+                running = nil
+                giveBack(AgentStartCopy.failed(UserFacingError.message(error)))
+                return
+            }
+            running = nil
+            if trusted { kick() } else { giveBack(AgentStartCopy.notTrusted(folder.isEmpty ? cwd : folder)) }
+        }
+    }
+
     private func answerHome(askID: String, start: Bool) {
         emit(.permissionDecision(permissionId: askID, optionId: start ? Self.useHomeOptionID : Self.dontStartOptionID))
         guard start else {
@@ -268,6 +293,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
     /// The question open in the chat now, if any.
     private var openAsk: ACPPermissionRequest? {
         switch phase {
+        case .askingTrust(let cwd, let askID): trustAsk(cwd: cwd, id: askID)
         case .askingHome(let cwd, let askID): homeAsk(cwd: cwd, id: askID)
         case .idle, .starting, .waitingForMac, .bound: nil
         }
@@ -300,8 +326,10 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         for continuation in continuations { continuation.yield(event) }
     }
 
-    // MARK: The home folder ask
+    // MARK: The trust ask
 
+    static let trustOptionID = "trust"
+    static let dontTrustOptionID = "dont-trust"
     static let useHomeOptionID = "use-home"
     static let dontStartOptionID = "dont-start"
 
@@ -313,5 +341,17 @@ public final class StartOnSendAgentSource: AgentSessionSource {
             ACPPermissionOption(id: Self.useHomeOptionID, name: AgentStartCopy.useHome, kind: .allowOnce),
             ACPPermissionOption(id: Self.dontStartOptionID, name: AgentStartCopy.dontStart, kind: .rejectOnce),
         ], cwd: cwd, heading: AgentStartCopy.homeTitle)
+    }
+
+    /// "Trust <folder>?" as a permission ask on the chat's opening turn.
+    func trustAsk(cwd: String, id: String) -> ACPPermissionRequest {
+        let folder = (cwd as NSString).lastPathComponent
+        let body = AgentStartCopy.trustBody(macName)
+        let call = ACPToolCall(id: id, title: body, kind: .other, status: .pending, content: [.content(.text(body))],
+                               locations: [.init(path: cwd)])
+        return ACPPermissionRequest(id: id, toolCall: call, options: [
+            ACPPermissionOption(id: Self.trustOptionID, name: AgentStartCopy.trust, kind: .allowOnce),
+            ACPPermissionOption(id: Self.dontTrustOptionID, name: AgentStartCopy.dontTrust, kind: .rejectOnce),
+        ], cwd: cwd, heading: AgentStartCopy.trustTitle(folder.isEmpty ? cwd : folder))
     }
 }

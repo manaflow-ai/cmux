@@ -531,8 +531,11 @@ extension ACPMode {
     /// Mac covers it (acpmux `initialize` `_meta.acpmux.fullAccess`), so the harness's Full
     /// access mode (`bypassPermissions`, `agent-full-access`) is offered too. acpmux still
     /// decides each switch by that setting; the menu only stops hiding the mode.
-    public static func phoneChoices(_ modes: [ACPMode], current: String?, fullAccess: Bool = false) -> [ACPMode] {
-        modes.filter { phoneModeIDs.contains($0.id) || $0.id == current || (fullAccess && isFullAccess($0.id)) }
+    /// `appRules`: the Mac's acpmux serves this phone under the Mac app's own rules, so the
+    /// phone offers every mode the Mac's composer does.
+    public static func phoneChoices(_ modes: [ACPMode], current: String?, fullAccess: Bool = false, appRules: Bool = false) -> [ACPMode] {
+        if appRules { return modes }
+        return modes.filter { phoneModeIDs.contains($0.id) || $0.id == current || (fullAccess && isFullAccess($0.id)) }
     }
 
     /// The markers of cmux-tui/spec/full-access-modes.json, the rule acpmux (`hub/start_mode.rs`)

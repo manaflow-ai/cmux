@@ -1,7 +1,7 @@
 import Foundation
 
 /// The words of a chat the phone starts itself (an agent tab no one sent a message in yet):
-/// its working row while it starts, the home-folder question, and why a message came back.
+/// its working row while it starts, the folder-trust ask, and why a message came back.
 public enum AgentStartCopy {
     /// "Starting Claude…": the first message's working row while the Mac starts the agent.
     public static func starting(_ agent: String) -> String {
@@ -13,7 +13,20 @@ public enum AgentStartCopy {
         String(localized: "mobile.agentChat.start.waiting \(mac)", bundle: .module)
     }
 
-    /// A message that came back because its folder isn't trusted for agents on the Mac.
+    /// "Trust app?": the ask's title, as the Mac's pane asks before an agent first runs in a folder.
+    public static func trustTitle(_ folder: String) -> String {
+        String(localized: "mobile.agentChat.start.trustTitle \(folder)", bundle: .module)
+    }
+
+    /// Why the ask comes, under its title.
+    public static func trustBody(_ mac: String) -> String {
+        String(localized: "mobile.agentChat.start.trustBody \(mac)", bundle: .module)
+    }
+
+    public static var trust: String { String(localized: "mobile.agentChat.start.trust", bundle: .module) }
+    public static var dontTrust: String { String(localized: "mobile.agentChat.start.dontTrust", bundle: .module) }
+
+    /// A message that came back because the person chose Don't Trust.
     public static func notTrusted(_ folder: String) -> String {
         String(localized: "mobile.agentChat.start.notTrusted \(folder)", bundle: .module)
     }

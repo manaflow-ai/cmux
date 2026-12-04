@@ -29,6 +29,7 @@ import Testing
         var starts = 0
         /// `homeConfirmed` of each start, in order.
         var homeConfirmations: [Bool] = []
+        var trusts: [(String, Bool)] = []
         var waits = 0
         var gate: CheckedContinuation<Void, Never>?
         var holdStarts = false
@@ -44,6 +45,7 @@ import Testing
                     if holdStarts { await withCheckedContinuation { gate = $0 } }
                     return try results.removeFirst().get()
                 },
+                trust: { [self] cwd, trusted in trusts.append((cwd, trusted)) },
                 sessionSource: { [self] _ in sink },
                 waitForMac: { [self] in
                     waits += 1
@@ -125,21 +127,41 @@ import Testing
         #expect(mac.sink.promptIDs == ["p1", "p2", "p3", "p4"])
     }
 
-    @Test func anUntrustedFolderGivesTheMessageBackToTrustOnTheMac() async throws {
+    @Test func anUntrustedFolderAsksInTheChatAndTrustStartsAgain() async throws {
+        let mac = Mac([.success(.untrusted(cwd: "/Users/me/app")), .success(.bound(session: "sess-2"))])
+        let source = source(mac)
+        let (store, task) = store(source)
+        defer { task.cancel() }
+        source.send(prompt("hello", "p1"))
+        try await waitUntil { store.pendingPermission != nil }
+        let ask = try #require(store.pendingPermission?.request)
+        #expect(ask.heading == AgentStartCopy.trustTitle("app"))
+        #expect(ask.toolCall.title == AgentStartCopy.trustBody("MacBook Pro"))
+        #expect(ask.options.map(\.id) == ["trust", "dont-trust"])
+        #expect(mac.sink.sent.isEmpty)
+        store.respond(to: ask, option: ask.options.first)
+        try await waitUntil { mac.sink.promptIDs == ["p1"] }
+        #expect(mac.trusts.count == 1)
+        #expect(mac.trusts.first?.0 == "/Users/me/app")
+        #expect(mac.trusts.first?.1 == true)
+        #expect(mac.starts == 2)
+    }
+
+    @Test func dontTrustGivesTheMessageBack() async throws {
         let mac = Mac([.success(.untrusted(cwd: "/Users/me/app"))])
         let source = source(mac)
         let (store, task) = store(source)
         defer { task.cancel() }
         source.send(prompt("hello", "p1"))
-        source.send(prompt("again", "p2"))
+        try await waitUntil { store.pendingPermission != nil }
+        let ask = try #require(store.pendingPermission?.request)
+        store.respond(to: ask, option: ask.options.last)
         try await waitUntil { store.returnedDraft != nil }
-        #expect(store.returnedDraft?.text == "hello\n\nagain")
-        // The messages leave the transcript (they never ran) and come back with why.
+        #expect(store.returnedDraft?.text == "hello")
+        #expect(store.returnedDraft?.promptID == "p1")
+        #expect(mac.trusts.first?.1 == false)
         #expect(store.turns.isEmpty)
-        #expect(store.queue.isEmpty)
         #expect(store.clientError == AgentStartCopy.notTrusted("app"))
-        #expect(store.pendingPermission == nil)
-        #expect(mac.starts == 1)
         #expect(mac.sink.sent.isEmpty)
     }
 
@@ -163,6 +185,7 @@ import Testing
         store.respond(to: ask, option: ask.options.first)
         try await waitUntil { mac.sink.promptIDs == ["p1", "p2"] }
         #expect(mac.homeConfirmations == [false, true])
+        #expect(mac.trusts.isEmpty)
     }
 
     @Test func dontStartInHomeGivesTheMessageBack() async throws {
@@ -356,6 +379,27 @@ import Testing
         #expect(confirmed["cwd"] == nil)
         let bare = LiveWorkspaceCreationBackend.appTabStartParams(surface: 9, harness: "", model: nil, cwd: "~/app")
         #expect(bare.keys.sorted() == ["surface"])
+    }
+
+    @Test func underTheMacsRulesANewChatNamesNoAskingPolicy() {
+        let mac = LiveWorkspaceCreationBackend.sessionNewParams(cwd: "/a", harness: "claude", appRules: true)
+        #expect(mac["_meta"]?["acpmux"]?["policy"] == nil)
+        #expect(mac["_meta"]?["acpmux"]?["harness"] == .string("claude"))
+        let older = LiveWorkspaceCreationBackend.sessionNewParams(cwd: "/a", harness: "claude", appRules: false)
+        #expect(older["_meta"]?["acpmux"]?["policy"] == .string("ask"))
+    }
+
+    @Test func underTheMacsRulesEveryModeIsOffered() {
+        let modes = ["default", "acceptEdits", "plan", "bypassPermissions"].map { ACPMode(id: $0, name: $0) }
+        #expect(ACPMode.phoneChoices(modes, current: "default", fullAccess: true, appRules: true).map(\.id)
+            == ["default", "acceptEdits", "plan", "bypassPermissions"])
+        #expect(ACPMode.phoneChoices(modes, current: "default", fullAccess: false).map(\.id) == ["default", "plan"])
+    }
+
+    @Test func anInitializeReplyTellsTheMacsRules() {
+        #expect(AcpmuxHub.servesAppRules(.object(["_meta": .object(["acpmux": .object(["appRules": .bool(true)])])])))
+        #expect(AcpmuxHub.servesAppRules(.object(["appRules": .bool(true)])))
+        #expect(!AcpmuxHub.servesAppRules(.object(["_meta": .object(["acpmux": .object(["fullAccess": .bool(true)])])])))
     }
 
     @Test func anyAbsoluteFolderIsAChatFolderButNotOneThatClimbs() {

@@ -443,6 +443,10 @@ public final class LiveCoordinator {
                                                             harness: summary.harness.isEmpty ? nil : summary.harness, cwd: summary.cwd,
                                                             homeConfirmed: homeConfirmed)
             },
+            trust: { [weak owner] cwd, trusted in
+                guard let owner else { throw WorkspaceCreationError("Not connected") }
+                try await owner.creation.trustFolder(cwd, trusted: trusted, on: owner.macID)
+            },
             sessionSource: { [weak self, weak owner] session in
                 guard let self, let owner else { return nil }
                 return self.agentSource(owner, session: session, summary: summary)

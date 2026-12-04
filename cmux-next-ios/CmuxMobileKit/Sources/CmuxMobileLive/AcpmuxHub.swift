@@ -123,6 +123,11 @@ public final class AcpmuxHub {
     /// switch. acpmux sends no notice when the setting changes: a refusal turns it off here,
     /// and the next connection reads it again.
     public private(set) var fullAccess = false
+    /// The Mac's acpmux serves this phone under the Mac app's own rules (`initialize`
+    /// `_meta.acpmux.appRules`, a paired phone with Full access): a chat it starts carries no
+    /// asking policy, its modes are the Mac composer's, and it answers folder trust
+    /// (`acp.trust.set`) as the Mac does. False on an older Mac, which keeps the Web rules.
+    public private(set) var appRules = false
     /// The protocol surfaces the Mac's acpmux serves (`initialize` `_meta.acpmux.capabilities`,
     /// acpmux `capabilities.rs`); empty until this connection initializes.
     @ObservationIgnored private(set) var capabilities: Set<String> = []
@@ -199,6 +204,7 @@ public final class AcpmuxHub {
         isReady = false
         lastError = nil
         fullAccess = false
+        appRules = false
         for source in liveSources { source.linkDown() }
         guard let channel else { return }
         let connection = AcpmuxConnection(channel: channel, held: gate != nil)
@@ -216,6 +222,7 @@ public final class AcpmuxHub {
             self.connection = nil
             self.isReady = false
             self.fullAccess = false
+            self.appRules = false
             self.lastError = self.lastError ?? "acpmux channel closed"
             ConnectivityTelemetry.shared.record(.hub, "channel_closed", outcome: .failure,
                                                 fields: ["last_error": .text(self.lastError ?? "")])
@@ -244,6 +251,7 @@ public final class AcpmuxHub {
             let initialized = try await Self.reply(connection, initializeID, "initialize", timeout: requestTimeout)
             personInstance = initialized["_meta"]?["acpmux"]?["personInstance"]?.stringValue
             fullAccess = initialized["_meta"]?["acpmux"]?["fullAccess"] == .bool(true)
+            appRules = Self.servesAppRules(initialized)
             capabilities = Set((initialized["_meta"]?["acpmux"]?["capabilities"]?.arrayValue ?? []).compactMap(\.stringValue))
             let page = try await Self.reply(connection, pageID, "_acpmux/watch", timeout: requestTimeout)
             let first = (rows: try AcpmuxConnection.pageRows(page), cursor: try AcpmuxConnection.nextCursor(page))
@@ -277,6 +285,7 @@ public final class AcpmuxHub {
             self.connection = nil
             isReady = false
             fullAccess = false
+            appRules = false
             lastError = LinkController.reason(error)
             for source in liveSources { source.linkDown() }
             await connection.close()
@@ -385,6 +394,12 @@ public final class AcpmuxHub {
     public func notify(_ method: String, _ params: JSONValue) async throws {
         let connection = try await liveConnection()
         try await connection.notify(method, params)
+    }
+
+    /// Whether an `initialize` reply says acpmux serves this phone under the Mac app's rules
+    /// (`_meta.acpmux.appRules`, or a top-level `appRules`).
+    nonisolated static func servesAppRules(_ initialized: JSONValue) -> Bool {
+        initialized["_meta"]?["acpmux"]?["appRules"] == .bool(true) || initialized["appRules"] == .bool(true)
     }
 
     /// Reuse a complete replay; after its budget expires, a new reader gets a fresh
@@ -630,6 +645,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     public var awaitsFirstPrompt: Bool { hub?.firstPromptsInFlight.contains(sessionID) == true }
     /// The hub's link to the Mac is down (it is reconnecting): observed through `isReady`.
     public var isOffline: Bool { hub?.isReady != true }
+    public var offersEveryMode: Bool { hub?.appRules == true }
     private var attaching = false
     /// Records that arrive while attaching are applied after the attach page.
     private var held: [JSONValue] = []

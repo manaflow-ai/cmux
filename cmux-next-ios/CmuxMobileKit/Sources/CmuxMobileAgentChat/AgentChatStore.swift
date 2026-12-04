@@ -1119,7 +1119,7 @@ public final class AgentChatStore {
             currentModelID = current
         case .modesAvailable(let modes, let current):
             offeredModes = modes
-            self.modes = ACPMode.phoneChoices(modes, current: current, fullAccess: fullAccess)
+            self.modes = ACPMode.phoneChoices(modes, current: current, fullAccess: fullAccess, appRules: source.offersEveryMode)
             currentModeID = current
         case .earlierHistory(let earlier):
             sourceHasEarlier = earlier
@@ -1141,7 +1141,7 @@ public final class AgentChatStore {
             fullAccess = on
             // The refusal said Full access was off; a connection that says it is on ends it.
             if on, clientError == Self.fullAccessOffNotice || clientError == Self.fullAccessOffPromptNotice { clientError = nil }
-            modes = ACPMode.phoneChoices(offeredModes, current: currentModeID, fullAccess: on)
+            modes = ACPMode.phoneChoices(offeredModes, current: currentModeID, fullAccess: on, appRules: source.offersEveryMode)
         case .status(let status):
             summary.status = status
             if status != .disconnected, wantsBookmarks { loadBookmarks() }
@@ -1758,7 +1758,7 @@ public final class AgentChatStore {
             availableCommands = commands
         case .currentMode(let mode):
             currentModeID = mode
-            modes = ACPMode.phoneChoices(offeredModes, current: mode, fullAccess: fullAccess)
+            modes = ACPMode.phoneChoices(offeredModes, current: mode, fullAccess: fullAccess, appRules: source.offersEveryMode)
         case .configOptions(let options):
             configOptions = options
         case .usage(let used, let size):

@@ -79,14 +79,18 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     func createChatWorkspace(_ request: NewWorkspaceRequest, start: AgentChatStart, placeholder: Workspace,
                              client: DaemonClient) async throws -> Workspace {
         let folders = Set((sync.tree?.directories ?? [:]).values)
-        guard let cwd = Self.chatFolder(request.directory, known: folders) else {
+        // Under the Mac app's rules the phone starts a chat in any folder the person picks, as the
+        // Mac's New Agent Chat does; an older Mac keeps its own workspaces' folders.
+        let appRules = acpmux?.appRules == true
+        guard let cwd = Self.chatFolder(request.directory, known: folders) ?? (appRules ? Self.absoluteFolder(request.directory) : nil) else {
             throw WorkspaceCreationError(Self.chatFolderRefusal, isForPerson: true)
         }
-        guard !Self.isHomeOrAbove(cwd) else {
+        guard appRules || !Self.isHomeOrAbove(cwd) else {
             throw WorkspaceCreationError("Agent chats start in a project folder, not the home folder. Pick a project folder.", isForPerson: true)
         }
         // A plain New Agent Chat opens at once on a Mac that starts a tab's chat from its first
-        // message: the tab is made unbound, and the chat's first send starts it there.
+        // message: the tab is made unbound, and the chat's first send starts it there (and asks
+        // to trust the folder in the chat, as the Mac's pane does).
         if request.task == nil, supportsAppTabStart(on: request.macID) {
             return try await createUnboundChatWorkspace(start, cwd: cwd, placeholder: placeholder, client: client)
         }
@@ -489,7 +493,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         guard let cwd = workspace.tabs.lazy.compactMap({ directories[$0.id] }).first else {
             throw WorkspaceCreationError("This workspace has no folder on the Mac. Open a terminal tab first.", isForPerson: true)
         }
-        guard !Self.isHomeOrAbove(cwd) else {
+        guard acpmux.appRules || !Self.isHomeOrAbove(cwd) else {
             throw WorkspaceCreationError("Open this workspace in a project folder, then try again.",
                                          isForPerson: true)
         }
@@ -508,10 +512,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         }
         let reply: JSONValue
         do {
-            reply = try await acpmux.request("session/new", .object([
-                "cwd": .string(cwd), "mcpServers": .array([]),
-                "_meta": .object(["acpmux": .object(["harness": .string(choice.id), "policy": .string("ask")])]),
-            ]), timeout: .seconds(90))
+            reply = try await acpmux.request("session/new", Self.sessionNewParams(cwd: cwd, harness: choice.id, appRules: acpmux.appRules),
+                                             timeout: .seconds(90))
         } catch let error as AcpmuxConnection.RPCError where error.reason == "trust.pending" || error.reason == "trust.untrusted" {
             // acpmux asks the person to trust a new folder, and only on the Mac (a phone may
             // not answer: `acp.trust.set` is refused remotely). Claude's own trust answer counts too.
@@ -542,6 +544,15 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         }
         acpmux.noteStartedHere(session)
         return (choice.id, session)
+    }
+
+    /// `session/new` for a chat the phone starts: under the Mac app's rules (acpmux `appRules`)
+    /// it names no policy, as the Mac's own start does (acpmux applies the person's start
+    /// mode); an older Mac gets the asking policy its Web rules require.
+    nonisolated static func sessionNewParams(cwd: String, harness: String, appRules: Bool) -> JSONValue {
+        var acpmux: [String: JSONValue] = ["harness": .string(harness)]
+        if !appRules { acpmux["policy"] = .string("ask") }
+        return .object(["cwd": .string(cwd), "mcpServers": .array([]), "_meta": .object(["acpmux": .object(acpmux)])])
     }
 
     /// The effort, mode and options the phone picked, set on the new chat before its first prompt,
@@ -1437,6 +1448,22 @@ extension LiveWorkspaceCreationBackend {
             let message = object["error"] as? String ?? (object["error"] as? [String: Any])?["message"] as? String
             throw WorkspaceCreationError(message.map { "The Mac didn't start the chat: \($0)" } ?? "The Mac didn't start the chat",
                                          isForPerson: true)
+        }
+    }
+
+    /// The person's answer to "Trust <folder>?" for agents on the Mac (`acp.trust.set`), as the
+    /// Mac's pane records it.
+    public func trustFolder(_ cwd: String, trusted: Bool, on macID: String) async throws {
+        guard canManage(on: macID), let acpmux else { throw WorkspaceCreationError("Not connected") }
+        if !acpmux.isReady, !(await acpmux.waitUntilReady(timeout: acpmux.readyGrace, clock: ContinuousClock())) {
+            throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true)
+        }
+        do {
+            _ = try await acpmux.request("acp.trust.set", .object([
+                "cwd": .string(cwd), "level": .string(trusted ? "trusted" : "untrusted"),
+            ]), timeout: .seconds(20))
+        } catch let error as AcpmuxConnection.RPCError {
+            throw WorkspaceCreationError(error.message, isForPerson: true)
         }
     }
 
