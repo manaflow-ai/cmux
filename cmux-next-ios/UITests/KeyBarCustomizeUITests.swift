@@ -99,7 +99,7 @@ final class KeyBarCustomizeUITests: XCTestCase {
         shoot(app, "\(look)-06-custom-invalid")
         app.segmentedControls["keyBar.custom.kind"].buttons.element(boundBy: 0).tap()
         let field = valueField(app)
-        field.tap()
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 14) + Self.typed)
         XCTAssertTrue(app.buttons["keyBar.custom.save"].isEnabled, "\(look): a text key with a label saves")
         shoot(app, "\(look)-07-custom-editor")
@@ -108,7 +108,7 @@ final class KeyBarCustomizeUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         let customRow = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'keyBar.customize.row.custom-'")).firstMatch
-        XCTAssertTrue(scrollTo(app, customRow).exists, "\(look): the custom key is in the row's list")
+        XCTAssertTrue(scrollTo(app, customRow, upFirst: false).exists, "\(look): the custom key is in the row's list")
         shoot(app, "\(look)-08-sheet-customized")
         XCTAssertTrue(scrollTo(app, app.buttons["keyBar.customize.reset"]).isEnabled, "\(look): a changed row can be reset")
         done.tap()
@@ -164,11 +164,13 @@ final class KeyBarCustomizeUITests: XCTestCase {
         XCTAssertTrue(scrollTo(app, pasteRow, upFirst: false).exists, "\(look): Paste is back in the list")
         shoot(app, "\(look)-14-sheet-reset")
         app.buttons["keyBar.customize.done"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["terminal.key.paste"].waitForExistence(timeout: 5), "\(look): the default row is back")
         Thread.sleep(forTimeInterval: 1)
-        let control = app.buttons["terminal.key.control"].frame
-        let shift = app.buttons["terminal.key.shift"].frame
-        XCTAssertLessThan(control.maxX, shift.minX + 0.5, "\(look): Control leads again after the reset")
+        scrollRowToStart(app)
+        XCTAssertTrue(app.descendants(matching: .any)["terminal.key.paste"].waitForExistence(timeout: 5), "\(look): the default row is back")
+        let control = app.buttons["terminal.key.control"]
+        let shift = app.buttons["terminal.key.shift"]
+        XCTAssertTrue(control.exists && shift.exists, "\(look): Control and Shift are in the row\n\(app.debugDescription)")
+        XCTAssertLessThan(control.frame.maxX, shift.frame.minX + 0.5, "\(look): Control leads again after the reset")
         shoot(app, "\(look)-15-row-reset")
         app.terminate()
     }
@@ -184,17 +186,22 @@ final class KeyBarCustomizeUITests: XCTestCase {
             return XCTFail("\(look): no \(id) row\n\(app.debugDescription)")
         }
         let cell = app.cells.containing(.any, identifier: "keyBar.customize.row.\(id)").firstMatch
-        cell.swipeLeft()
-        let confirm = app.buttons.matching(NSPredicate(format: "label == 'Delete'")).firstMatch
-        if !confirm.waitForExistence(timeout: 2) {
-            cell.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete'")).firstMatch.tap()
-            _ = confirm.waitForExistence(timeout: 2)
+        let middle = app.windows.firstMatch.frame.midX
+        // Edit mode shows ⊖ at the row's leading edge; it (or a swipe) reveals
+        // the trailing Delete. Tap the trailing one when it shows, else ⊖.
+        for attempt in 0..<4 where row.exists {
+            let deletes = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete'")).allElementsBoundByIndex
+                .filter { $0.exists && $0.isHittable }
+            if let trailing = deletes.first(where: { $0.frame.minX > middle }) {
+                trailing.tap()
+            } else if let leading = deletes.first(where: { $0.frame.midY >= cell.frame.minY && $0.frame.midY <= cell.frame.maxY }) {
+                leading.tap()
+            } else if attempt == 0 {
+                cell.swipeLeft()
+            }
+            _ = waitGone(row, timeout: 1.5)
         }
-        guard confirm.exists else {
-            return XCTFail("\(look): no Delete for \(id)\n\(app.debugDescription)")
-        }
-        confirm.tap()
-        XCTAssertTrue(waitGone(row), "\(look): \(id) removed from the list")
+        XCTAssertFalse(row.exists, "\(look): \(id) removed from the list\n\(app.debugDescription)")
     }
 
     /// Drags a row's reorder handle onto another row's.
@@ -205,7 +212,7 @@ final class KeyBarCustomizeUITests: XCTestCase {
         guard cell.waitForExistence(timeout: 5), targetCell.exists else {
             return XCTFail("\(look): no \(id) or \(target) row\n\(app.debugDescription)")
         }
-        let handle = cell.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reorder'")).firstMatch
+        let handle = cell.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Reorder'")).firstMatch
         let start = handle.exists
             ? handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             : cell.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5))
@@ -217,9 +224,10 @@ final class KeyBarCustomizeUITests: XCTestCase {
 
     @MainActor
     private func checkReordered(_ app: XCUIApplication, look: String, when: String) {
-        let control = app.buttons["terminal.key.control"].frame
-        let shift = app.buttons["terminal.key.shift"].frame
-        XCTAssertLessThan(shift.maxX, control.minX + 0.5, "\(look): Shift leads Control in the row \(when)")
+        let control = app.buttons["terminal.key.control"]
+        let shift = app.buttons["terminal.key.shift"]
+        XCTAssertTrue(control.exists && shift.exists, "\(look): Control and Shift are in the row \(when)\n\(app.debugDescription)")
+        XCTAssertLessThan(shift.frame.maxX, control.frame.minX + 0.5, "\(look): Shift leads Control in the row \(when)")
     }
 
     @MainActor
@@ -231,7 +239,7 @@ final class KeyBarCustomizeUITests: XCTestCase {
         add.tap()
         XCTAssertTrue(waitGone(app.buttons["keyBar.customize.add.\(id)"]), "\(look): \(id) left the catalog")
         let row = app.descendants(matching: .any)["keyBar.customize.row.\(id)"]
-        XCTAssertTrue(scrollTo(app, row).exists, "\(look): \(id) is in the row's list")
+        XCTAssertTrue(scrollTo(app, row, upFirst: false).exists, "\(look): \(id) is in the row's list")
     }
 
     @MainActor
@@ -263,20 +271,31 @@ final class KeyBarCustomizeUITests: XCTestCase {
     /// Drags the key row to its end.
     @MainActor
     private func scrollRowToEnd(_ app: XCUIApplication) {
+        dragRow(app, from: 0.8, to: 0.45)
+    }
+
+    /// Drags the key row back to its start.
+    @MainActor
+    private func scrollRowToStart(_ app: XCUIApplication) {
+        dragRow(app, from: 0.45, to: 0.8)
+    }
+
+    @MainActor
+    private func dragRow(_ app: XCUIApplication, from: CGFloat, to: CGFloat) {
         let row = app.buttons["terminal.key.customize"].frame
         let window = app.windows.firstMatch.frame
         let origin = app.coordinate(withNormalizedOffset: .zero)
         for _ in 0..<8 {
-            let from = origin.withOffset(CGVector(dx: window.width * 0.8, dy: row.midY))
-            let to = origin.withOffset(CGVector(dx: window.width * 0.45, dy: row.midY))
-            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
+            let start = origin.withOffset(CGVector(dx: window.width * from, dy: row.midY))
+            let end = origin.withOffset(CGVector(dx: window.width * to, dy: row.midY))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
         }
         Thread.sleep(forTimeInterval: 1.5)
     }
 
-    private func waitGone(_ element: XCUIElement) -> Bool {
+    private func waitGone(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
         XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)],
-                         timeout: 5) == .completed
+                         timeout: timeout) == .completed
     }
 
     // MARK: Evidence
