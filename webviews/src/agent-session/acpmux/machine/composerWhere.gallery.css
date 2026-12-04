@@ -1,0 +1,44 @@
+/* ComposerWhere.gallery.tsx: a composer's bottom row with stand-in chips around the real controls. */
+.composer-where-gallery {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 4px;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 0 12px 12px;
+}
+.composer-where-gallery__box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+  padding: var(--ds-space-2);
+  container: composer / inline-size;
+}
+.composer-where-gallery__row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  font-size: var(--text-control, 13px);
+}
+.composer-where-gallery__pair {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+}
+.composer-where-gallery__under {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--ds-space-2);
+  font-size: var(--text-detail, 12px);
+}
+/* The row as it shipped: the device glyph in its 14 px square (11.5 x 6.5 px of ink) and the inert ring drawn. */
+.composer-where-gallery.composer-where-gallery--before .acpmux-icon.acpmux-device-icon {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+.composer-where-gallery.composer-where-gallery--before .acpmux-context-ring[aria-disabled="true"] > .acpmux-context-meter {
+  visibility: visible;
+}

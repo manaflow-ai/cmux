@@ -1,0 +1,140 @@
+{
+  "envs": [
+    ["dark", "none"],
+    ["light", "none"]
+  ],
+  "shots": [
+    {
+      "name": "before",
+      "entry": "agent-pane.composer-where",
+      "variant": "before",
+      "width": 760,
+      "height": 460,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "before-machine-open",
+      "entry": "agent-pane.composer-where",
+      "variant": "before-machine-open",
+      "width": 760,
+      "height": 460,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "before-place-open",
+      "entry": "agent-pane.composer-where",
+      "variant": "before-place-open",
+      "width": 760,
+      "height": 460,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "a-local",
+      "entry": "agent-pane.composer-where",
+      "variant": "a-local",
+      "width": 760,
+      "height": 460,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "a-open",
+      "entry": "agent-pane.composer-where",
+      "variant": "a-open",
+      "width": 760,
+      "height": 460,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "a-autocloud",
+      "entry": "agent-pane.composer-where",
+      "variant": "a-autocloud",
+      "width": 760,
+      "height": 460,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "a-cloud",
+      "entry": "agent-pane.composer-where",
+      "variant": "a-cloud",
+      "width": 760,
+      "height": 460,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "a-cloud-open",
+      "entry": "agent-pane.composer-where",
+      "variant": "a-cloud-open",
+      "width": 760,
+      "height": 460,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "b-segmented",
+      "entry": "agent-pane.composer-where",
+      "variant": "b-segmented",
+      "width": 760,
+      "height": 460,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "c-place-only",
+      "entry": "agent-pane.composer-where",
+      "variant": "c-place-only",
+      "width": 760,
+      "height": 460,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "c-away",
+      "entry": "agent-pane.composer-where",
+      "variant": "c-away",
+      "width": 760,
+      "height": 460,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "neon-two-tier",
+      "entry": "agent-pane.composer-where",
+      "variant": "neon-two-tier",
+      "width": 760,
+      "height": 460,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    }
+  ]
+}

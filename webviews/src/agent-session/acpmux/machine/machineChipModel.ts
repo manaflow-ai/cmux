@@ -7,7 +7,7 @@
 // Leo, 2026-12-01: "that area is where we can have our machine sort of drop down thing".
 import type { HeaderMoveTarget } from "../header/headerState";
 import type { StringKey, Translate } from "../i18n";
-import { MOVE_STEPS, type MoveView, type PlaceState } from "../place/placeModel";
+import { MOVE_STEPS, type MoveView, type PlaceMode, type PlaceState } from "../place/placeModel";
 import { isRawMachineId } from "../machineCardText";
 
 /// The chip's state word and dot. `ready` draws no word: the name says it.
@@ -153,6 +153,7 @@ export function machineMenuRows({
   canMoveToCloud,
   canBringBack,
   devices,
+  placeChoices = [],
 }: {
   onCloud: boolean;
   move: (Pick<MoveView, "state" | "canCancel" | "canRetry"> & { finishing?: boolean }) | undefined;
@@ -160,6 +161,10 @@ export function machineMenuRows({
   canMoveToCloud: boolean;
   canBringBack: boolean;
   devices: number;
+  /// The place choices the menu offers at its foot (Local, AutoCloud, Cloud). Picking Cloud is the move to Cloud
+  /// and picking Local is the move back, so the menu never offers either twice (Leo, 2026-12-04, of Move to Cloud
+  /// over the Cloud choice: "oh shit lmao what is this").
+  placeChoices?: readonly PlaceMode[];
 }): MachineMenuRows {
   const moving = move?.state === "moving" || status?.phase === "moving";
   const failed = move?.state === "failed" || (!moving && status?.phase === "move_failed");
@@ -168,13 +173,14 @@ export function machineMenuRows({
       ? move.canCancel && !move.finishing
       : status?.phase === "moving" && status.move?.cancellable === true;
   const retry = move?.state === "failed" ? move.canRetry : !moving && status?.phase === "move_failed";
-  const hasDevice = canBringBack || devices > 0;
+  const localChoice = placeChoices.includes("local");
+  const hasDevice = (canBringBack && !localChoice) || devices > 0;
   return {
     cancel,
     // Retry stands in for Move to Cloud after a failed move: never two rows that start the same move.
-    toCloud: !moving && !retry && !onCloud && canMoveToCloud,
+    toCloud: !moving && !retry && !onCloud && canMoveToCloud && !placeChoices.includes("cloud"),
     devices: !moving && onCloud && hasDevice,
-    nowhere: !moving && onCloud && !hasDevice,
+    nowhere: !moving && onCloud && !hasDevice && !localChoice,
     failed,
     retry,
   };
@@ -256,4 +262,22 @@ export function failedText(
   const lines = failedLines(move, { thisMac, cloud: t("place.cloud") });
   const headline = t(lines.headline.key, lines.headline.params);
   return lines.detail ? `${headline}. ${t(lines.detail.key, lines.detail.params)}` : headline;
+}
+
+/// The place choices the composer's machine chip offers: the app's `place.modes` (AutoCloud on in Settings lets each
+/// chat turn it on or off), else all three while Settings > Experiments > Cloud Toggle is on, else none: the same
+/// rule the place chip it replaces drew by (place/PlaceMounts.tsx `useOffered`).
+export function composerPlaceChoices(place: PlaceState | undefined, cloudToggle: boolean): readonly PlaceMode[] {
+  if (!place) return NO_PLACES;
+  if (place.modes?.length) return place.modes;
+  return cloudToggle ? ALL_PLACES : NO_PLACES;
+}
+const ALL_PLACES: readonly PlaceMode[] = ["local", "auto", "cloud"];
+const NO_PLACES: readonly PlaceMode[] = [];
+
+/// The word after the chip's name for the chat's place: AutoCloud only. Local is the plain chip (the machine's name
+/// says where), and Cloud draws the Cloud machine's name and icon, so only AutoCloud, which says what happens next,
+/// needs a word.
+export function placeWordKey(pin: PlaceMode | undefined): "sessionInfo.place.autoCloud" | undefined {
+  return pin === "auto" ? "sessionInfo.place.autoCloud" : undefined;
 }

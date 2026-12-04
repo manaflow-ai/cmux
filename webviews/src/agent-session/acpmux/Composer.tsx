@@ -7,6 +7,7 @@ import { useStableHandlers, usePropChurn } from "./stableHandlers";
 import { useStableProps } from "./stableProps";
 import { chatMachine, chatPlace } from "./chatMachine";
 import { MachineChip } from "./machine/MachineChip";
+import { PlaceInMachineChip } from "./place/placeInMachineChip";
 import React, {
   useCallback,
   useEffect,
@@ -2794,6 +2795,8 @@ function ComposerFrame({
   const route = chatPlace(snapshot);
   // The machine chip's machine (chatMachine.ts), as the location row names it.
   const chipMachine = chatMachine(snapshot.summary, localName, undefined, route);
+  // The machine chip draws in a started chat's bottom row; it then also carries the place choices.
+  const machineChipShown = autoCloudLab && !shell && !locationVisible && Boolean(snapshot.sessionId);
   // Its machine's last reading (acpmux's peer health), for the card's meters.
   const chipPeer = snapshot.summary?.peer;
   const chipReading = chipPeer ? snapshot.peerResources?.[chipPeer] : undefined;
@@ -3683,7 +3686,11 @@ function ComposerFrame({
                 `placeControl`). The location strip that also takes it shows only before the first send, so
                 without this a started chat had no way to turn AutoCloud on or off (Leo: "remember we need to
                 be able to toggle a chat on and off of autocloud"). */}
-            {!locationVisible && placeControl}
+            {/* The machine chip carries the place choices (Local, AutoCloud, Cloud) wherever it draws, so the place
+                chip stays out of a row that has it (place/placeInMachineChip.ts). */}
+            {!locationVisible && (
+              <PlaceInMachineChip.Provider value={machineChipShown}>{placeControl}</PlaceInMachineChip.Provider>
+            )}
             {/* The branch, in the row that stays at the bottom as the draft grows (ComposerBranch). */}
             {locationVisible && snapshot.summary?.branch && <ComposerBranch branch={snapshot.summary.branch} />}
             <StashedChip drafts={stashed} onRestore={unstash} chat={stashChat} />
@@ -3697,9 +3704,9 @@ function ComposerFrame({
         footCenter={
           <>
             {/* The machine chip, centered in the bottom row (machine/MachineChip.tsx; Leo, 2026-12-01: "maybe we can put it in the middle? of our composer area"). */}
-            {/* The machine chip is gated behind AutoCloud's feature flag (`labs.autoCloud`, autoCloudLab.ts) until
-                launch: off, a started chat's composer has no machine picker. */}
-            {autoCloudLab && !shell && !locationVisible && snapshot.sessionId ? (
+            {/* Gated behind AutoCloud's feature flag (`labs.autoCloud`, autoCloudLab.ts) until launch: off, a started
+                chat's composer has no machine picker (machineChipShown). */}
+            {machineChipShown ? (
               <span className="acpmux-machine-chip-slot" data-place="center">
                 <MachineChip
                   session={snapshot.sessionId}

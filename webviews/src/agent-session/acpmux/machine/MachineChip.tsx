@@ -32,7 +32,9 @@ import {
   MenuRadioItem,
 } from "../../../ui/Menu";
 import { Tooltip } from "../../../ui/Tooltip";
+import { useExperimentSwitch } from "../../../experiments/switches";
 import { gateAction } from "../hybrid/blockedAction";
+import { CLOUD_TOGGLE_SWITCH } from "../hybrid/hybridModel";
 import type { HybridBlocked, HybridPin } from "../hybrid/hybridModel";
 import {
   MACHINE_PLACE_HINT_KEYS,
@@ -52,7 +54,7 @@ import type { PlaceState } from "../place/placeModel";
 import { refreshCloudMachines, useCloudMachines } from "../cloudMachines";
 import { CHAT_COLUMN } from "../modelPickerLayout";
 import { peerCloudMachine } from "../peerCloudMachine";
-import type { PlaceClaims } from "../place/usePlace";
+import { placeActions, type PlaceClaims } from "../place/usePlace";
 import { useMachineCard, useMachineName } from "../useMachineCard";
 import {
   STATE_WORDS,
@@ -68,6 +70,8 @@ import {
   type MachineChipState,
   type MachineChipWhere,
   failedLines,
+  composerPlaceChoices,
+  placeWordKey,
 } from "./machineChipModel";
 import { machineChipActions } from "./machineChipActions";
 import "./machineChip.css";
@@ -162,6 +166,7 @@ export function MachineChipView({
   const t = useT();
   const failedId = useId();
   const retrying = useRef(false);
+  const row = trigger === "row";
   const where = machineWhere(place, machine);
   // The name on screen: never a raw id (useMachineName); the id stays for the lookup and the tooltip.
   const shown = useMachineName(where.kind, where.name);
@@ -194,6 +199,12 @@ export function MachineChipView({
   const thisMac = shownMachineName(localName) ?? t("place.thisMac");
   // The person's devices by name: this Mac (Bring Back) first, then each other non-local device.
   const devices = otherMoveTargets(targets, where, name);
+  // The chat's place choices (Local, AutoCloud, Cloud) at the menu's foot: in the composer too, so one chip says
+  // where the chat runs and changes it (Leo, 2026-12-04: "go think yourselves what would be better ui/ux here").
+  const modes = choices ? machinePlaceModes(choices.modes) : [];
+  const gate = choices ? machinePlaceGate(choices.blocked) : undefined;
+  const placeKey = !row && modes.length > 0 ? placeWordKey(choices?.pin) : undefined;
+  const placeWord = placeKey ? t(placeKey) : undefined;
   const rows = machineMenuRows({
     onCloud,
     move,
@@ -201,6 +212,7 @@ export function MachineChipView({
     canMoveToCloud: offloads.includes("move"),
     canBringBack: offloads.includes("bringBack"),
     devices: devices.length,
+    placeChoices: modes,
   });
   useEffect(() => {
     if (!rows.retry) retrying.current = false;
@@ -210,15 +222,13 @@ export function MachineChipView({
     (place?.status?.phase === "moving"
       ? { to: "", direction: place.status.move?.direction === "to_mac" ? ("toLocal" as const) : ("toCloud" as const) }
       : undefined);
-  const label = word ? t("machineChip.labelState", { name, state: word }) : t("machineChip.label", { name });
+  const shownWord = word ?? placeWord;
+  const label = shownWord ? t("machineChip.labelState", { name, state: shownWord }) : t("machineChip.label", { name });
   // What happened, in plain words (Rust's cause, machineChipModel.ts failedLines), and its detail under it.
   const failed = move && failedLines(move, { thisMac, cloud: t("place.cloud") });
   const failedLine = failed ? t(failed.headline.key, failed.headline.params) : t("machineChip.lastFailedPlain");
   const failedDetail = failed?.detail ? t(failed.detail.key, failed.detail.params) : undefined;
   const title = id ? `${label}\n${id}` : label;
-  const modes = choices ? machinePlaceModes(choices.modes) : [];
-  const gate = choices ? machinePlaceGate(choices.blocked) : undefined;
-  const row = trigger === "row";
   // The row's end word: a move's state, else the chat's place when it offers the choices, else the machine's kind.
   const end =
     word ?? (choices && modes.length > 0 ? t(MACHINE_PLACE_KEYS[choices.pin]) : t(MACHINE_KIND_LABELS[where.kind]));
@@ -261,7 +271,11 @@ export function MachineChipView({
             {state === "ready" ? <EnvironmentIcon kind={where.kind} name={name} /> : <StateDot state={state} />}
           </span>
           <span className="acpmux-machine-chip-name">{name}</span>
-          {word && <span className="acpmux-machine-chip-state">{word}</span>}
+          {shownWord && (
+            <span className="acpmux-machine-chip-state" data-place-word={word ? undefined : ""}>
+              {shownWord}
+            </span>
+          )}
           <ChevronIcon />
         </MenuButton>
       )}
@@ -311,7 +325,7 @@ export function MachineChipView({
         )}
         {rows.devices && (
           <Submenu label={t("machineChip.moveToDevice")} popupClassName="acpmux-quick-menu acpmux-machine-menu">
-            {offloads.includes("bringBack") && (
+            {offloads.includes("bringBack") && !modes.includes("local") && (
               <MenuItem
                 data-value="machine-move-local"
                 {...refused(offloadReasons.bringBack)}
@@ -444,6 +458,7 @@ function MachineChipMount({
   claims?: () => PlaceClaims;
 }) {
   const { place, moveTargets } = useHeaderState();
+  const cloudToggle = useExperimentSwitch(CLOUD_TOGGLE_SWITCH);
   const machine = useMemo<MachineChipWhere>(() => ({ kind, ...(name ? { name } : {}) }), [kind, name]);
   const resources = useMemo<MachineResources | undefined>(
     () =>
@@ -473,8 +488,26 @@ function MachineChipMount({
         : undefined,
     [session, onOffload, onMoveTo, say, claims],
   );
-  if (!actions) return null;
+  const setPin = useMemo(
+    () => (session ? placeActions(session, say, claims).setMode : undefined),
+    [session, say, claims],
+  );
   const activePlace = place && (!place.move?.session || place.move.session === session) ? place : undefined;
+  const modes = composerPlaceChoices(activePlace, cloudToggle);
+  const choices = useMemo<MachineChoices | undefined>(
+    () =>
+      activePlace && setPin && modes.length > 0
+        ? {
+            modes,
+            pin: activePlace.mode,
+            ...(activePlace.blocked ? { blocked: activePlace.blocked } : {}),
+            setPin,
+            say,
+          }
+        : undefined,
+    [activePlace, setPin, modes, say],
+  );
+  if (!actions) return null;
   if (!summaryKnown && !activePlace) return null;
   return (
     <MachineChipView
@@ -488,6 +521,7 @@ function MachineChipMount({
       offloadReasons={offloadReasons}
       targets={onMoveTo ? moveTargets : []}
       actions={actions}
+      choices={choices}
     />
   );
 }
