@@ -7,6 +7,7 @@ import CmuxNextDesign
 import CmuxNextLayout
 import CmuxNextPages
 import CmuxNextSettings
+import CmuxNextTabs
 import CmuxNextWakeups
 
 /// Instant new tab (plans/cmux-next/new-tab.md section 2): ONE prewarmed new tab page per app (Lawrence: "a pool of 1"),
@@ -27,9 +28,9 @@ final class NewTabSparePool {
     static let fitSettle: Duration = .milliseconds(120)
     static let maximumOpenings = 64
 
-    private unowned let services: AppServices
+    unowned let services: AppServices
     /// One spare: each is a renderer and an acpmux client at idle (Home idle memory, Leo 2026-11-14); `debug.new_tab capacity` raises it.
-    private var slot = AgentPaneSpareSlot<AgentPaneView>(capacity: 1)
+    var slot = AgentPaneSpareSlot<AgentPaneView>(capacity: 1)
     private(set) lazy var refills = AgentPaneSpareRefiller(on: services.mainWork, inInput: { [weak self] in self?.services.inputDispatch.inputUnderWay == true }, loading: { [weak self] in self.map { $0.shownChats.loadingNow($0.services.agentTabs.views.values) } ?? [] }) { [weak self] in
         self?.prepareParked()
         self?.warmNow()
@@ -44,7 +45,7 @@ final class NewTabSparePool {
     var pressured: Bool { memoryPressure.isPressured }
     /// The chat renderer recycle holds the pool empty while the old renderer exits (``holdEmpty()``).
     private var held = false
-    private let parking = PageOffscreenParking()
+    let parking = PageOffscreenParking()
     /// The main window the spare parks in (the key one, or the last key one).
     private(set) weak var target: NSWindow?
     /// The pool's own warm after quiet input (one warm per arm: a fire an arm replaced does nothing).
@@ -61,43 +62,10 @@ final class NewTabSparePool {
     /// The native New Tab page's spare (`tabs.nativeNewTabPage`): one AppKit page, made and laid out
     /// in the parking view at the target pane's size at a quiet moment, so Cmd-T shows it with no
     /// build or layout (cmux19-perf: a cold native page showed on the 4th frame, 51 ms p50).
-    private(set) var nativeSpare: NativeNewTabHostingView?
+    var nativeSpare: NativeNewTabHostingView?
     /// Spares an open took, until the pane makes its tab's view (``claimNative(_:)``).
-    private var nativeAdoptions: [String: NativeNewTabHostingView] = [:]
-    private var wantsNative: Bool { services.settings?.snapshot.nativeNewTabPage == true }
-
-    /// Makes the native spare now, parked in the target window (no-op when the setting is off, a
-    /// spare is parked or no window is the target). The warm timer calls it; tests call it directly.
-    func warmNative() {
-        guard wantsNative, nativeSpare == nil, !pressured, let content = target?.contentView else { return }
-        park(in: content)
-        let host = BenchSpans.measure("pool.makeNativeSpare") {
-            NativeNewTabView.hosted(NativeNewTabModel(page: NewTabPage.sparePage(services), actions: NativeNewTabActions()))
-        }
-        host.frame = parking.bounds
-        host.autoresizingMask = [.width, .height]
-        parking.addSubview(host)
-        host.layoutSubtreeIfNeeded()
-        nativeSpare = host
-    }
-
-    /// The parked native spare for the new tab `key`, out of the parking view, or nil (the page is made
-    /// cold). The pane's view for `key` claims it (``claimNative(_:)``); the next spare follows when input is quiet.
-    func takeNative(for key: String) -> NativeNewTabHostingView? {
-        guard let host = nativeSpare else { if pressured { scheduleWarm() }; return nil } // the warm asks the level again
-        defer { refills.afterOpen(shown: nil, still: nil) }
-        nativeSpare = nil
-        host.removeFromSuperview()
-        // One opening at a time: a spare an earlier open took but no pane claimed (its tab closed first) goes.
-        nativeAdoptions = [key: host]
-        return host
-    }
-
-    /// Tab `key` shows a spare already made (its showing builds nothing: the presentation budget allows it now).
-    func hasNativeAdoption(_ key: String) -> Bool { nativeAdoptions[key] != nil }
-
-    /// The spare taken for tab `key`, once.
-    func claimNative(_ key: String) -> NativeNewTabHostingView? { nativeAdoptions.removeValue(forKey: key) }
+    var nativeAdoptions: [String: NativeNewTabHostingView] = [:]
+    var wantsNative: Bool { services.settings?.snapshot.nativeNewTabPage == true }
 
     /// In place of ``AgentTabs/makeSpare(_:)`` (WebKit's first load, on the main thread): tests stall it.
     var makeSpare: ((AgentPaneNewTab) -> AgentPaneView?)?
@@ -192,7 +160,7 @@ final class NewTabSparePool {
 
     /// Parks the parking view in `content`, at the target pane's size (``fitParked()``). It follows neither the window's
     /// size nor the pane's while hidden.
-    private func park(in content: NSView) {
+    func park(in content: NSView) {
         if parking.superview !== content {
             parking.autoresizingMask = []
             content.addSubview(parking, positioned: .below, relativeTo: nil)
@@ -201,35 +169,58 @@ final class NewTabSparePool {
     }
 
     /// The size of the pane content a Cmd-T in the target window fills: its focused pane's.
-    private var targetPaneSize: NSSize? { targetPane.map { Self.newTabContentSize(in: $0) }.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil } }
-    private var targetPane: PaneController? { services.windows.controllers.first { $0.window === target }?.content?.focusedPane }
+    var targetPaneSize: NSSize? { targetPane.map { Self.newTabContentSize(in: $0) }.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil } }
+    var targetPane: PaneController? { services.windows.controllers.first { $0.window === target }?.content?.focusedPane }
     /// The context a Cmd-T in the target window gives (NewTabPage.open): the parked spare draws it (SHORTCUT FRAMES F2).
-    private var preparedPage: AgentPaneNewTab {
+    /// `screen`: that context without the bar's places (open tabs, workspaces, favicons, history), the costly part of a
+    /// page, which no screen compare reads (`drawsSameScreen`).
+    private func preparedPage(screen: Bool = false) -> AgentPaneNewTab {
         guard let pane = targetPane, pane.daemon.isLocal else { return NewTabPage.sparePage(services) }
-        return NewTabPage.page(services, selected: pane.selectedTab, window: pane.view.window, pane: pane, paletteActions: false)
+        guard screen else { return NewTabPage.page(services, selected: pane.selectedTab, window: pane.view.window, pane: pane, paletteActions: false) }
+        return NewTabPage.sparePage(services).inFolder(NewTabPageMachine(services, selected: pane.selectedTab, pane: pane).cwd, projects: NewTabPage.projects(services))
     }
-    private var preparedFor: [AnyHashable]?
-    private var targetIdentity: [AnyHashable]? { targetPane.map { [ObjectIdentifier($0), $0.selectedTab?.id, services.newTabChoices.revision] } }
+    /// False while the reserved Cmd-N workspace's painted page draws the screen its first page has now
+    /// (`AgentTabs.firstPage(cwd:token:)`: its folder, else the folder of a page beside no tab).
+    private var reservedNeedsPrepare: Bool {
+        guard let tabKey = services.daemon.store.reservedWorkspace?.tabKey else { return false }
+        let tabs = services.agentTabs, key = AgentTabKey(machine: services.daemon.machineID, key: tabKey)
+        guard let existing = tabs.newTabPages[key], let view = tabs.views[key], view.model.hasHandshake, view.model.hasPainted else { return true }
+        let screen = NewTabPage.sparePage(services).inFolder(existing.page.cwd ?? NewTabPageMachine(services, selected: nil).cwd, projects: NewTabPage.projects(services))
+        return view.model.newTab?.drawsSameScreen(as: screen) != true
+    }
+    /// The pane a split prefetch renders for, with no selected tab: a selection draws another screen only in another
+    /// folder, which the prepare compares.
+    var targetIdentity: [AnyHashable]? { targetPane.map { [ObjectIdentifier($0), services.newTabChoices.revision] } }
     private let prepareTimer = DemandTimer(owner: "NewTabSparePool.prepare")
     func choicesDidChange() { schedulePrepare() }
     /// After the settle, never in an input's turn (a key window change, Cmd-T's refill).
-    private func schedulePrepare() { prepareTimer.schedule(after: Self.fitSettle) { @MainActor [weak self] in self?.prepareParked() } }
+    func schedulePrepare() { prepareTimer.schedule(after: Self.fitSettle) { @MainActor [weak self] in self?.prepareParked() } }
     /// Prepares put off before handshake/first paint (tests wait on it); tracks parked & reserved waits.
     private(set) var deferredPrepares = 0; private var preparer = AgentPaneNewTabPreparer()
+    /// The pool's looks at its parked pages, and the whole pages it built for them (tests read them).
+    private(set) var prepareChecks = 0, pagePrepares = 0
     /// Prepares parked spares and the reserved Cmd-N workspace once handshaked and painted; never while an open settles.
+    /// A page that draws the target's screen already is left alone: a tab selection in the same folder builds no page.
     private func prepareParked() {
         guard !refills.isOpening else { return }
-        services.agentTabs.prepareReservedWorkspace(on: services.daemon, using: &preparer) { [weak self] in self?.schedulePrepare() }
-        let parked = slot.all.filter { $0.superview === parking }, page = parked.contains { $0.model.hasHandshake && $0.model.hasPainted } ? preparedPage : NewTabPage.sparePage(services) // the target pane's page only when a view takes it now: a loading one only waits
+        prepareChecks += 1
+        if reservedNeedsPrepare { services.agentTabs.prepareReservedWorkspace(on: services.daemon, using: &preparer) { [weak self] in self?.schedulePrepare() } }
+        let screen = preparedPage(screen: true), parked = slot.all.filter { $0.superview === parking && $0.model.newTab?.drawsSameScreen(as: screen) != true }
+        let ready = parked.contains { $0.model.hasHandshake && $0.model.hasPainted }
+        let page = ready ? preparedPage() : NewTabPage.sparePage(services) // the target pane's page only when a view takes it now: a loading one only waits
+        pagePrepares += ready ? 1 : 0
         for view in parked {
             if case .ready(let prepared) = BenchSpans.measure("pool.prepare", { preparer.prepare(view, page: page) { [weak self] in self?.schedulePrepare() } }) {
-                if view === slot.peek { preparedFor = targetIdentity }
-                if prepared { view.redraw.afterNextFrame { [weak self, weak view] in view.map { self?.snapshotParked($0) } } }
+                guard prepared else { continue }
+                // A split prefetch of the old screen stops, and the spare fits (and prefetches) again.
+                if spareFrames.active { spareFrames.cancel(); paneLayoutDidChange(in: target) }
+                view.redraw.afterNextFrame { [weak self, weak view] in view.map { self?.snapshotParked($0) } }
             } else { deferredPrepares += 1 }
         }
     }
 
     private lazy var fits = FrameBatchQueue(owner: "NewTabSparePool.fit", budgeted: .background, on: services.mainWork)
+    func paneLayoutDidChange(in window: NSWindow?) { guard let window, window === target, parking.superview != nil else { return }; if services.windows.controllers.first(where: { $0.window === window })?.content?.layoutView.isInLayoutMotion == true { spareFrames.cancel() }; services.windows.controllers.first { $0.window === window }?.content?.layoutView.whenSettled("NewTabSparePool.fit", after: Self.fitSettle, on: fits) { [weak self] in self?.fitParked() } }
 
     /// The spare for a new tab page in `window`, or nil (the page loads cold).
     /// A spare parked in another window is adopted all the same (a reparent).
@@ -263,7 +254,7 @@ final class NewTabSparePool {
 
     /// The spare taken last and the size its opening shows it at, when known.
     private var opening: (view: ObjectIdentifier, size: NSSize?)?
-    private let covers = AgentPaneSpareCovers(), spareFrames = AgentPaneNewTabSpareFrames()
+    let covers = AgentPaneSpareCovers(), spareFrames = AgentPaneNewTabSpareFrames()
     func openingSize(of view: AgentPaneView) -> NSSize? { opening.flatMap { $0.view == ObjectIdentifier(view) ? $0.size : nil } }
     /// A closed new tab page that never became a chat or a terminal: reset to
     /// the spare context (the page remounts its screen) and parked as the
@@ -342,7 +333,7 @@ final class NewTabSparePool {
     // MARK: Warming
 
     /// Arms the quiet-input deadline; each key or click pushes it back. Under memory pressure too: the warm asks the level again.
-    private func scheduleWarm() {
+    func scheduleWarm() {
         guard !held else { return }
         let web = services.agentTabs.canHostChat && wantsPage
         guard target != nil, web || (wantsNative && nativeSpare == nil) else { return }
@@ -399,19 +390,5 @@ final class NewTabSparePool {
         pressureObservation = memoryPressure.observe { [weak self] level in
             if level != .normal { self?.dropAll() } else if self?.warm.isReading == false { self?.scheduleWarm() } // a normal the warm read: it makes the spare itself
         }
-    }
-}
-
-extension NewTabSparePool {
-    static func newTabContentSize(in pane: PaneController) -> NSSize { let scale = pane.view.window?.backingScaleFactor ?? 2; let strip = pane.hidesTabBar || pane.isAppPane ? 0 : PaneChromeMetrics.current.resolvedStripHeight(scale: scale); return NSSize(width: pane.view.bounds.width, height: max(0, pane.view.bounds.height - strip)) }
-    func fitParked() { spareFrames.cancel(); guard let content = parking.superview else { return }; let size = targetPaneSize ?? content.bounds.size; schedulePrepare(); BenchSpans.measure("pool.fit") { spareFrames.fit(parking: parking, content: content, size: size, opening: refills.isOpening, views: slot.all, snapshot: snapshotParked) } }
-    func paneLayoutDidChange(in window: NSWindow?) { guard let window, window === target, parking.superview != nil else { return }; if services.windows.controllers.first(where: { $0.window === window })?.content?.layoutView.isInLayoutMotion == true { spareFrames.cancel() }; if targetIdentity != preparedFor { schedulePrepare() }; services.windows.controllers.first { $0.window === window }?.content?.layoutView.whenSettled("NewTabSparePool.fit", after: Self.fitSettle, on: fits) { [weak self] in self?.fitParked() } }
-    func snapshotParked(_ view: AgentPaneView) { spareFrames.snapshot(view, parking: parking, covers: covers, parked: { [weak self] in view.superview === self?.parking && self?.slot.all.contains { $0 === view } == true }, after: { [weak self, weak view] in if let view { self?.prefetchSplits(view) } }) }
-    static func splitContentSize(in pane: PaneController, zone: PaneDropZone) -> NSSize? { guard var size = pane.workspace?.layoutView.newSplitPaneSize(splitting: pane.layoutPaneID, zone: zone) else { return nil }; let full = newTabContentSize(in: pane); size.height = max(0, size.height - (pane.view.bounds.height - full.height)); return size }
-    static func dividerContentSize(in pane: PaneController, insertion: DividerInsertion) -> NSSize? { guard let change = insertion.sizing.first, let size = pane.workspace?.layoutView.newDividerPaneSize(splitting: change.split, ratio: change.ratio) else { return nil }; let full = newTabContentSize(in: pane); return NSSize(width: size.width, height: max(0, size.height - (pane.view.bounds.height - full.height))) }
-    func prefetchSplits(_ view: AgentPaneView) {
-        guard !spareFrames.active, !refills.isOpening, view.superview === parking, view === slot.peek, let pane = targetPane, pane.workspace?.layoutView.isInLayoutMotion != true, view.model.hasPainted else { return }
-        let full = Self.newTabContentSize(in: pane), identity = targetIdentity, frames = AgentPaneNewTabFrame.shared, appearance = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]), generation = frames.generation, sizes = [PaneDropZone.right, .bottom].compactMap { Self.splitContentSize(in: pane, zone: $0) }, cached = sizes.filter { frames.image(size: $0, appearance: appearance) != nil }, plan = NewPlacementPlan.newTabPrefetch(parked: full, splits: sizes, cached: cached), attempt: [AnyHashable] = [ObjectIdentifier(view), generation, full.width, full.height, appearance?.rawValue ?? ""] + (identity ?? []) + sizes.flatMap { [AnyHashable($0.width), AnyHashable($0.height)] }
-        spareFrames.prefetch(view: view, parking: parking, covers: covers, frames: frames, appearance: appearance, generation: generation, full: full, plan: plan, attempt: attempt, valid: { [weak self, weak view, weak pane] in guard let self, let view, let pane else { return false }; return !self.refills.isOpening && view === self.slot.peek && view.superview === self.parking && self.targetIdentity == identity && self.targetPaneSize == full && pane.workspace?.layoutView.isInLayoutMotion != true }, finished: { [weak self, weak view] in guard let self, let view else { return }; if view.superview === self.parking, view === self.slot.peek { self.snapshotParked(view) } }, invalidated: { [weak self] in guard let self else { return }; self.paneLayoutDidChange(in: self.target) })
     }
 }

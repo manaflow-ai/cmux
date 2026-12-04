@@ -10,4 +10,12 @@ extension AgentPaneNewTab {
         mine.omnibar = theirs.omnibar
         return mine == theirs
     }
+
+    /// This page in folder `cwd` with `projects`: what a screen compare needs of a tab's context, without the bar's
+    /// places (its costly part, which ``drawsSameScreen(as:)`` does not read).
+    public func inFolder(_ cwd: String?, projects: [String]) -> AgentPaneNewTab {
+        var page = self
+        (page.cwd, page.projects) = (cwd, projects)
+        return page
+    }
 }
