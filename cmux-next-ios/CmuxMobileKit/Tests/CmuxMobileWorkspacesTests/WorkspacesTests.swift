@@ -233,6 +233,92 @@ import SwiftUI
         #expect(store.workspace(id: "ws-cmux")?.tabs.map(\.id) == macTabs)
     }
 
+    /// I23 (Aziz, 2026-12-03): Screen Sharing is hidden for v1. With it off (the shell builds no
+    /// service, so the screen never offers it) no route reaches it: + and the palette don't list
+    /// it, a stale + option opens nothing, Open as Tab adds no tab.
+    @Test func hiddenScreenSharingHasNoRouteIn() async throws {
+        let (_, source) = make()
+        defer { WorkspaceTabsSource.screenSharingTabs.remove("ws-cmux") }
+        let macTabs = source.tabs.map(\.id)
+        #expect(!source.offersScreenSharing)
+        #expect(!source.newTabOptions.contains { $0.id == WorkspaceTabsSource.screenSharingOption.id })
+        #expect(!source.paletteActions().contains { $0.id == "new.screen-sharing" })
+        _ = await source.createTab(WorkspaceTabsSource.screenSharingOption)
+        #expect(!source.showingScreenSharing)
+        source.openScreenSharingTab()
+        #expect(source.tabs.map(\.id) == macTabs)
+        #expect(source.activeTabID != WorkspaceTabsSource.screenSharingTabID)
+        source.activate(WorkspaceTabsSource.screenSharingTabID)
+        #expect(source.activeTabID != WorkspaceTabsSource.screenSharingTabID)
+    }
+
+    /// The Screen Sharing tab on screen when the feature is hidden (its DEV switch turned off):
+    /// the tab next to it, the Mac's last, shows instead, never a blank page; turned on again,
+    /// the tab is back.
+    @Test func hidingScreenSharingWhileItsTabShowsFallsBackToTheNextTab() async throws {
+        let (store, source) = make()
+        defer { WorkspaceTabsSource.screenSharingTabs.remove("ws-cmux") }
+        source.offersScreenSharing = true
+        let macTabs = source.tabs.map(\.id)
+        source.openScreenSharingTab()
+        #expect(source.activeTabID == WorkspaceTabsSource.screenSharingTabID)
+        source.offersScreenSharing = false
+        #expect(source.tabs.map(\.id) == macTabs)
+        #expect(source.activeTabID == macTabs.last)
+        #expect(source.openedTab == macTabs.last)
+        #expect(store.workspace(id: "ws-cmux")?.tabs.map(\.id) == macTabs)
+        source.offersScreenSharing = true
+        #expect(source.tabs.map(\.id) == macTabs + [WorkspaceTabsSource.screenSharingTabID])
+    }
+
+    /// A Screen Sharing tab remembered as the one last on screen never opens a workspace while
+    /// the feature is hidden: the workspace opens on a Mac tab.
+    @Test func aRememberedScreenSharingTabOpensOnAMacTab() async throws {
+        let (store, first) = make()
+        let macTabs = first.tabs.map(\.id)
+        store.noteOpened(tabID: WorkspaceTabsSource.screenSharingTabID, in: "ws-cmux")
+        let source = WorkspaceTabsSource(store: store, workspaceID: "ws-cmux", creator: nil)
+        let active = try #require(source.activeTabID)
+        #expect(macTabs.contains(active))
+        #expect(source.selectedTabID != WorkspaceTabsSource.screenSharingTabID)
+        let (_, saved) = make(["ws-cmux": WorkspaceTabsSource.screenSharingTabID])
+        #expect(saved.activeTabID.map(macTabs.contains) == true)
+    }
+
+    /// I23: Launch Claude Teams and Launch Codex Teams are hidden for v1, each behind its own DEV
+    /// switch; on, each lists as before (a terminal the Mac opens that runs the team).
+    @Test func teamLaunchesListOnlyWhileTheirSwitchIsOn() throws {
+        let suite = "cmuxMobile.tests.teams.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func titles(terminals: Bool = true, teams: Bool = true) -> [String] {
+            WorkspaceTabsSource.teamsOptions(opensTerminals: terminals, launchesTeams: teams, defaults: defaults).map(\.title)
+        }
+        #expect(titles().isEmpty)
+        defaults.set("on", forKey: UnfinishedFeature.claudeTeams.switchKey)
+        #expect(titles() == ["Launch Claude Teams"])
+        defaults.set("on", forKey: UnfinishedFeature.codexTeams.switchKey)
+        #expect(titles() == ["Launch Claude Teams", "Launch Codex Teams"])
+        #expect(WorkspaceTabsSource.teamsOptions(opensTerminals: true, launchesTeams: true, defaults: defaults).map(\.id)
+                == ["teams:claude", "teams:codex"])
+        // Still only where the Mac opens terminals for the phone and launches teams.
+        #expect(titles(terminals: false).isEmpty)
+        #expect(titles(teams: false).isEmpty)
+        defaults.set("off", forKey: UnfinishedFeature.claudeTeams.switchKey)
+        #expect(titles() == ["Launch Codex Teams"])
+    }
+
+    /// With the team switches off, a + menu never lists a team launch.
+    @Test func plusListsNoTeamLaunchWhileHidden() throws {
+        let suite = "cmuxMobile.tests.teams.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let (_, source) = make()
+        source.featureDefaults = defaults
+        #expect(!source.newTabOptions.contains { $0.id.hasPrefix(WorkspaceTabsSource.teamsPrefix) })
+        #expect(!source.paletteActions().contains { $0.id.hasPrefix("new.teams:") })
+    }
+
     /// User report 2026-10-14: no browser tabs from the phone, with no word why (an older
     /// Mac that does not stream them). The entry stays, and a tap says why.
     @Test func aKindTheMacCantOpenStaysWithItsReason() async throws {
