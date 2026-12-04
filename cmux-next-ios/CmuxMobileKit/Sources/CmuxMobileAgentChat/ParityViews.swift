@@ -166,27 +166,8 @@ struct SubagentsScreen: View {
     var body: some View {
         List {
             ForEach(order.ordered(store.subagents), id: \.agent.id) { entry in
-                Button { selected = entry.agent.id } label: {
-                    HStack(spacing: 12) {
-                        SubagentStateGlyph(state: entry.agent.state)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.agent.name).font(.body).lineLimit(1)
-                            Text(subtitle(entry.agent)).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                        Spacer(minLength: 4)
-                        Text(Duration.seconds(entry.agent.duration).formatted(.units(allowed: [.minutes, .seconds], width: .narrow)))
-                            .font(.footnote.monospacedDigit())
-                            .foregroundStyle(.tertiary)
-                        // Drill-down affordance, as on every pushed row.
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .padding(.leading, CGFloat(entry.depth) * 24)
-                    .frame(minHeight: 52)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.cmuxPressFill)
+                SubagentListRow(agent: entry.agent, depth: entry.depth) { selected = $0 }
+                    .equatable()
             }
         }
         .listStyle(.plain)
@@ -203,6 +184,40 @@ struct SubagentsScreen: View {
         .navigationDestination(item: $selected) { id in
             SubagentTranscriptScreen(store: store, surface: surface, subagentID: id)
         }
+    }
+}
+
+/// A Subagents row. Equatable on what it draws, so a change to one subagent redraws its row only
+/// (the list follows a live chat's subagents several times a second).
+struct SubagentListRow: View, Equatable {
+    let agent: AgentSubagent
+    let depth: Int
+    let select: (String) -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.agent == rhs.agent && lhs.depth == rhs.depth }
+
+    var body: some View {
+        Button { select(agent.id) } label: {
+            HStack(spacing: 12) {
+                SubagentStateGlyph(state: agent.state)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(agent.name).font(.body).lineLimit(1)
+                    Text(subtitle(agent)).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                Text(Duration.seconds(agent.duration).formatted(.units(allowed: [.minutes, .seconds], width: .narrow)))
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.tertiary)
+                // Drill-down affordance, as on every pushed row.
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.leading, CGFloat(depth) * 24)
+            .frame(minHeight: 52)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.cmuxPressFill)
     }
 
     private func subtitle(_ agent: AgentSubagent) -> String {
