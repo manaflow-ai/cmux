@@ -278,6 +278,7 @@ fn a_turn_already_in_the_history_skips_the_wait_for_its_start() {
     let (log, _) = run_guest(&read, 0, 3, 3);
     assert!(log.contains("acp wait sess-1 --timeout 20 --until running"), "{log}");
     // A history it cannot read (an older CLI's error) waits for the start, as before.
-    let (log, _) = run_guest(&format!("{GUEST_PRELUDE}{}", turn_wait_script("sess-1", 20, false, 0)), 0, 0, 0);
+    let (log, _) =
+        run_guest(&format!("{GUEST_PRELUDE}{}", turn_wait_script("sess-1", 20, false, 0)), 0, 0, 0);
     assert!(log.contains("--until running"), "a turn seq 0 is not after baseline 0: {log}");
 }

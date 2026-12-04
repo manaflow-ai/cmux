@@ -2486,7 +2486,8 @@ fn wait_turn(
             if slice == 0 {
                 return wait_timeout(request, machine_id, session, Some(baseline), answer);
             }
-            let poll = format!("{GUEST_PRELUDE}{}", turn_wait_script(session, slice, seen, baseline));
+            let poll =
+                format!("{GUEST_PRELUDE}{}", turn_wait_script(session, slice, seen, baseline));
             match exec(runner, machine_id, &poll) {
                 Ok(stdout) => sections(&stdout),
                 Err(error)
