@@ -439,7 +439,7 @@ export class HarnessSwitch {
     if (previous && previous.harness === harness && previous.phase !== "failed" && previous.cwd === cwd) {
       if (options.model) void this.pickModel(options.model);
       for (const [configId, value] of held) this.pickConfig(configId, value);
-      if (options.direct) previous.direct = Object.entries(options.direct);
+      if (options.direct) this.holdDirect(previous, Object.entries(options.direct));
       return previous.done.promise;
     }
     // While the shown session's turn streams (or the pane holds a page), the pick applies next turn.
@@ -486,7 +486,7 @@ export class HarnessSwitch {
       : previous?.harness === harness
         ? previous.direct
         : undefined;
-    if (direct?.length) intent.direct = direct;
+    if (direct?.length) this.holdDirect(intent, direct);
     // The restored mode takes its gesture ticket now, in the pick's handler.
     if (back) intent.tickets.set("mode", this.takeTicket({ method: "session/set_mode", params: { modeId: back } }));
     if (previous) this.retire(previous, false);
@@ -666,6 +666,17 @@ export class HarnessSwitch {
       `config:${configId}`,
       this.takeTicket({ method: "session/set_config_option", params: { configId, value } }),
     );
+  }
+
+  /// Direct options take their gesture tickets now, in the start's handler, as held picks do: the native relay
+  /// lets an option through only on the ticket of its exact pick.
+  private holdDirect(intent: Intent, direct: [string, string][]): void {
+    intent.direct = direct;
+    for (const [configId, value] of direct)
+      intent.tickets.set(
+        `config:${configId}`,
+        this.takeTicket({ method: "session/set_config_option", params: { configId, value } }),
+      );
   }
 
   private takeTicket(intent: GestureIntent): Promise<string | undefined> {
@@ -996,7 +1007,11 @@ export class HarnessSwitch {
       );
     }
     for (const [configId, value] of intent.direct ?? [])
-      applied.push(port.setConfig(configId, value).catch(pickRefused));
+      applied.push(
+        ticket(`config:${configId}`)
+          .then((t) => port.setConfig(configId, value, t))
+          .catch(pickRefused),
+      );
     // Prompts go after the picks, so the first turn runs on what the user chose.
     await Promise.all(applied);
     if (this.intent !== intent) return;

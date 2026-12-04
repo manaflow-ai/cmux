@@ -255,8 +255,23 @@ test("a start's direct options go to the opened chat though it lists none of the
   // Cloud v2's start options (no folder, a repository) are the bridge's own: the chat lists none, so as held
   // picks they were never sent, and sent through the client they went to whichever chat the pane drew.
   const calls: string[] = [];
+  const asked: string[] = [];
   const harnessSwitch = new HarnessSwitch();
-  harnessSwitch.connect(openedPort(calls));
+  harnessSwitch.setHandlers({
+    // The native relay lets an option through only on the ticket of its exact pick.
+    gesture: async (intent) => {
+      if (intent.method === "session/set_config_option") asked.push(intent.params.configId);
+      return `t-${intent.method}`;
+    },
+  });
+  const port = openedPort(calls);
+  harnessSwitch.connect({
+    ...port,
+    setConfig: async (configId, value, ticket) => {
+      if (!ticket) throw new Error("transport.gesture_required");
+      return port.setConfig(configId, value, ticket);
+    },
+  });
   const started = harnessSwitch.switchTo("claude", "/work", {
     options: { unlisted: "x" },
     direct: { cloud_folder: "none" },
@@ -265,6 +280,7 @@ test("a start's direct options go to the opened chat though it lists none of the
   expect(await started).toBe("s1");
   await sent;
   expect(calls).toEqual(["config cloud_folder=none", "send fix the tests"]);
+  expect(asked).toContain("cloud_folder");
 });
 
 test("the chips keep a new chat's held picks until its session reports them", async () => {

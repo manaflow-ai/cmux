@@ -323,13 +323,16 @@ test("through the bridge: the chat's folder is the machine's working folder, wit
   console.log(`folder start through the bridge: ${ms} ms to the first reply; ${b.logs.find((l) => l.startsWith("folder site:"))}`);
 }, 120_000);
 
-test("through the bridge: a folder over the cap fails the prompt in words and starts nothing", async () => {
+test("through the bridge: a folder over the cap is answered in the chat in words and starts nothing", async () => {
   const f = join(dir, "huge-files"); // made above: over the cap
   const b = bridge();
   await b.cmux.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
   const { sessionId } = await b.cmux.request<{ sessionId: string }>("session/new", { cwd: f, mcpServers: [] });
   const before = app.control.listThreads().length;
-  await expect(b.cmux.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "hi" }] })).rejects.toThrow(/huge-files holds over \d+ MB .* pick a smaller folder/);
+  // The chat's own line, and the turn ends: a failed request drew only "ran into a problem" over the words.
+  expect(await b.cmux.request<{ stopReason: string }>("session/prompt", { sessionId, prompt: [{ type: "text", text: "hi" }] })).toMatchObject({ stopReason: "end_turn" });
+  const said = b.updates.filter((u) => u.sessionUpdate === "agent_message_chunk").map((u) => (u.content as { text: string }).text).join("");
+  expect(said).toMatch(/huge-files holds over \d+ MB .* pick a smaller folder/);
   expect(app.control.listThreads().length).toBe(before);
 });
 
