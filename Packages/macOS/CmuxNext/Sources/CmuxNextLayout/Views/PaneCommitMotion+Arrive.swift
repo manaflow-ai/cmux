@@ -22,10 +22,12 @@ extension PaneCommitMotion {
     }
 
     /// `rect` with no room at the old seam of its neighbours `across` (left and right) or along (above and below), when
-    /// one of them got smaller on that axis. Nil: no neighbour on that axis gave room.
+    /// one of them got smaller on that axis. Nil: no neighbour on that axis gave room. A neighbour counts only when its
+    /// old frame reached into `rect` on that axis: one that got smaller on its far side gave `rect` no room.
     private static func seam(of rect: CGRect, among staying: [Change], across: Bool) -> CGRect? {
         let (lead, trail) = across ? (Side.leading, Side.trailing) : (Side.top, Side.bottom)
-        let before = neighbour(of: rect, on: lead, among: staying), after = neighbour(of: rect, on: trail, among: staying)
+        let before = neighbour(of: rect, on: lead, among: staying).flatMap { (across ? $0.old.maxX : $0.old.maxY) > (across ? rect.minX : rect.minY) + 0.5 ? $0 : nil }
+        let after = neighbour(of: rect, on: trail, among: staying).flatMap { (across ? $0.old.minX : $0.old.minY) < (across ? rect.maxX : rect.maxY) - 0.5 ? $0 : nil }
         func size(_ frame: CGRect) -> CGFloat { across ? frame.width : frame.height }
         guard [before, after].contains(where: { $0.map { size($0.new) < size($0.old) - 0.5 } == true }) else { return nil }
         let near = before.map { across ? $0.old.maxX : $0.old.maxY }, far = after.map { across ? $0.old.minX : $0.old.minY }
