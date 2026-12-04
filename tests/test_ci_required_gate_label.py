@@ -64,6 +64,12 @@ STAGED: dict[tuple[str, str], str] = {}
 # CI_OVERFLOW_LINUX switch every cmux-linux job carries stays ahead of it.
 POOL_LABEL = "cmux-linux"
 POOL_VALUE = FORK_BRANCH + "vars.CI_OVERFLOW_LINUX || '" + POOL_LABEL + "' }}"
+# A pull_request_target pool job also sends a fork PR's head to Blacksmith first: the pool's fork guard fails it at
+# Set up runner (cmux#74167). Merge-group bridges never see a fork head and keep POOL_VALUE.
+FORK_HEAD_POOL_VALUE = (FORK_BRANCH + "github.event_name == 'pull_request_target' && "
+                        "github.event.pull_request.head.repo.full_name != github.repository && "
+                        "'blacksmith-2vcpu-ubuntu-2404' || vars.CI_OVERFLOW_LINUX || '" + POOL_LABEL + "' }}")
+FORK_HEAD_POOL_JOBS = {("backend-migrations.yml", "gate-no-change")}
 POOL_JOBS = {
     ("merge-group-policy-checks.yml", "cla-assistant"),
     ("merge-group-policy-checks.yml", "cla-policy-guard"),
@@ -137,7 +143,9 @@ class RequiredGateLabelTest(unittest.TestCase):
                 continue
             with self.subTest(workflow=name, job=job_id, check=check):
                 value = runs_on(load(name)["jobs"][job_id])
-                self.assertEqual(value, POOL_VALUE if (name, job_id) in POOL_JOBS else GATE_VALUE)
+                expected = (FORK_HEAD_POOL_VALUE if (name, job_id) in FORK_HEAD_POOL_JOBS
+                            else POOL_VALUE if (name, job_id) in POOL_JOBS else GATE_VALUE)
+                self.assertEqual(value, expected)
 
     def test_a_staged_job_keeps_the_admitted_selector_until_its_step(self) -> None:
         for (name, job_id), step in sorted(STAGED.items()):
