@@ -30,7 +30,7 @@ struct CmuxSpinnerStill: View {
                     // visible-only: three dots, fixed
                     ForEach(0..<3, id: \.self) { i in
                         Circle().fill(ink).frame(width: g.dot, height: g.dot)
-                            .opacity(Double(rest.instanceOpacity + Float(i) * rest.alphaOffset))
+                            .opacity(Double(rest.instanceOpacity * max(0, min(1, 1 + Float(i) * rest.alphaOffset))))
                     }
                 }
             case .spokes:
@@ -40,7 +40,7 @@ struct CmuxSpinnerStill: View {
                         .frame(width: g.line, height: side * CmuxSpinnerLayer.spokeLength)
                         .offset(y: -(side / 2 - g.line / 2 - side * CmuxSpinnerLayer.spokeLength / 2))
                         .rotationEffect(.degrees(Double(i) * 360 / Double(CmuxSpinnerLayer.spokeCount)))
-                        .opacity(Double(rest.instanceOpacity + Float(i) * rest.alphaOffset))
+                        .opacity(Double(rest.instanceOpacity * max(0, min(1, 1 + Float(i) * rest.alphaOffset))))
                 }
             }
         }

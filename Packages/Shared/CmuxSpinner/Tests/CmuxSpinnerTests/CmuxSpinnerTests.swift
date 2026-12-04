@@ -109,6 +109,17 @@ import Testing
         #expect(head.max()! <= 1)
     }
 
+    /// At rest the dots and spokes fall from full ink (a replicator clamps each instance's alpha to
+    /// 0...1, so the ramp must start at 1 and go down, or every instance draws the same).
+    @Test(arguments: [CmuxSpinnerStyle.dots, .spokes])
+    func restRampFalls(style: CmuxSpinnerStyle) {
+        let rest = CmuxSpinnerLayer.rest(style: style)
+        #expect(rest.instanceOpacity == 1)
+        #expect(rest.alphaOffset < 0)
+        let count = style == .dots ? 3 : CmuxSpinnerLayer.spokeCount
+        #expect(1 + Float(count - 1) * rest.alphaOffset > 0.1)
+    }
+
     private static func animations(in layer: CALayer) -> [String: CAAnimation] {
         var found: [String: CAAnimation] = [:]
         for key in layer.animationKeys() ?? [] { found[key] = layer.animation(forKey: key) }

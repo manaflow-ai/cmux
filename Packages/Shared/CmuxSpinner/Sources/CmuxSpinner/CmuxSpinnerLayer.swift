@@ -458,8 +458,10 @@ public final class CmuxSpinnerLayer: CALayer {
         case .classic: Rest(start: 0, end: arcLength)
         case .arc: Rest(start: 0, end: 0.3 / 2)
         case .chevron: Rest(start: 0, end: 0.32 / 2)
-        case .dots: Rest(instanceOpacity: 0.4, alphaOffset: 0.3)
-        case .spokes: Rest(instanceOpacity: 0.18, alphaOffset: 0.82 / Float(spokeCount - 1))
+        // A replicator's alpha offset adds to each later instance's alpha, clamped to 0...1: the
+        // first instance is full ink and the rest fall from it.
+        case .dots: Rest(instanceOpacity: 1, alphaOffset: -0.3)
+        case .spokes: Rest(instanceOpacity: 1, alphaOffset: -0.82 / Float(spokeCount - 1))
         }
     }
 
