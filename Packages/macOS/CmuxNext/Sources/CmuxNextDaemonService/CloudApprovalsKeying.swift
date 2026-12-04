@@ -28,11 +28,11 @@ public struct CloudApprovalsKeying {
         }
 
         /// The cmux-next API Worker's acpmux routes through `owner` (enroll asks no restart).
-        public static func worker(_ owner: CloudOwnerAPIClient) -> Route {
+        public static func worker(_ owner: CloudOwnerAPIClient, errorText: @escaping (CloudAPIError) -> String) -> Route {
             Route(
                 keyedStart: { machine, length, write in try await owner.acpmuxKeyedStart(machine, keyLineLength: length, writeKey: write) },
                 personHolds: { machine, nonce in try await owner.acpmuxPersonHolds(machine, nonce: nonce) },
-                failure: { CloudStrings.approvalsFailure($0, text: CloudStrings.apiErrorText) },
+                failure: { CloudStrings.approvalsFailure($0, text: errorText) },
                 enroll: { machine, length, nonce, write in try await owner.acpmuxKeyedStart(machine, keyLineLength: length, nonce: nonce, mayRestart: false, writeKey: write) }
             )
         }
