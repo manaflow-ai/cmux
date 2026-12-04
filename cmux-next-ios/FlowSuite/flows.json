@@ -550,14 +550,17 @@
     },
     {
       "id": "browser-keyboard-height-only",
-      "title": "A streamed browser page changes only its height when the keyboard shows or hides; the Keyboard button sits on the page dock's line and the key bar floats as glass",
+      "title": "A streamed browser page changes only its height when the keyboard shows or hides; with the horizontal tabs its bottom row is the old bar's [‹ ›] [address] [Keyboard] on one line; the key bar floats as glass",
       "source": ["regression:28"],
-      "kit": ["CmuxMobileBrowserStreamTests/StreamVideoFrameTests", "CmuxMobileBrowserStreamTests/StreamedBrowserControlsTests"],
+      "kit": ["CmuxMobileBrowserStreamTests/StreamVideoFrameTests", "CmuxMobileBrowserStreamTests/StreamedBrowserControlsTests", "CmuxMobileWorkspacesTests/BrowserBottomRowTests"],
       "ui": ["BrowserKeyboardResizeUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserPage.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamKeyBar.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/BrowserVideoDecoder.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift",
+        "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Toolbar.swift",
+        "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/TabsKitHistoryStyle.swift",
         "cmux-next-ios/UITests/BrowserKeyboardResizeUITests.swift"
       ]
     }

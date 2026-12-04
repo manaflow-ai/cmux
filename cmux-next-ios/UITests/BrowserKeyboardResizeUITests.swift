@@ -12,6 +12,11 @@ import XCTest
 ///
 /// Before the fix, every keyboard show drew the old picture fitted into the shortened page:
 /// its magenta edges stood about 90 pt in from each side for the Mac's latency.
+///
+/// Then, on the cmux INTERNAL build with the horizontal tabs (the default): "The < > navigation
+/// buttons moved to the top ... keep them in the bottom bar, aligned with the omnibar" and "the
+/// show-keyboard button is hidden under the omnibar ... It must sit to the right of the
+/// omnibar, all on one row". The bottom row is the old bottom bar's `[‹ ›] [address] [⌨]`.
 final class BrowserKeyboardResizeUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -31,6 +36,13 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
         try keyboardChangesOnlyTheStreamedHeight(.dark)
     }
 
+    /// Settings › Horizontal tabs off: the top bar is the address bar, the ‹ › are TabsKit's
+    /// Thumb Dock, and the page's own Keyboard button sits on the dock's line.
+    @MainActor
+    func testKeyboardWithoutHorizontalTabs() throws {
+        try keyboardChangesOnlyTheStreamedHeight(.light, horizontalTabs: false)
+    }
+
     /// Each key bar variant (`browser.keybar`) in light and dark, for the design review; the
     /// shipped one is `groups`. Its layout is checked as the shipped one's is.
     @MainActor
@@ -40,32 +52,37 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
                 XCUIDevice.shared.appearance = appearance
                 let app = launch(style: style)
                 let page = try waitForPicture(app)
+                let inset = app.buttons["Page Back"].waitForExistence(timeout: 10) ? app.buttons["Page Back"].frame.minX : 34
                 tap(app.buttons["browser.keyboard"])
                 let done = app.buttons["browser.key.done"]
                 XCTAssertTrue(done.waitForExistence(timeout: 10), "\(style): Hide Keyboard\n\(app.debugDescription)")
                 pause(1.2)
                 attach(XCUIScreen.main.screenshot(), "bar-\(style)-\(Self.name(appearance))")
-                checkBar(app, page: page, style: style)
+                checkBar(app, page: page, style: style, dockInset: inset)
                 app.terminate()
             }
         }
     }
 
     @MainActor
-    private func keyboardChangesOnlyTheStreamedHeight(_ appearance: XCUIDevice.Appearance) throws {
+    private func keyboardChangesOnlyTheStreamedHeight(_ appearance: XCUIDevice.Appearance, horizontalTabs: Bool = true) throws {
         XCUIDevice.shared.appearance = appearance
-        let mode = Self.name(appearance)
-        let app = launch(style: nil)
+        let mode = Self.name(appearance) + (horizontalTabs ? "" : "-address-bar")
+        let app = launch(style: nil, horizontalTabs: horizontalTabs)
         let page = try waitForPicture(app)
+        pause(0.8)
         let screen = XCUIScreen.main.screenshot()
         attach(screen, "\(mode)-1-before")
 
-        // The Keyboard button on the ‹ › dock's line: same center line, size and inset.
+        // The Keyboard button on the ‹ › line: same center line, size and inset.
         let keyboard = app.buttons["browser.keyboard"]
         let back = app.buttons["Page Back"]
-        XCTAssertTrue(back.waitForExistence(timeout: 10), "the page's ‹ › dock\n\(app.debugDescription)")
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "the page's ‹ ›\n\(app.debugDescription)")
         let dock = back.frame.union(app.buttons["Page Forward"].frame)
         let width = page.width
+        // ‹ › stay at the bottom (they had moved to the page's top left).
+        XCTAssertGreaterThan(dock.minY, page.midY, "‹ › are not in the bottom row")
+        if horizontalTabs { checkRow(app, dock: dock, width: width) }
         XCTAssertEqual(keyboard.frame.midY, dock.midY, accuracy: 0.5, "the Keyboard button is off the dock's center line")
         XCTAssertEqual(keyboard.frame.height, dock.height, accuracy: 0.5, "the Keyboard button is not the dock's height")
         XCTAssertEqual(keyboard.frame.width, keyboard.frame.height, accuracy: 0.5, "the Keyboard button is not a circle")
@@ -107,6 +124,26 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
     }
 
     // MARK: Checks
+
+    /// The horizontal tabs' bottom row: `[‹ ›] [address] [⌨]`, the old bottom bar's 48 pt row,
+    /// 34 pt in from the sides with 8 pt gaps, one center line; the address between the two,
+    /// never under the Keyboard button.
+    @MainActor
+    private func checkRow(_ app: XCUIApplication, dock: CGRect, width: CGFloat) {
+        let address = app.descendants(matching: .any)["browser.bottomSearch"]
+        let keyboard = app.buttons["browser.keyboard"].frame
+        XCTAssertTrue(address.waitForExistence(timeout: 5), "the bottom address\n\(app.debugDescription)")
+        let field = address.frame
+        XCTAssertEqual(dock.minX, 34, accuracy: 0.5, "‹ › are not at the old bar's side inset")
+        XCTAssertEqual(dock.width, 88, accuracy: 0.5, "‹ › are not the old bar's back | forward capsule")
+        XCTAssertEqual(dock.height, 48, accuracy: 0.5, "‹ › are not 48 pt tall")
+        XCTAssertEqual(field.height, 48, accuracy: 0.5, "the address is not 48 pt tall")
+        XCTAssertEqual(field.midY, dock.midY, accuracy: 0.5, "the address is off ‹ ›'s line")
+        XCTAssertEqual(keyboard.midY, field.midY, accuracy: 0.5, "Keyboard is off the address's line")
+        XCTAssertEqual(field.minX - dock.maxX, 8, accuracy: 0.5, "the gap after ‹ › is not 8 pt")
+        XCTAssertEqual(keyboard.minX - field.maxX, 8, accuracy: 0.5, "the address runs under Keyboard")
+        XCTAssertEqual(width - keyboard.maxX, 34, accuracy: 0.5, "Keyboard is not at the old bar's side inset")
+    }
 
     /// In every frame the picture spans the page's full width (its magenta edges at the
     /// screen's edges) and starts at the page's top (its navy header there).
@@ -159,9 +196,10 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
     // MARK: Helpers
 
     @MainActor
-    private func launch(style: String?) -> XCUIApplication {
+    private func launch(style: String?, horizontalTabs: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-cmux-mobile-browser-events", "resize"]
+        app.launchArguments += ["-cmux-mobile-browser-events", "resize",
+                                "-cmuxMobile.settings.horizontalTabs", horizontalTabs ? "YES" : "NO"]
         if let style { app.launchArguments += ["-devswitch.browser.keybar", style] }
         app.launch()
         return app

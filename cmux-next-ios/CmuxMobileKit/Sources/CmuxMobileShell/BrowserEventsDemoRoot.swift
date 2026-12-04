@@ -20,6 +20,15 @@ public struct BrowserEventsDemoRoot: View {
 
     @State private var fixture: BrowserEventsDemoFixture
     @State private var showingOverview = false
+    /// Settings › Horizontal tabs, as a workspace reads it (on by default; a UI test turns it off
+    /// with `-cmuxMobile.settings.horizontalTabs NO`).
+    @AppStorage(CmuxMobilePreferences.Key.horizontalTabs) private var horizontalTabs = CmuxMobilePreferences.defaultHorizontalTabs
+
+    private var theme: TabsKitTheme {
+        var theme = TabsKitTheme.mobile
+        theme.metrics.toolbarStyle = horizontalTabs ? .pagedTabs : .address
+        return theme
+    }
 
     public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         let index = arguments.firstIndex(of: "-cmux-mobile-browser-events")
@@ -29,7 +38,7 @@ public struct BrowserEventsDemoRoot: View {
 
     public var body: some View {
         TabsView(source: fixture.source, isShowingOverview: $showingOverview)
-            .tabsKitTheme(.mobile)
+            .tabsKitTheme(theme)
             .tint(CmuxMobileTheme.standard.colors.label.color)
             .task {
                 // Bounded choreography for the capture harness, cancelled with the view.

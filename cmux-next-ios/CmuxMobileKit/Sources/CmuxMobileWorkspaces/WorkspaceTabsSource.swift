@@ -547,7 +547,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 navigation: TabsKitNavigationState(canGoBack: true, canGoForward: model?.canGoForward ?? false,
                                                    isLoading: model?.isLoading ?? false, progress: model?.progress ?? 1,
                                                    canGoBackInPage: model?.canGoBack ?? false),
-                features: .web,
+                // With the horizontal tabs the bottom row (`BrowserBottomRow`) has the page's ‹ ›.
+                features: [.web, .accessoryHistory],
                 // The page's own top color runs up under the horizontal tabs' bar.
                 pageColor: (model as? BrowserTabModel)?.topColor.map { Color(uiColor: $0) }
             )
@@ -2620,10 +2621,14 @@ struct WorkspaceTabPage: View {
                                   reportScroll: { context.reportScroll(fingerDelta: $0) },
                                   canMirror: source.canMirror(tab), mirror: { source.mirrorFromMac(tab.id) })
             } else if let model = source.browser(tab) as? StreamedBrowserModel {
-                // The Keyboard button lines up with the toolbar's ‹ › dock (TabsKit's metrics).
+                // The Keyboard button lines up with the toolbar's ‹ › dock (TabsKit's metrics); with
+                // the horizontal tabs it is the bottom row's trailing control instead
+                // (`BrowserBottomRow`), and the key bar's Hide Keyboard lines up under that.
                 let metrics = TabsKitTheme.mobile.metrics
+                let row = context.showsTabStrip
                 StreamedBrowserPage(model: model, insets: insets,
-                                    controls: .init(size: metrics.control, side: metrics.topSideInset),
+                                    controls: row ? BrowserBottomRow.controls(metrics) : .init(size: metrics.control, side: metrics.topSideInset),
+                                    keyboardButton: !row,
                                     reportScroll: { context.reportScroll(fingerDelta: $0) })
             } else {
                 BrowserPage(model: source.localBrowser(tab), insets: insets, isZoomGestureActive: context.isZoomGestureActive,
@@ -2706,8 +2711,13 @@ struct WorkspaceTabAccessory: View {
                     isZoomGestureActive: context.isZoomGestureActive, reportScroll: { context.reportScroll(fingerDelta: $0) }))
             case .browser where context.showsTabStrip:
                 // Horizontal tabs: the tabs fill the top bar, so the page's address sits at the
-                // bottom, where an agent tab has its composer (Aziz, 2026-11-24).
-                BrowserBottomSearchField(tab: source.kitTab(tab, in: workspace)) { context.beginAddressEditing() }
+                // bottom, where an agent tab has its composer (Aziz, 2026-11-24), in the old
+                // bottom bar's row: ‹ › and the Keyboard toggle beside it (I30).
+                BrowserBottomRow(tab: source.kitTab(tab, in: workspace),
+                                 streamed: source.browser(tab) as? StreamedBrowserModel,
+                                 safeBottom: context.safeAreaInsets.bottom,
+                                 onBack: { source.goBackInPage(tabID) }, onForward: { source.goForward(tabID) },
+                                 onAddress: { context.beginAddressEditing() })
             case .browser:
                 EmptyView()
             case .simulator:
@@ -2717,47 +2727,182 @@ struct WorkspaceTabAccessory: View {
     }
 }
 
-/// A browser tab's address at the bottom of the page while the top bar shows the paged strip
-/// of tabs: the host (or "Search or enter website"), the load progress, and a tap opens the
-/// address field with the page's URL and suggestions.
-struct BrowserBottomSearchField: View {
+/// A browser tab's bottom row while the top bar shows the paged strip of tabs: the old
+/// bottom toolbar's row (11-22, before the bar moved to the top), its spacing, heights and
+/// glass, with the Keyboard toggle where Tabs sat (Tabs is in the top bar now):
+///
+///     [‹ ›] [ 🔍 address ] [⌨]
+///
+/// All three are the bar's control height (48 pt) on one center line, 34 pt in from the
+/// sides with 8 pt between them, the row's bottom `max(safeBottom, 20)` above the screen's
+/// (the old bar's); the address flexes. ‹ › shows only while the page has history (the
+/// address takes its room otherwise), and Keyboard only for a streamed page. A tap on the
+/// address opens the address field with the page's URL and suggestions. While the streamed
+/// page's keyboard shows, the row steps aside: the key bar above the keyboard is the only
+/// row there, its Hide Keyboard on the toggle's spot.
+struct BrowserBottomRow: View {
     let tab: TabsKitTab
-    let onTap: () -> Void
+    /// The streamed page whose keyboard the trailing toggle shows (nil: a local web view).
+    let streamed: StreamedBrowserModel?
+    let onBack: () -> Void
+    let onForward: () -> Void
+    let onAddress: () -> Void
+    /// The home indicator's inset (the accessory row already rests on it).
+    var safeBottom: CGFloat = 0
+    @Environment(\.tabsKitTheme) private var theme
+
+    /// The row's sizes, from the kit's bottom-bar metrics (`TabsKitTheme.Metrics`).
+    struct Metrics: Equatable {
+        var control: CGFloat
+        var side: CGFloat
+        var gap: CGFloat
+        var forwardExtra: CGFloat
+        /// Room under the row, above the home indicator's inset: the old bar's bottom edge was
+        /// `max(safeBottom, 20)` above the screen's.
+        var bottom: CGFloat
+
+        init(_ m: TabsKitTheme.Metrics, safeBottom: CGFloat = 0) {
+            control = m.control
+            side = m.sideInset
+            gap = m.gap
+            forwardExtra = m.forwardExtra
+            bottom = max(0, 20 - safeBottom)
+        }
+
+        /// ‹ › as one capsule: the old bar's back | forward capsule.
+        var historyWidth: CGFloat { control + forwardExtra }
+
+        /// The three frames in a row `width` wide whose controls are `control` tall from y 0.
+        func frames(width: CGFloat, history: Bool, keyboard: Bool) -> (history: CGRect?, address: CGRect, keyboard: CGRect?) {
+            let h = history ? CGRect(x: side, y: 0, width: historyWidth, height: control) : nil
+            let k = keyboard ? CGRect(x: width - side - control, y: 0, width: control, height: control) : nil
+            let minX = h.map { $0.maxX + gap } ?? side
+            let maxX = k.map { $0.minX - gap } ?? width - side
+            return (h, CGRect(x: minX, y: 0, width: max(0, maxX - minX), height: control), k)
+        }
+    }
+
+    /// The page's Keyboard button and its key bar's Hide Keyboard line up with this row's toggle.
+    static func controls(_ m: TabsKitTheme.Metrics) -> StreamedBrowserPage.Controls {
+        let row = Metrics(m)
+        return .init(size: row.control, side: row.side, bottomFloor: 0)
+    }
 
     var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
-                Text(label).font(.system(size: 16)).lineLimit(1).truncationMode(.middle)
-                    .foregroundStyle(isPlaceholder ? .secondary : .primary)
-                Spacer(minLength: 0)
+        let m = Metrics(theme.metrics, safeBottom: safeBottom)
+        let showsHistory = tab.navigation.canGoBackInPage || tab.navigation.canGoForward
+        let typing = streamed?.keyboard == true
+        HStack(spacing: m.gap) {
+            if showsHistory {
+                history(m)
+                    .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
             }
+            address(m)
+            // Kept while typing (the row fades as a whole), so the address never changes width.
+            if let streamed {
+                keyboard(streamed, m)
+            }
+        }
+        .padding(.horizontal, m.side)
+        .padding(.bottom, m.bottom)
+        .frame(height: m.control + m.bottom, alignment: .top)
+        // Typing: the key bar is the row above the keyboard (this row would ride up over the page).
+        .opacity(typing ? 0 : 1)
+        .allowsHitTesting(!typing)
+        .accessibilityHidden(typing)
+        .animation(theme.motion.resolve(theme.motion.expandTap), value: showsHistory)
+        // Out at once as the keyboard starts up; back once it is down (it rides the keyboard).
+        .animation(theme.motion.resolve(typing ? Animation.easeOut(duration: 0.12) : Animation.easeIn(duration: 0.15).delay(0.22)), value: typing)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("browser.bottomRow")
+    }
+
+    /// ‹ › in one glass capsule, the old bottom bar's back | forward.
+    private func history(_ m: Metrics) -> some View {
+        let half = m.historyWidth / 2
+        let back = tab.navigation.canGoBackInPage, forward = tab.navigation.canGoForward
+        return HStack(spacing: 0) {
+            Button(action: onBack) {
+                Image(systemName: "chevron.left").font(.system(size: theme.metrics.toolbarGlyph, weight: .medium))
+                    .frame(width: half, height: m.control).contentShape(.rect)
+            }
+            .disabled(!back)
+            .foregroundStyle(back ? theme.colors.label : theme.colors.glyphDisabled)
+            .accessibilityLabel("Page Back")
+            Button(action: onForward) {
+                Image(systemName: "chevron.right").font(.system(size: theme.metrics.toolbarGlyph, weight: .medium))
+                    .frame(width: half, height: m.control).contentShape(.rect)
+            }
+            .disabled(!forward)
+            .foregroundStyle(forward ? theme.colors.label : theme.colors.glyphDisabled)
+            .accessibilityLabel("Page Forward")
+        }
+        .buttonStyle(.cmuxPressGlass)
+        .frame(width: m.historyWidth, height: m.control)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Page history")
+    }
+
+    /// The address capsule: the old bar's, a magnifying glass and the host (or "Search or enter
+    /// website"), with the load progress along its bottom.
+    private func address(_ m: Metrics) -> some View {
+        Button(action: onAddress) {
+            HStack(spacing: 5) {
+                if isPlaceholder || isSearch {
+                    Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium))
+                }
+                Text(label).font(.system(size: theme.metrics.urlFont, weight: isPlaceholder ? .regular : .medium))
+                    .lineLimit(1).truncationMode(.tail)
+            }
+            .foregroundStyle(isPlaceholder ? theme.colors.secondaryLabel : theme.colors.label)
             .padding(.horizontal, 16)
-            .frame(height: 48)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, minHeight: m.control, maxHeight: m.control)
             .overlay(alignment: .bottomLeading) {
                 if let progress {
                     GeometryReader { geo in
-                        Capsule().fill(Color.accentColor).frame(width: geo.size.width * progress, height: 2)
+                        Rectangle().fill(theme.colors.accent)
+                            .frame(width: geo.size.width * progress, height: theme.metrics.progressHeight)
                             .frame(maxHeight: .infinity, alignment: .bottom)
                     }
-                    .padding(.horizontal, 20)
                     .allowsHitTesting(false)
                 }
             }
+            .clipShape(.capsule)
             .contentShape(.capsule)
         }
         .buttonStyle(.cmuxPressGlass)
         .glassEffect(.regular.interactive(), in: .capsule)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
         .accessibilityIdentifier("browser.bottomSearch")
         .accessibilityLabel(isPlaceholder ? "Search or enter website" : "Address, \(label)")
+    }
+
+    /// Where Tabs sat in the old bar: shows the streamed page's keyboard. While it shows, the
+    /// key bar above the keyboard has Hide Keyboard on this same line.
+    private func keyboard(_ model: StreamedBrowserModel, _ m: Metrics) -> some View {
+        Button {
+            model.keyboard = true
+        } label: {
+            Image(systemName: "keyboard")
+                .font(.system(size: theme.metrics.toolbarGlyph - 2, weight: .medium))
+                .foregroundStyle(theme.colors.label)
+                .frame(width: m.control, height: m.control)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.cmuxPressGlass)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .accessibilityLabel(Text("Keyboard"))
+        .accessibilityIdentifier("browser.keyboard")
     }
 
     private var isPlaceholder: Bool {
         if case .url = tab.address { return false }
         return true
+    }
+
+    private var isSearch: Bool {
+        if case .url(_, _, let search) = tab.address { return search }
+        return false
     }
 
     private var label: String {

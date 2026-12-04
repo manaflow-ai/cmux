@@ -12,7 +12,9 @@ public struct StreamedBrowserPage: View {
     var insets: EdgeInsets
     var reportScroll: @MainActor (CGFloat) -> Void
     var controls: Controls
-    @State private var keyboard = false
+    /// The page draws its own Keyboard button. Off when the browser's bottom row has it (the
+    /// horizontal tabs' `[‹ ›] [address] [keyboard]`).
+    var keyboardButton: Bool
     /// The keyboard rose because the page focused a field (it goes when the field does).
     @State private var raisedForField = false
     /// A JavaScript prompt's answer while its alert shows.
@@ -46,17 +48,18 @@ public struct StreamedBrowserPage: View {
         public func lift(bottomInset: CGFloat) -> CGFloat { max(0, bottomFloor - bottomInset) }
     }
 
-    public init(model: StreamedBrowserModel, insets: EdgeInsets, controls: Controls = Controls(),
+    public init(model: StreamedBrowserModel, insets: EdgeInsets, controls: Controls = Controls(), keyboardButton: Bool = true,
                 reportScroll: @escaping @MainActor (CGFloat) -> Void) {
         self.model = model
         self.insets = insets
         self.controls = controls
+        self.keyboardButton = keyboardButton
         self.reportScroll = reportScroll
     }
 
     public var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            StreamSurface(model: model, keyboard: $keyboard, controls: controls, reportScroll: reportScroll)
+            StreamSurface(model: model, keyboard: Bindable(model).keyboard, shown: model.keyboard, controls: controls, reportScroll: reportScroll)
                 .accessibilityIdentifier("browser.stream")
             if model.phase == .unavailable {
                 unavailable
@@ -75,9 +78,9 @@ public struct StreamedBrowserPage: View {
             // (this button would sit under the keyboard).
             // It sits on the ‹ › dock's center line, at its size and its inset from the edge
             // (I30: it was 44 pt, 12 pt from the edge, 10 pt above the dock's center).
-            if !keyboard {
+            if keyboardButton, !model.keyboard {
                 Button {
-                    keyboard = true
+                    model.keyboard = true
                 } label: {
                     Image(systemName: "keyboard")
                         .font(.system(size: 17, weight: .medium))
@@ -111,16 +114,20 @@ public struct StreamedBrowserPage: View {
         // keeps the focused field in view as its viewport shrinks.
         .onChange(of: model.field) { _, after in
             // A field gained focus (a new one too, after the person lowered the keyboard).
-            if after != nil, !keyboard {
-                keyboard = true
+            if after != nil, !model.keyboard {
+                model.keyboard = true
                 raisedForField = true
             } else if after == nil, raisedForField {
-                keyboard = false
+                model.keyboard = false
                 raisedForField = false
             }
         }
-        .onChange(of: keyboard) { _, shown in if !shown { raisedForField = false } }
-        .onDisappear { model.setVisible(false) }
+        .onChange(of: model.keyboard) { _, shown in if !shown { raisedForField = false } }
+        .onDisappear {
+            model.setVisible(false)
+            // A page that leaves the screen takes its keyboard with it.
+            model.keyboard = false
+        }
         // The page's `<select>`: its options in a sheet. Swiping it away cancels; the page
         // closing the popup itself closes the sheet.
         .sheet(item: Binding(get: { model.selectMenu }, set: { [shown = model.selectMenu?.token] next in
@@ -305,12 +312,14 @@ public struct StreamedBrowserCard: View {
 struct StreamSurface: UIViewRepresentable {
     let model: StreamedBrowserModel
     @Binding var keyboard: Bool
+    /// The keyboard's state as a value, so a change from outside the page (the bottom row's
+    /// Keyboard toggle) updates the view.
+    var shown = false
     var controls = StreamedBrowserPage.Controls()
     var reportScroll: @MainActor (CGFloat) -> Void
 
     func makeUIView(context: Context) -> StreamView {
         let view = StreamView(model: model)
-        view.controls = controls
         view.keyboardChanged = { shown in
             if keyboard != shown { keyboard = shown }
         }
@@ -319,6 +328,7 @@ struct StreamSurface: UIViewRepresentable {
 
     func updateUIView(_ view: StreamView, context: Context) {
         view.reportScroll = reportScroll
+        view.controls = controls
         view.fieldChanged()
         if keyboard, !view.isFirstResponder {
             // Not in a window yet, or focus held elsewhere: the button comes back.
@@ -350,8 +360,10 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
     private var keyboardOnScreen: CGRect?
     /// The page's floating controls (the Keyboard button's), which the key bar's Hide
     /// Keyboard lines up under.
-    var controls = StreamedBrowserPage.Controls()
-    private lazy var keyBar = StreamKeyBar(target: self, controls: controls)
+    var controls = StreamedBrowserPage.Controls() {
+        didSet { if controls != oldValue { keyBar?.controls = controls } }
+    }
+    private var keyBar: StreamKeyBar?
     /// Find in page: the system find bar; the Mac's browser finds (`rb.find`).
     private lazy var finder = StreamedBrowserFindController(model: model)
 
@@ -732,7 +744,12 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
     }
 
     /// The keys iOS lacks (Escape, Tab, arrows, shortcuts), Paste and Done.
-    override var inputAccessoryView: UIView? { keyBar }
+    override var inputAccessoryView: UIView? {
+        if let keyBar { return keyBar }
+        let bar = StreamKeyBar(target: self, controls: controls)
+        keyBar = bar
+        return bar
+    }
 
     var hasText: Bool { true }
     var autocorrectionType: UITextAutocorrectionType { get { .no } set {} }

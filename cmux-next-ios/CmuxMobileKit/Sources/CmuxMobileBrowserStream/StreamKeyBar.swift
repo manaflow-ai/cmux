@@ -30,8 +30,15 @@ final class StreamKeyBar: UIView {
     static let height: CGFloat = StreamKeyBarMetrics.key + 2 * StreamKeyBarMetrics.gap
 
     private let host: UIHostingController<StreamKeyBarRow>
+    private weak var target: StreamView?
+    /// The page's controls the row lines up with (the bottom row's, with the horizontal tabs).
+    var controls: StreamedBrowserPage.Controls {
+        didSet { host.rootView = StreamKeyBarRow(target: target, controls: controls) }
+    }
 
     init(target: StreamView, controls: StreamedBrowserPage.Controls) {
+        self.target = target
+        self.controls = controls
         host = UIHostingController(rootView: StreamKeyBarRow(target: target, controls: controls))
         super.init(frame: CGRect(x: 0, y: 0, width: 0, height: Self.height))
         autoresizingMask = .flexibleHeight

@@ -181,7 +181,10 @@ struct TabsToolbar: View {
     }
     private var historyState: BackForwardState { BackForwardState(tab: tab, sidesVisible: chrome.sidesVisible, editing: chrome.editing) }
     private var splitBack: Bool { historyStyle == .today && historyState.forwardShown }
-    private var pageControls: PageHistoryControls { PageHistoryControls(style: historyStyle, tab: tab, editing: chrome.editing) }
+    private var pageControls: PageHistoryControls {
+        PageHistoryControls(style: historyStyle, tab: tab, editing: chrome.editing,
+                            accessoryOwnsHistory: strip != nil && theme.metrics.barEdge == .top)
+    }
     /// The ← → capsule's width beside Back (`split`), gap included.
     private static let splitGap: CGFloat = 6
     private var backExtra: CGFloat? {
