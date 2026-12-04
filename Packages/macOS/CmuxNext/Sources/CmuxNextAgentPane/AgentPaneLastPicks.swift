@@ -208,7 +208,9 @@ public nonisolated struct AgentPaneRememberedPick: Sendable, Equatable {
     /// Whether `path` is a folder this Mac's user could have started in, from its words alone: never inside another
     /// user's home (`/Users/NAME/…` or `/home/NAME/…` for a NAME that is not `home`'s), the spelling a remote
     /// machine's folder has. Reads no disk.
-    public static func isThisMacsFolder(_ path: String, home: String = NSHomeDirectory()) -> Bool {
+    /// `home` nil: this Mac's own.
+    public static func isThisMacsFolder(_ path: String, home: String? = nil) -> Bool {
+        let home = home ?? NSHomeDirectory()
         let parts = (path as NSString).pathComponents, own = ((home as NSString).standardizingPath as NSString).pathComponents
         guard parts.count >= 3, parts[0] == "/", ["Users", "home"].contains(parts[1]) else { return true }
         return own.count >= 3 && Array(parts.prefix(3)) == Array(own.prefix(3))
