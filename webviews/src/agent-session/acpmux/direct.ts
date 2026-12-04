@@ -3171,6 +3171,12 @@ export class AcpmuxDirectClient {
     this.turnPrompt = undefined;
     this.turnCompacts = false;
     this.historyExhausted = false;
+    // What the shed knew goes with the records: a chat opened again under the same selection (a machine back, an
+    // attach retry) has shed nothing, so its read-ahead pages older history in (`loadOlder`), its first shed waits
+    // for no count of the chat before, and no turn of the chat before opened its running turn.
+    this.shedFollowingGeneration = undefined;
+    this.shedRetryAt = 0;
+    this.turnOpenedSeq = undefined;
     this.newerLeft = undefined;
     this.loadingNewer = undefined;
     this.shedPrompts = PromptHeads.EMPTY;
