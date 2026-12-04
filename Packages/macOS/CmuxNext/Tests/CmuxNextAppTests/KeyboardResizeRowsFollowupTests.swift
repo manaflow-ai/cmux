@@ -38,7 +38,8 @@ struct KeyboardResizeRowsFollowupTests {
 
     @Test func aScrollingStackStopsExactlyWhereItFillsTheColumn() {
         let start = Self.layout([520, 500], rows: [.leaf("p1"), .leaf("p2")])
-        #expect(Self.change(.up, "p1", start)?.map(\.height) == [500, 500])
+        // Up on the lower row moves the edge between them up (pane keys, "One edge": Up on the upper row grows it).
+        #expect(Self.change(.up, "p2", start)?.map(\.height) == [500, 500])
     }
 
     @Test func theMiddleOfThreeRowsMovesItsLowerEdge() throws {
@@ -64,7 +65,7 @@ struct KeyboardResizeRowsFollowupTests {
             guard rounded + 1 < 900 else { continue }
             let start = Self.layout([rounded + 1, 999 - rounded], rows: [.leaf("p1"), .leaf("p2")])
             let geometry = ScreenGeometry.compute(start, viewport: Self.viewport, style: style)
-            guard case .rowHeights(let column, let heights)? = PaneResize.change(for: "p1", direction: .up, in: start,
+            guard case .rowHeights(let column, let heights)? = PaneResize.change(for: "p2", direction: .up, in: start,
                                                                                 shown: ShownResizeRange(geometry: geometry, style: style)) else { continue }
             checked += 1
             let before = geometry.rowStacks["c0"]!.rows[0].frame.maxY

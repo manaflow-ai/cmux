@@ -7,7 +7,8 @@ import Testing
 /// pixel grid at the screen's scale. Rounded to the nearest permille it was up to half a permille low (a dead Up press,
 /// #32550's red); rounded up from the exact placement it can show one device pixel above the minimum (Up refused while
 /// one more pixel could move), and at 1x dead presses remained. At 1x and 2x, from any stored height just above the
-/// minimum: every Up press that changes the model moves the edge, and the presses end with the row at its minimum.
+/// minimum: every Up press (on the lower row: pane keys, "One edge") that changes the model moves the edge, and the
+/// presses end with the row at its minimum.
 struct KeyboardResizeRowsPixelFloorTests {
     static let viewport = CGSize(width: 1153, height: 857)
 
@@ -33,7 +34,7 @@ struct KeyboardResizeRowsPixelFloorTests {
                     let geometry = ScreenGeometry.compute(layout, viewport: Self.viewport, style: style, scale: scale)
                     let before = geometry.rowStacks["c0"]!.rows[0].frame.height
                     guard case .rowHeights(let column, let heights)? = PaneResize.change(
-                        for: "p1", direction: .up, in: layout, shown: ShownResizeRange(geometry: geometry, style: style, scale: scale)) else { break }
+                        for: "p2", direction: .up, in: layout, shown: ShownResizeRange(geometry: geometry, style: style, scale: scale)) else { break }
                     layout = layout.settingRowHeights(heights, for: column)
                     let after = ScreenGeometry.compute(layout, viewport: Self.viewport, style: style, scale: scale).rowStacks["c0"]!.rows[0].frame.height
                     if after >= before { dead.append("min \(minimum) start \(start): \(heights.map(\.height)) kept \(before)") }

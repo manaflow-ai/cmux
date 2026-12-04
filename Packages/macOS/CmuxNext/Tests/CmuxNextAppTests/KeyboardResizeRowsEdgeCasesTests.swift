@@ -60,7 +60,8 @@ struct KeyboardResizeRowsEdgeCasesTests {
         // in the pane's row wins over the row edge).
         let upperRow = SplitNode.split("h", axis: .horizontal, ratio: 0.5, a: .leaf("p1"), b: Self.stack(["q1", "q2", "q3"]))
         let start = Self.layout([100, 900], rows: [upperRow, .leaf("p2")])
-        let (up, _) = Self.press(.up, on: "p1", start, style: style)
+        // Up on the lower row moves the edge up (pane keys, "One edge": Up on the upper row grows it).
+        let (up, _) = Self.press(.up, on: "p2", start, style: style)
         #expect(up.change == nil, "Up on a row at its minimum changed the model: \(String(describing: up.change))")
         let (down, _) = Self.press(.down, on: "p1", start, style: style)
         #expect(abs((down.after - down.before) - Self.step(style, start)) <= 1, "Down moved \(down.after - down.before), want one step")
@@ -72,7 +73,7 @@ struct KeyboardResizeRowsEdgeCasesTests {
         let (down, _) = Self.press(.down, on: "p1", start, style: style)
         #expect(down.change == nil || down.after - down.before > 0, "Down moved the edge up by \(down.before - down.after) pt")
         #expect(down.change == nil || down.after != down.before, "Down changed the model and moved nothing")
-        let (up, _) = Self.press(.up, on: "p1", start, style: style)
+        let (up, _) = Self.press(.up, on: "p2", start, style: style)
         #expect(abs((up.after - up.before) + Self.step(style, start)) <= 1, "Up moved \(up.after - up.before), want minus one step")
     }
 
@@ -94,7 +95,7 @@ struct KeyboardResizeRowsEdgeCasesTests {
         var layout = Self.layout([700, 700], rows: [.leaf("p1"), .leaf("p2")])
         let step = Self.step(style, layout)
         for _ in 0..<12 {
-            let (press, next) = Self.press(.up, on: "p1", layout, style: style)
+            let (press, next) = Self.press(.up, on: "p2", layout, style: style)
             guard press.change != nil else { break }
             #expect(press.after - press.before < 0 && press.before - press.after <= step + 1,
                     "Up moved \(press.after - press.before), want at most one step up")
@@ -105,10 +106,12 @@ struct KeyboardResizeRowsEdgeCasesTests {
     @Test func aBandDockWithRowsStillResizesTheDock() {
         let style = Self.style()
         let dock = DockColumn(edge: .top, mode: .docked, role: nil, isPinned: false)
-        // Below its widest extent (1.0), so Down can grow it.
+        // Below its widest extent (1.0), so Down can grow it, above a strip column (a screen whose only column is a dock
+        // shows it full height: no press moves it).
         let start = ScreenLayout.columns([LayoutColumn(id: "c0", width: 0.4, root: .split("compat", axis: .vertical, ratio: 0.5, a: .leaf("p1"), b: .leaf("p2")),
                                                        dock: dock, rows: [LayoutRow(id: "r0", height: 500, root: .leaf("p1")),
-                                                                          LayoutRow(id: "r1", height: 500, root: .leaf("p2"))])])
+                                                                          LayoutRow(id: "r1", height: 500, root: .leaf("p2"))]),
+                                          LayoutColumn(id: "c1", width: 1, root: .leaf("p3"))])
         let geometry = ScreenGeometry.compute(start, viewport: Self.viewport, style: style)
         let change = PaneResize.change(for: "p1", direction: .down, in: start, shown: ShownResizeRange(geometry: geometry, style: style))
         if case .columnWidth? = change {} else { Issue.record("Down on a top dock with rows made \(String(describing: change)), want the dock's extent") }

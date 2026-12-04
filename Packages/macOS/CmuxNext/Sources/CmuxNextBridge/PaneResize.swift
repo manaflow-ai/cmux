@@ -188,16 +188,7 @@ public nonisolated enum PaneResize {
         // A split ratio, a width or a trade is one change, all or nothing (`EndedValues`), with the ratios that keep
         // every other pane at its size: refused before anything moves when the app cannot send all of it now (a column
         // the daemon has not made yet).
-        let moved: [DividerDragValue]? = switch change {
-        case .splitRatio(let split, let ratio): [.ratio(split, ratio)]
-        case .columnWidth(let column, let width): [.width(column, width)]
-        case .columnTrade(let left, let leftWidth, let right, let rightWidth): [.width(left, leftWidth), .width(right, rightWidth)]
-        case .rowHeights: nil
-        }
-        let values = moved.map { moved in
-            guard let shown, !movesTheCamera(change, in: screen.layout) else { return EndedValues(moved) }
-            return EndedValues(moved + shown.ratiosKeepingOtherPanes(after: moved, in: screen.layout, axis: direction.axis))
-        }
+        let values = Self.values(for: change, direction: direction, in: screen.layout, shown: shown).map { EndedValues($0) }
         if let values, !values.canSend(in: model) { return false }
         // Every pane of the screen is on the key hold through the spring (its content follows it in every frame; a
         // terminal's or a browser's producer hears the hold, `PaneContentAreaView`); a trade keeps its left column (and the camera) in place, so only the divider between them moves.
@@ -218,6 +209,22 @@ public nonisolated enum PaneResize {
         view.syncWithModelForNextFrame()
         view.keyboardResizeDidChange(screenContaining: pane)
         return sent
+    }
+
+    /// What one press sends for `change` (made by a press of `direction`): its own ratio or widths, with the split
+    /// ratios that keep every other pane at the size it shows (``ShownResizeRange/ratiosKeepingOtherPanes(after:in:axis:)``).
+    /// Nil for a row change, which the model sets on its own (`LayoutModel.setRowHeights`).
+    public static func values(for change: Change, direction: LayoutDirection, in layout: ScreenLayout,
+                              shown: ShownResizeRange?) -> [DividerDragValue]? {
+        let moved: [DividerDragValue]
+        switch change {
+        case .splitRatio(let split, let ratio): moved = [.ratio(split, ratio)]
+        case .columnWidth(let column, let width): moved = [.width(column, width)]
+        case .columnTrade(let left, let leftWidth, let right, let rightWidth): moved = [.width(left, leftWidth), .width(right, rightWidth)]
+        case .rowHeights: return nil
+        }
+        guard let shown, !movesTheCamera(change, in: layout) else { return moved }
+        return moved + shown.ratiosKeepingOtherPanes(after: moved, in: layout, axis: direction.axis)
     }
 
     /// The column before (`forward == false`) or after the pane's column.
