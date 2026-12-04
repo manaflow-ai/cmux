@@ -216,7 +216,7 @@ extension CEFTab {
         let loader = BrowserFaviconLoader.shared
         if let cached = loader.cachedFavicon(at: url, profile: profileID) { return cached }
         if let browserID, let png = await runtime.favicon(browserID, url: url, maxPixels: BrowserFaviconLoader.maximumPixels),
-           let image = loader.store(png, at: url, profile: profileID) {
+           let image = await loader.storeDecoding(png, at: url, profile: profileID) {
             return image
         }
         return await loader.favicon(at: url, profile: profileID)

@@ -34,6 +34,8 @@ public final class OriginFaviconKeeper {
     @ObservationIgnored private var asked: Set<Key> = []
     /// What was last written to disk per key, so an unchanged icon is not rewritten.
     @ObservationIgnored private var written = LRUCache<Key, TabImage>(capacity: 512)
+    /// When each origin's icon was last written to disk (``keep(_:origin:profile:persist:)``).
+    @ObservationIgnored private var lastWrite: [Key: ContinuousClock.Instant] = [:]
     @ObservationIgnored private let directory: URL?
     /// Runs when a disk read lands an icon (the store moves its own ``TabFaviconStore/revision``).
     @ObservationIgnored var onLoaded: @MainActor () -> Void
@@ -56,19 +58,33 @@ public final class OriginFaviconKeeper {
     }
 
     /// Remembers `image` as `origin`'s icon for `profile`; written to disk when `persist` (never for an incognito tab).
+    /// A read path calls it per row: two pages of one origin with different icons (a code host's per-status icons)
+    /// alternate here on every pass, so the disk copy of an origin is rewritten at most once per ``rewriteGap`` (each
+    /// rewrite was a hash on the main thread and a PNG encode and file write off it); the next keep after the gap
+    /// writes the icon shown then.
     public func keep(_ image: TabImage, origin: String, profile: BrowserProfileID, persist: Bool) {
         let key = Key(profile: profile, origin: origin)
-        guard memory.peek(key) !== image else { return }
-        memory.set(image, for: key)
-        asked.insert(key)
-        guard persist, written.peek(key) !== image, let file = file(for: key) else { return }
+        if memory.peek(key) !== image {
+            memory.set(image, for: key)
+            asked.insert(key)
+        }
+        guard persist, written.peek(key) !== image else { return }
+        let now = ContinuousClock.now
+        if let last = lastWrite[key], now - last < Self.rewriteGap { return }
+        guard let file = file(for: key) else { return }
+        lastWrite[key] = now
         written.set(image, for: key)
         let cgImage = image.cgImage
         Task.detached(priority: .utility) { Self.write(cgImage, to: file) }
     }
 
+    /// The shortest time between two disk writes of one origin's icon.
+    static let rewriteGap: Duration = .seconds(60)
+
     private func loadFromDisk(_ key: Key) {
-        guard let file = file(for: key), asked.insert(key).inserted else { return }
+        // Asked first: a miss repeats on every read of an origin with no icon yet, and naming the file hashes.
+        guard !asked.contains(key), let file = file(for: key) else { return }
+        asked.insert(key)
         Task { [weak self] in
             let loaded = await Task.detached(priority: .utility) { Self.read(file) }.value
             guard let self, let loaded, self.memory.peek(key) == nil else { return }
@@ -85,7 +101,8 @@ public final class OriginFaviconKeeper {
     }
 
     private nonisolated static func file(in directory: URL, profile: BrowserProfileID, origin: String) -> URL {
-        let name = SHA256.hash(data: Data(origin.utf8)).map { String(format: "%02x", $0) }.joined()
+        // Hex without `String(format:)` per byte (a format parse each: most of this function's time in a profile).
+        let name = SHA256.hash(data: Data(origin.utf8)).map { byte -> String in (byte < 16 ? "0" : "") + String(byte, radix: 16) }.joined()
         return directory.appending(path: profile.rawValue.uuidString, directoryHint: .isDirectory)
             .appending(path: name + ".png", directoryHint: .notDirectory)
     }
