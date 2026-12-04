@@ -681,7 +681,7 @@ pub fn held(registry: Option<&Value>, name: &str) -> Option<String> {
 }
 
 /// [`held`] without the fleet pause: the registry's hold or reservation, or a drain. The wake
-/// placer asks it of its own host: a paused host's running chats drain where they are, as the
+/// placer asks it of the host it runs on: a paused host's running chats drain where they are, as the
 /// pause says, and are not moved off it.
 pub fn registry_held(registry: Option<&Value>, name: &str) -> Option<String> {
     let want = canonical(name);
