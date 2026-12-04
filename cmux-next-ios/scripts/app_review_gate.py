@@ -1028,9 +1028,11 @@ class Lint:
                 if not isinstance(body, dict):
                     continue
                 for key, value in body.items():
-                    if isinstance(value, str) and not key.lower().endswith("url") and words.search(value):
+                    found = sorted({m.group(0) for m in words.finditer(value)}) if isinstance(value, str) and \
+                        not key.lower().endswith("url") else []
+                    if found:
                         self.add("metadata.hidden-feature", "2.3.1", "blocker",
-                                 f"{key} names {words.search(value).group(0)!r}, but {name} is off in the build "
+                                 f"{key} names {', '.join(repr(w) for w in found)}, but {name} is off in the build "
                                  "this listing ships with: the store page must show only what the app has", rel)
             shots = self.root / SCREENSHOTS_DIR
             for shot in sorted(shots.rglob("*")) if shots.is_dir() else []:
