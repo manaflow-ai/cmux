@@ -12,11 +12,11 @@ const PROBE_LINE: &str = "projection heap: ";
 /// Files in the probe's folder: 100 folders of 200, at paths as long as a web app's.
 const FILES: usize = 20_000;
 /// The most heap bytes a served file may keep, the manifest's entry included (its name is 30
-/// bytes): the entry, its name and the file's [`Served`]. 620 before cmux#74045.
-const HELD_PER_FILE: isize = 260;
+/// bytes): the entry, its name and the file's [`Served`]. 505 before cmux#74045, 175 after.
+const HELD_PER_FILE: isize = 250;
 /// The most heap bytes a listing may hold at once, per file, from the walk to the encoded
-/// manifest.
-const PEAK_PER_FILE: isize = 1100;
+/// manifest. 911 before cmux#74045, 397 after.
+const PEAK_PER_FILE: isize = 600;
 
 fn folder() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
