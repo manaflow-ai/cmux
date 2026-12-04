@@ -471,6 +471,20 @@
       ]
     },
     {
+      "id": "workspace-groups-on-first-list",
+      "title": "The iPhone's first Workspaces list after a launch or a reconnect draws the Mac's groups and order (from the cache, or what the phone read from that Mac before), never the daemon's flat order first",
+      "source": ["regression:29"],
+      "kit": ["CmuxMobileLiveTests/WorkspaceFirstListGroupsTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceProjection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTree.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceArrangement.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift"
+      ]
+    },
+    {
       "id": "workspace-groups-follow-document",
       "title": "Workspace groups sit in the Workspaces list where the Mac's sidebar document puts them, row for row, with the document's name, color and fold",
       "source": ["pr:73210"],
