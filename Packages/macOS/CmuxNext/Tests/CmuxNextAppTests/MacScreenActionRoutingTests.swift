@@ -73,7 +73,13 @@ struct MacScreenActionRoutingTests {
             invocation.viaControlSocket = true
             #expect(registry.perform("macScreen.open", invocation: invocation))
             let key = try #require(opened.items.last)
-            return try #require(pages.tab(key)?.pane?.model.hub).resumeScope
+            let hub = try #require(pages.tab(key)?.pane?.model.hub)
+            // An automation start asks the hub at once, shown or not (#45227): the scope it asked for is the request's
+            // (refused here: this test has no signed-in hub); one still waiting at Connect keeps none.
+            switch hub.phase {
+            case let .requesting(scope), let .refused(_, requested: scope): return scope
+            default: return hub.resumeScope
+            }
         }
         #expect(try run(nil) == nil, "default off: the tab waits at Connect")
         #expect(try run(.bool(false)) == nil)
