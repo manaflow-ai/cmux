@@ -211,9 +211,10 @@ fn machine_ready(report: &serde_json::Value) -> bool {
 
 /// The answer when there is still no machine: what the person must do, from setup's report.
 fn needs_machine(first: &serde_json::Value, setup: serde_json::Value) -> serde_json::Value {
-    let step = setup["user_action"]["text"]
-        .as_str()
-        .or_else(|| setup["message"].as_str())
+    let step = setup
+        .pointer("/user_action/text")
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| setup.get("message").and_then(serde_json::Value::as_str))
         .unwrap_or("run `cmux setup cloud-machine`");
     serde_json::json!({
         "code": "chat_move.no_machine",

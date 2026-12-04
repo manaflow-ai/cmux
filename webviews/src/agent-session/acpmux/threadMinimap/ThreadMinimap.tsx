@@ -93,6 +93,8 @@ import {
   type RowsChange,
   WAVE_SHAPES,
   replyMore,
+  replyPreview,
+  type ReplyBlock,
   keepsIndexed,
   railEntries,
   sameEntries,
@@ -235,6 +237,12 @@ function latestTopsOf(source: MinimapSource): RowTops {
   };
 }
 
+/// The prompt's seq from its row id (`user-<seq>`, promptHeads.ts `id`), or undefined.
+function turnSeqOf(id: string | undefined): number | undefined {
+  const match = id === undefined ? null : /^user-(\d+)$/.exec(id);
+  return match ? Number(match[1]) : undefined;
+}
+
 type ThreadMinimapProps = Parameters<typeof ThreadMinimapView>[0];
 /// Props compare by value, the box by its numbers (the transcript builds a new one per render).
 function sameMinimapProps(prev: ThreadMinimapProps, next: ThreadMinimapProps): boolean {
@@ -270,6 +278,7 @@ function ThreadMinimapView({
   promptCount: summaryCount,
   loadThrough,
   loadPromptIndex,
+  loadTurnPreview,
   sessionId,
   scroller,
   viewportHeight,
@@ -297,6 +306,9 @@ function ThreadMinimapView({
   /// Asks for the chat's prompt index, which names every pending tick (the pane client's
   /// `loadPromptIndex`): on hover or click of a pending tick. True once it named them.
   loadPromptIndex?: () => Promise<boolean>;
+  /// Reads the start of the reply to the prompt at `seq` (the pane client's `loadTurnPreview`): the card
+  /// on an indexed turn the index carried no reply head for (an older daemon) previews it from that.
+  loadTurnPreview?: (seq: number) => Promise<string | undefined>;
   sessionId?: string;
   scroller: React.RefObject<HTMLElement | null>;
   viewportHeight: number;
@@ -1232,6 +1244,32 @@ function ThreadMinimapView({
   // A card open on a pending tick asks for the prompt index, naming every pending tick in one read; the rail's one ask per chat (askPromptIndex) bounds it, and nothing runs per token.
   // An ask that did not name them is asked again with capped backoff while the card stays open (RFD 0199 §5, indexRetry.ts).
   const cardPending = showCard && cardTurn?.pending === true;
+  // A card on an indexed turn (no row held) with no reply head reads one bounded page for it, kept per
+  // chat in the client's LRU (RFD 0199 4b); the card draws its words once they come.
+  const fallbackSeq =
+    showCard && cardTurn && !cardTurn.pending && cardTurn.index < 0 && cardTurn.reply.length === 0
+      ? turnSeqOf(cardTurn.id)
+      : undefined;
+  const [fallback, setFallback] = useState<{ key: string; reply: ReplyBlock[] } | undefined>(undefined);
+  const loadTurnPreviewNow = useRef(loadTurnPreview);
+  loadTurnPreviewNow.current = loadTurnPreview;
+  const fallbackKey = fallbackSeq === undefined ? undefined : cardTurn!.key;
+  useEffect(() => {
+    const read = loadTurnPreviewNow.current;
+    if (fallbackSeq === undefined || fallbackKey === undefined || !read) return;
+    let live = true;
+    void read(fallbackSeq).then(
+      (text) => {
+        if (live && text) setFallback({ key: fallbackKey, reply: replyPreview(text) });
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [fallbackSeq, fallbackKey]);
+  const cardReply =
+    cardTurn && cardTurn.reply.length === 0 && fallback?.key === cardTurn.key ? fallback.reply : cardTurn?.reply;
   useEffect(() => {
     if (!cardPending) return;
     return retryIndexWhileOpen(askPromptIndex);
@@ -1887,7 +1925,7 @@ function ThreadMinimapView({
           pending={cardTurn.pending === true}
           row={cardRow}
           from={cardTurn.from}
-          reply={cardTurn.reply}
+          reply={cardReply ?? cardTurn.reply}
           more={() => replyMore(cardTurn)}
           metadata={cardTurn.metadata}
           bookmark={marks.can(cardTurn) ? { marked: cardMarked, toggle: () => marks.toggle(cardTurn) } : undefined}
