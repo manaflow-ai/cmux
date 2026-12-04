@@ -55,4 +55,13 @@ pass "$MAC" "a press fill" '        let fill = isPressed ? Palette.pressedFill :
 pass "$IOS" "a press wash" $'            .background {\n                theme.colors.fillSelected.color\n                    .opacity(configuration.isPressed ? 1 : 0)'
 pass "$TEST" "a test" '        .buttonStyle(.plain)'
 
+# A chat line that opens in place (its chevron turns) draws no press wash (Aziz 2026-12-04: "the effect is
+# redundant"); a folding header elsewhere may also be an action and keeps its wash.
+CHAT=cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/FixtureCard.swift
+LIST=cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/FixtureList.swift
+TURNING=$'Button {\n    withAnimation { open.toggle() }\n} label: {\n    HStack {\n        Text(name)\n        Image(systemName: "chevron.right")\n            .rotationEffect(.degrees(open ? 90 : 0))\n    }\n}\n'
+fail "$CHAT" "a chat line that opens in place with a wash" "${TURNING}.buttonStyle(.cmuxPressFill)"
+pass "$CHAT" "a chat line that opens in place, no wash" "${TURNING}.buttonStyle(.cmuxPressLine)"
+pass "$LIST" "a folding list header keeps its wash" "${TURNING}.buttonStyle(.cmuxPressFill)"
+
 echo "check-pressed-state tests: ok"

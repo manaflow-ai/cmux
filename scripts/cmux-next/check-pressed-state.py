@@ -354,15 +354,23 @@ SWIFT_WASHING_STYLE = re.compile(
     r"|CmuxMobilePressFillStyle\((?![^)]*\bshape:\s*\.(?:line|glass|label)\b)[^)]*\)\s*\))"
 )
 SWIFT_DISCLOSURE_ACTION = re.compile(r"\btoggleDisclosure\(")
+# A label that turns its chevron with the open state (`.rotationEffect(.degrees(open ? 90 : 0))`, or a header helper
+# handed `chevron: open`) in the agent chat opens in place too, whatever its action calls (AgentIncomingCard's messages).
+SWIFT_TURNING_CHEVRON = re.compile(r"\.rotationEffect\(\s*\.degrees\([^)]*\?\s*90\s*:\s*0\s*\)|\bchevron:\s*[\w!]")
 
 
 def check_swift_disclosure_wash(path: str, raw: str) -> list[Finding]:
     """A transcript disclosure (its Button calls `toggleDisclosure`) is a line of bare text on the page; a press wash
     behind it draws a gray box out of nothing (Leo 2026-11-23, on tapping a thought on iOS: it had that square
-    placeholder backing, "THAT AINT RIGHT"). Its pressed look is `.cmuxPressLine`: no wash, as its drawn rows."""
+    placeholder backing, "THAT AINT RIGHT"; Aziz 2026-12-04, on every disclosure row in the chat: "the effect is
+    redundant"). A label that turns its chevron as it opens is one too. Its pressed look is `.cmuxPressLine`: no
+    wash, as its drawn rows; the opening is the feedback."""
     if not path.startswith("cmux-next-ios/") and "/" in path:
         return []
     findings = []
+    # The turning-chevron rule is the agent chat's (a transcript line); elsewhere a folding header may also be an
+    # action (the Workspaces list's offline Mac reads Connect or Retry) and keeps its wash.
+    in_chat = "/" not in path or "/CmuxMobileAgentChat/" in path
     lines = raw.splitlines()
     for n, line in enumerate(lines):
         if not SWIFT_WASHING_STYLE.search(line.split("//", 1)[0]):
@@ -383,7 +391,11 @@ def check_swift_disclosure_wash(path: str, raw: str) -> list[Finding]:
             action.append(lines[k].split("//", 1)[0])
             if "label:" in lines[k] and k > start:
                 break
-        if not any(SWIFT_DISCLOSURE_ACTION.search(a) for a in action) or _allowed(lines, n + 1):
+        whole = [lines[k].split("//", 1)[0] for k in range(start, n)]
+        opens_in_place = any(SWIFT_DISCLOSURE_ACTION.search(a) for a in action) or (
+            in_chat and any(SWIFT_TURNING_CHEVRON.search(w) for w in whole)
+        )
+        if not opens_in_place or _allowed(lines, n + 1):
             continue
         findings.append(Finding(
             path, n + 1,
@@ -486,6 +498,15 @@ def self_test() -> int:
             "Button {\n    toggleDisclosure(hold) { x() }\n} label: {\n    Text(\"Worked\")\n}\n"
             ".buttonStyle(CmuxMobilePressFillStyle(tinted: true))"
         ),
+        "w.swift": (
+            "Button {\n    withAnimation { open.toggle() }\n} label: {\n    HStack {\n        Text(sender)\n"
+            "        Image(systemName: \"chevron.right\")\n            .rotationEffect(.degrees(isOpen ? 90 : 0))\n"
+            "    }\n}\n.buttonStyle(.cmuxPressFill)"
+        ),
+        "x.swift": (
+            "Button {\n    open = allOpen ? [] : all\n} label: {\n    headerLine(chevron: allOpen).contentShape(.rect)\n}\n"
+            ".buttonStyle(.cmuxPressFill)"
+        ),
     }
     good = {
         "a.css": ".b:active:not(:disabled) { background: var(--p); cursor: default }",
@@ -525,6 +546,14 @@ def self_test() -> int:
         ),
         "w.swift": (
             "Button {\n    open(file)\n} label: {\n    Text(\"Edited\")\n}\n.buttonStyle(.cmuxPressFill)"
+        ),
+        "x.swift": (
+            "Button {\n    selected = target\n} label: {\n    HStack {\n        Text(name)\n"
+            "        Image(systemName: \"chevron.right\").foregroundStyle(.tertiary)\n    }\n}\n.buttonStyle(.cmuxPressFill)"
+        ),
+        "y.swift": (
+            "Button {\n    withAnimation { open.toggle() }\n} label: {\n    Image(systemName: \"chevron.right\")\n"
+            "        .rotationEffect(.degrees(open ? 90 : 0))\n}\n.buttonStyle(.cmuxPressLine)"
         ),
     }
     failures = []
