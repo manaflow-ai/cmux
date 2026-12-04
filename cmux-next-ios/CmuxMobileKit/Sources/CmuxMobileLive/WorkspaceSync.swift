@@ -308,8 +308,26 @@ public final class WorkspaceSync {
             agents.bySurface = setup.agents.bySurface
             let snapshot = try replies[4].get()
             let known = (tree?.workspaces ?? []).filter { $0.macID == macID }
+            let previous = known.isEmpty ? cached : known
+            if arrangement == nil, previous.isEmpty {
+                // Nothing to draw this Mac's order and groups from (a Mac seen for the first time,
+                // no cache): its first list waits for the Mac's sidebar document, one read that
+                // holds its order, groups and pins, instead of drawing the daemon's order and moving
+                // into the Mac's a round trip later. The rest (personal rows, rooms; `list-personal`
+                // can be megabytes) is read right after the list, as on every bind. A Mac without
+                // the document answers at once, and its first list is the daemon's order.
+                let document = try? await client.resourceRequest("sidebar.get", deadline: .seconds(10))
+                guard self.client === client, !Task.isCancelled else {
+                    await closeFailedClient(client)
+                    return
+                }
+                if let document {
+                    let first = await Task.detached { Self.arrangement(personal: nil, layout: nil, document: document) }.value
+                    if first.documentRows != nil { arrangement = first }
+                }
+            }
             let next = try await projection.reset(snapshot: snapshot.data, macID: macID,
-                                                  previous: known.isEmpty ? cached : known,
+                                                  previous: previous,
                                                   agents: agents, activity: activity, arrangement: arrangement)
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)

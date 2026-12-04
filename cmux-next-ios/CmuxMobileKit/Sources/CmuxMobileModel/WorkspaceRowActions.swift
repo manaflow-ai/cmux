@@ -130,10 +130,16 @@ extension WorkspaceCreator {
     /// Mac listed, or one emptied on the Mac): the list shows each as an empty header, under this
     /// phone's fold, not the Mac's (`WorkspaceGroupFolds`).
     public func emptyGroups(on macID: String) -> [MacWorkspaceGroup] {
+        let used = Set(store.workspaces.filter { $0.macID == macID }.compactMap(\.group?.id))
+        return groups(on: macID, without: used)
+    }
+
+    /// Groups of `macID` the phone may use, in the Mac's order, but those in `shown` (the groups
+    /// the list shows rows of): the list draws each as a header with no rows, at its Mac place.
+    public func groups(on macID: String, without shown: Set<String>) -> [MacWorkspaceGroup] {
         _ = groupsRevision
         guard let grouper, rights(onMac: macID).group else { return [] }
-        let used = Set(store.workspaces.filter { $0.macID == macID }.compactMap(\.group?.id))
-        return grouper.groups(on: macID).filter { !used.contains($0.id) }.compactMap { store.groupFolds.shown($0, on: macID) }
+        return grouper.groups(on: macID).filter { !shown.contains($0.id) }.compactMap { store.groupFolds.shown($0, on: macID) }
     }
 
     /// Every group `macID` lists to the phone, empty or not (what ``emptyGroups(on:)`` picks from):
