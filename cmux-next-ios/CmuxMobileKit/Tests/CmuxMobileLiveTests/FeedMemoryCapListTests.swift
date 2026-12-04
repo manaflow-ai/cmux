@@ -125,6 +125,56 @@ import UIKit
         #expect(rig.store.visibleItems.count == FeedStore.memoryLimit, "filtered \(rig.store.visibleItems.count) last \(rig.store.visibleItems.last?.id ?? "-")")
     }
 
+    /// DIAG: the probe's rounds: status bar, pill, window top then pill, each from deep; then .finished.
+    @Test func diagRoundsLikeTheProbe() async throws {
+        let rig = try await Rig.deep()
+        defer { rig.close() }
+        var trace: [String] = []
+        var live = 3000
+        func arrive(_ n: Int) {
+            for _ in 0..<n { rig.store.insert(FeedReadBackPillTests.item(live), atTop: true); live += 1 }
+            rig.update()
+        }
+        func settle(_ name: String) async {
+            var last = -1
+            for frame in 0..<240 {
+                try? await Task.sleep(for: .milliseconds(16))
+                rig.window.layoutIfNeeded()
+                if frame % 30 == 0 { arrive(1) }
+                rig.update()
+                let n = rig.store.items.count
+                if n != last {
+                    trace.append("\(name) f\(frame) items=\(n) old=\(rig.store.olderOnDisk) new=\(rig.store.newerOnDisk) head=\(rig.store.showsHead) y=\(Int(rig.table.contentOffset.y + rig.table.adjustedContentInset.top))")
+                    last = n
+                }
+            }
+            await rig.quiet()
+            trace.append("\(name) end items=\(rig.store.items.count) old=\(rig.store.olderOnDisk) edges: \(rig.list.edgeLog.suffix(8))")
+        }
+        arrive(3)
+        await rig.quiet()
+        _ = rig.list.scrollViewShouldScrollToTop(rig.table)
+        await settle("status")
+        _ = await rig.walk(by: 3000, until: { rig.store.newerOnDisk >= 300 })
+        arrive(3)
+        await rig.quiet()
+        rig.control.scrollToTop()
+        await settle("pill")
+        _ = await rig.walk(by: 3000, until: { rig.store.newerOnDisk >= 300 })
+        rig.table.contentOffset.y = -rig.table.adjustedContentInset.top
+        rig.window.layoutIfNeeded()
+        await settle("windowtop")
+        arrive(3)
+        await rig.quiet()
+        rig.control.scrollToTop()
+        await settle("pill2")
+        #expect(rig.store.items.count == FeedStore.memoryLimit, "\(trace.joined(separator: " | "))")
+        rig.store.filter = .finished
+        rig.update()
+        await rig.quiet()
+        #expect(rig.store.visibleItems.count == FeedStore.memoryLimit, "filtered \(rig.store.visibleItems.count)")
+    }
+
     /// A list over a store of `events`, and what a reader sees of it.
     @MainActor struct Rig {
         let store: FeedStore
