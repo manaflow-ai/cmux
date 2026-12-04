@@ -320,8 +320,11 @@ struct TaskComposerScreen: View {
             HStack(spacing: 7) {
                 switch phase {
                 case .loading:
-                    // The spinner where the agent's mark goes, then the pill's name: one short pill.
-                    CmuxSpinner()
+                    // The spinner where the agent's mark goes, then the pill's name: one short pill. The
+                    // small control size draws it at its 14 pt frame; the regular 20 pt spinner overflowed
+                    // the frame into the name (Aziz, I37: "the spinner is too close to the text").
+                    // placeholder-ok: the agents come from the Mac as New Task opens; nothing kept names them.
+                    CmuxSpinner().controlSize(.small)
                         .frame(width: 14, height: 14)
                     Text("Agents")
                 case .failed:

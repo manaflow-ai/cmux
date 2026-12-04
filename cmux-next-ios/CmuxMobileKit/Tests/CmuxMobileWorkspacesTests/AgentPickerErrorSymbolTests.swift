@@ -36,5 +36,13 @@ import Testing
         #expect(!chooser.contains("CmuxSpinner(label:"))
         #expect(chooser.contains("CmuxSpinner().controlSize(.large)"))
     }
+
+    /// New Task's agent pill: the spinner is drawn at the size of its 14 pt frame (small), so it
+    /// keeps the pill's gap to "Agents"; the regular 20 pt spinner overflowed into the name.
+    @Test func theAgentPillSpinnerFitsItsFrame() throws {
+        let composer = try Self.source("TaskComposerScreen.swift")
+        #expect(composer.contains("CmuxSpinner().controlSize(.small)\n                        .frame(width: 14, height: 14)"))
+        #expect(!composer.contains("CmuxSpinner()\n                        .frame(width: 14, height: 14)"))
+    }
 }
 #endif
