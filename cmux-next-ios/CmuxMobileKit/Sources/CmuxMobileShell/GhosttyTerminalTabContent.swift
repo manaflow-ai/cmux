@@ -365,6 +365,19 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     func rebind(from provisionalID: String, to tab: WorkspaceTab, in workspace: Workspace) {
         let id = tab.id
         guard provisionalID != id, let host = hosts.removeValue(forKey: provisionalID) else { return }
+        // The Mac's tab can have a host of its own already: the list shows the Mac's tab as soon as
+        // the local one stops waiting, and its card is prepared then, on the Mac's session. The
+        // local tab's page is the one on screen, so that host goes and the local host takes the id.
+        // Kept, the local host stood under an id marked live: its "Connecting…" page was never
+        // offered the Mac's session, nothing attached, and Retry had nothing to retry (Aziz,
+        // 2026-12-03: "why can't I connect to a terminal from my build rn").
+        if let early = hosts.removeValue(forKey: id) {
+            early.model.session.stop()
+            liveTabs.remove(id)
+            stopWatching(id)
+            cardViews[id] = nil
+            warmLog.info("terminal tab \(id, privacy: .public) had a host before its local tab \(provisionalID, privacy: .public) took it over: dropped")
+        }
         hosts[id] = host
         if let key = hostFrameKeys.removeValue(forKey: provisionalID) { hostFrameKeys[id] = key }
         if let slot = slots.removeValue(forKey: provisionalID) { slots[id] = slot }
@@ -389,7 +402,10 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             self?.drafts?.save(model.draftToKeep, for: draftKey)
         }
         // Not live yet: the next host lookup offers it the Mac's session (none in mock mode, where
-        // the scripted shell it already runs stays).
+        // the scripted shell it already runs stays). A Mac tree that does not list the tab yet
+        // leaves it a placeholder under the Mac's id, offered its session on each live-data change.
+        upgrade.built(tabID: id, workspaceID: workspace.id, live: false)
+        placeholderTabs[id] = (tab, workspace)
         _ = self.host(for: tab, in: workspace)
     }
 
@@ -791,6 +807,9 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// The open terminal tab's model: voice mode reads it in every build, and DEBUG demos
     /// drive the tab through it.
     func model(forTabID id: String) -> TerminalModel? { hosts[id]?.model }
+
+    /// The model a tab's page and card show (its slot's host; tests).
+    func shownModel(forTabID id: String) -> TerminalModel? { slots[id]?.host.model }
 
     /// Cooled tabs' last frames held in memory, and their pixel bytes (tests).
     var framesHeldInMemory: Int { lastFrames.count }
