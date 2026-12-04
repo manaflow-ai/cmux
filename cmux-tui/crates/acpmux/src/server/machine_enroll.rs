@@ -87,14 +87,15 @@ pub(super) async fn join_apply(hub: &Arc<Hub>, conn: &Conn) -> Result<Value, Rpc
         )));
     }
     let (relay_runs, relay) =
-        apply_join_on_disk(hub, crate::cli::cloud_join::leave_pending, || relay_on_disk(hub))
-            .await;
+        apply_join_on_disk(hub, crate::cli::cloud_join::leave_pending, || relay_on_disk(hub)).await;
     let carrier = carrier_serving(hub);
     let applied = join_applied(relay_runs, carrier);
     let (vault, syncs) =
         if applied { after_join_applied(hub).await } else { ("not_applied", false) };
     tracing::info!(applied, relay, carrier, vault, syncs, "join taken live, with no restart");
-    Ok(json!({"applied": applied, "relay": relay, "carrier": carrier, "vault": vault, "syncs": syncs}))
+    Ok(
+        json!({"applied": applied, "relay": relay, "carrier": carrier, "vault": vault, "syncs": syncs}),
+    )
 }
 
 /// Whether a live join stands in for a restart: the relay runs, and so does the hub carrier in a
