@@ -111,7 +111,7 @@ public struct FloatingPaneActions {
     }
 
     /// A floating pane has no zoom: this is the ONE place of that rule. The key does nothing there and shows no
-    /// notice; the palette does not offer the row while the focused pane floats; a floating pane's context menu
+    /// notice; the palette row is disabled with the reason while the focused pane floats; a floating pane's context menu
     /// and its toolbar leave the action out; a run that names a floating pane is refused with the reason.
     ///
     /// - Parameters:
@@ -119,9 +119,9 @@ public struct FloatingPaneActions {
     ///   - floats: Whether the pane of an invocation floats now (the focused pane when it names none).
     static func withholdZoom(in registry: ActionRegistry, floats: @escaping @MainActor (ActionInvocation) -> Bool) {
         guard var zoom = registry.action(for: "toggleSplitZoom"), let effect = zoom.effect else { return }
-        let hidden = zoom.targetHidden, reason = zoom.targetUnavailableReason
+        let hidden = zoom.targetHidden, reason = zoom.targetUnavailableReason, paletteReason = zoom.paletteUnavailableReason
         zoom.effect = { floats($0) ? .done : effect($0) }
-        zoom.paletteHidden = { floats(ActionInvocation()) }
+        zoom.paletteUnavailableReason = { floats(ActionInvocation()) ? FloatingPaneStrings.noZoom : paletteReason?() }
         zoom.targetHidden = { floats($0) || hidden?($0) == true }
         zoom.targetUnavailableReason = { $0.target != nil && floats($0) ? FloatingPaneStrings.noZoom : reason?($0) }
         registry.register(zoom)
