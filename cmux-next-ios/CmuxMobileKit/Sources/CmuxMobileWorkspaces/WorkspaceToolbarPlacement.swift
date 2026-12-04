@@ -6,11 +6,13 @@ import CmuxTabsKit
 /// Where a workspace's chrome sits around its top bar: the developer switch `shell.toolbarPlacement`
 /// (`CmuxMobilePreferences.Key.toolbarPlacement`), read live by WorkspaceScreen.
 ///
-/// - `top`: one toolbar at the top. The page's ‹ › dock rests under Back, and the grid's New and
-///   Done are its top row's trailing group (TabsKit `controlsEdge = .top`); nothing sits at the
-///   bottom edge but the page's own composer or key bar.
-/// - `bottom`: the thumb row at the bottom edge, as before: the dock on the bottom-left corner
-///   and the grid's bottom bar (+, N Tabs, Done).
+/// - `top`: one toolbar at the top. The page's ‹ › dock rests under Back (TabsKit
+///   `controlsEdge = .top`), so nothing on a page sits at the bottom edge but its own composer or
+///   key bar.
+/// - `bottom`: the page's dock on the bottom-left corner, as before.
+///
+/// The tab grid keeps Safari's bottom bar, (+) bottom-left, "N Tabs" and Done, in both (Aziz,
+/// 2026-12-04: "the position of the + shouldn't have been changed; it should remain in the bottom left").
 ///
 /// The page bar itself is at the top in both (Leo, 2026-11-23); the horizontal tabs live in it.
 public enum WorkspaceToolbarPlacement: String, CaseIterable, Sendable {
@@ -22,7 +24,7 @@ public enum WorkspaceToolbarPlacement: String, CaseIterable, Sendable {
             ?? WorkspaceToolbarPlacement(rawValue: CmuxMobilePreferences.defaultToolbarPlacement) ?? .bottom
     }
 
-    /// TabsKit's edge for the dock and the grid's controls.
+    /// TabsKit's edge for the page's dock.
     public var controlsEdge: TabsKitBarEdge { self == .top ? .top : .bottom }
 }
 #endif
