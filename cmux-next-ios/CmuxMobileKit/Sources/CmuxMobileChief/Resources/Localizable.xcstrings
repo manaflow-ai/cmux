@@ -337,6 +337,20 @@
         "ja": {"stringUnit": {"state": "translated", "value": "テキストサイズ：%@"}}
       }
     },
+    "mobile.chief.serviceSubtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Runs your agents"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Führt deine Agents aus"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Exécute vos agents"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يشغّل وكلاءك"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Ejecuta tus agentes"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "執行你的代理程式"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "运行你的代理"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "에이전트를 실행합니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "エージェントを実行"}}
+      }
+    },
     "mobile.chief.notSent": {
       "extractionState": "manual",
       "localizations": {
@@ -517,6 +531,20 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在重新连接…"}},
         "ko": {"stringUnit": {"state": "translated", "value": "다시 연결 중…"}},
         "ja": {"stringUnit": {"state": "translated", "value": "再接続中…"}}
+      }
+    },
+    "mobile.chief.notificationsFooter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "These settings apply to this iPhone."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Diese Einstellungen gelten für dieses iPhone."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ces réglages s’appliquent à cet iPhone."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تنطبق هذه الإعدادات على هذا الـ iPhone."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Estos ajustes se aplican a este iPhone."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "這些設定適用於此 iPhone。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "这些设置适用于此 iPhone。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이 설정은 이 iPhone에 적용됩니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "これらの設定はこの iPhone に適用されます。"}}
       }
     },
     "mobile.chief.busy": {

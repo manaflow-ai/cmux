@@ -115,12 +115,7 @@ final class ShellModel {
     /// Settings → Connection's device list and account deletion (live mode).
     private(set) var deviceDirectory: (any SettingsDeviceDirectory)?
     /// The Macs' terminal sizing policies (Settings and Connected Devices).
-    var sizingService: (any TerminalSizingService)? {
-        #if DEBUG
-        if mockMode { return MockTerminalSizing.shared }
-        #endif
-        return live
-    }
+    var sizingService: (any TerminalSizingService)? { live }
     /// Screen Sharing with the account's Macs while signed in (Settings → Screen Sharing).
     private(set) var screenSharing: ScreenSharingService?
     /// Whether Screen Sharing would run for the account (signed in, or DEBUG mock mode); the

@@ -196,20 +196,6 @@
         "ko": {"stringUnit": {"state": "translated", "value": "Mobile을 다시 활성화하거나 해당 Mac에서 다시 로그인하세요."}},
         "ja": {"stringUnit": {"state": "translated", "value": "Mobile を再び有効にするか、その Mac で再度サインインしてください。"}}
       }
-    },
-    "mobile.settings.terminalSizing.footer": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Each Mac keeps its own setting."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Jeder Mac behält seine eigene Einstellung."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Chaque Mac conserve son propre réglage."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "يحتفظ كل Mac بإعداده الخاص."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Cada Mac conserva su propio ajuste."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "每部 Mac 各自保留自己的設定。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "每台 Mac 各自保留自己的设置。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "각 Mac은 자체 설정을 유지합니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Mac ごとに個別の設定が保持されます。"}}
-      }
     }
   },
   "version": "1.0"
