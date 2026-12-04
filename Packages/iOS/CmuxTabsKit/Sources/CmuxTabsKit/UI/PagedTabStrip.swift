@@ -105,6 +105,9 @@ struct PagedTabStrip: View {
     @GestureState private var scrubLive = false
     /// The drag being tracked is the drawer's pull (`drop`), fixed on its first move.
     @State private var dragPulls: Bool?
+    /// When a tap last opened a chip: a chip's Button and the strip's own tap never both act on
+    /// one touch (the row has moved by the time the second one asks which chip is under it).
+    @State private var lastTap = Date.distantPast
 
     private var quickMode: TabsKitQuickSlide { quick?.mode ?? .off }
     /// A hold on the strip opens the quick slide (the scrubber, the dock).
@@ -193,8 +196,11 @@ struct PagedTabStrip: View {
         .contentShape(.rect)
         .clipped()
         .mask(StripEdgeFade(width: frame.width, fade: theme.metrics.stripEdgeFade))
-        // `scrub` and `dock`: a hold opens them; a drag that moves first pages as before.
-        .highPriorityGesture(scrub.exclusively(before: drag), isEnabled: holdOpens)
+        // `scrub` and `dock`: a hold opens them; a drag that moves first pages as before. The
+        // hold's long press starts at touch-down and, as the strip's high-priority gesture, keeps
+        // the touch from the chip's Button even when it fails: a tap that neither held nor moved
+        // falls to the strip's own tap, which opens the chip under it.
+        .highPriorityGesture(scrub.exclusively(before: drag).exclusively(before: tap), isEnabled: holdOpens)
         .highPriorityGesture(drag, isEnabled: !holdOpens)
         .onChange(of: scrubLive) { _, live in
             guard !live, let q = quick, q.state.phase == .scrubbing || q.state.phase == .docking else { return }
@@ -348,6 +354,33 @@ struct PagedTabStrip: View {
                 trace = "release from \(start) at \(Int(x)) v \(Int(-v.velocity.width)) -> \(page)"
                 go(to: page)
             }
+    }
+
+    /// A tap on the strip while a hold is armed (`scrub`, `dock`): the chip under it, as its
+    /// Button would (the strip's coordinates are the row's, shifted by the scroll offset).
+    private var tap: some Gesture {
+        SpatialTapGesture(coordinateSpace: .local)
+            .onEnded { v in
+                guard let index = paging.chip(at: v.location.x + x) else { return }
+                tapChip(index)
+            }
+    }
+
+    /// Chip `index` was tapped: the active chip opens its menu (the New Tab chip its own again),
+    /// any other becomes the tab. A tap that lands with a drag's release is the drag's.
+    private func tapChip(_ index: Int) {
+        guard shown.indices.contains(index), dragBase == nil, Date().timeIntervalSince(dragEnded) > 0.25 else { return }
+        guard Date().timeIntervalSince(lastTap) > 0.1 else { return }
+        lastTap = Date()
+        let entry = shown[index]
+        if entry.id == activeID {
+            trace = "tap active \(index)"
+            // The New Tab chip the strip rests on opens its menu again.
+            if entry.isNewTab { go(to: index) } else { onActiveTap() }
+        } else {
+            trace = "tap \(index) from \(activeIndex)"
+            go(to: index)
+        }
     }
 
     // MARK: Quick slide
@@ -511,14 +544,7 @@ struct PagedTabStrip: View {
         let m = theme.metrics
         let isActive = entry.id == activeID
         Button {
-            guard dragBase == nil, Date().timeIntervalSince(dragEnded) > 0.25 else { return }
-            if isActive {
-                // The New Tab chip the strip rests on opens its menu again.
-                if entry.isNewTab { go(to: index) } else { onActiveTap() }
-            } else {
-                trace = "tap \(index) from \(activeIndex)"
-                go(to: index)
-            }
+            tapChip(index)
         } label: {
             HStack(spacing: m.stripChipIconGap) {
                 switch entry {

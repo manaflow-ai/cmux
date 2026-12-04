@@ -115,4 +115,23 @@ struct StripPagingTests {
         // Every page of a long row maps back to itself.
         for i in stride(from: 0, to: 60, by: 7) { #expect(abs(many.position(offset: many.offset(i)) - CGFloat(i)) < 0.001) }
     }
+
+    /// A tap the strip takes itself (a hold armed: `scrub`, `dock`) opens the chip under it: each
+    /// chip's whole width, either side of a pane's divider, and nothing in a gap or past an end.
+    @Test func aTapFindsTheChipUnderIt() {
+        for i in 0..<panes.count {
+            #expect(panes.chip(at: panes.starts[i]) == i)
+            #expect(panes.chip(at: panes.center(i)) == i)
+            #expect(panes.chip(at: panes.starts[i] + panes.widths[i]) == i)
+        }
+        #expect(panes.chip(at: panes.starts[1] + 80 + 5) == nil)
+        #expect(panes.chip(at: panes.gapCenter(before: 2)) == nil)
+        #expect(panes.chip(at: panes.starts[0] - 1) == nil)
+        #expect(panes.chip(at: panes.contentWidth + 10) == nil)
+        #expect(StripPaging(widths: [], gap: 10, anchor: 181, viewport: 362).chip(at: 181) == nil)
+        // A long row: the chip a screen and a half on, from the strip's scroll offset.
+        let many = StripPaging(widths: Array(repeating: 90, count: 60), gap: 10, anchor: 181, viewport: 362)
+        #expect(many.chip(at: many.offset(30) + many.anchor) == 30)
+        #expect(many.chip(at: many.offset(30) + many.anchor + 100) == 31)
+    }
 }

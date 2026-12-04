@@ -105,6 +105,12 @@ struct StripPaging: Equatable {
         return first..<max(first, low)
     }
 
+    /// The chip under row coordinate `x`, nil in a gap or past either end (a tap there opens nothing).
+    func chip(at x: CGFloat) -> Int? {
+        let run = chips(from: x, to: x)
+        return run.first { starts[$0] <= x && x <= starts[$0] + widths[$0] }
+    }
+
     /// The page a release settles on: one page at most from `start` (the page the drag began
     /// on), toward a fling's direction, else the nearest page to where the scroll would stop.
     func target(start: Int, projected x: CGFloat, velocity: CGFloat) -> Int {

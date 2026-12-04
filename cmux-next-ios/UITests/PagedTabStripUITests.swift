@@ -30,6 +30,15 @@ final class PagedTabStripUITests: XCTestCase {
     @MainActor
     func testAllPanesLiveLight() throws { try runAllPanes(appearance: "light") }
 
+    /// A tap on a chip opens its tab, with the quick slide off (Release's default) and as the
+    /// dock (DEV's), whose hold takes the touch before a chip's Button can (INTERNAL, 2026-12-03:
+    /// a tap on the next chip did nothing in the dock).
+    @MainActor
+    func testChipTapQuickSlideOff() throws { try runTaps(quickSlide: "off", appearance: "light") }
+
+    @MainActor
+    func testChipTapQuickSlideDock() throws { try runTaps(quickSlide: "dock", appearance: "dark") }
+
     @MainActor
     func testStripOffKeepsTheCapsule() throws { try runOff(appearance: "dark") }
 
@@ -174,6 +183,57 @@ final class PagedTabStripUITests: XCTestCase {
         assertActive(app, "t-strip-solo", "a drag right from the third pane's first tab lands on the second pane's tab")
     }
 
+    /// Taps, one per kind of chip: the next chip, the one after it, the active chip (its page
+    /// menu, no tab change), a chip back, then a chip of another pane after a fling to the pane's end.
+    @MainActor
+    private func runTaps(quickSlide q: String, appearance a: String) throws {
+        let app = open(appearance: a, strip: true, quickSlide: q)
+        let strip = app.descendants(matching: .any)["tabs.strip"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 15), "strip\n\(app.debugDescription)")
+        pause(1.0)
+        shot(app, "\(q)-40-rest")
+        assertActive(app, "t-strip-wellbeing", "\(q): starts on the first tab")
+        assertCentered(app, "t-strip-wellbeing")
+        let center = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY))
+
+        for (id, name) in [("t-strip-ho", "41-tapped-next"), ("t-strip-greeting", "42-tapped-next-again")] {
+            tapChip(app, id)
+            pause(1.0)
+            print("CMUX_STRIP_TAPS \(q) \(id) \(strip.value as? String ?? "-") active=\(activeID(app) ?? "-")")
+            shot(app, "\(q)-\(name)")
+            assertActive(app, id, "\(q): a tapped chip becomes the tab")
+            assertCentered(app, id)
+        }
+
+        // The active chip: the page menu, and the tab stays.
+        center.tap()
+        pause(1.0)
+        print("CMUX_STRIP_TAPS \(q) active \(strip.value as? String ?? "-")")
+        shot(app, "\(q)-43-tapped-active")
+        XCTAssertTrue((strip.value as? String ?? "").hasPrefix("tap active"), "\(q): the active chip took the tap: \(strip.value ?? "-")")
+        assertActive(app, "t-strip-greeting", "\(q): a tap on the active chip keeps the tab")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)).tap()
+        pause(0.8)
+
+        // Back one: the chip left of the middle.
+        tapChip(app, "t-strip-ho")
+        pause(1.0)
+        shot(app, "\(q)-44-tapped-back")
+        assertActive(app, "t-strip-ho", "\(q): a tapped chip to the left becomes the tab")
+
+        // Out to the first pane's last tab, then a tap on the second pane's chip past the divider.
+        for _ in 0..<4 {
+            fling(center)
+            pause(0.8)
+        }
+        assertActive(app, "t-strip-long", "\(q): four flings reach the first pane's last tab")
+        tapChip(app, "t-strip-solo")
+        pause(1.0)
+        shot(app, "\(q)-45-tapped-across-panes")
+        assertActive(app, "t-strip-solo", "\(q): a tapped chip of the next pane becomes the tab")
+        assertCentered(app, "t-strip-solo")
+    }
+
     /// Every pane's tabs in one row (Aziz, 2026-12-03): a swipe off a pane's last tab lands on the
     /// next pane's first, a tapped chip of another pane opens that tab, and the Mac's changes
     /// (`MockStripMac`) slide in with the active chip held centered. Then a 49 tab workspace pages
@@ -316,13 +376,14 @@ final class PagedTabStripUITests: XCTestCase {
     // MARK: Helpers
 
     @MainActor
-    private func open(appearance: String, strip: Bool) -> XCUIApplication {
+    private func open(appearance: String, strip: Bool, quickSlide: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", appearance,
                                 "-cmuxMobile.settings.horizontalTabs", strip ? "<true/>" : "<false/>"]
+        if let quickSlide { app.launchArguments += ["-devswitch.tabs.quickSlide", quickSlide] }
         app.launch()
         app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-strip"]
