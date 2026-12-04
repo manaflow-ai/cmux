@@ -153,7 +153,7 @@ class IOSSimRuntimeTest(unittest.TestCase):
         p = run(FLEET, "23F77", ["--device", "iPad Pro 11-inch (M5)"])
         self.assertNotEqual(p.returncode, 0)
         self.assertEqual(p.stdout, "")
-        self.assertIn("no such iPhone, iPad mini or 13-inch iPad device type", p.stderr)
+        self.assertIn("no such iPhone, iPad mini or App Review iPad device type", p.stderr)
 
     # 2026-11-27: a swipe-back proof on App Review's 13-inch iPad (cmux#56847) exited 3 here, while
     # ios-review-gate.yml's iPad leg runs on exactly that device (app_review_pick_simulator.py).
@@ -167,6 +167,16 @@ class IOSSimRuntimeTest(unittest.TestCase):
             p = run(ipads, "23F77", ["--device", want, "--with-name"])
             self.assertEqual(p.returncode, 0, (want, p.stderr))
             self.assertEqual(p.stdout.rstrip("\n").split(" ", 2)[2], "iPad Air 13-inch (M3)", want)
+
+    # 2026-12-03: App Review rejected 1.0.0 (5.1.1(v)) on an iPad Air 11-inch (M3); ipad-11 runs that iPad.
+    def test_ipad_11_takes_the_ipad_air_app_review_used(self):
+        ipads = {"runtimes": [runtime("26.5", "23F77", phones=SIZES + ("iPad Air 11-inch (M3)",))]}
+        p = run(ipads, "23F77", ["--device", "ipad-11", "--with-name"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout.rstrip("\n").split(" ", 2)[2], "iPad Air 11-inch (M3)")
+        p = run(FLEET, "23F77", ["--device", "ipad-11"])
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("none of iPad Air 11-inch (M3), iPad Air 11-inch (M2)", p.stderr)
 
     def test_ipad_13_without_one_fails_with_the_ipads_it_has(self):
         p = run(FLEET, "23F77", ["--device", "ipad-13"])
@@ -186,7 +196,7 @@ class IOSSimRuntimeTest(unittest.TestCase):
 
     def test_step_script_builds_iphone_only_on_the_13_inch_ipad(self):
         text = SCRIPT.read_text()
-        self.assertIn('"iPad Pro 13-inch"* | "iPad Air 13-inch"*) family_settings=(TARGETED_DEVICE_FAMILY=1)', text)
+        self.assertIn('"iPad Pro 13-inch"* | "iPad Air 13-inch"* | "iPad Air 11-inch"*) family_settings=(TARGETED_DEVICE_FAMILY=1)', text)
         for array in ("build_settings+=", "ui_prebuild_args+=", "    ${family_settings[@]+"):
             self.assertIn(array, text)
 

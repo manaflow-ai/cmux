@@ -69,19 +69,24 @@ def version_key(runtime):
 # App Review's iPad: a 13-inch one (app_review_pick_simulator.py PREFERRED["ipad"], in its order).
 IPAD_13 = ("iPad Pro 13-inch (M5)", "iPad Pro 13-inch (M4)", "iPad Air 13-inch (M3)")
 IPAD_13_ALIAS = "ipad-13"
+# The 11-inch iPad Air App Review used on 2026-12-03 (the 5.1.1(v) rejection of 1.0.0, iPadOS 27.2.1).
+IPAD_11 = ("iPad Air 11-inch (M3)", "iPad Air 11-inch (M2)")
+IPAD_11_ALIAS = "ipad-11"
 # Device families a step may name: every iPhone, the iPad mini (an unfolded foldable's stand-in) and
-# the 13-inch iPads App Review uses.
-FAMILIES = ("iPhone", "iPad mini") + IPAD_13
+# the 13-inch and 11-inch iPads App Review uses.
+FAMILIES = ("iPhone", "iPad mini") + IPAD_13 + IPAD_11
 
 
 def find_device(types, want):
     """The device type identifier and name for want among types ({name: identifier}), or raise SystemExit."""
-    if want.lower() == IPAD_13_ALIAS:
-        for name in IPAD_13:
+    for alias, ipads in ((IPAD_13_ALIAS, IPAD_13), (IPAD_11_ALIAS, IPAD_11)):
+        if want.lower() != alias:
+            continue
+        for name in ipads:
             if name in types:
                 return types[name], name
         raise SystemExit(
-            f"cmux-next-ios-sim.sh: device={want}: this runtime has none of {', '.join(IPAD_13)}; "
+            f"cmux-next-ios-sim.sh: device={want}: this runtime has none of {', '.join(ipads)}; "
             f"available iPad types: {', '.join(sorted(k for k in types if k.startswith('iPad'))) or 'none'}"
         )
     spaced = want.replace(",", " ").strip()
@@ -91,7 +96,7 @@ def find_device(types, want):
             return ident, name
     phones = sorted(types)
     raise SystemExit(
-        f"cmux-next-ios-sim.sh: device={want}: this runtime has no such iPhone, iPad mini or 13-inch iPad device type; "
+        f"cmux-next-ios-sim.sh: device={want}: this runtime has no such iPhone, iPad mini or App Review iPad device type; "
         f"available iPhone types: {', '.join(phones) or 'none'}"
     )
 
