@@ -1,3 +1,4 @@
+import ImageIO
 import UIKit
 import XCTest
 
@@ -37,8 +38,9 @@ final class GlassMenuCloseShapeUITests: XCTestCase {
         XCTAssertTrue(app.textViews["conversation.composer.text"].waitForExistence(timeout: 30), "Chief's composer\n\(app.debugDescription)")
         let more = app.buttons["conversation.header.trailing"].firstMatch
         XCTAssertTrue(more.waitForExistence(timeout: 10), "Chief's header More\n\(app.debugDescription)")
-        // A tap in the transcript's middle closes the menu (the menu takes that tap).
-        let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        // The transcript's lower left, clear of the menu hanging from the top right (the menu takes
+        // the tap that closes it).
+        let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.7))
         for round in 1...5 {
             cycle(app, more, item: "Invite to cmux", outside: outside, name: "chief-\(appearance)", round: round)
         }
@@ -64,8 +66,9 @@ final class GlassMenuCloseShapeUITests: XCTestCase {
         guard add.waitForExistence(timeout: 10), add.isHittable else {
             return XCTFail("\(appearance): the team drawer's (+)\n\(app.debugDescription)")
         }
-        // The drawer's "Teams" title, left of (+) in its row: nothing there takes a tap.
-        let outside = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 40, dy: add.frame.midY))
+        // The drawer's empty space under its team rows, clear of the menu under (+) (the menu takes
+        // the tap that closes it).
+        let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.6))
         for round in 1...2 {
             cycle(app, add, item: "Create team", outside: outside, name: "teams-add-\(appearance)", round: round)
         }
@@ -102,9 +105,9 @@ final class GlassMenuCloseShapeUITests: XCTestCase {
         guard more.waitForExistence(timeout: 10), more.isHittable else {
             return XCTFail("\(appearance): the grid's More\n\(app.debugDescription)")
         }
-        // The middle of the top row, between the grid's title and More.
-        let outside = app.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: app.windows.firstMatch.frame.midX, dy: more.frame.maxY + 6))
+        // The grid's empty space under its two cards: the menu spans the top row (a tap there picks
+        // Close All Tabs).
+        let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
         for round in 1...2 {
             cycle(app, more, item: "Close All Tabs", outside: outside, name: "grid-more-\(appearance)", round: round)
         }
@@ -158,10 +161,10 @@ final class GlassMenuCloseShapeUITests: XCTestCase {
         guard chip.waitForExistence(timeout: 10), chip.isHittable else {
             return XCTFail("\(appearance): the current tab's chip\n\(app.debugDescription)")
         }
-        // The page under the top bar: the menu takes the tap that closes it.
-        let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+        // Below the tab's long menu (ChipTabMenuUITests closes it there): a tap inside it picks a row.
+        let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
         for round in 1...2 {
-            cycle(app, chip, item: "Copy Tab ID", outside: outside, name: "tab-chip-\(appearance)", round: round)
+            cycle(app, chip, item: "Session Info", outside: outside, name: "tab-chip-\(appearance)", round: round)
         }
         app.terminate()
     }
@@ -171,44 +174,57 @@ final class GlassMenuCloseShapeUITests: XCTestCase {
     /// How far (0-255, largest channel) a patch may move and still count as unchanged.
     static let still: Double = 6
 
-    /// Opens `button`'s menu (it shows `item`), closes it with a tap at `outside`, and reads the screen
-    /// for 1.6 s after; fails when two or more reads drew the button as a square.
+    /// Opens `button`'s menu (it shows `item`), closes it with a tap at `outside` (a point outside
+    /// the open menu), and reads the screen for 1.8 s after; fails when two or more reads drew the
+    /// button as a square. Every read, and the close's times, go in a text attachment
+    /// (`glassmenu-NAME-ROUND`): a UI test's own output reaches no file of the fleet step.
     @MainActor
     private func cycle(_ app: XCUIApplication, _ button: XCUIElement, item: String, outside: XCUICoordinate,
                        name: String, round: Int) {
         pause(0.8)
         let frame = button.frame
-        let rest = XCUIScreen.main.screenshot().image
-        if round == 1 {
-            attach(rest, "\(name)-rest")
-            print("GLASSMENU \(name) frame=\(frame) rest-luma=\(Int(Self.luma(rest, around: frame) ?? -1))")
+        let screen = app.frame
+        let flow = "glassmenu-\(name)-\(round)"
+        var lines = ["GLASSMENU \(name) frame=\(frame) screen=\(screen.size)"]
+        guard let rest = Shot(XCUIScreen.main.screenshot(), screenWidth: screen.width) else {
+            return XCTFail("\(name) round \(round): the screenshot has no pixels")
         }
+        lines.append("rest pixels=\(rest.pixels.width)x\(rest.pixels.height) scale=\(rest.pixels.scale) luma=\(Int(Self.luma(rest.pixels, around: frame) ?? -1))")
+        if round == 1 { attach(rest.image, "\(name)-rest") }
         button.tap()
         guard waitFor(5, { Self.menuShows(app, item) }) else {
+            attachText(lines.joined(separator: "\n"), flow)
             return XCTFail("\(name) round \(round): the menu (\(item)) did not open\n\(app.debugDescription)")
         }
         pause(0.8)
         if round == 1 { attach(XCUIScreen.main.screenshot().image, "\(name)-open") }
-        let flow = "glassmenu-\(name)-\(round)"
-        mark(flow, "stimulus")
+        lines.append(mark(flow, "stimulus"))
         let t0 = Date()
         outside.tap()
         var reads: [(t: TimeInterval, image: UIImage, read: ShapeRead)] = []
-        while Date().timeIntervalSince(t0) < 1.6 {
-            let image = XCUIScreen.main.screenshot().image
-            guard let read = Self.read(image, rest: rest, frame: frame) else { continue }
-            reads.append((Date().timeIntervalSince(t0), image, read))
+        while Date().timeIntervalSince(t0) < 1.8 {
+            let t = Date().timeIntervalSince(t0)
+            guard let shot = Shot(XCUIScreen.main.screenshot(), screenWidth: screen.width) else {
+                lines.append(String(format: "t=%.3f no pixels", t))
+                continue
+            }
+            switch Self.read(shot.pixels, rest: rest.pixels, frame: frame) {
+            case .success(let read):
+                reads.append((t, shot.image, read))
+                lines.append(String(format: "read=%d t=%.3f corners=%@ ring=%@ square=%@", reads.count - 1, t,
+                                    read.corners.map { String(Int($0)) }.joined(separator: ","),
+                                    read.ring.map { String(Int($0)) }.joined(separator: ","), read.isSquare ? "yes" : "no"))
+            case .failure(let why):
+                lines.append(String(format: "t=%.3f unread: %@", t, why.text))
+            }
         }
-        mark(flow, "end")
-        for (i, r) in reads.enumerated() {
-            print(String(format: "GLASSMENU %@ round=%d read=%d t=%.3f corners=%@ ring=%@ square=%@", name, round, i, r.t,
-                         r.read.corners.map { String(Int($0)) }.joined(separator: ","),
-                         r.read.ring.map { String(Int($0)) }.joined(separator: ","), r.read.isSquare ? "yes" : "no"))
-        }
+        lines.append(mark(flow, "end"))
         let squares = reads.filter(\.read.isSquare)
+        lines.append("squares=\(squares.count) of \(reads.count)")
+        attachText(lines.joined(separator: "\n"), flow)
         if let first = squares.first { attach(first.image, String(format: "%@-%d-square-%.2fs", name, round, first.t)) }
         if round == 1, let last = reads.last { attach(last.image, "\(name)-closed") }
-        XCTAssertFalse(reads.isEmpty, "\(name) round \(round): no screenshot read")
+        XCTAssertFalse(reads.isEmpty, "\(name) round \(round): no screenshot read (\(lines.suffix(3).joined(separator: "; ")))")
         XCTAssertLessThan(squares.count, 2,
                           "\(name) round \(round): the button was drawn as a square in \(squares.count) of \(reads.count) reads after its menu closed (first at \(String(format: "%.2f", squares.first?.t ?? 0)) s)")
         XCTAssertTrue(waitFor(5, { !Self.menuShows(app, item) }), "\(name) round \(round): the menu closes")
@@ -227,14 +243,18 @@ final class GlassMenuCloseShapeUITests: XCTestCase {
         }
     }
 
-    /// The button's shape in `image` against `rest` (the same screen with the button at rest).
-    static func read(_ image: UIImage, rest: UIImage, frame f: CGRect) -> ShapeRead? {
-        guard let now = Pixels(image), let before = Pixels(rest) else { return nil }
+    struct Unread: Error {
+        let text: String
+    }
+
+    /// The button's shape in `now` against `rest` (the same screen with the button at rest).
+    static func read(_ now: Pixels, rest before: Pixels, frame f: CGRect) -> Result<ShapeRead, Unread> {
         func moved(_ x: CGFloat, _ y: CGFloat) -> Double? {
             guard let a = now.mean(x: x, y: y), let b = before.mean(x: x, y: y) else { return nil }
             return zip(a, b).map { abs($0 - $1) }.max()
         }
-        // 3 pt in from both edges: outside a circle of the frame (26.9 pt from its middle at 44 pt).
+        // 3 pt in from both edges: outside a circle of the frame (26.9 pt from its middle at 44 pt)
+        // and outside a capsule's rounded ends.
         let inset: CGFloat = 3
         let cornerPoints = [(f.minX + inset, f.minY + inset), (f.maxX - inset, f.minY + inset),
                             (f.minX + inset, f.maxY - inset), (f.maxX - inset, f.maxY - inset)]
@@ -243,14 +263,36 @@ final class GlassMenuCloseShapeUITests: XCTestCase {
         if f.maxX + 10 < now.widthPoints { ringPoints.append((f.maxX + 8, f.midY)) }
         let corners = cornerPoints.compactMap { moved($0.0, $0.1) }
         let ring = ringPoints.compactMap { moved($0.0, $0.1) }
-        guard corners.count == 4, !ring.isEmpty else { return nil }
-        return ShapeRead(corners: corners, ring: ring)
+        guard corners.count == 4, !ring.isEmpty else {
+            return .failure(Unread(text: "off the image: corners \(corners.count)/4, ring \(ring.count) at frame \(f), image \(now.width)x\(now.height) scale \(now.scale)"))
+        }
+        return .success(ShapeRead(corners: corners, ring: ring))
     }
 
     /// The mean brightness (0-255) just outside `frame`: which appearance the screen is really in.
-    static func luma(_ image: UIImage, around f: CGRect) -> Double? {
-        guard let p = Pixels(image), let c = p.mean(x: f.minX - 8, y: f.midY) else { return nil }
+    static func luma(_ p: Pixels, around f: CGRect) -> Double? {
+        guard let c = p.mean(x: f.minX - 8, y: f.midY) else { return nil }
         return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    }
+
+    /// One screenshot: its image (for attachments) and its pixels.
+    struct Shot {
+        let image: UIImage
+        let pixels: Pixels
+
+        /// The screenshot's pixels in the app's points: `screenWidth` is the screen's width in
+        /// points (the image's own size and scale are not relied on). Its PNG, through ImageIO,
+        /// when its image has no CGImage.
+        init?(_ screenshot: XCUIScreenshot, screenWidth: CGFloat) {
+            let image = screenshot.image
+            self.image = image
+            let cg = image.cgImage ?? {
+                guard let source = CGImageSourceCreateWithData(screenshot.pngRepresentation as CFData, nil) else { return nil }
+                return CGImageSourceCreateImageAtIndex(source, 0, nil)
+            }()
+            guard let cg, let pixels = Pixels(cg, screenWidth: screenWidth) else { return nil }
+            self.pixels = pixels
+        }
     }
 
     /// A screenshot's RGBA bytes, read in points.
@@ -261,11 +303,11 @@ final class GlassMenuCloseShapeUITests: XCTestCase {
         let scale: CGFloat
         var widthPoints: CGFloat { CGFloat(width) / scale }
 
-        init?(_ image: UIImage) {
-            guard let cg = image.cgImage else { return nil }
+        init?(_ cg: CGImage, screenWidth: CGFloat) {
+            guard screenWidth > 0 else { return nil }
             width = cg.width
             height = cg.height
-            scale = CGFloat(cg.width) / max(image.size.width, 1)
+            scale = CGFloat(cg.width) / screenWidth
             var buffer = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
             let drawn: Bool = buffer.withUnsafeMutableBytes { raw in
                 guard let context = CGContext(data: raw.baseAddress, width: cg.width, height: cg.height, bitsPerComponent: 8,
@@ -278,7 +320,7 @@ final class GlassMenuCloseShapeUITests: XCTestCase {
             bytes = buffer
         }
 
-        /// The mean RGB of the 2 x 2 pt patch centered on (x, y) points.
+        /// The mean RGB of the 2 x 2 pt patch centered on (x, y) points (y from the top).
         func mean(x: CGFloat, y: CGFloat) -> [Double]? {
             let x0 = Int(((x - 1) * scale).rounded()), y0 = Int(((y - 1) * scale).rounded())
             let side = max(1, Int((2 * scale).rounded()))
@@ -337,8 +379,18 @@ final class GlassMenuCloseShapeUITests: XCTestCase {
         add(attachment)
     }
 
-    private func mark(_ flow: String, _ event: String) {
-        print("NAVT flow=\(flow) event=\(event) t=\(String(format: "%.3f", Date().timeIntervalSince1970))")
+    private func attachText(_ text: String, _ name: String) {
+        let attachment = XCTAttachment(string: text)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    /// A `NAVT` mark (the epoch time of `event`), printed and returned for the cycle's attachment.
+    private func mark(_ flow: String, _ event: String) -> String {
+        let line = "NAVT flow=\(flow) event=\(event) t=\(String(format: "%.3f", Date().timeIntervalSince1970))"
+        print(line)
+        return line
     }
 
     private func pause(_ seconds: TimeInterval) {
