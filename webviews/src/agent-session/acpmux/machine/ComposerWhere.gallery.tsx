@@ -6,7 +6,7 @@
 // "oh shit lmao what is this", "ay go test thsi shit out more and go ask neon + go think yourselves what
 // would be better ui/ux here", "why's our laptop icon so dinky man... what happened...".
 //
-// `a-*` ships: one chip names the machine and opens one menu with its moves and the chat's place
+// `a-*` ships wherever the composer draws the machine chip (behind `labs.autoCloud` since #74266): one chip names the machine and opens one menu with its moves and the chat's place
 // (Local, AutoCloud, Cloud); AutoCloud adds a word; no separate place chip; no Move to Cloud over the Cloud
 // choice; the ring draws from the first reading; the laptop at its 20 x 16 view box's ink.
 import { useLayoutEffect, type ReactNode } from "react";

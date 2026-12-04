@@ -13,6 +13,8 @@ import {
   otherMoveTargets,
   shownMachineName,
   failedLines,
+  composerPlaceChoices,
+  placeWordKey,
   failedText,
 } from "./machineChipModel";
 import { isRawMachineId } from "../machineCardText";
@@ -296,4 +298,31 @@ test("another refusal says the far side's own words; an older app's bare reason 
   expect(failedLines(old, { thisMac: "Studio", cloud: "Cloud" })).toEqual({
     headline: { key: "machineChip.lastFailed", params: { reason: "The connection dropped" } },
   });
+});
+
+test("with the place choices in the menu, no move is offered twice", () => {
+  const on = { cancel: false, toCloud: false, devices: false, nowhere: false, failed: false, retry: false };
+  const here = { onCloud: false, move: undefined, canMoveToCloud: true, canBringBack: false, devices: 0 };
+  // Picking Cloud is the move to Cloud: no Move to Cloud row over it.
+  expect(machineMenuRows({ ...here, placeChoices: ["local", "auto", "cloud"] })).toEqual(on);
+  // AutoCloud alone (no Cloud choice) keeps Move to Cloud.
+  expect(machineMenuRows({ ...here, placeChoices: ["local", "auto"] })).toEqual({ ...on, toCloud: true });
+  const away = { onCloud: true, move: undefined, canMoveToCloud: false, canBringBack: true, devices: 0 };
+  // On Cloud, Local is the way back: no Move to a device for This Mac alone, and never "nowhere to go".
+  expect(machineMenuRows({ ...away, placeChoices: ["local", "auto", "cloud"] })).toEqual(on);
+  // Other Cloud machines still have their submenu.
+  expect(machineMenuRows({ ...away, devices: 2, placeChoices: ["local", "cloud"] })).toEqual({ ...on, devices: true });
+});
+
+test("the composer chip's place choices and its word", () => {
+  const local: PlaceState = { mode: "local", at: "local" };
+  expect(composerPlaceChoices(undefined, true)).toEqual([]);
+  expect(composerPlaceChoices(local, false)).toEqual([]);
+  expect(composerPlaceChoices(local, true)).toEqual(["local", "auto", "cloud"]);
+  expect(composerPlaceChoices({ ...local, modes: ["local", "auto"] }, false)).toEqual(["local", "auto"]);
+  // The same array each time, so a streamed token keeps the chip's memo.
+  expect(composerPlaceChoices(local, true)).toBe(composerPlaceChoices({ ...local }, true));
+  expect(placeWordKey("auto")).toBe("sessionInfo.place.autoCloud");
+  expect(placeWordKey("local")).toBeUndefined();
+  expect(placeWordKey("cloud")).toBeUndefined();
 });
