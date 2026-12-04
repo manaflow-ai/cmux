@@ -4579,7 +4579,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       return;
     }
     // Cloud v2 (cloudV2Moves.ts): the bridge moves the chat; a move that is not its own runs as before.
-    if (cloudV2On(snapshotRef.current?.catalog)) {
+    // The fetched catalog: the client's own snapshot never carries one, so v2's move never ran.
+    if (cloudV2On(catalogRef.current)) {
       void cloudV2Offload(kind, {
         on: () => true,
         chat: () => {
