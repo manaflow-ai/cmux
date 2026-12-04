@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { setAutoCloudLab } from "./autoCloudLab";
 import { machineLoadWarning, peerResourcesFromStatus } from "./machineResources";
 import { type Environment, environmentSections, orderEnvironments } from "./environments";
 import { autoCloudCapLabels } from "./environmentPickerModel";
@@ -51,6 +52,9 @@ describe("cached machine load warnings", () => {
 /// the autocloud". An enrolled peer's `health.autoCloud` (RFD 0172) puts it in the picker's AutoCloud Macs
 /// section, with its capability badges.
 describe("AutoCloud Macs", () => {
+  // AutoCloud is behind its feature flag (`labs.autoCloud`, default off); these tests draw it on.
+  beforeEach(() => setAutoCloudLab(true));
+  afterEach(() => setAutoCloudLab(false));
   test("an enrolled peer carries its report; any other none", () => {
     const enrolled = read({
       ...health(1),
@@ -77,5 +81,14 @@ describe("AutoCloud Macs", () => {
       "vm",
     ]);
     expect(autoCloudCapLabels(environments[2]!)).toEqual(["Xcode", "Simulator"]);
+  });
+
+  test("with AutoCloud's feature flag off, an enrolled machine sorts as any other of the person's", () => {
+    setAutoCloudLab(false);
+    const environments: Environment[] = [
+      { id: "studio", label: "studio", kind: "ssh", autoCloud: { accepting: true, caps: ["macos"] } },
+      { id: "local", label: "This Mac", kind: "local" },
+    ];
+    expect(environmentSections(environments).get("studio")).toBe("mine");
   });
 });

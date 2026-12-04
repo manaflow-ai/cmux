@@ -27,6 +27,7 @@ extension DevSwitches {
         .featuresWebrtcTransport,
         .featuresMatchMacTheme,
         .featuresLongPressMenus,
+        .tabsQuickSlideLanding,
         .featuresVoice,
     ]
 }
