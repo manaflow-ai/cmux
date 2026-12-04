@@ -34,9 +34,10 @@ extension DemoDriver {
         default:
             break
         }
-        if state != "skeleton" {
-            let window = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-            let size = window?.bounds.size ?? CGSize(width: 402, height: 874)
+        // The kept frame is the window's size, as a page's own still is.
+        if state != "skeleton",
+           let size = UIApplication.shared.connectedScenes.lazy.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first?.bounds.size,
+           size.width > 0 {
             tabs.demoLastFrame = DemoKeptFrame.image(size: size, background: TerminalModel.pageBackground(macID: "mac-studio"))
         }
         if state == "exited", let w = shell.store.workspaces.firstIndex(where: { $0.id == "ws-cmux" }),
