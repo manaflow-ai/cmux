@@ -196,17 +196,26 @@ private final class BrowserPlacementDemoFixture {
         // window key.
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
         for page in windows.flatMap({ pages(in: $0) }) where page.viewWithTag(Self.backdropTag) == nil {
-            page.addSubview(makeBackdrop(page.bounds))
+            // Pinned to the page's edges: a stream page made again comes before its first layout
+            // (zero size), which a frame-sized view would keep.
+            let backdrop = makeBackdrop()
+            page.addSubview(backdrop)
+            NSLayoutConstraint.activate([
+                backdrop.topAnchor.constraint(equalTo: page.topAnchor),
+                backdrop.bottomAnchor.constraint(equalTo: page.bottomAnchor),
+                backdrop.leadingAnchor.constraint(equalTo: page.leadingAnchor),
+                backdrop.trailingAnchor.constraint(equalTo: page.trailingAnchor),
+            ])
             // For the UI test: the shot waits until the Mac's page is drawn.
             page.accessibilityValue = "demo-mac-page"
         }
     }
 
-    private func makeBackdrop(_ frame: CGRect) -> UIView {
-        let background = UIView(frame: frame)
+    private func makeBackdrop() -> UIView {
+        let background = UIView()
         background.tag = Self.backdropTag
         background.backgroundColor = UIColor(white: 0.13, alpha: 1)
-        background.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        background.translatesAutoresizingMaskIntoConstraints = false
         background.isUserInteractionEnabled = false
         background.accessibilityElementsHidden = true
         let stack = UIStackView()
