@@ -151,6 +151,14 @@ COLLECTED_DATA_TYPES = {f"NSPrivacyCollectedDataType{name}" for name in (
 COLLECTED_DATA_PURPOSES = {f"NSPrivacyCollectedDataTypePurpose{name}" for name in (
     "ThirdPartyAdvertising", "DeveloperAdvertising", "Analytics", "ProductPersonalization", "AppFunctionality",
     "Other")}
+# 5.1.1 / ITMS-90683 from a built app: the bytes that mean a binary links the
+# microphone or speech recognition API. Release builds compile voice out (I56)
+# and carry neither key; a binary with any of these needs its key.
+VOICE_BINARY_MARKERS = {
+    "NSMicrophoneUsageDescription": (b"_OBJC_CLASS_$_AVAudioRecorder", b"_OBJC_CLASS_$_AVAudioApplication",
+                                     b"requestRecordPermission"),
+    "NSSpeechRecognitionUsageDescription": (b"_OBJC_CLASS_$_SFSpeechRecognizer",),
+}
 # 2.5.4: a UIBackgroundModes value the app declares must be used for its
 # purpose. Each mode -> the API that uses it (in any source the app links).
 BACKGROUND_MODE_APIS = {
@@ -798,7 +806,22 @@ class Lint:
 
     # --------------------------------------------------------------- plist
 
-    def check_info_plist(self, plist: dict, where: str) -> None:
+    def shipped_texts(self) -> dict[Path, str]:
+        """``linked_texts`` as a shipping build compiles them: no comments, no DEBUG-only code
+        (check-app-store-rules.py's ``shipped_swift``). The iPhone app keeps voice in DEBUG
+        code only (I56), so its microphone and speech keys follow that code, not the source
+        tree. A judged source without the filter keeps every line, which only asks for more."""
+        rules = self.store_rules()
+        shipped = getattr(rules, "shipped_swift", None)
+        linked = self.linked_texts()
+        if shipped is None:
+            return linked
+        return {path: shipped(text) for path, text in linked.items()}
+
+    def check_info_plist(self, plist: dict, where: str, binaries: list[Path] | None = None) -> None:
+        """Purpose strings. From the source, an API the app links needs its key. From a built
+        app (``binaries``), the microphone and speech keys follow what the binaries link
+        (VOICE_BINARY_MARKERS): a Release build with voice compiled out carries neither (I56)."""
         self.ran("info-plist")
         usage = {
             "NSCameraUsageDescription": (r"AVCaptureDevice|AVCaptureSession|DataScannerViewController", "camera"),
@@ -816,8 +839,15 @@ class Lint:
         }
         linked = self.linked_texts()
         joined = "\n".join(linked.values())
+        shipped = "\n".join(self.shipped_texts().values())
         for key, (pattern, label) in usage.items():
-            uses = re.search(pattern, joined) is not None
+            if key in VOICE_BINARY_MARKERS and binaries is not None:
+                uses = any(marker in data for data in (b.read_bytes() for b in binaries if b.is_file())
+                           for marker in VOICE_BINARY_MARKERS[key])
+            elif key in VOICE_BINARY_MARKERS:
+                uses = re.search(pattern, shipped) is not None
+            else:
+                uses = re.search(pattern, joined) is not None
             value = plist.get(key)
             if uses and not value:
                 self.add("privacy.purpose-string", "5.1.1", "blocker",
@@ -1076,7 +1106,9 @@ class Lint:
                 self.add("binary.source-commit", "2.1", "blocker",
                          f"the binary was built from {built or 'an unrecorded commit'}, not {expect_commit}: "
                          "it is not the build being judged", f"{app.name}/Info.plist")
-        self.check_info_plist(info, f"{app.name}/Info.plist")
+        binaries = [app / info.get("CFBundleExecutable", app.stem)]
+        binaries += sorted(p / p.stem for p in (app / "Frameworks").glob("*.framework")) if (app / "Frameworks").is_dir() else []
+        self.check_info_plist(info, f"{app.name}/Info.plist", binaries)
         if info.get("CmuxMobileAppleSignIn") not in ("YES", "1", True, "true"):
             self.add("binary.apple-sign-in", "4.8", "blocker",
                      f"CmuxMobileAppleSignIn is {info.get('CmuxMobileAppleSignIn')!r}: this binary hides Sign in with Apple "
