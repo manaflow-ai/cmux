@@ -24,6 +24,7 @@ import {
   VM_IDLE_PAUSE_CHOICES,
   VM_IDLE_PAUSE_DEFAULT_MINUTES,
   VM_IDLE_PROBE_SCRIPT,
+  VM_CHATS_DONE_SETTLE_MS,
   type VmIdleObservation,
   type VmIdleProbe,
 } from "../services/vms/idlePause";
@@ -148,14 +149,19 @@ describe("idle decision", () => {
   });
 
   test("input, an agent action or an acpmux session change between probes counts as activity", () => {
-    const at = (field: "input" | "agent" | "acpmux", ms: number) => idleProbe({
+    const at = (field: "input" | "agent" | "acpmux", ms: number | null) => idleProbe({
       daemon: { attachedClients: 0, liveAgents: 0, lastUserInputAt: field === "input" ? ms : null, lastAgentActionAt: field === "agent" ? ms : null },
       acpmux: { busySessions: 0, lastUpdatedAt: field === "acpmux" ? ms : null },
     });
-    for (const field of ["input", "agent", "acpmux"] as const) {
-      // Activity at minute 22 (between the 20 and 25 probes): the pause waits until minute 52 has passed.
-      const result = runCron((now) => at(field, now >= T0 + 25 * MIN ? T0 + 22 * MIN : T0 - MIN), 120);
-      expect(result.pausedAfterMinutes).toBe(55);
+    // A person's input at minute 22 (between the 20 and 25 probes): the pause waits until minute 52 has passed.
+    expect(runCron((now) => at("input", now >= T0 + 25 * MIN ? T0 + 22 * MIN : T0 - MIN), 120).pausedAfterMinutes).toBe(55);
+    for (const field of ["agent", "acpmux"] as const) {
+      // An agent action at minute 22 also restarts the idle stretch (no pause at minute 30 by the timeout), but
+      // it is a chat finishing: once the probe after it (minute 25) and a quiet interval up to minute 30 vouch
+      // that nothing runs, the machine pauses then, with reason chats_done.
+      const result = runCron((now) => at(field, now >= T0 + 25 * MIN ? T0 + 22 * MIN : null), 120);
+      expect(result.pausedAfterMinutes).toBe(30);
+      expect(result.decision?.reason).toBe("chats_done");
     }
     // A time from a clock ahead of ours is never later than now.
     const ahead = at("input", T0 + 10 * 60 * MIN);
@@ -191,6 +197,73 @@ describe("idle decision", () => {
     expect(runCron(() => idleProbe(), 3 * 24 * 60, 0).pausedAfterMinutes).toBeNull();
     const previous = { providerVmId: VM, idleSince: T0 - 3 * 24 * 60 * MIN, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0 };
     expect(decideVmIdlePause({ providerVmId: VM, minutes: 0, probe: idleProbe(), previous, now: T0 })).toEqual({ pause: false, reason: "off", observation: null });
+  });
+});
+
+describe("pause once every chat is done", () => {
+  // The agent's last action (a finished turn) at minute 3; the person last typed at minute 1.
+  const doneAt = T0 + 3 * MIN;
+  const chatsDone = (overrides: Partial<VmIdleProbe> = {}) =>
+    idleProbe({
+      daemon: { attachedClients: 1, liveAgents: 0, lastUserInputAt: T0 + MIN, lastAgentActionAt: doneAt },
+      acpmux: { busySessions: 0, lastUpdatedAt: doneAt },
+      ...overrides,
+    });
+
+  test("the settle is short and leaves room for one measured probe interval", () => {
+    expect(VM_CHATS_DONE_SETTLE_MS).toBe(2 * MIN);
+  });
+
+  test("pauses at the second quiet probe after the last chat finished, not after the 30-minute timeout", () => {
+    // Minute 0: a turn runs. Minute 5: done, quiet (first idle probe, no CPU baseline yet). Minute 10: still
+    // quiet over a measured interval: paused with reason chats_done, 7 minutes after the turn ended.
+    const result = runCron((now) => (now < doneAt ? chatsDone({ acpmux: { busySessions: 1, lastUpdatedAt: now } }) : chatsDone()), 60);
+    expect(result.pausedAfterMinutes).toBe(10);
+    expect(result.decision?.reason).toBe("chats_done");
+  });
+
+  test("a background job keeps it awake: CPU work, a terminal command, a pending permission or a running sub-session", () => {
+    const busyCpu = (now: number) => chatsDone({ cpuBusyMs: CPU0 + Math.round(((now - T0) / MIN) * MIN * VM_IDLE_CPU_BUSY_CORES * 2) });
+    expect(runCron(busyCpu, 25).pausedAfterMinutes).toBeNull();
+    for (const probe of [
+      chatsDone({ busyTerminals: 1 }),
+      chatsDone({ acpmux: { busySessions: 1, lastUpdatedAt: doneAt } }),
+      chatsDone({ daemon: { attachedClients: 1, liveAgents: 1, lastUserInputAt: T0 + MIN, lastAgentActionAt: doneAt } }),
+    ]) {
+      expect(runCron(() => probe, 25).pausedAfterMinutes).toBeNull();
+    }
+  });
+
+  test("a person who acted after the chats finished gets the full idle timeout", () => {
+    // Typed in a terminal at minute 4, after the agent's last action.
+    const typed = chatsDone({ daemon: { attachedClients: 1, liveAgents: 0, lastUserInputAt: T0 + 4 * MIN, lastAgentActionAt: doneAt } });
+    expect(runCron(() => typed, 120).pausedAfterMinutes).toBe(35);
+    // An exec, files or attach call through the API at minute 6.
+    let previous: VmIdleObservation | null = null;
+    let paused: number | null = null;
+    for (let t = 0; t <= 120 && paused === null; t += 5) {
+      const now = T0 + t * MIN;
+      const decision = decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: chatsDone(), previous, now, lastApiActivityAt: T0 + 6 * MIN });
+      if (decision.pause) paused = t;
+      previous = decision.observation;
+    }
+    expect(paused).toBe(40);
+  });
+
+  test("no chat at all (no agent action) waits for the timeout; Off and legacy daemons never take the fast path", () => {
+    expect(runCron(() => idleProbe(), 120).pausedAfterMinutes).toBe(30);
+    expect(runCron(() => chatsDone(), 120, 0).pausedAfterMinutes).toBeNull();
+    const legacy = chatsDone({ daemon: "legacy" });
+    expect(runCron(() => legacy, 120).decision?.reason).toBe("idle_timeout;legacy_daemon");
+  });
+
+  test("a gap in the observations (missed runs) vouches for nothing: it waits for a fresh measured interval", () => {
+    const stale: VmIdleObservation = { providerVmId: VM, idleSince: doneAt, observedAt: doneAt, cpuBusyMs: CPU0 };
+    const later = doneAt + VM_IDLE_OBSERVATION_MAX_GAP_MS + MIN;
+    expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: chatsDone(), previous: stale, now: later }).pause).toBe(false);
+    // An observation from before the chats finished does not vouch for the time after them either.
+    const before: VmIdleObservation = { providerVmId: VM, idleSince: T0, observedAt: doneAt - MIN, cpuBusyMs: CPU0 };
+    expect(decideVmIdlePause({ providerVmId: VM, minutes: 30, probe: chatsDone(), previous: before, now: doneAt + 4 * MIN }).pause).toBe(false);
   });
 });
 
@@ -780,6 +853,36 @@ describe("idle pause cron", () => {
     expect(recorded.paused).toEqual([VM]);
     expect(recorded.statuses).toEqual([{ id: "row-1", status: "paused", pauseReason: "idle" }]);
     expect(recorded.events).toEqual([{ source: "idle", automated: true }]);
+  });
+
+  test("pauses a machine whose chats are done, minutes after the last turn, through the same pause path", async () => {
+    // The last turn ended at minute -7; the previous run (minute -5) saw it quiet; the idle stretch is far
+    // short of the 30-minute timeout. Both the probe and the claim's re-probe still see nothing running.
+    const doneAt = T0 - 7 * MIN;
+    const done = machineRow({
+      providerMetadata: { networkIpv4: "10.192.0.5", cmuxIdleObservation: { providerVmId: VM, idleSince: doneAt, observedAt: T0 - 5 * MIN, cpuBusyMs: CPU0 } },
+    });
+    const quiet = probeLine({
+      daemon: { attached_clients: 1, live_agents: 0, last_user_input_at_ms: doneAt - 2 * MIN, last_agent_action_at_ms: doneAt },
+      acpmux: { busy_sessions: 0, last_updated_at_ms: doneAt },
+    });
+    const { recorded, layer } = cronFakes([done], () => ({ exitCode: 0, stdout: quiet }));
+    const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
+    expect(summary).toMatchObject({ checked: 1, paused: 1, errors: 0 });
+    expect(recorded.execs).toHaveLength(2);
+    expect(recorded.paused).toEqual([VM]);
+    expect(recorded.statuses).toEqual([{ id: "row-1", status: "paused", pauseReason: "idle" }]);
+
+    // The same machine with a background job still burning CPU since the last run is not paused.
+    const working = probeLine({
+      daemon: { attached_clients: 1, live_agents: 0, last_user_input_at_ms: doneAt - 2 * MIN, last_agent_action_at_ms: doneAt },
+      acpmux: { busy_sessions: 0, last_updated_at_ms: doneAt },
+      cpu_busy_ms: CPU0 + 5 * MIN,
+    });
+    const busy = cronFakes([done], () => ({ exitCode: 0, stdout: working }));
+    const busySummary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(busy.layer)));
+    expect(busySummary).toMatchObject({ checked: 1, paused: 0, active: 1 });
+    expect(busy.recorded.paused).toEqual([]);
   });
 
   test("the probe's exec is cancelled at the provider when its budget runs out", async () => {
