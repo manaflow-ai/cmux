@@ -25,10 +25,12 @@ final class TerminalAttachUITests: XCTestCase {
     @MainActor func testRetryAttachesAtOnceOnASilentLinkLight() throws { try retryAttachesAtOnce(appearance: "light") }
     @MainActor func testRetryAttachesAtOnceOnASilentLinkDark() throws { try retryAttachesAtOnce(appearance: "dark") }
 
-    /// The Mac's tab comes 2 s after the pick (`-cmux-mobile-mock-create-delay`), so the takeover is on screen.
+    /// The Mac's tab comes 5 s after the pick (`-cmux-mobile-mock-create-delay`), so the takeover is on
+    /// screen and the local tab is still there when the test reads it (XCUI's tap and query can take
+    /// over 2 s on a loaded simulator host).
     @MainActor
     private func newTabTerminalAttaches(appearance a: String) throws {
-        let app = open(appearance: a, link: "answers", extra: ["-cmux-mobile-mock-create-delay", "2"])
+        let app = open(appearance: a, link: "answers", extra: ["-cmux-mobile-mock-create-delay", "5"])
         let strip = app.descendants(matching: .any)["tabs.strip"]
         XCTAssertTrue(strip.waitForExistence(timeout: 15), "strip\n\(app.debugDescription)")
         pause(1.5)
@@ -45,7 +47,7 @@ final class TerminalAttachUITests: XCTestCase {
         shot(app, "\(a)-newtab-terminal-local")
         // The Mac's tab takes the local tab's place.
         var bound: String?
-        while bound == nil, Date().timeIntervalSince(picked) < 10 {
+        while bound == nil, Date().timeIntervalSince(picked) < 15 {
             if let id = activeID(app), !id.hasPrefix("pending-") { bound = id } else { pause(0.2) }
         }
         let boundMs = Int(Date().timeIntervalSince(picked) * 1000)
@@ -65,7 +67,11 @@ final class TerminalAttachUITests: XCTestCase {
     }
 
     /// The zsh tab's attach waits on a silent link: its composer says "Connecting to Demo Mac… · Retry"
-    /// after 10 s (`QuietStatusGate`); Retry attaches it at once.
+    /// after 10 s (`QuietStatusGate`); Retry attaches it at once. "At once" is measured from the tap
+    /// to the test seeing the attached page, so it includes XCUI's own tap and query time (about 4 s
+    /// on a loaded fleet host, while the recording shows the page attached within a frame of the tap).
+    /// The bound is the silent attach's own deadline (`DaemonClient.defaultDeadline`, 15 s) halved:
+    /// without the fix nothing attaches before it, with it the attach does not wait on it.
     @MainActor
     private func retryAttachesAtOnce(appearance a: String) throws {
         let app = open(appearance: a, link: "silent")
@@ -99,7 +105,7 @@ final class TerminalAttachUITests: XCTestCase {
         tree(app, "\(a)-retry-attached")
         record("CMUX_TERMINAL_ATTACH appearance=\(a) case=retry-silent offeredMs=\(offeredMs) attached=\(attached) retryToAttachedMs=\(attached ? String(attachedMs) : "never") note=\(gridNote(app) ?? "none")")
         XCTAssertTrue(attached, "Retry attached the terminal")
-        XCTAssertLessThanOrEqual(attachedMs, 3000, "at once, not after the silent attach's 15 s deadline")
+        XCTAssertLessThanOrEqual(attachedMs, 7500, "at once, not after the silent attach's 15 s deadline")
         XCTAssertFalse(retry.exists, "the Retry line went with the attach")
     }
 
