@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.sessions.agentResumeNeverAsk.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agents cmux never asks about turning on resume, such as [\"antigravity\"]."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "الوكلاء الذين لا يسأل cmux مطلقًا عن تشغيل الاستئناف لهم، مثل [\"antigravity\"]."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Agenti za koje cmux nikad ne pita da uključi nastavak, npr. [\"antigravity\"]."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Agenter, som cmux aldrig spørger om at slå genoptagelse til for, f.eks. [\"antigravity\"]."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Agenten, bei denen cmux nie fragt, ob Fortsetzen eingeschaltet werden soll, etwa [\"antigravity\"]."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Agentes para los que cmux nunca pregunta si activar la reanudación, como [\"antigravity\"]."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Agents pour lesquels cmux ne propose jamais d’activer la reprise, par exemple [\"antigravity\"]."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Agenti per cui cmux non chiede mai di attivare la ripresa, ad esempio [\"antigravity\"]."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux が再開をオンにするか尋ねないエージェント（例: [\"antigravity\"]）。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ភ្នាក់ងារដែល cmux មិនដែលសួរអំពីការបើកការបន្ត ដូចជា [\"antigravity\"]។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux가 재개를 켤지 묻지 않는 에이전트입니다(예: [\"antigravity\"])."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Agenter cmux aldri spør om å slå på gjenopptakelse for, for eksempel [\"antigravity\"]."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Agenci, dla których cmux nigdy nie pyta o włączenie wznawiania, np. [\"antigravity\"]."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Agentes para os quais o cmux nunca pergunta se deve ativar a retomada, como [\"antigravity\"]."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Агенты, для которых cmux никогда не предлагает включить возобновление, например [\"antigravity\"]."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เอเจนต์ที่ cmux จะไม่ถามเรื่องการเปิดการทำต่อ เช่น [\"antigravity\"]"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux'un devam etmeyi açmayı asla sormadığı ajanlar, örneğin [\"antigravity\"]."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Агенти, для яких cmux ніколи не пропонує ввімкнути відновлення, наприклад [\"antigravity\"]."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Các tác tử mà cmux không bao giờ hỏi để bật tiếp tục, ví dụ [\"antigravity\"]."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux 永远不会询问是否开启恢复的智能体，例如 [\"antigravity\"]。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux 永遠不會詢問是否開啟恢復的代理，例如 [\"antigravity\"]。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
