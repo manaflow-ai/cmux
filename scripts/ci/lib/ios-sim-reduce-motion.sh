@@ -9,7 +9,7 @@
 # read gives 1, at most sim_reduce_motion_attempts times, sim_reduce_motion_pause seconds apart. A 1 counts
 # only once it still reads 1 sim_reduce_motion_settle seconds later: iOS 27.2 resets the domain a few seconds
 # after boot, so a write that read back 1 at once was gone by launch and the app saw isReduceMotionEnabled=false
-# (2026-12-04, a stock iPhone 17 Pro on cmuxs-mac-mini-3; a write 12 s after boot stuck). Each missed attempt,
+# (2026-12-04, a stock iPhone 17 Pro; a write 12 s after boot stuck). Each missed attempt,
 # a late 1 and a failure (with the attempts, the last value and the whole domain as the simulator has it) are
 # reported on stderr.
 sim_reduce_motion_attempts=15

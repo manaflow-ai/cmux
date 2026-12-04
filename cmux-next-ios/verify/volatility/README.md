@@ -58,7 +58,7 @@ Sizes: 545 workspaces (the Workspaces benchmark's size) and 5,000.
 
 **Realism run** (`testStressMock500`): the stress-mock fleet (`CMUX_MOBILE_STRESS_MOCK=500`, 8 turn changes
 a second, `StressMockFleet`) drives the store instead of the replay; the rig measures the same way. It
-needs a build that has the fleet (lane `ios-next/stress-mock`); without it the case ends with
+needs a build that has `StressMockFleet` (#73936); without it the case ends with
 `error: no stress-mock rows` and the summary says so.
 
 ## The run
@@ -105,15 +105,16 @@ those steps build.
 
 ## Run it
 
-Correctness, from any checkout (a slot or the fleet; frame timing from shared hosts is not a result):
+Correctness, from any checkout (frame timing from a shared, busy Mac is not a result):
 
 ```bash
 scripts/ios-live/ios-live test --ref SHA test only=CmuxMobileModelTests/WorkspacesVolatilityTests \
   ui=WorkspacesVolatilityUITests/testSteady545 device=iPhone,17,Pro video
 ```
 
-All cases: `ui=WorkspacesVolatilityUITests`. Reduce Motion: add `reducemotion=1`. Timing: run the suite one
-case at a time on a quiet Mac (nothing else building or testing), with `video`.
+All cases: `ui=WorkspacesVolatilityUITests`. Reduce Motion: add `reducemotion=1`. Timing: run the suite on a
+quiet Mac (nothing else building or testing), with `video`; `cmux-next-ios-sim.sh test ui=... config=demo
+device=iPhone,17,Pro video` is the step the 2026-12-04 baseline ran.
 
 A list change runs under the same harness. The live-structure prototype (DEV `workspaces.liveStructure`,
 `CMUX_MOBILE_LIST_LIVE_STRUCTURE=1`) has its own suite, `WorkspacesVolatilityLiveStructureUITests`: the same
