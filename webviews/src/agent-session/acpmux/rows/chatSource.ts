@@ -74,8 +74,9 @@ function freshnessStale(kept: ChatFreshness | undefined, now: ChatFreshness | un
   if (!kept || !now) return false;
   if (typeof kept.createdAt === "number" && typeof now.createdAt === "number" && kept.createdAt !== now.createdAt)
     return true;
-  if (kept.turnCount !== undefined && now.turnCount !== undefined && now.turnCount > kept.turnCount) return true;
-  if (kept.seq !== undefined && now.seq !== undefined && now.seq > kept.seq) return true;
+  // Detect both advances and journal rewinds.
+  if (kept.seq !== undefined && now.seq !== undefined && now.seq !== kept.seq) return true;
+  if (kept.turnCount !== undefined && now.turnCount !== undefined && now.turnCount !== kept.turnCount) return true;
   return false;
 }
 
@@ -164,9 +165,13 @@ export class ChatSource {
   /// The window stays its until the store's first one, or until it falls to v1.
   drawKept(chat: string, capabilities: ReadonlySet<string> | undefined): boolean {
     const kept = this.kept.get(chat);
-    if (!kept || !this.asks(capabilities)) return false;
+    if (!kept || !this.asks(capabilities)) {
+      if (this.drawing?.chat === chat) this.drawing = undefined;
+      return false;
+    }
     if (freshnessStale(kept.freshness, this.hooks.freshness?.(chat))) {
       this.kept.delete(chat);
+      if (this.drawing?.chat === chat) this.drawing = undefined;
       return false;
     }
     this.drawing = { chat, kept };

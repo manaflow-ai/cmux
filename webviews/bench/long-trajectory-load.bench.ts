@@ -281,7 +281,13 @@ class RealisticDaemon {
     for (const e of s.events) {
       if (e.seq <= afterSeq) continue;
       if (filterKinds && e._rawWire) continue;
-      if (filterKinds && !filterKinds.includes("transcript") && !filterKinds.includes(e.kind)) continue;
+      if (
+        filterKinds &&
+        !filterKinds.includes("transcript") &&
+        !(filterKinds.includes("mux") && e.dir === "mux") &&
+        !filterKinds.includes(e.kind)
+      )
+        continue;
       if (omitSuperseded && e._superseded) continue;
       const w = stripMeta(e);
       const len = JSON.stringify(w).length + 2;
@@ -314,7 +320,13 @@ class RealisticDaemon {
       if (e.seq >= beforeSeq) continue;
       if (e.seq <= afterSeq) break;
       if (filterKinds && e._rawWire) continue;
-      if (filterKinds && !filterKinds.includes("transcript") && !filterKinds.includes(e.kind)) continue;
+      if (
+        filterKinds &&
+        !filterKinds.includes("transcript") &&
+        !(filterKinds.includes("mux") && e.dir === "mux") &&
+        !filterKinds.includes(e.kind)
+      )
+        continue;
       if (omitSuperseded && e._superseded) continue;
       const w = stripMeta(e);
       const len = JSON.stringify(w).length + 2;

@@ -19,8 +19,15 @@ import { importWithDom } from "./support/importWithDom";
 type AcpmuxDirectClient = import("../src/agent-session/acpmux/direct").AcpmuxDirectClient;
 const { AcpmuxDirectClient, FIRST_PAGE_BYTES, FIRST_PAGE_RECORDS, OLDER_FILL_PAGE_BYTES, OLDER_FILL_PAGE_RECORDS } =
   await importWithDom(() => import("../src/agent-session/acpmux/direct"));
-const { keptTail, rememberReadAhead, rememberTail, resetKeptTailsForTests, tailStaleAgainstListed, tailThrough } =
-  await importWithDom(() => import("../src/agent-session/acpmux/tailCache"));
+const {
+  keptTail,
+  readAheadTail,
+  rememberReadAhead,
+  rememberTail,
+  resetKeptTailsForTests,
+  tailStaleAgainstListed,
+  tailThrough,
+} = await importWithDom(() => import("../src/agent-session/acpmux/tailCache"));
 const { ChatSource, HOLD_ATTACH_CAPABILITY, resetChatRowsState } = await importWithDom(
   () => import("../src/agent-session/acpmux/rows/chatSource"),
 );
@@ -109,7 +116,7 @@ async function until(ready: () => boolean, what: string, maxTicks = 400): Promis
 
 type Rec = { sessionId: string; seq: number; at: number; dir: string; kind: string; msg: any };
 
-function makeTurn(sessionId: string, startSeq: number, turnNum: number, payloadBytes = 200): Rec[] {
+function makeTurn(sessionId: string, startSeq: number, turnNum: number, payloadBytes = 200, answerPadBytes = 0): Rec[] {
   const out: Rec[] = [];
   let seq = startSeq;
   const push = (dir: string, kind: string, msg: any) =>
@@ -173,7 +180,7 @@ function makeTurn(sessionId: string, startSeq: number, turnNum: number, payloadB
       update: {
         sessionUpdate: "agent_message_chunk",
         messageId: `m-${turnNum}`,
-        content: { type: "text", text: `Answer ${turnNum}.` },
+        content: { type: "text", text: `Answer ${turnNum}.${answerPadBytes > 0 ? " ".repeat(answerPadBytes) : ""}` },
       },
     },
   });
@@ -193,8 +200,16 @@ class FakeDaemon {
     { id: string; events: Rec[]; turnCount: number; status: string; createdAt: number; updatedAt: number }
   >();
   private hiddenSince = new Map<string, number>();
-  /// Optional hook invoked on `_acpmux/events` before answering (e.g. to inject a live event in flight).
-  onEventsRequest?: (params: any) => void;
+  /// Optional hook invoked on `_acpmux/events` after computing its reply page (before delivering it),
+  /// e.g. to inject live events or mutate state while the RPC is in flight.
+  onEventsRequest?: (
+    params: any,
+    pg: { events: Rec[]; hasMore: boolean; lastSeq: number; pageThrough: number },
+  ) => void;
+  /// Optional custom responder for `_acpmux/events` (return an object to override default reply).
+  overrideEvents?: (params: any) => unknown;
+  /// When set, delays `_acpmux/view { visible: true }` reply until resolved (simulates slow daemon view ack).
+  delayViewVisible?: () => Promise<void>;
 
   constructor() {
     queueMicrotask(() => {
@@ -203,9 +218,10 @@ class FakeDaemon {
     });
   }
 
-  addSession(id: string, turns: number, payloadBytes = 200): void {
+  addSession(id: string, turns: number, payloadBytes = 200, answerPadBytes = 0): void {
     const events: Rec[] = [];
-    for (let t = 1; t <= turns; t += 1) events.push(...makeTurn(id, events.length + 1, t, payloadBytes));
+    for (let t = 1; t <= turns; t += 1)
+      events.push(...makeTurn(id, events.length + 1, t, payloadBytes, answerPadBytes));
     this.sessions.set(id, {
       id,
       events,
@@ -214,6 +230,14 @@ class FakeDaemon {
       createdAt: START,
       updatedAt: START + turns * 1000,
     });
+  }
+
+  pushRaw(id: string, dir: string, kind: string, msg: any): Rec {
+    const s = this.sessions.get(id)!;
+    const seq = (s.events.at(-1)?.seq ?? 0) + 1;
+    const rec: Rec = { sessionId: id, seq, at: START + seq * 100, dir, kind, msg };
+    s.events.push(rec);
+    return rec;
   }
 
   appendTurns(id: string, extra: number, notifyChange = true, payloadBytes = 200): void {
@@ -367,9 +391,12 @@ class FakeDaemon {
       });
     }
     if (req.method === "_acpmux/events") {
-      this.onEventsRequest?.(req.params);
+      const override = this.overrideEvents?.(req.params);
+      if (override !== undefined) return reply(override);
       const id = String(req.params?.sessionId ?? "");
       const pg = this.page(id, req.params);
+      // Invoke hook AFTER computing `pg` so events injected here truly arrive while the RPC is in flight.
+      this.onEventsRequest?.(req.params, pg);
       return reply({ events: pg.events, hasMore: pg.hasMore, lastSeq: pg.lastSeq, pageThrough: pg.pageThrough });
     }
     if (req.method === "_acpmux/view") {
@@ -379,17 +406,25 @@ class FakeDaemon {
       } else if (req.params?.visible === true) {
         const since = this.hiddenSince.get(id);
         this.hiddenSince.delete(id);
-        const nowLast = this.sessions.get(id)?.events.at(-1)?.seq ?? 0;
-        if (since !== undefined && nowLast > since) {
-          queueMicrotask(() => {
-            this.notify("_acpmux/lagged", {
-              reason: "hidden",
-              sessionIds: [id],
-              afterSeq: since,
-              dropped: nowLast - since,
+        const finish = () => {
+          const nowLast = this.sessions.get(id)?.events.at(-1)?.seq ?? 0;
+          if (since !== undefined && nowLast > since) {
+            queueMicrotask(() => {
+              this.notify("_acpmux/lagged", {
+                reason: "hidden",
+                sessionIds: [id],
+                afterSeq: since,
+                dropped: nowLast - since,
+              });
             });
-          });
+          }
+          reply({});
+        };
+        if (this.delayViewVisible) {
+          void this.delayViewVisible().then(finish);
+          return;
         }
+        return finish();
       }
       return reply({});
     }
@@ -427,6 +462,12 @@ test("tailStaleAgainstListed detects newer turns/seqs while allowing unchanged a
   // Offline / stale peer copies must never be dropped as stale.
   expect(tailStaleAgainstListed(baseTail, { createdAt: 100, turnCount: 5, stale: true }, 64)).toBe(false);
   expect(tailStaleAgainstListed(baseTail, { createdAt: 100, turnCount: 5, status: "unreachable" }, 64)).toBe(false);
+  // transcriptSeq === 0 (legacy/unmigrated or newly forked session) falls back to lastSeq.
+  expect(
+    tailStaleAgainstListed(baseTail, { createdAt: 100, turnCount: 1, transcriptSeq: 0, lastSeq: seq + 65 }, 64),
+  ).toBe(true);
+  // If keptSeq already covers listedSeq, a locally lagging summary.turnCount must NOT false-positive.
+  expect(tailStaleAgainstListed(baseTail, { createdAt: 100, turnCount: 2, lastSeq: seq }, 64)).toBe(false);
 });
 
 test("switching back to a v1 chat that advanced while away never flashes stale kept rows", async () => {
@@ -502,6 +543,21 @@ test("rememberReadAhead updates a previously visited kept tail only when strictl
     usageFromSeq: 0,
   });
   expect(tailThrough(keptTail("chat-r")!)).toBe(newerEvents.at(-1)!.seq);
+  // readAheadTail returns the visited tail so incremental readAheadOn stays delta-only.
+  expect(readAheadTail("chat-r")).toBe(keptTail("chat-r"));
+  // Recreated session (createdAt changed) replaces the dead session's tail even with a lower seq.
+  const recreatedEvents = makeTurn("chat-r", 1, 1);
+  rememberReadAhead("chat-r", {
+    events: recreatedEvents,
+    summary: { sessionId: "chat-r", createdAt: 999, turnCount: 1 },
+    turnOpener: undefined,
+    historyExhausted: true,
+    queue: [],
+    configSeq: 0,
+    usageFromSeq: 0,
+  });
+  expect(keptTail("chat-r")?.summary?.createdAt).toBe(999);
+  expect(tailThrough(keptTail("chat-r")!)).toBe(recreatedEvents.at(-1)!.seq);
 });
 
 // =========================================================================
@@ -576,9 +632,18 @@ test("v2 ChatSource draws kept window when unchanged and drops it when the chat 
     expect(source.drawKept("v2-b", caps)).toBe(true);
     expect(source.view("v2-b")?.rows.length).toBe(2);
 
-    // Advance v2-b while away -> drawKept drops stale kept window instead of flashing it.
+    // Advance v2-b while away -> drawKept drops stale kept window AND clears active `drawing`.
     freshness.set("v2-b", { createdAt: 1, seq: 80, turnCount: 5 });
     expect(source.drawKept("v2-b", caps)).toBe(false);
+    expect(source.view("v2-b")).toBeUndefined();
+
+    // Reopen v2-b, populate, leave, then rewind journal (seq decreases) -> drawKept drops rewound window.
+    expect(await source.choose("v2-b", caps)).toBe(true);
+    pushWindow("v2-b", 5);
+    expect(await source.choose("v2-a", caps)).toBe(true);
+    freshness.set("v2-b", { createdAt: 1, seq: 40, turnCount: 3 });
+    expect(source.drawKept("v2-b", caps)).toBe(false);
+    expect(source.view("v2-b")).toBeUndefined();
   } finally {
     source.close();
   }
@@ -622,19 +687,24 @@ test("hidden-tab return coalesces host_hidden + quietHidden into a bounded tail 
   daemon.notify("_acpmux/lagged", { reason: "host_hidden", phase: "start", sessionIds: ["chat-hid"] });
   await tick();
 
-  // Append 30 heavy turns while hidden (huge gap > HELD_RECORDS, with raw wire & superseded updates).
-  daemon.appendTurns("chat-hid", 30, false, 2500);
+  // Append 30 heavy turns while hidden with session_changed + a live turn_result so both
+  // `listChangedWhileHidden` and `hiddenEmit` are genuinely queued before visibility returns.
+  daemon.appendTurns("chat-hid", 30, true, 2500);
+  const hiddenTurnEnd = daemon.sessions.get("chat-hid")!.events.at(-1)!;
+  daemon.notify("_acpmux/event", hiddenTurnEnd);
+  await tick();
 
   const askedBefore = daemon.asked.length;
   tracking = true;
   hidden = false;
-  daemon.notify("_acpmux/lagged", { reason: "host_hidden", phase: "end", sessionIds: ["chat-hid"] });
+  // Realistic Swift host_hidden end payload (no `phase`, carries `dropped`).
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", dropped: 240, sessionIds: ["chat-hid"] });
   dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
 
   await until(() => hasAnswer(latest, 35), "resynced through turn 35");
   for (let i = 0; i < 15; i += 1) await tick();
 
-  // Filter to tail-resync reads (excluding checkFinishedTurn's bounded turn-result check).
+  // Filter to tail-resync reads (excluding skipped-mux catchup and checkFinishedTurn).
   const resyncCalls = daemon.asked
     .slice(askedBefore)
     .filter(
@@ -649,8 +719,8 @@ test("hidden-tab return coalesces host_hidden + quietHidden into a bounded tail 
   expect(resyncCalls.every((c) => Array.isArray(c.params?.kinds) && typeof c.params?.maxBytes === "number")).toBe(true);
   expect(staleEmits).toBe(0);
 
-  // Second hidden episode: inject a live turn (turn 66) while the resync RPC is in flight and verify
-  // `landNewestTail` preserves those newer live records instead of overwriting them with the tail page.
+  // Second hidden episode: inject a live turn (turn 66) AFTER the tail page is built (while the
+  // RPC is in flight) and verify `landNewestTail` preserves those newer live records.
   tracking = false;
   hidden = true;
   dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
@@ -658,19 +728,241 @@ test("hidden-tab return coalesces host_hidden + quietHidden into a bounded tail 
   await tick();
   daemon.appendTurns("chat-hid", 30, false, 2500);
   let injectedLive = false;
-  daemon.onEventsRequest = () => {
-    if (injectedLive) return;
+  let turn66WasInPage = true;
+  daemon.onEventsRequest = (params, pg) => {
+    if (injectedLive || params?.beforeSeq !== Number.MAX_SAFE_INTEGER) return;
     injectedLive = true;
+    turn66WasInPage = pg.events.some((ev) => JSON.stringify(ev).includes("Answer 66."));
     daemon.appendTurns("chat-hid", 1, false, 100);
     const liveTurn = daemon.sessions.get("chat-hid")!.events.slice(-8);
     for (const ev of liveTurn) if (ev.dir !== "wire") daemon.notify("_acpmux/event", ev);
   };
   hidden = false;
-  daemon.notify("_acpmux/lagged", { reason: "host_hidden", phase: "end", sessionIds: ["chat-hid"] });
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", dropped: 240, sessionIds: ["chat-hid"] });
   dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
   await until(() => hasAnswer(latest, 65) && hasAnswer(latest, 66), "resynced turn 65 and preserved live turn 66");
+  expect(turn66WasInPage).toBe(false);
   expect(hasAnswer(latest, 65)).toBe(true);
   expect(hasAnswer(latest, 66)).toBe(true);
+});
+
+test("hidden resync never drops quietHidden stream records when a live mux event advances lastSeq before view visible", async () => {
+  const daemon = new FakeDaemon();
+  daemon.addSession("chat-race", 3, 200);
+  let latest: AcpmuxSnapshot | undefined;
+  const client = await AcpmuxDirectClient.connect(
+    {
+      protocolVersion: 1,
+      transport: "acpmux-websocket",
+      endpoint: "ws://127.0.0.1/",
+      token: "t",
+      sessionId: "chat-race",
+    },
+    (snap) => {
+      if (snap.type === "snapshot") latest = snap;
+    },
+    undefined,
+    () => daemon as unknown as WebSocket,
+  );
+  liveClients.push(client);
+  await until(() => hasAnswer(latest, 3), "initial chat-race open");
+  client.setFollowing(true);
+
+  hidden = true;
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", phase: "start", sessionIds: ["chat-race"] });
+  await tick();
+
+  // Turn 4 completes while hidden.
+  daemon.appendTurns("chat-race", 1, false, 200);
+
+  // Delay `_acpmux/view { visible: true }` so `host_hidden` resync reads through Turn 4 FIRST,
+  // while Turn 5's stream chunks are omitted by quietHidden and Turn 5's mux turn_result arrives live!
+  let releaseView!: () => void;
+  daemon.delayViewVisible = () => new Promise<void>((resolve) => (releaseView = resolve));
+
+  hidden = false;
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", dropped: 8, sessionIds: ["chat-race"] });
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+  await until(() => hasAnswer(latest, 4), "host_hidden resync landed turn 4");
+
+  // Turn 5 is written while quietHidden is still active; ONLY its mux turn_result arrives live (bumping lastSeq past Turn 5's answer).
+  daemon.appendTurns("chat-race", 1, false, 200);
+  const turn5End = daemon.sessions.get("chat-race")!.events.at(-1)!;
+  daemon.notify("_acpmux/event", turn5End);
+  await tick();
+
+  // Now `_acpmux/view { visible: true }` completes and emits `_acpmux/lagged { reason: "hidden" }`.
+  releaseView();
+  await until(() => hasAnswer(latest, 5), "quietHidden resync fetched turn 5 stream records past rpcThrough");
+  expect(hasAnswer(latest, 5)).toBe(true);
+});
+
+test("landNewestTail fetches the new turnOpener and reconciles skipped-range permissions, secrets, and queue", async () => {
+  const daemon = new FakeDaemon();
+  // Heavy turns so initial attach lands mid-turn with a pre-jump turnOpener.
+  daemon.addSession("chat-live", 3, 20_000);
+
+  let latest: AcpmuxSnapshot | undefined;
+  const client = await AcpmuxDirectClient.connect(
+    {
+      protocolVersion: 1,
+      transport: "acpmux-websocket",
+      endpoint: "ws://127.0.0.1/",
+      token: "t",
+      sessionId: "chat-live",
+    },
+    (snap) => {
+      if (snap.type === "snapshot") latest = snap;
+    },
+    undefined,
+    () => daemon as unknown as WebSocket,
+  );
+  liveClients.push(client);
+  await until(() => hasAnswer(latest, 3), "initial chat-live open");
+  // Emit a live permission ask, secret ask, and queued prompt after attach so client holds pre-gap live state.
+  const permAsk = daemon.pushRaw("chat-live", "mux", "permission_request", {
+    permissionId: "perm-old",
+    request: {
+      toolCall: { toolCallId: "tc-old", title: "run" },
+      options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }],
+    },
+  });
+  const secAsk = daemon.pushRaw("chat-live", "mux", "secret_request", {
+    secretId: "sec-old",
+    name: "API_KEY",
+    reason: "test",
+  });
+  const qOld = daemon.pushRaw("chat-live", "mux", "queued", { promptId: "q-old", text: "old queued" });
+  daemon.notify("_acpmux/event", permAsk);
+  daemon.notify("_acpmux/event", secAsk);
+  daemon.notify("_acpmux/event", qOld);
+  await until(
+    () =>
+      latest?.permission?.permissionId === "perm-old" &&
+      latest?.secret?.secretId === "sec-old" &&
+      latest?.queue.some((q) => q.id === "q-old"),
+    "pre-gap live state set",
+  );
+  client.setFollowing(true);
+
+  hidden = true;
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", phase: "start", sessionIds: ["chat-live"] });
+  await tick();
+
+  // Resolve all pre-gap asks in the skipped range, then advance 25 heavy turns so tail-jump skips them.
+  daemon.pushRaw("chat-live", "mux", "permission_decision", {
+    permissionId: "perm-old",
+    outcome: { outcome: "selected", optionId: "allow" },
+  });
+  daemon.pushRaw("chat-live", "mux", "secret_decision", { secretId: "sec-old", granted: true });
+  daemon.pushRaw("chat-live", "mux", "dequeued", { promptId: "q-old" });
+  daemon.appendTurns("chat-live", 25, false, 20_000);
+  // Queue a new prompt inside the newest tail so `held` replay applies it.
+  daemon.pushRaw("chat-live", "mux", "queued", { promptId: "q-new", text: "new queued" });
+
+  hidden = false;
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", dropped: 210, sessionIds: ["chat-live"] });
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+
+  await until(() => hasAnswer(latest, 28), "landNewestTail landed turn 28");
+  // Pre-gap permission, secret, and old queued prompt must all be cleared; new queued prompt must show!
+  expect(latest?.permission).toBeUndefined();
+  expect(latest?.secret).toBeUndefined();
+  expect(latest?.queue.map((q) => q.id)).toEqual(["q-new"]);
+  // The newest turn's opener must belong to a recent turn (NOT stale Turn 3's prompt).
+  const userRows = (latest?.rows ?? []).filter((r) => r.kind === "user");
+  expect(userRows.some((r) => (r.text ?? "").includes("Prompt 3"))).toBe(false);
+});
+
+test("showChanged never strands a deferred hiddenEmit when a silentIfEmpty resync returns empty", async () => {
+  const daemon = new FakeDaemon();
+  daemon.addSession("chat-emit", 3, 200);
+  let latest: AcpmuxSnapshot | undefined;
+  const client = await AcpmuxDirectClient.connect(
+    {
+      protocolVersion: 1,
+      transport: "acpmux-websocket",
+      endpoint: "ws://127.0.0.1/",
+      token: "t",
+      sessionId: "chat-emit",
+    },
+    (snap) => {
+      if (snap.type === "snapshot") latest = snap;
+    },
+    undefined,
+    () => daemon as unknown as WebSocket,
+  );
+  liveClients.push(client);
+  await until(() => hasAnswer(latest, 3), "initial chat-emit open");
+  client.setFollowing(true);
+
+  hidden = true;
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", phase: "start", sessionIds: ["chat-emit"] });
+  await tick();
+
+  // Turn 4 completes while hidden; host_hidden ends BEFORE visibilitychange fires -> resync #1 queues `hiddenEmit`.
+  daemon.appendTurns("chat-emit", 1, false, 200);
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", dropped: 8, sessionIds: ["chat-emit"] });
+  for (let i = 0; i < 6; i += 1) await tick();
+  // Still hidden, so React snapshot has NOT received turn 4 yet (`hiddenEmit` is deferred).
+  expect(hasAnswer(latest, 4)).toBe(false);
+
+  // Now a trailing clamped hidden lag starts a `silentIfEmpty` read right as visibility returns.
+  daemon.notify("_acpmux/lagged", { reason: "hidden", sessionIds: ["chat-emit"], afterSeq: 20, dropped: 8 });
+  hidden = false;
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+  // Even though the trailing silentIfEmpty read returns 0 new events, `hiddenEmit` MUST flush!
+  await until(() => hasAnswer(latest, 4), "deferred hiddenEmit flushed after empty silentIfEmpty resync");
+  expect(hasAnswer(latest, 4)).toBe(true);
+});
+
+test("scrolling up while landNewestTail RPC is in flight aborts the tail jump and preserves held history", async () => {
+  const daemon = new FakeDaemon();
+  daemon.addSession("chat-scroll-race", 3, 2500);
+  let latest: AcpmuxSnapshot | undefined;
+  const client = await AcpmuxDirectClient.connect(
+    {
+      protocolVersion: 1,
+      transport: "acpmux-websocket",
+      endpoint: "ws://127.0.0.1/",
+      token: "t",
+      sessionId: "chat-scroll-race",
+    },
+    (snap) => {
+      if (snap.type === "snapshot") latest = snap;
+    },
+    undefined,
+    () => daemon as unknown as WebSocket,
+  );
+  liveClients.push(client);
+  await until(() => hasAnswer(latest, 1) && hasAnswer(latest, 3), "initial open");
+  client.setFollowing(true);
+
+  hidden = true;
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", phase: "start", sessionIds: ["chat-scroll-race"] });
+  await tick();
+  daemon.appendTurns("chat-scroll-race", 30, false, 2500);
+
+  // User scrolls up right after the tail-jump RPC is dispatched (before its reply arrives).
+  let scrolled = false;
+  daemon.onEventsRequest = (params) => {
+    if (!scrolled && params?.beforeSeq === Number.MAX_SAFE_INTEGER) {
+      scrolled = true;
+      client.setFollowing(false);
+    }
+  };
+  hidden = false;
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", dropped: 240, sessionIds: ["chat-scroll-race"] });
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+
+  await until(() => hasAnswer(latest, 33), "fell back to forward catch-up after scroll-up");
+  expect(scrolled).toBe(true);
+  // Turn 1 must STILL be preserved because scroll-up aborted the tail jump!
+  expect(hasAnswer(latest, 1)).toBe(true);
 });
 
 test("hidden-tab return merges small gaps seamlessly without dropping held history, and never tail-jumps while scrolled up", async () => {
@@ -806,9 +1098,35 @@ test("earlyOpen sends FIRST_PAGE_BYTES/FIRST_PAGE_RECORDS so AcpmuxDirectClient 
 // =========================================================================
 
 test("backfillOpen skips duplicate older load after viewport fill ran, and fill=true crosses cutAt with OLDER_FILL_PAGE bounds", async () => {
+  // Control check: verify `backfillOpen` genuinely triggers on this fixture when no fill ran first.
+  const controlDaemon = new FakeDaemon();
+  // Heavy turns (~120 KB tool + 5 KB answer) so first 16 KiB attach cuts mid-turn 10 AND satisfies `firstPageCut`.
+  controlDaemon.addSession("chat-fill-ctrl", 10, 60_000, 5_000);
+  let controlLatest: AcpmuxSnapshot | undefined;
+  const controlClient = await AcpmuxDirectClient.connect(
+    {
+      protocolVersion: 1,
+      transport: "acpmux-websocket",
+      endpoint: "ws://127.0.0.1/",
+      token: "t",
+      sessionId: "chat-fill-ctrl",
+    },
+    (snap) => {
+      if (snap.type === "snapshot") controlLatest = snap;
+    },
+    undefined,
+    () => controlDaemon as unknown as WebSocket,
+  );
+  liveClients.push(controlClient);
+  await until(() => controlLatest?.chatAttached === true && hasAnswer(controlLatest, 10), "control attached");
+  for (let i = 0; i < 12; i += 1) await tick();
+  const controlOlderReads = controlDaemon.asked.filter(
+    (m) => m.method === "_acpmux/events" && m.params?.promptIndex !== true && typeof m.params?.beforeSeq === "number",
+  );
+  expect(controlOlderReads.length).toBeGreaterThanOrEqual(1);
+
   const daemon = new FakeDaemon();
-  // Heavy turns (~120 KB each) so first 16 KiB attach cuts mid-turn 10.
-  daemon.addSession("chat-fill", 10, 60_000);
+  daemon.addSession("chat-fill", 10, 60_000, 5_000);
 
   let latest: AcpmuxSnapshot | undefined;
   const client = await AcpmuxDirectClient.connect(
@@ -831,8 +1149,8 @@ test("backfillOpen skips duplicate older load after viewport fill ran, and fill=
   // Trigger viewport underfill immediately (as VirtualTranscript.checkOlder does on first mount).
   const beforeOlder = daemon.asked.length;
   await client.loadOlder(undefined, true, false);
-  // Let backfillOpen's 2-rAF timer fire and verify it does NOT issue another older read!
-  for (let i = 0; i < 10; i += 1) await tick();
+  // Let backfillOpen's 2-rAF timer fire and verify it does NOT issue a second older read!
+  for (let i = 0; i < 12; i += 1) await tick();
 
   const olderReads = daemon.asked
     .slice(beforeOlder)

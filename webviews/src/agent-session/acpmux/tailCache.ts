@@ -74,6 +74,18 @@ export type ListedFreshness = Record<string, unknown> & {
   status?: unknown;
 };
 
+/// The newest known sequence number of `listed`: prefers positive `transcriptSeq`, falling back
+/// to positive `lastSeq` (`transcriptSeq === 0` is sent for legacy/unmigrated or freshly forked
+/// sessions whose `lastSeq` is already ahead).
+export function listedTranscriptSeq(listed: ListedFreshness | undefined): number | undefined {
+  if (!listed) return undefined;
+  if (typeof listed.transcriptSeq === "number" && Number.isFinite(listed.transcriptSeq) && listed.transcriptSeq > 0)
+    return listed.transcriptSeq;
+  if (typeof listed.lastSeq === "number" && Number.isFinite(listed.lastSeq) && listed.lastSeq > 0)
+    return listed.lastSeq;
+  return undefined;
+}
+
 /// True when `tail` is known stale against `listed`: the session was recreated, completed newer turns,
 /// or moved more than `maxDeltaSeq` records ahead (past what an attach page meets). Offline/stale peer
 /// copies and unlisted sessions return false so offline history still draws.
@@ -89,6 +101,11 @@ export function tailStaleAgainstListed(
     tail.summary.createdAt !== listed.createdAt
   )
     return true;
+  const keptSeq = tailThrough(tail);
+  const listedSeq = listedTranscriptSeq(listed);
+  // If the kept tail already covers `listedSeq`, it is fresh even if `tail.summary.turnCount` lagged
+  // a live `turn_result` before `session_changed` arrived.
+  if (keptSeq > 0 && listedSeq !== undefined && keptSeq >= listedSeq) return false;
   if (
     typeof tail.summary?.turnCount === "number" &&
     typeof listed.turnCount === "number" &&
@@ -97,14 +114,7 @@ export function tailStaleAgainstListed(
     listed.turnCount > tail.summary.turnCount
   )
     return true;
-  const keptSeq = tailThrough(tail);
   if (keptSeq <= 0) return false;
-  const listedSeq =
-    typeof listed.transcriptSeq === "number" && Number.isFinite(listed.transcriptSeq)
-      ? listed.transcriptSeq
-      : typeof listed.lastSeq === "number" && Number.isFinite(listed.lastSeq)
-        ? listed.lastSeq
-        : undefined;
   return listedSeq !== undefined && listedSeq - keptSeq > maxDeltaSeq;
 }
 
@@ -131,22 +141,30 @@ export function keptTail(sessionId: string): KeptTail | undefined {
   return keptTails.get(sessionId) ?? readAheadTails.get(sessionId);
 }
 
-/// The read-ahead tail of `sessionId`, only while no opened tail is kept (the one `rememberReadAhead`
-/// would replace).
+/// Drops this page's cached tail for `sessionId` without erasing the host's copy (another tab may
+/// hold a fresher tail when `readHostTail` checks the host).
+export function dropLocalTail(sessionId: string): void {
+  keptTails.delete(sessionId);
+  readAheadTails.delete(sessionId);
+}
+
+/// The tail incremental read-ahead (`readAheadOn`) appends onto: covers both unopened read-ahead
+/// tails and previously visited tails kept in `keptTails` so refreshes stay delta-only.
 export function readAheadTail(sessionId: string): KeptTail | undefined {
-  return keptTails.has(sessionId) ? undefined : readAheadTails.get(sessionId);
+  return keptTail(sessionId);
 }
 
 /// Keeps a read-ahead tail in this page only. A tail this page read itself is kept unless the
-/// read-ahead brings strictly newer records of the same session (the chat ran on while away).
+/// session was recreated (`createdAt` changed) or the read-ahead brings strictly newer records
+/// of the same session (the chat ran on while away).
 export function rememberReadAhead(sessionId: string, tail: KeptTail): void {
   const existing = keptTails.get(sessionId);
   if (existing) {
-    const sameSession =
-      existing.summary?.createdAt === undefined ||
-      tail.summary?.createdAt === undefined ||
-      existing.summary.createdAt === tail.summary.createdAt;
-    if (sameSession && tailThrough(tail) > tailThrough(existing)) {
+    const recreated =
+      existing.summary?.createdAt !== undefined &&
+      tail.summary?.createdAt !== undefined &&
+      existing.summary.createdAt !== tail.summary.createdAt;
+    if (recreated || tailThrough(tail) > tailThrough(existing)) {
       noteShown(sessionId, tail);
       keptTails.delete(sessionId);
       keptTails.set(sessionId, tail);
