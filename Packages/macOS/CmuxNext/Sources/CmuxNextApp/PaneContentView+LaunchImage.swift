@@ -12,10 +12,12 @@ extension PaneContentView {
     /// Draws `image` (an agent page's last frame, `AgentPaneLaunchImages`)
     /// under the content, top-left at its point size, until the live page
     /// paints: an agent page is transparent until then, so the pane never
-    /// shows empty at launch.
-    func showLaunchImage(_ image: NSImage, limit: Duration = paneLaunchImageLimit) {
+    /// shows empty at launch. `row`: a picture of a page's own area (a New Tab page's, `AgentPaneNewTabFrame`) shows that far
+    /// under the top, where the page lies under its omnibar row: kept as the page gave it, no copy padded to the pane.
+    func showLaunchImage(_ image: NSImage, limit: Duration = paneLaunchImageLimit) { showPagePicture(image, row: 0, limit: limit) }
+    func showPagePicture(_ image: NSImage, row: CGFloat, limit: Duration = paneLaunchImageLimit) {
         clearLaunchImage()
-        let view = PassThroughView(frame: contentHost.bounds) // a picture: clicks reach the pane, over it too
+        let view = PassThroughView(frame: contentHost.bounds.divided(atDistance: row, from: contentHost.isFlipped ? .minYEdge : .maxYEdge).remainder) // a picture: clicks reach the pane, over it too
         view.wantsLayer = true
         view.autoresizingMask = [.width, .height]
         view.layer?.contentsGravity = .topLeft
@@ -23,7 +25,7 @@ extension PaneContentView {
         view.layer?.contents = image.layerContents(forContentsScale: view.layer?.contentsScale ?? 2)
         contentHost.addSubview(view, positioned: .below, relativeTo: nil)
         launchImageView = view
-        launchImageSizes = [contentHost.bounds.size, image.size]
+        launchImageSizes = [contentHost.bounds.size] + (row > 0 ? [] : [image.size]) // a page picture is never the host's own size
         launchImageInvokesResizeCallback = true
         // Last quit's content draws in the first frame, like a terminal's (held, it waited 1.5 s: startup-every-path).
         launchReveal.release(contentHost)

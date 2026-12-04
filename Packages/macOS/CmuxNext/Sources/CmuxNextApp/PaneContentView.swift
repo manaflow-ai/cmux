@@ -207,7 +207,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         if launchImageView != nil, !held, let shown = launchImageSizes.first, shown != .zero, !launchImageSizes.contains(where: { abs($0.width - contentHost.bounds.width) <= 2 && abs($0.height - contentHost.bounds.height) <= 2 }) {
             // A move cover owns the clear callback that reveals the page on its next frame. A resize drops old-size pixels, but
             // not a grow to the image's own size (±2 pt of pixel rounding): a restored chat's tools joining the tab row (Leo 10-24).
-            clearLaunchImage(invokeCallback: launchImageInvokesResizeCallback)
+            BenchSpans.mark("pane.picture.resized \(Int(contentHost.bounds.width))x\(Int(contentHost.bounds.height)) from \(Int(shown.width))x\(Int(shown.height))"); clearLaunchImage(invokeCallback: launchImageInvokesResizeCallback)
             launchImageInvokesResizeCallback = true
         }
         // Lay out the browser's band after the host frame its constraints depend on.

@@ -66,7 +66,7 @@ struct AgentTabContent {
         if !view.model.hasPainted { drawLastPage(key, until: view); if view.model.newTab != nil { BenchSpans.mark(pane.view.launchImageView == nil ? "newTab.picture.none" : "newTab.picture") } }
         // A hold that gives up on the page before it paints (a workspace switch's two frames) asks for its picture again.
         view.drawsLastPage = { [weak pane, weak view] in guard let pane, let view, pane.currentTabKey == key else { return false }; if pane.view.launchImageView == nil { AgentTabContent(pane: pane).drawLastPage(key, until: view) }; return pane.view.launchImageView != nil }
-        if view.model.newTab != nil { AgentPaneNewTabFrame.shared.capture(view, in: pane.view.contentHost); BenchSpans.mark(view.superview is PageOffscreenParking ? "newTab.show.parked" : "newTab.show"); if !view.model.hasPainted { view.model.whenPainted { BenchSpans.mark("newTab.painted") } } }
+        if view.model.newTab != nil { BenchSpans.mark(view.superview is PageOffscreenParking ? "newTab.show.parked" : "newTab.show") } // a shown page gives no picture (`AgentPaneNewTabFrame.capture`)
         if view.model.hasPainted, view.superview is PageOffscreenParking { coverMove(of: view) }
         AgentReplySites(services: services).wire(view.model.replyLinks)
         return .agent(view)
@@ -83,10 +83,9 @@ struct AgentTabContent {
         let newTab = view.map { $0.model.newTab != nil } ?? pane.services.agentTabs.isNewTabPage(key)
         // A New Tab page with no saved image of its own draws the last New Tab frame (cx-ec99), one
         // in Chromium too: that page lies outside the window until it painted (``AgentPaneView/holdChromiumPageUntilPainted()``).
-        let newTabFrame = { view.flatMap { $0.model.newTab == nil ? nil : AgentPaneNewTabFrame.shared.image(size: paneView.contentHost.bounds.size, appearance: paneView.launchImageAppearance, look: $0.newTabLook(scale: paneView.window?.backingScaleFactor)) } } // its own scale and theme
-        let saved = { images.takeCovering(images.slot(key, machine: pane.daemon.machineID), newTab: newTab, size: paneView.contentHost.bounds.size, appearance: paneView.launchImageAppearance, in: paneView) }
-        let image = { saved() ?? newTabFrame() }
-        if paneView.launchImageView == nil, let image = image() { paneView.showLaunchImage(image) } else if paneView.launchImageView == nil {
+        let size = paneView.contentHost.bounds.size, newTabFrame = { view.flatMap { $0.model.newTab == nil ? nil : AgentPaneNewTabFrame.shared.image(size: size, appearance: paneView.launchImageAppearance, look: $0.newTabLook(scale: paneView.window?.backingScaleFactor, in: size)) } } // its own scale, theme and row
+        let saved = { images.takeCovering(images.slot(key, machine: pane.daemon.machineID), newTab: newTab, size: size, appearance: paneView.launchImageAppearance, in: paneView) }
+        if paneView.launchImageView == nil, let image = saved() { paneView.showLaunchImage(image) } else if paneView.launchImageView == nil, let image = newTabFrame() { paneView.showPagePicture(image, row: AgentPaneNewTabFrame.row(over: image, in: size)) } else if paneView.launchImageView == nil {
             // Built while the saved pages still decode: the page once they have, if this pane still shows the chat unpainted.
             images.whenReadEnds(images.slot(key, machine: pane.daemon.machineID)) { [weak pane] in guard let pane, pane.currentTabKey == key, pane.view.launchImageView == nil else { return }; let view = pane.services.agentTabs.existingView(key, machine: pane.daemon.machineID); if view?.model.hasPainted != true { AgentTabContent(pane: pane).drawLastPage(key, until: view) } }
         }
