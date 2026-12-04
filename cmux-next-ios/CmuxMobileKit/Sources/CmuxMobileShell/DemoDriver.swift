@@ -869,12 +869,15 @@ struct DemoDriver {
         shell.store.requestOpen(tabID: tab.id, in: ws.id)
         shell.workspacesPath = [ws]
         WorkspaceDemoDirector.shared.post(.activate(tab.id))
+        // The tab's model can come before its daemon session (a run lost to that, 2026-12-04): wait for both.
         var model: TerminalModel?
-        for _ in 0..<6000 where model == nil {
+        var session: DaemonTerminalSession?
+        for _ in 0..<6000 where session == nil {
             model = shell.terminalTabs.model(forTabID: tab.id)
-            if model == nil { try? await Task.sleep(for: .milliseconds(5)) }
+            session = model?.session as? DaemonTerminalSession
+            if session == nil { try? await Task.sleep(for: .milliseconds(5)) }
         }
-        guard let model, let session = model.session as? DaemonTerminalSession else { return step("terminal-bench no live session") }
+        guard let model, let session else { return step("terminal-bench no live session") }
         var attachedAt: Double?
         for _ in 0..<6000 {
             if model.connectionState.isAttached { attachedAt = TerminalLatencyTrace.now(); break }
