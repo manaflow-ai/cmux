@@ -350,7 +350,7 @@ public struct WorkspacesVolatility {
                                    "acpmux", "webviews", "billing", "docs"]
     private static let tasks = ["Fix pricing page", "Refactor transport layer", "Audit runner labels", "Port the dialer to Rust",
                                 "Write release notes", "Speed up first paint", "Trim the Feed's rows", "Add pull to refresh",
-                                "Cache the group folds", "Retry with backoff", "Split the god object", "Measure the fling"]
+                                "Cache the group folds", "Add backoff to the uploads", "Split the god object", "Measure the fling"]
 
     private mutating func makeRow(_ serial: Int, group: Int?) -> String {
         let id = "\(Self.idPrefix)\(serial)"
