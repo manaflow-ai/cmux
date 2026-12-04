@@ -113,8 +113,11 @@ public final class ChatBenchRecorder {
             // is the bench's, not the reader's: the drift meter picks its row again after it.
             if let probe = ChatBench.probe {
                 for _ in 0..<400 where probe.benchScroll(by: -4000) != 0 {}
-                window?.anchor = nil
-                window?.quietFrames = max(window?.quietFrames ?? 0, 3)
+                if var w = window {
+                    w.anchor = nil
+                    w.quietFrames = max(w.quietFrames, 3)
+                    window = w
+                }
             } else {
                 window?.notes.append("nearTop: no probe attached")
             }
