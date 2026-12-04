@@ -102,8 +102,8 @@ struct TaskComposerScreen: View {
                         .accessibilityIdentifier("taskComposer.leave.delete")
                     Button("Cancel", role: .cancel) {}
                 }
-                .photosPicker(isPresented: $choosingPhotos, selection: $photoItems,
-                              maxSelectionCount: max(1, TaskDraft.imageLimit - draft.images.count), matching: .images)
+                .lazyPhotosPicker(isPresented: $choosingPhotos, selection: $photoItems,
+                                  maxSelectionCount: max(1, TaskDraft.imageLimit - draft.images.count), matching: .images)
                 .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
                     if case .success(let urls) = result { Task { await addFiles(urls) } }
                 }
