@@ -30,8 +30,7 @@ enum IconMenuVisibility {
         }
         hide("screen.clearIcon", registry) { invocation in
             guard let target = invocation.target, target.kind == .screen else { return nil }
-            let screens = context.services.machines.daemons.lazy.flatMap(\.store.workspaces).flatMap(\.screens)
-            return lookup(screens.first { $0.id == target.id }) { $0.icon }
+            return lookup(context.services.machines.daemons.lazy.compactMap { $0.store.screen(id: target.id) }.first) { $0.icon } // the index
         }
     }
 

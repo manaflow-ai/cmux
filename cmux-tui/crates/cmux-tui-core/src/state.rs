@@ -82,6 +82,7 @@ pub(crate) mod home_store;
 mod home_tests;
 #[cfg(test)]
 mod incognito_terminal_tests;
+mod index_lookups;
 #[cfg(test)]
 mod journal_write_budget_tests;
 pub(crate) mod kept_tab_store;

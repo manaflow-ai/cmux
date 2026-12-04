@@ -16,7 +16,7 @@ extension WebKitTab {
                                                                                        "maxBytes": .number(Double(BrowserFaviconLoader.maximumBytes))],
                                                world: .isolated, gesture: .cmux),
            let data = value.stringValue.flatMap(WebKitPageFavicon.data(fromDataURL:)),
-           let image = loader.store(data, at: url, profile: profileID) {
+           let image = await loader.storeDecoding(data, at: url, profile: profileID) {
             return image
         }
         return await (engine?.faviconLoader ?? loader).favicon(at: url, profile: profileID)

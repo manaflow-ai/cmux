@@ -270,11 +270,7 @@ pub(super) fn move_tab_group(
             .with_state(|state| {
                 let presentation = mux.presentation_snapshot();
                 let record = presentation.tab_groups.groups.get(&group)?;
-                state
-                    .resource_indexes
-                    .panes
-                    .iter()
-                    .find_map(|(id, slot)| (id.as_str() == record.pane_id).then_some(*slot))
+                crate::mux::tab_groups::pane_by_public_id(state, &record.pane_id)
             })
             .ok_or_else(|| anyhow::anyhow!("unknown tab group {group}"))?,
     };
@@ -530,13 +526,7 @@ fn resolve_pane_ref(mux: &Mux, reference: &PaneRef) -> anyhow::Result<PaneId> {
     match reference {
         PaneRef::Id(pane) => Ok(*pane),
         PaneRef::Public(id) => mux
-            .with_state(|state| {
-                state
-                    .resource_indexes
-                    .panes
-                    .iter()
-                    .find_map(|(pane, slot)| (pane.as_str() == id).then_some(*slot))
-            })
+            .with_state(|state| crate::mux::tab_groups::pane_by_public_id(state, id))
             .ok_or_else(|| anyhow::anyhow!("unknown pane {id}")),
     }
 }

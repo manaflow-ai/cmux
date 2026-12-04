@@ -220,8 +220,8 @@ final class NewTabSparePool {
     private func prepareParked() {
         guard !refills.isOpening else { return }
         services.agentTabs.prepareReservedWorkspace(on: services.daemon, using: &preparer) { [weak self] in self?.schedulePrepare() }
-        let page = preparedPage
-        for view in slot.all where view.superview === parking {
+        let parked = slot.all.filter { $0.superview === parking }, page = parked.contains { $0.model.hasHandshake && $0.model.hasPainted } ? preparedPage : NewTabPage.sparePage(services) // the target pane's page only when a view takes it now: a loading one only waits
+        for view in parked {
             if case .ready(let prepared) = BenchSpans.measure("pool.prepare", { preparer.prepare(view, page: page) { [weak self] in self?.schedulePrepare() } }) {
                 if view === slot.peek { preparedFor = targetIdentity }
                 if prepared { view.redraw.afterNextFrame { [weak self, weak view] in view.map { self?.snapshotParked($0) } } }

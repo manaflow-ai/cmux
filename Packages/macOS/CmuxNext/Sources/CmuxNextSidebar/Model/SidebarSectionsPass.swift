@@ -39,8 +39,8 @@ import os
         }.cancelling(hold)
     }
 
-    /// Runs the pass now.
-    public func run() { pass() }
+    /// Runs the pass now (a band tile's change, `SidebarTileFeed`), unless the window's teardown cancelled it.
+    public func run() { if following?.isCancelled != true { pass() } }
 
     /// Runs the pass now if a band item has no value: a pin that the band got in this turn draws its value in
     /// the frame that gets its place. Each item has its value at a space switch, which pays no pass here.

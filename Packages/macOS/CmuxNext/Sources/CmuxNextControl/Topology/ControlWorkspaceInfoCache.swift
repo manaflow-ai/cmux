@@ -59,7 +59,7 @@ public final class ControlWorkspaceInfoCache {
     /// publisher's own tracking, so their changes must schedule the publish.
     public var onStale: @MainActor () -> Void = {}
     /// Search Tabs' agent chat titles, kept per workspace like the entries; a stale one schedules a publish.
-    public private(set) lazy var tabTitles = ControlTabTitleCache { [weak self] in self?.onStale() }
+    public private(set) lazy var tabTitles = ControlTabTitleCache { [weak self] in self?.scheduleStale() }
     /// Workspaces a topology pass looked up, rebuilt or applied app facts
     /// to, since the cache was made (tests read the per-publish delta).
     private(set) var workspaceVisits = 0
@@ -109,9 +109,25 @@ public final class ControlWorkspaceInfoCache {
     /// inside the mutation that fired the tracking.
     private nonisolated func fired(_ generation: UInt64) {
         stale.withLock { _ = $0.insert(generation) }
-        // Runs synchronously inside the mutation; publish after it lands.
-        // task-owner: none needed; a one-shot hop that holds the cache weakly and ends after one publish.
-        Task { @MainActor [weak self] in self?.onStale() }
+        scheduleStale()
+    }
+
+    /// A hop to ``onStale`` is queued and has not run yet.
+    private nonisolated let staleHop = Atomic<Bool>(false)
+
+    /// Runs ``onStale`` on the main actor after the mutation that staled an entry, a memo or a workspace's chat titles:
+    /// once for every one of them that went stale before the hop runs, since the publish it schedules reads them all.
+    /// One write that every entry read (a map's key set the chat titles look up) staled each of 1,200 workspaces at
+    /// once and queued one main-actor task per workspace. Runs synchronously inside the mutation; any thread.
+    nonisolated func scheduleStale() {
+        guard !staleHop.exchange(true, ordering: .acquiringAndReleasing) else { return }
+        // task-owner: none needed; one hop per burst of stale marks, holds the cache weakly and ends after one publish.
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            // Cleared before the publish is scheduled: a mark after this queues the next hop.
+            staleHop.store(false, ordering: .releasing)
+            onStale()
+        }
     }
 
     private func forgetEntry(_ entry: Entry) {
@@ -324,8 +340,7 @@ public final class ControlWorkspaceInfoCache {
                 state.stale.insert(generation)
                 return true
             }
-            // task-owner: none needed; a one-shot hop that holds the cache weakly and ends after one publish.
-            if live { Task { @MainActor [weak self] in self?.onStale() } }
+            if live { self.scheduleStale() }
         }
         memos[slot] = Memo(key: key, value: value, generation: generation)
         return value

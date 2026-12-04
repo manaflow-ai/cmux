@@ -2853,18 +2853,14 @@ impl Hub {
     /// (`Hub::unknown_session` adds the close names where a caller is told). A key with a `/`
     /// never matches by short name here: `HOST/NAME` stays a host's (`own_host.rs`).
     pub(super) fn resolve_here(&self, key: &str) -> Result<Arc<Session>, RpcError> {
+        // An id in memory answers before the walk of the evicted chats' keys (`own_host.rs`).
+        if let Some(s) = self.resident_by_id(key) {
+            return Ok(s);
+        }
         // The chats `key` may name that left memory come back first (`evict.rs`).
         self.rehydrate_named(key);
         let sessions = self.sessions.lock().unwrap();
-        // A qualified id is authoritative for new routing. The old bare id,
-        // name and prefix forms below remain compatible.
-        if let Some((host, mux_id)) = SessionReceipt::split_qualified_id(key)
-            && host == LOCAL_HOST_ID
-            && let Some(s) = sessions.get(mux_id)
-        {
-            return Ok(s.clone());
-        }
-        if let Some(s) = sessions.get(key) {
+        if let Some(s) = own_host::by_id(&sessions, key) {
             return Ok(s.clone());
         }
         // Names are read under each session's meta lock, never cloned: a

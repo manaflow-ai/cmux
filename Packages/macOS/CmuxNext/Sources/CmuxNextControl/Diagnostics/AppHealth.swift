@@ -118,7 +118,7 @@ public final class AppHealth: Sendable {
         let model = Model()
         /// The deadline the timer is armed to (model ms); nil: no timer.
         var armedAt: UInt64?
-        var snapshot: JSONValue = AppHealth.quietSnapshot
+        var snapshot: JSONValue = AppHealth.quietSnapshot, snapshotText: Data? // Its model text: the same text is not parsed again.
         /// Bumped with each new snapshot; delivery drops one older than the last delivered.
         var version: UInt64 = 0
         var subscribers: [UInt64: @Sendable (JSONValue) -> Void] = [:]
@@ -378,10 +378,10 @@ public final class AppHealth: Sendable {
                     part: reply["nextTickId"]?.stringValue, now: now)
             }
             // Compared by value: the first op's quiet snapshot equals the initial one and publishes nothing.
-            guard let data = box.model.call("snapshot", Data()), let snapshot = try? JSONValue.parse(data),
-                  snapshot != box.snapshot else { return (reply, nil) }
-            box.snapshot = snapshot
-            box.version += 1
+            guard let data = box.model.call("snapshot", Data()), data != box.snapshotText else { return (reply, nil) }
+            box.snapshotText = data
+            guard let snapshot = try? JSONValue.parse(data), snapshot != box.snapshot else { return (reply, nil) }
+            box.snapshot = snapshot; box.version += 1
             return (reply, (box.version, snapshot, Array(box.subscribers.values)))
         }
         if reply == nil, box.withLock({ $0.model.isLinked }) {
