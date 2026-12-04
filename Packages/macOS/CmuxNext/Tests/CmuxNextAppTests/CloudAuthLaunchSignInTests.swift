@@ -102,6 +102,29 @@ struct CloudAuthLaunchSignInTests {
         #expect(await !later.isShared(refreshToken: "minted-here"))
     }
 
+    /// A copy's later launch has no launch file, so nothing wraps its store; its sign-out still reads the ledger
+    /// and leaves the session it was copied from alive (I29: on a fleet Mac that sign-out revoked it).
+    @Test func aLaterLaunchWithNoLaunchFileStillKeepsTheCopiedSession() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("launch-copy-\(UUID().uuidString)")
+        let first = CloudAuth.launchSessionStore(FileStackTokenStore(directory: directory),
+                                                 session: .init(accessToken: nil, refreshToken: "r1"),
+                                                 ledger: SharedSessionLedger(directory: directory))
+        #expect(await first.getStoredRefreshToken() == "r1")
+
+        let later = CloudAuth.launchSessionStore(FileStackTokenStore(directory: directory), session: nil,
+                                                 ledger: SharedSessionLedger(directory: directory))
+        #expect(later is FileStackTokenStore)
+        #expect(await later.getStoredRefreshToken() == "r1")
+        let keeps = CloudAuth.keepsServerSession(later as? any KeepsSharedSessions,
+                                                 ledger: SharedSessionLedger(directory: directory))
+        #expect(await keeps("r1"))
+        #expect(await !keeps("minted-here"))
+
+        // An app that never adopted a session revokes its own on sign-out, as before.
+        let own = CloudAuth.keepsServerSession(nil, ledger: SharedSessionLedger(directory: directory.appendingPathComponent("none")))
+        #expect(await !own("r1"))
+    }
+
     /// The memory-only caches keep what was set for the life of the process, and never touch the app's defaults.
     @Test func memoryOnlyCachesRoundTrip() {
         let store = MemoryAuthKeyValueStore()

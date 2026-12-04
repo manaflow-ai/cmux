@@ -417,18 +417,13 @@ public final class CloudAuth {
             magicLinkCallbackURL: configuration.authWebOrigin.appendingPathComponent("auth/callback").absoluteString,
             apiBaseURL: configuration.apiBaseURL.absoluteString
         )
-        // A session adopted from cmux NIGHTLY, or imported from the shared item, is the other build's own: a
-        // sign-out here leaves it alive on the server.
-        var keepsServerSession: (@Sendable (String) async -> Bool)?
+        // A session adopted from cmux NIGHTLY, the shared item or (any launch's) launch file is another's own: a
+        // sign-out here leaves it alive on the server (``keepsServerSession(_:ledger:)``).
         let base: any StackAuthTokenStoreProtocol = (tokenStore as? CaptureFencedTokenStore)?.base ?? tokenStore
-        if let sharing = base as? any KeepsSharedSessions {
-            keepsServerSession = { (refreshToken: String) async -> Bool in
-                await sharing.isShared(refreshToken: refreshToken)
-            }
-        }
         return StackAuthClient(config: config, tokenStore: .custom(tokenStore),
                                baseURL: configuration.stackBaseURL.absoluteString, noAutomaticPrefetch: true,
-                               keepsServerSession: keepsServerSession)
+                               keepsServerSession: keepsServerSession(base as? any KeepsSharedSessions,
+                                                                      ledger: SharedSessionLedger(directory: configuration.credentialsDirectory)))
     }
 
     /// Starts restoring the stored session (and dev auto sign-in).
