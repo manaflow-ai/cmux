@@ -133,7 +133,7 @@ extension PaneCommitMotion {
             // The act's start in absolute time (the render server set it at the act's commit; 0: not committed yet,
             // so a copy added now begins at the same commit).
             let template = (animation.copy() as? CABasicAnimation) ?? animation
-            if template.beginTime != 0 { template.beginTime = layer.convertTime(template.beginTime, to: nil) }
+            // (reverted for the pair run)
             var entry = found[act] ?? (point: .zero, size: .zero, template: template)
             if path == "position" { entry.point = value.pointValue } else { entry.size = value.sizeValue }
             found[act] = entry
@@ -154,7 +154,7 @@ extension PaneCommitMotion {
                                                                     ("bounds.size", NSValue(size: size), size != .zero)]
         for value in values where value.moves {
             guard let animation = template.copy() as? CABasicAnimation else { continue }
-            if animation.beginTime != 0 { animation.beginTime = part.convertTime(animation.beginTime, from: nil) }
+            // (reverted for the pair run)
             animation.keyPath = value.path
             animation.fromValue = value.from
             animation.toValue = value.path == "position" ? NSValue(point: .zero) : NSValue(size: .zero)
