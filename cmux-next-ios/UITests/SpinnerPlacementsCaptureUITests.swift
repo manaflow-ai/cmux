@@ -33,6 +33,10 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
     private static let runningChat = ["CMUX_MOBILE_LIST_SCREEN": "chat", "CMUX_MOBILE_LIST_COUNT": "4",
                                       "CMUX_MOBILE_LIST_SEND": "1", "CMUX_MOBILE_LIST_HOLD_TURN": "1",
                                       "CMUX_MOBILE_LIST_PASSES": "0"]
+    /// Run only when `CMUX_SPINNER_ONLY` names them: on feat-cmux-next since 2026-12-04 the app's
+    /// main thread stays busy (30 s) while the list rig types and sends its prompt into a running
+    /// chat, with or without this branch, so a full run would stop there.
+    private static let onlyWhenNamed: Set<String> = ["chat-first-token", "chat-jump-running"]
 
     @MainActor
     private static func openCmux(_ app: XCUIApplication) -> String? {
@@ -271,7 +275,7 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         let style = env["CMUX_SPINNER_STYLE"] ?? "auto"
         let only = env["CMUX_SPINNER_ONLY"].map { Set($0.split(separator: ",").map(String.init)) }
         let looks = env["CMUX_SPINNER_LOOKS"].map { $0.split(separator: ",").compactMap { Look(rawValue: String($0)) } } ?? Look.allCases
-        for place in Self.places where only?.contains(place.id) ?? true {
+        for place in Self.places where only?.contains(place.id) ?? !Self.onlyWhenNamed.contains(place.id) {
             for look in looks {
                 XCUIDevice.shared.appearance = look.device
                 XCUIDevice.shared.orientation = .portrait
