@@ -239,6 +239,17 @@ pub fn workspace_id(
     }
 }
 
+/// `env` without the workspace it names (`CMUX_WORKSPACE_ID`): what the session pool weighs.
+/// The workspace says where the chat shows, not what its agent runs, and a pooled agent starts
+/// before any chat names one; `cmux agents chat new` names it where New Agent Chat sends
+/// `workspaceId`, so with it counted every Chief-started chat started cold (cmux#74099).
+pub fn without_workspace(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    env.iter()
+        .filter(|(k, _)| k.as_str() != "CMUX_WORKSPACE_ID")
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
 /// Keys whose value is a secret: never shown back (`_acpmux/info`).
 const SECRET_KEYS: &[&str] = &["OPTCHAT_TURN_SEAL"];
 

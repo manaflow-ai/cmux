@@ -108,6 +108,12 @@ pub struct SessionMeta {
     /// servers, and it keeps the review policy.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restricted: bool,
+    /// Opened in the app as one of the person's chats (`_meta.acpmux.openedForPerson`,
+    /// `hub/opened_for_person.rs`): `cmux agents chat new`, which Chief runs, makes the chat New
+    /// Agent Chat makes, so it starts as the person's does (a warm spare, prompt suggestions, the
+    /// interactive class) while its creator stays the agent that asked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opened_for_person: bool,
     #[serde(default)]
     pub agent_session_id: Option<String>,
     /// Claude Code can replace its native session id when a chat is forked. Keep ids this

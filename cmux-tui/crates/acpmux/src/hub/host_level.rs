@@ -126,8 +126,10 @@ impl Hub {
     /// (`start_for_creator`), else, for a start nothing marked (the one `session/new` makes),
     /// whoever created the chat (`created_by.rs`): the person, or one from before creators
     /// were kept (a fork the person made records none either); never an agent or a script.
+    /// A chat opened in the app for the person (`opened_for_person.rs`) is theirs at every
+    /// start, as one they made with New Agent Chat whose first prompt they typed.
     pub(super) fn for_a_person(&self, session: &Session) -> bool {
-        if self.shown(session) {
+        if self.shown(session) || session.read_meta(|m| m.opened_for_person) {
             return true;
         }
         match session.start_for.load(Ordering::SeqCst) {

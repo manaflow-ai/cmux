@@ -134,6 +134,10 @@ pub(super) async fn create(
     // Read-only work in a folder not trusted (`hub/restricted.rs`): review, or narrower.
     let restricted = crate::hub::restricted::requested(meta)?;
     let policy = if restricted { crate::hub::restricted::start_policy(policy)? } else { policy };
+    // Opened in the app as one of the person's chats (`hub/opened_for_person.rs`): `cmux agents
+    // chat new`. Only from this machine: a Web or peer connection's ask is ignored.
+    let opened_for_person =
+        crate::hub::opened_for_person::requested(meta, !conn.origin.web_class())?;
     // Its parent is the session this connection proved it runs in (`hub/lineage.rs`):
     // an agent's `acpmux new`. An adopted chat or an ephemeral run is nobody's child.
     let parent_ask = crate::hub::lineage::parent_ask(meta)?;
@@ -261,6 +265,7 @@ pub(super) async fn create(
         additional_directories,
         stop_condition,
         restricted,
+        opened_for_person,
         person: person_asks(conn),
         wait_start: asks_to_wait_on_its_harness(conn, &params),
         // Purged by its creator after its work (Chief compactor nodes): its prompt

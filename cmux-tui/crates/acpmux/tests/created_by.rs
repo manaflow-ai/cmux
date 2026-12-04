@@ -23,12 +23,17 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+const FAKE_CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude.py");
 const WORKSPACE: &str = "0196f0a4-9c1e-7d2a-8b3c-4d5e6f708192";
 
 fn hub() -> Arc<Hub> {
     let _ = &HERMETIC;
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", FAKE]}},
+        "harnesses": {
+            "fake": {"argv": ["python3", FAKE]},
+            // Claude Code's backend: the pool weighs who a chat is for (`lifecycle.rs` `shaped`).
+            "fakeb": {"kind": "claude-stdio", "family": "claude", "argv": ["python3", FAKE_CLAUDE]},
+        },
         "defaultHarness": "fake",
         "permissionPolicy": "approve-all",
         // A peer's start may use this folder (`remote.cwd_outside_roots` otherwise).
@@ -99,8 +104,13 @@ impl Client {
 
     /// A new session with `meta` as its `_meta.acpmux`: its id.
     async fn new_session(&mut self, meta: Value) -> String {
+        self.create(meta).await["sessionId"].as_str().expect("a session id").to_owned()
+    }
+
+    /// `session/new` with `meta` as its `_meta.acpmux`: the whole answer.
+    async fn create(&mut self, meta: Value) -> Value {
         let p = json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": {"acpmux": meta}});
-        self.ok("session/new", p).await["sessionId"].as_str().expect("a session id").to_owned()
+        self.ok("session/new", p).await
     }
 
     /// Session `id`'s `createdBy`, as the session list shows it.
@@ -155,6 +165,41 @@ async fn the_person_an_agent_and_a_script_each_record_who_created_the_session() 
     let fork =
         app.ok("session/fork", json!({"sessionId": coord, "cwd": std::env::temp_dir()})).await;
     assert_eq!(app.created_by(fork["sessionId"].as_str().unwrap()).await, Value::Null);
+}
+
+/// `cmux agents chat new` from an agent's shell (Chief's) opens the chat New Agent Chat makes
+/// (cmux#74099): it asks `openedForPerson`, and the chat starts as the person's does: the pool
+/// may serve it, where a lane the agent starts is `agent_starter` and `not_person`. The workspace
+/// it carries as `CMUX_WORKSPACE_ID` is no part of the pool's shape. Its creator stays the agent.
+#[tokio::test]
+async fn a_chat_an_agent_opens_for_the_person_starts_as_theirs() {
+    let hub = hub();
+    let mut app = Client::app(&hub);
+    let chief = app.new_session(json!({"name": "chief", "workspaceId": WORKSPACE})).await;
+    let mut agent = Client::as_session(&hub, &chief).await;
+    let env = json!({"CMUX_WORKSPACE_ID": WORKSPACE});
+
+    let lane = agent.create(json!({"name": "lane", "harness": "fakeb", "env": env})).await;
+    let marks = &lane["_meta"]["acpmux"];
+    assert_eq!(marks["startPool"], "unshaped", "{lane}");
+    assert_eq!(marks["startPoolWhy"], "agent_starter,not_person", "{lane}");
+    assert_eq!(marks["openedForPerson"], Value::Null, "{lane}");
+
+    let opened = agent
+        .create(json!({"name": "opened", "harness": "fakeb", "env": env, "openedForPerson": true}))
+        .await;
+    let marks = &opened["_meta"]["acpmux"];
+    assert_ne!(marks["startPool"], "unshaped", "{opened}");
+    assert_eq!(marks["openedForPerson"], true, "{opened}");
+    let id = opened["sessionId"].as_str().unwrap();
+    assert_eq!(
+        app.created_by(id).await,
+        json!({"kind": "agent", "workspace": WORKSPACE, "session": chief}),
+    );
+
+    let p = json!({"cwd": std::env::temp_dir(), "mcpServers": [],
+        "_meta": {"acpmux": {"harness": "fakeb", "openedForPerson": "yes"}}});
+    assert!(agent.call("session/new", p).await.get("error").is_some());
 }
 
 /// B serving A as a peer: a start A forwards carries A's own answer.

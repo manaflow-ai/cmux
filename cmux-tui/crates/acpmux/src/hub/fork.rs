@@ -960,6 +960,8 @@ impl Hub {
             stop_condition_sent: false,
             // A fork of a read-only chat stays read-only (`restricted.rs`).
             restricted: parent_meta.restricted,
+            // A fork is the person's own new chat: it starts as theirs by who made it.
+            opened_for_person: false,
             // A fork is a new chat. Its parent transcript is authorized through parent_id; it
             // must not inherit the parent's historical native session ids as its own.
             previous_agent_session_ids: Vec::new(),

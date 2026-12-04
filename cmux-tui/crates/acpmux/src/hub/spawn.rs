@@ -305,10 +305,15 @@ impl Hub {
             p.env.insert(k.clone(), v.clone());
         }
         // A chat a person started asks sr2 for its person reserve (`sr2_priority.rs`), decided
-        // here from who created it, after the session env: never a profile's or request's.
+        // here from who created it, after the session env: never a profile's or request's. A chat
+        // opened in the app for the person (`opened_for_person.rs`) is theirs here too.
         crate::sr2_priority::mark(
             &mut p.env,
-            meta.created_by.as_ref().is_some_and(|c| c.kind == crate::store::CreatorKind::Person),
+            meta.opened_for_person
+                || meta
+                    .created_by
+                    .as_ref()
+                    .is_some_and(|c| c.kind == crate::store::CreatorKind::Person),
         );
         // A remote-origin chat with no answer of its own (a phone or Web client started it; one
         // another Mac's daemon started carries that Mac's, `cmux_tools_answer.rs`) gets none of
