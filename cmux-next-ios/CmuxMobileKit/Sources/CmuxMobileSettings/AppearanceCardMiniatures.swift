@@ -9,8 +9,8 @@ import SwiftUI
 // card's button carries the name and the selected trait.
 
 /// `prompt`: a terminal. The chosen card's prompt chevrons take the icon's gradient and its cursor is
-/// solid and blinking (a focused terminal); the others' cursors are hollow (an unfocused one). System
-/// is two panes split side by side, as a cmux split.
+/// solid (a focused terminal; it blinks as it takes focus); the others' cursors are hollow (an unfocused
+/// one). System is two panes split side by side, as a cmux split.
 struct PromptCard: View {
     let mode: AppearanceMode
     let selected: Bool
@@ -72,8 +72,9 @@ private struct PromptMark: View {
     }
 }
 
-/// A block cursor: solid and blinking in a focused terminal (steady with Reduce Motion), hollow in an
-/// unfocused one, as a terminal draws it.
+/// A block cursor: solid in a focused terminal, hollow in an unfocused one, as a terminal draws it. A
+/// cursor that takes focus blinks twice and then holds (none with Reduce Motion): a fixed run of
+/// redraws, so Settings never redraws on a timer while it is open.
 private struct TerminalCursor: View {
     let color: Color
     let focused: Bool
@@ -85,15 +86,31 @@ private struct TerminalCursor: View {
         } else if reduceMotion {
             block(lit: true)
         } else {
-            // A terminal's blink is a step, not a fade: the timeline redraws it every 0.6 s.
-            TimelineView(.periodic(from: .now, by: 0.6)) { context in
-                block(lit: Int(context.date.timeIntervalSinceReferenceDate / 0.6) % 2 == 0)
-            }
+            FocusBlink { lit in block(lit: lit) }
         }
     }
 
     private func block(lit: Bool) -> some View {
         RoundedRectangle(cornerRadius: 1).fill(color.opacity(lit ? 1 : 0.35)).frame(width: 6, height: 10)
+    }
+}
+
+/// On, off, on, off, on, a step every 0.4 s from when the cursor took focus, then on for good: an
+/// explicit timeline that ends, not a periodic one.
+private struct FocusBlink<Content: View>: View {
+    let content: (Bool) -> Content
+    @State private var since = Date()
+
+    init(@ViewBuilder content: @escaping (Bool) -> Content) { self.content = content }
+
+    static var step: TimeInterval { 0.4 }
+    static var steps: Int { 4 }
+
+    var body: some View {
+        TimelineView(.explicit((0...Self.steps).map { since.addingTimeInterval(Double($0) * Self.step) })) { context in
+            let index = Int((context.date.timeIntervalSince(since) / Self.step).rounded())
+            content(index >= Self.steps || index % 2 == 0)
+        }
     }
 }
 

@@ -46,9 +46,18 @@ final class AppearanceCardsUITests: XCTestCase {
         return cards
     }
 
-    /// Every style: each look chosen, at the default and the largest text size, in light and dark.
+    // Each style is its own test, so a launch that loses XCTest's connection (seen once on a fleet
+    // 16e, 2026-12-04) costs that style's captures, not every later one.
+    @MainActor func testCaptureCurrent() { capture("current") }
+    @MainActor func testCapturePrompt() { capture("prompt") }
+    @MainActor func testCaptureWorkspace() { capture("workspace") }
+    @MainActor func testCaptureChevron() { capture("chevron") }
+    @MainActor func testCaptureType() { capture("type") }
+    @MainActor func testCaptureGlass() { capture("glass") }
+
+    /// One style: each look chosen, at the default and the largest text size, in light and dark.
     @MainActor
-    func testCaptureEveryStyle() {
+    private func capture(_ style: String) {
         let cases: [(selection: String, look: XCUIDevice.Appearance, extra: [String], name: String)] = [
             ("light", .light, [], "light"),
             ("dark", .dark, [], "dark"),
@@ -57,18 +66,16 @@ final class AppearanceCardsUITests: XCTestCase {
             ("light", .light, Self.largestText, "ax-light"),
             ("dark", .dark, Self.largestText, "ax-dark"),
         ]
-        for style in Self.styles {
-            for item in cases {
-                let app = launch(style: style, selection: item.selection, look: item.look, extra: item.extra)
-                guard let cards = cards(app, style: style) else { app.terminate(); continue }
-                for mode in ["light", "dark", "system"] {
-                    let card = app.buttons["settings.appearance.card.\(mode)"]
-                    XCTAssertTrue(card.exists, "\(style) \(item.name): no \(mode) card")
-                    XCTAssertEqual(card.isSelected, mode == item.selection, "\(style) \(item.name): \(mode) card's selected trait")
-                }
-                attach(cards, in: app, name: "cards~\(style)~\(item.name)")
-                app.terminate()
+        for item in cases {
+            let app = launch(style: style, selection: item.selection, look: item.look, extra: item.extra)
+            guard let cards = cards(app, style: style) else { app.terminate(); continue }
+            for mode in ["light", "dark", "system"] {
+                let card = app.buttons["settings.appearance.card.\(mode)"]
+                XCTAssertTrue(card.exists, "\(style) \(item.name): no \(mode) card")
+                XCTAssertEqual(card.isSelected, mode == item.selection, "\(style) \(item.name): \(mode) card's selected trait")
             }
+            attach(cards, in: app, name: "cards~\(style)~\(item.name)")
+            app.terminate()
         }
     }
 
