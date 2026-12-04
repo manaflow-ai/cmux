@@ -477,21 +477,50 @@ import Testing
         #expect(store.items.first?.id == "e2999")
     }
 
-    /// While the reader is deep the archive saves what it saves at the top: the Feed's newest 200
-    /// (`newestRows`), live events that came meanwhile first, so a relaunch opens as the shipped one did.
+    /// While the reader is deep the archive saves exactly what the shipped Feed saved holding every
+    /// event in memory: its newest `FeedArchive.limit` saved kinds (no asks), done rows marked done,
+    /// live events that came meanwhile, reads and the Mac's newer copies; so a relaunch opens as it did.
     @Test func theArchiveKeepsTheNewestWhileDeep() async {
-        let store = Self.store(events: 3000)
+        let count = 3000
+        func event(_ index: Int) -> FeedItem { FeedSpillTests.item(index, ask: index % 13 == 0, bytes: Self.bodyBytes) }
+        let store = FeedStore(items: [], memoryPressure: MemoryPressure(observesSystem: false))
+        store.useSpill(FeedSpillTests.spill())
         defer { store.useSpill(nil) }
+        for start in stride(from: 0, to: count, by: 500) { store.mergeHistory((start..<start + 500).map(event)) }
+        // The shipped Feed: every event in memory, the same things done to them.
+        var shipped = (0..<count).reversed().map(event)
+        func shipped(_ id: String, _ change: (inout FeedItem) -> Void) {
+            if let index = shipped.firstIndex(where: { $0.id == id }) { change(&shipped[index]) }
+        }
+        store.markDone("e2990")
+        shipped("e2990") { $0.isDone = true; $0.isRead = true }
         var heads = 0
         store.onHeadChange = { heads += 1 }
         for _ in 0..<6 { await store.loadOlderPage() }
         #expect(store.newerOnDisk > 0)
-        for index in 3000..<3010 { store.insert(FeedSpillTests.item(index), atTop: true) }
+        for index in count..<(count + 10) {
+            store.insert(FeedSpillTests.item(index), atTop: true)
+            shipped.insert(FeedSpillTests.item(index), at: 0)
+        }
         #expect(heads == 10, "the archive was not told of \(10 - heads) arrivals while deep")
+        store.insert(FeedSpillTests.item(count + 10, ask: true), atTop: true)
+        shipped.insert(FeedSpillTests.item(count + 10, ask: true), at: 0)
         store.markRead(["e2995"])
-        let saved = store.newestRows
-        #expect(saved.map(\.id) == (2810..<3010).reversed().map { "e\($0)" })
-        #expect(saved.first { $0.id == "e2995" }?.isRead == true)
+        shipped("e2995") { $0.isRead = true }
+        var update = event(2980)
+        update.markdown = "the Mac's newer copy"
+        store.mergeHistory([update])
+        shipped("e2980") { $0.markdown = "the Mac's newer copy" }
+
+        func saved(_ rows: [FeedItem]) -> [FeedItem] {
+            let archive = FeedArchive(url: FileManager.default.temporaryDirectory.appending(path: "feed-archive-\(UUID().uuidString).json"))
+            defer { archive.remove() }
+            archive.save(rows)
+            return archive.load()
+        }
+        let expected = saved(shipped)
+        #expect(expected.count == FeedArchive.limit)
+        #expect(saved(store.newestRows) == expected)
         #expect(store.rowsHeld() <= Self.cap)
     }
 

@@ -470,7 +470,9 @@ public final class FeedStore {
     /// `keepingFrom`: the list's bound near the reader; no event at or older than it is dropped.
     private func droppingNewest(_ rows: [FeedItem], to limit: Int, keepingFrom anchor: Date? = nil) -> [FeedItem] {
         guard let newerSpill, rows.count > limit else { return rows }
-        if newerOnDisk == 0, returningIDs.isEmpty, headShownIDs.isEmpty { head = Array(rows.prefix(Self.headLimit)) }
+        if newerOnDisk == 0, returningIDs.isEmpty, headShownIDs.isEmpty {
+            head = Array(rows.lazy.filter(Self.isArchived).prefix(Self.headLimit))
+        }
         var excess = rows.count - limit
         var kept: [FeedItem] = []
         kept.reserveCapacity(limit)
@@ -694,18 +696,30 @@ public final class FeedStore {
 
     /// A live event newer than the window while deep: the head keeps the newest `headLimit`.
     private func addToHead(_ item: FeedItem) {
-        guard newerOnDisk > 0 || !head.isEmpty else { return }
+        guard newerOnDisk > 0 || !head.isEmpty, Self.isArchived(item) else { return }
         head.removeAll { $0.id == item.id }
         head.insert(item, at: head.firstIndex { $0.createdAt <= item.createdAt } ?? head.endIndex)
         if head.count > Self.headLimit { head.removeLast(head.count - Self.headLimit) }
         onHeadChange?()
     }
 
+    /// The rows `FeedArchive` saves (no asks: an open ask is the Mac's to report again). The head
+    /// holds the newest of these, as many as the archive keeps, so a save while deep keeps exactly
+    /// what the shipped Feed's did with every event in memory.
+    static func isArchived(_ item: FeedItem) -> Bool {
+        switch item.kind {
+        case .response, .finished, .failed: true
+        case .question, .permission, .needsInput: false
+        }
+    }
+
     /// The head as the Feed shows it now: what the person did to its rows since they were taken (a
     /// read, Mark All as Read, Done, a withdrawal) and the source's newer copies applied.
-    func currentHead() -> [FeedItem] {
+    /// `keepsDone`: done rows stay, marked done (the archive saves them as the shipped Feed did).
+    func currentHead(keepsDone: Bool = false) -> [FeedItem] {
         head.compactMap { stored in
-            guard !removedWhileSpilled.contains(stored.id), !evictedDoneSet.contains(stored.id) else { return nil }
+            guard !removedWhileSpilled.contains(stored.id) else { return nil }
+            guard keepsDone || !evictedDoneSet.contains(stored.id) else { return nil }
             var item = stored
             if let update = awayUpdates[stored.id] {
                 item = update
@@ -718,18 +732,20 @@ public final class FeedStore {
                 item.createdAt = stored.createdAt
                 item.keepPlace(of: stored)
             }
-            if item.isDone { return nil }
+            if evictedDoneSet.contains(item.id) { item.isDone = true }
+            if item.isDone, !keepsDone { return nil }
             if readSet.contains(item.id) || allReadThrough.map({ item.createdAt <= $0 }) == true { item.isRead = true }
             return item
         }
     }
 
-    /// The Feed's newest rows the archive saves: the window's at the top, the head while deep.
+    /// What the archive is given to save (it keeps the newest `FeedArchive.limit` it can): the
+    /// Feed's rows at the top; while deep the head (the newest the archive keeps, as they are now)
+    /// and the window, as the shipped Feed gave every event it held.
     public var newestRows: [FeedItem] {
         guard newerOnDisk > 0, !head.isEmpty, headShownIDs.isEmpty else { return items }
-        let kept = items.filter { keepsOutsideWindow($0) }
-        let ids = Set(kept.map(\.id))
-        return (currentHead().filter { !ids.contains($0.id) } + kept).sorted { $0.createdAt > $1.createdAt }
+        let ids = Set(items.map(\.id))
+        return (currentHead(keepsDone: true).filter { !ids.contains($0.id) } + items).sorted { $0.createdAt > $1.createdAt }
     }
 
     /// A jump to the top from deep: the head goes into the window above it now, in this turn, so the
