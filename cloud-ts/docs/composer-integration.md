@@ -370,7 +370,7 @@ For the picker (the v1 paths of the 2026-11-25 GitHub setup findings): `GET /v1/
 the installation's configure page), `pending_approval` or `not_configured`; `POST /v1/github/connect {repo}`
 answers the configure page when the App is on the repo's owner, else the install page.
 
-Verified 2026-12-03, local driver: `test/github.test.ts` (34 pass) covers the App JWT and installation tokens,
+Verified 2026-12-03, local driver: `test/github.test.ts` (33 pass) covers the App JWT and installation tokens,
 every account at the start and later, a private repo cloned at the start and pushed through the helper against a
 fake git host (`fakeGitHost`, `git http-backend` with Basic auth), an App token for another repo, an Enterprise
 host's account, the refusal line, a snapshot with no token in it, forget, the repo status paths and the device
