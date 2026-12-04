@@ -323,7 +323,12 @@ function playsOnThread() {
     const onThread = this.classList.contains("acpmux-thread");
     const call = (name: string) => void (onThread && calls.push(name));
     const animation = {
-      currentTime: 0,
+      get currentTime() {
+        return 30;
+      },
+      set currentTime(value: number) {
+        call(`at ${value}`);
+      },
       playState: "running",
       finished: Promise.resolve(),
       effect: { getComputedTiming: () => ({ progress: 0 }) },
@@ -1116,6 +1121,8 @@ for (const list of ["shipped", "anchored"] as const) {
     // The shipped list holds the rise on its follow chase (VirtualTranscript `freezeGrowthRise`), a
     // mechanism of its own: test/agent-pane-composer-dock-motion.test.ts reads both in a browser.
     if (list === "anchored") {
+      // The hold: paused, and at the time it showed at the wheel (a pause alone takes a frame later).
+      const HELD = ["pause", "at 30"];
       test("the reader's wheel up holds the rows' rise with the field, and back at the latest row it plays on", async () => {
         const chat = await mount("rise-held", { card: 88 }, { rows: history });
         const plays = playsOnThread();
@@ -1123,13 +1130,13 @@ for (const list of ["shipped", "anchored"] as const) {
           await act(async () => fieldGrows(chat.stack.field, 62));
           expect(plays.list.length).toBe(1);
           await chat.wheelBy(-600);
-          expect(plays.calls).toEqual(["pause"]);
+          expect(plays.calls).toEqual(HELD);
           // More of the same scroll holds it on.
           await chat.wheelBy(-100);
-          expect(plays.calls).toEqual(["pause"]);
+          expect(plays.calls).toEqual(HELD);
           await chat.wheelBy(4000);
           expect(chat.under()).toBe(0);
-          expect(plays.calls).toEqual(["pause", "play"]);
+          expect(plays.calls).toEqual([...HELD, "play"]);
         } finally {
           plays.stop();
           await chat.unmount();
@@ -1146,7 +1153,7 @@ for (const list of ["shipped", "anchored"] as const) {
           // The field lands, and the stack reports its height once more.
           fieldRests(chat.stack.field);
           await chat.stack.set({ card: 110 });
-          expect(plays.calls).toEqual(["pause"]);
+          expect(plays.calls).toEqual(HELD);
           expect(moved(before, chat.tops())).toEqual([]);
         } finally {
           plays.stop();
@@ -1163,7 +1170,7 @@ for (const list of ["shipped", "anchored"] as const) {
           const before = chat.tops();
           // fixed-wait: the quiet window itself (HELD_RISE_QUIET_MS) is the input under test.
           await act(async () => new Promise((resolve) => setTimeout(resolve, HELD_RISE_QUIET_MS + 100)));
-          expect(plays.calls).toEqual(["pause", "cancel"]);
+          expect(plays.calls).toEqual([...HELD, "cancel"]);
           expect(moved(before, chat.tops())).toEqual([]);
         } finally {
           plays.stop();

@@ -1196,6 +1196,20 @@ describe("a glide", () => {
     expect(rig.scroller.scrollTop).toBe(580);
   });
 
+  test("a cut to a far row draws the rows around the view: the history over it comes after the landing's frames", () => {
+    const rig = makeRig({ rows: makeRows(400) });
+    rig.render();
+    expect(rig.engine.scrollToRow("row-200")).toBe(true);
+    rig.render();
+    expect(rig.screenY("row-200")).toBe(16);
+    const landed = rig.mountedIds().length;
+    for (let frame = 0; frame < 4; frame += 1) rig.advance(16);
+    expect(rig.mountedIds().length).toBe(landed);
+    for (let frame = 0; frame < 12; frame += 1) rig.advance(16);
+    expect(rig.mountedIds().length).toBeGreaterThan(landed);
+    expect(rig.screenY("row-200")).toBe(16);
+  });
+
   test("in flight it goes by whole px: no frame of it moves the thread or the spacer's end", () => {
     const rig = makeRig({ rows: makeRows(100) });
     rig.render();
@@ -2159,6 +2173,21 @@ describe("room above the loaded rows for older history", () => {
       expect(rig.scroller.scrollTop).toBe(ROOM);
       expect(rig.screenY("row-100")).toBe(16);
     }
+  });
+
+  test("a view left at the loaded top keeps the guard through a pause: the next step is given back before its frame paints", () => {
+    const rig = loaded();
+    rig.scroll(-20_000, false);
+    expect(rig.scroller.scrollTop).toBe(ROOM);
+    // A pause longer than the guard's idle time (250 ms), with no input and no row that changes.
+    for (let frame = 0; frame < 20; frame += 1) rig.advance(16);
+    rig.scroller.readerScroll(-2400);
+    rig.advance(16);
+    expect(rig.scroller.scrollTop).toBe(ROOM);
+    expect(rig.screenY("row-100")).toBe(16);
+    // A view nobody moves asks for no frame in the end.
+    for (let frame = 0; frame < 200; frame += 1) rig.advance(16);
+    expect(rig.pendingFrames).toBe(0);
   });
 });
 

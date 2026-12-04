@@ -96,6 +96,13 @@ const STEP_ROWS = 2;
 /// The most the window grows by per frame and side, in viewports of rows at the mean row height: a
 /// far move (a thumb drag) mounts the rows in view at once and the rest over the next frames.
 const STEP_VIEWPORTS = 0.5;
+/// How long after a cut to another place the mounted window stays the rows around the view, in ms:
+/// the frames that paint the landing do not also build the history over it (the shipped list builds
+/// its warm rows in a deferred render).
+const LAND_QUIET_MS = 100; // motion-allow: a pause before rows nobody sees are built, no motion step
+/// How long after the reader's last move the frame guard reads on for a view at the room held for
+/// older history, in ms (`atRoom`).
+const ROOM_GUARD_MS = 2000; // motion-allow: how long a read loop runs, no motion step
 /// Drawn heights kept before the ones of rows that left are dropped.
 const SWEEP_MIN = 512;
 
@@ -353,6 +360,8 @@ export class ListEngine {
   private glideAt: number | undefined;
   /// The mounted window is catching up with a view the reader moved far (`after`).
   private far = false;
+  /// When the view last cut to another place (`land` with no glide), on the engine's clock.
+  private landed: number | undefined;
   /// A glide stopped in flight: its own place `at`, and the whole px `drawn` the view was left at.
   private stopped: { at: number; drawn: number } | undefined;
   private glideFrame: number | undefined;
@@ -470,6 +479,7 @@ export class ListEngine {
       () => this.scroller,
       (node) => void this.moved(node),
       observer && { observer, target: () => (this.scroller ? this.part(this.scroller, "spacer") : null) },
+      () => this.atRoom(),
     );
   }
 
@@ -1150,6 +1160,7 @@ export class ListEngine {
       this.clock.cancelTimer(this.restTimer);
       this.restTimer = undefined;
     }
+    this.landed = this.glide ? undefined : this.clock.now();
     this.pass(undefined, false, this.glide !== undefined);
     // The rows at the new place render now, in the task that asked (a click, a key, a commit), not
     // in the next frame's callbacks: there the mount came on top of that frame's own work, and a
@@ -1443,6 +1454,17 @@ export class ListEngine {
 
   /// The least offset the view takes in `frame`: the loaded rows' top while room is held above them
   /// (the reader stops there until a page lands), and 0 while the scrollbar's thumb is in their hand.
+  /// The reader left the view within a view of the room held for older history: their next step up
+  /// enters it, and a step with no input before it (a thumb moved on after a pause, a scroll a frame
+  /// callback wrote) was painted there with no row until its scroll event. The guard reads on for
+  /// `ROOM_GUARD_MS` after their last move (test/transcript-scroll-no-blank.test.ts "drag").
+  private atRoom(): boolean {
+    const current = this.current;
+    if (!current || this.hidden || this.released || !this.movedWithin(ROOM_GUARD_MS)) return false;
+    const room = current.older.room;
+    return room > 0 && this.offset - room < current.input.viewHeight;
+  }
+
   private floorOf(frame: ListFrame): number {
     return this.olderTrack.dragged === undefined ? frame.older.room : 0;
   }
@@ -2262,7 +2284,9 @@ export class ListEngine {
     const mean = Math.max(24, layout.totalHeight / Math.max(1, layout.geometry.count));
     const most = Math.max(STEP_ROWS, Math.ceil((STEP_VIEWPORTS * input.viewHeight) / mean));
     // Rows that are back grow from the frame after the one that shows them (`takeBack`).
-    const held = this.stepped || this.returning !== undefined;
+    // A cut's own frames paint first: the window grows once they have (`LAND_QUIET_MS`).
+    if (this.landed !== undefined && this.clock.now() - this.landed >= LAND_QUIET_MS) this.landed = undefined;
+    const held = this.stepped || this.returning !== undefined || this.landed !== undefined;
     const mounted = this.window;
     // The view moves (the reader's scroll, a glide): the rows mounted before a let-go are its past.
     if (this.delta !== 0) this.back = undefined;

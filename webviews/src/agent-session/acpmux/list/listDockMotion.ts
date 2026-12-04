@@ -110,7 +110,11 @@ export function watchDockMotion(
     if (held) return quietSoon();
     const move = rise;
     if (!move || move.playState !== "running") return;
+    // A pause alone takes at the next frame, a frame of the rise later than the rows are drawn: the
+    // time it shows now, set again, takes at once.
+    const at = move.currentTime;
     move.pause();
+    if (at !== null) move.currentTime = at;
     held = { move, timer: undefined };
     view.addEventListener("scroll", scrolled, { passive: true });
     quietSoon();

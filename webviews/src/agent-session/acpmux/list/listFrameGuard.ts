@@ -53,12 +53,14 @@ export class ListFrameGuard {
     node: () => HTMLElement | null,
     read: (node: HTMLElement) => void,
     private readonly watch?: GuardWatch,
+    /// Whether the guard reads on though the offset stands still (a step from here would show no row).
+    keep?: () => boolean,
   ) {
     this.guard = new FrameGuard({
       read: () => {
         const scroller = node();
         if (!scroller) return;
-        if (scroller.scrollTop !== this.seen) this.guard.moved();
+        if (scroller.scrollTop !== this.seen || keep?.()) this.guard.moved();
         read(scroller);
         // What the read left, also an offset it wrote: that write is no move.
         this.seen = scroller.scrollTop;
