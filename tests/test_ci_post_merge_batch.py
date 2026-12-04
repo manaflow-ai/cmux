@@ -1428,6 +1428,73 @@ class ReuseVerdictTest(unittest.TestCase):
         self.assertNotIn(70, read)
 
 
+class ReuseReadsPastTheFirstPageTest(unittest.TestCase):
+    """A probe's same-title lookup reads TITLE_LOOKBACK_HOURS back when the first page of runs held no verdict: the
+    clippy probe at 8545ac60 and its confirm round ran again 19 h after their verdicts (runs 46568280508 ...)."""
+    job = "web / Web tests (2/4)"
+    title = f"{pmb.PROBE} web web-tests at {'e' * 40}"
+
+    def args(self) -> Namespace:
+        return Namespace(mode=pmb.PROBE, manifest=str(pmb.MANIFEST), repo="o/r", branch="feat-cmux-next", sha="0" * 40,
+                         suite="web", job=self.job, only="web-tests", probe_sha="e" * 40, good="a" * 40, pieces="",
+                         confirm="", reuse="", summary=None, github_output=None)
+
+    def plan(self, first: list[dict], deeper: list[dict]) -> tuple[dict, list]:
+        out: dict = {}
+        asked: list = []
+        jobs = {9: [{"name": self.job, "status": "completed", "conclusion": "failure"}]}
+        with mock.patch.object(pmb, "list_runs", return_value=first), \
+                mock.patch.object(pmb, "list_runs_back", lambda repo, branch: asked.append(branch) or deeper), \
+                mock.patch.object(pmb, "run_jobs", lambda repo, rid: jobs.get(int(rid), [])), \
+                mock.patch.object(pmb, "write_outputs", lambda path, values: out.update(values)):
+            pmb.cmd_plan(self.args())
+        return out, asked
+
+    def page(self) -> list[dict]:
+        # A full page: the newest same-title run is a reuse run (no suite jobs, so no verdict of its own).
+        runs = [{"id": 1000 + n, "status": "completed", "display_title": f"{pmb.PROBE} web web-tests at {'f' * 40}"} for n in range(pmb.RUNS_PAGE - 1)]
+        return runs + [{"id": 500, "status": "completed", "display_title": self.title}]
+
+    def test_a_verdict_past_the_first_page_is_reused(self) -> None:
+        older = {"id": 9, "status": "completed", "display_title": self.title}
+        out, asked = self.plan(self.page(), self.page() + [older])
+        self.assertEqual((out["suites"].strip(), out["reuse"], asked), ("", "9", ["feat-cmux-next"]))
+
+    def test_a_short_first_page_reads_no_further(self) -> None:
+        out, asked = self.plan(self.page()[-3:], [])
+        self.assertEqual((out["suites"], out["reuse"], asked), (" web ", "", []))
+
+    def test_an_unreadable_deeper_read_runs_the_suite(self) -> None:
+        out: dict = {}
+
+        def refused(repo, branch):
+            raise RuntimeError("rate limited")
+
+        with mock.patch.object(pmb, "list_runs", return_value=self.page()), mock.patch.object(pmb, "list_runs_back", refused), \
+                mock.patch.object(pmb, "run_jobs", lambda repo, rid: []), mock.patch("sys.stderr"), \
+                mock.patch.object(pmb, "write_outputs", lambda path, values: out.update(values)):
+            pmb.cmd_plan(self.args())
+        self.assertEqual((out["suites"], out["reuse"]), (" web ", ""))
+
+    def test_list_runs_back_stops_at_the_cutoff(self) -> None:
+        now = pmb.parse_time("2026-12-01T08:00:00Z").timestamp()
+        stamp = lambda h: datetime.fromtimestamp(now - h * 3600, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        pages = {1: [{"id": 300 - n, "created_at": stamp(n * 0.1)} for n in range(pmb.RUNS_PAGE)],
+                 2: [{"id": 100 - n, "created_at": stamp(30 + n)} for n in range(pmb.RUNS_PAGE)],
+                 3: [{"id": 1, "created_at": stamp(200)}] * pmb.RUNS_PAGE}
+        calls: list[str] = []
+
+        def api(path, **_):
+            calls.append(path)
+            page = int(path.rpartition("&page=")[2]) if "&page=" in path else 1
+            return {"workflow_runs": pages[page]}
+
+        runs = pmb.list_runs_back("o/r", "feat", hours=48, api=api, clock=lambda: now)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(runs), 2 * pmb.RUNS_PAGE)
+        self.assertEqual(runs[0]["id"], 300)
+
+
 class JudgeProbeReadsItsOwnJobTest(unittest.TestCase):
     def test_the_origin_check_walks_back_only_to_the_probe_jobs_green(self) -> None:
         probe_job, other = "web / Web tests (2/4)", "web / web-typecheck"

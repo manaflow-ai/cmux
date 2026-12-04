@@ -574,6 +574,49 @@ def list_runs(repo: str, branch: str, api=None, before: int = 0, batches: int = 
     return out
 
 
+# A probe's same-title lookups (reusable_run, the judge's next probe, an earlier confirm round) read one page first, and
+# this far back when it held no verdict. One page is ~100 runs, about 9 h at 261 probes a day; a stuck red's bisect
+# comes back on the next day's batch runs. 11-30 08Z..12-01 08Z: 16 probes ran a suite at a commit whose same probe had
+# already given a verdict 5-34 h before (cmux-tui-spec clippy at 8545ac60 and its confirm round re-ran 18.8-19 h later,
+# runs 46568280508, 46570645757, 46573058630; rust-workspaces at 449e0480 re-ran 10 h later, run 46536336470), about
+# 1.2k runner-min a day. Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time, period."
+TITLE_LOOKBACK_HOURS = 48
+
+
+def list_runs_back(repo: str, branch: str, hours: float = TITLE_LOOKBACK_HOURS, api=None, clock=time.time) -> list[dict]:
+    """This workflow's runs on branch created in the last hours, newest first, paging at most MAX_RUNS_PAGES pages."""
+    api = api or gh_api  # looked up per call, so a test's patch of gh_api reaches it
+    cutoff = clock() - hours * 3600
+    runs: list[dict] = []
+    for page in range(1, MAX_RUNS_PAGES + 1):
+        data = api(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?branch={branch}&per_page={RUNS_PAGE}"
+                   + (f"&page={page}" if page > 1 else ""))
+        got = list((data or {}).get("workflow_runs") or [])
+        runs += got
+        try:
+            oldest = min(parse_time(r["created_at"]).timestamp() for r in got) if got else cutoff
+        except (KeyError, ValueError):
+            oldest = cutoff
+        if len(got) < RUNS_PAGE or oldest <= cutoff:
+            break
+    seen: set = set()
+    runs = [r for r in runs if not (r.get("id") in seen or seen.add(r.get("id")))]
+    runs.sort(key=lambda r: (r.get("created_at") or "", r.get("id") or 0), reverse=True)
+    return runs
+
+
+def deeper_runs(repo: str, branch: str, runs: list[dict]) -> list[dict] | None:
+    """The runs of the last TITLE_LOOKBACK_HOURS when runs is a full first page (older runs exist), else None (runs
+    already reach back to the first run). A failed read is None: the caller keeps what it had."""
+    if len(runs) < RUNS_PAGE or TITLE_LOOKBACK_HOURS <= 0:
+        return None
+    try:
+        return list_runs_back(repo, branch)
+    except RuntimeError as err:
+        print(f"earlier probe runs past the first page unreadable: {err}", file=sys.stderr)
+        return None
+
+
 def run_jobs(repo: str, run_id: int, api=None) -> list[dict]:
     api = api or gh_api  # looked up per call, so a test's patch of gh_api reaches it
     jobs: list[dict] = []
@@ -1158,6 +1201,9 @@ def reusable_run(args: argparse.Namespace, suites: dict[str, Suite]) -> tuple[st
             return suite_verdicts(run_jobs(args.repo, rid), suites), True
 
         known = known_verdict(runs, probe, jobs_of)
+        if not known:
+            more = deeper_runs(args.repo, args.branch, runs)
+            known = known_verdict(more, probe, jobs_of) if more else None
     except RuntimeError as err:
         print(f"plan: earlier probe runs unreadable, running the suite: {err}", file=sys.stderr)
         return "", ""
@@ -2150,9 +2196,10 @@ def runs_for_confirm(args: argparse.Namespace) -> list[dict]:
     if not confirm_reuse_on():
         return []
     try:
-        return list_runs(args.repo, args.branch)
+        runs = list_runs(args.repo, args.branch)
     except RuntimeError:
         return []
+    return deeper_runs(args.repo, args.branch, runs) or runs
 
 
 def earlier_confirm_round(round_: list[Probe], runs: list[dict], jobs_of, steps_of=None) -> tuple[str, str] | None:
@@ -2462,8 +2509,14 @@ def cmd_judge(args: argparse.Namespace) -> int:
         runs = list_runs(args.repo, args.branch) if step == "probe" else []
     except RuntimeError:
         runs = []
+    more: list[dict] | None = None
     for _ in range(len(commits)):  # each known verdict narrows the range, so this ends
         known = known_verdict(runs, value, jobs_of, steps_of) if step == "probe" and isinstance(value, Probe) else None
+        if not known and step == "probe" and isinstance(value, Probe) and more is None:
+            more = deeper_runs(args.repo, args.branch, runs) or []
+            if more:
+                runs = more
+                known = known_verdict(runs, value, jobs_of, steps_of)
         if not known:
             break
         summary(args.summary, f"`{value.job}` was already {known[0]} at `{value.sha[:11]}` (probe run {known[1]['id']}); not probing it again.")
