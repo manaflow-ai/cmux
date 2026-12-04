@@ -2749,7 +2749,10 @@ async fn dispatch_method(
         }
         "_acpmux/place" => Ok(super::place::place(hub, &params).await),
         // Moves a chat from the place menu (`place_set.rs`): this machine's own clients only.
-        "_acpmux/place_set" | "_acpmux/place_undo" | "_acpmux/place_get" | "_acpmux/place_cancel"
+        "_acpmux/place_set"
+        | "_acpmux/place_undo"
+        | "_acpmux/place_get"
+        | "_acpmux/place_cancel"
             if !matches!(conn.origin, Origin::Local | Origin::LocalApp) =>
         {
             Err(RpcError::invalid_params(

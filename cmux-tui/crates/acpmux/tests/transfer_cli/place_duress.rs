@@ -84,7 +84,13 @@ os.execvp('bash', ['bash', '-c', cmd])
 /// The stand-in `cmux`: `vm new --wait` answers m-fake after `vm_delay` s; `move` by `mode`:
 /// `ok`, `delay:N` (N s, then the move), `netfail:N` (N s, then the error a dropped network
 /// gives); `cloud pause-machine` ok. Each call is a line of calls.log: [unix_ms, args].
-pub(super) fn fake_cmux(dir: &Path, arrive: &Path, shim: &Path, vm_delay: f64, mode: &str) -> PathBuf {
+pub(super) fn fake_cmux(
+    dir: &Path,
+    arrive: &Path,
+    shim: &Path,
+    vm_delay: f64,
+    mode: &str,
+) -> PathBuf {
     let script = format!(
         r#"#!/usr/bin/env python3
 import json, os, subprocess, sys, time
