@@ -440,21 +440,34 @@ CMD_CANDIDATES = (("Alt_R", 0xFFEA), ("Super_L", 0xFFEB), ("Super_R", 0xFFEC), (
 
 
 def check_input(g: Guest, vnc: RFB) -> dict:
-    """Find the keysym the VNC server maps to Command: the one whose Cmd+N adds a workspace."""
+    """Find the keysym the VNC server maps to Command: the one whose Cmd+N adds a workspace.
+
+    The new workspace can land late on a busy first launch (26.3: Cmd+N with Alt_R added it after the
+    2 s the check waited, so the check failed though Alt_R was right). Each try waits up to 10 s, and a
+    workspace that shows up only when the next keysym is tried is credited to the one before it."""
     import rfb
     tried = {}
+    previous = None
     for name, sym in CMD_CANDIDATES:
         rfb.KEYSYM["cmd"] = sym
         g.refocus()
         vnc.chord("esc")
         time.sleep(0.3)
         before = workspace_count(g)
+        if previous and before > tried[previous][1] >= 0:
+            rfb.KEYSYM["cmd"] = dict(CMD_CANDIDATES)[previous]
+            return {"ok": True, "cmd_keysym": previous, "late": True, "tried": tried}
         vnc.chord("cmd+n")
-        time.sleep(2)
-        after = workspace_count(g)
+        after = before
+        for _ in range(20):
+            time.sleep(0.5)
+            after = workspace_count(g)
+            if after > before >= 0:
+                break
         tried[name] = [before, after]
         if after > before >= 0:
             return {"ok": True, "cmd_keysym": name, "tried": tried}
+        previous = name
     rfb.KEYSYM["cmd"] = 0xFFEA
     return {"ok": False, "tried": tried}
 

@@ -95,5 +95,66 @@ class FuzzVerdict(unittest.TestCase):
         self.assertIn("no palette canary", out)
 
 
+def load_fuzz():
+    """fuzz.py as a module (it imports rfb from its own folder)."""
+    sys.path.insert(0, str(FUZZ.parent))
+    try:
+        spec_ = importlib.util.spec_from_file_location("macos_matrix_fuzz", FUZZ)
+        mod = importlib.util.module_from_spec(spec_)
+        spec_.loader.exec_module(mod)
+        return mod
+    finally:
+        sys.path.remove(str(FUZZ.parent))
+
+
+class InputCheck(unittest.TestCase):
+    """26.3: Cmd+N with the right keysym added its workspace after the 2 s the check waited, so the run
+    failed its input check though Command worked. A late workspace still proves the keysym."""
+
+    def run_check(self, delay: float) -> dict:
+        fuzz = load_fuzz()
+        clock = {"t": 0.0}
+        state = {"count": 1, "due": []}
+
+        def sleep(s: float) -> None:
+            clock["t"] += s
+
+        def count(_g) -> int:
+            state["count"] += sum(1 for t in state["due"] if t <= clock["t"])
+            state["due"] = [t for t in state["due"] if t > clock["t"]]
+            return state["count"]
+
+        class Vnc:
+            def chord(self, spec_: str) -> None:
+                if spec_ == "cmd+n" and sys.modules["rfb"].KEYSYM["cmd"] == 0xFFEA:
+                    state["due"].append(clock["t"] + delay)
+
+        class Guest:
+            def refocus(self) -> None:
+                pass
+
+        real_sleep, real_count = fuzz.time.sleep, fuzz.workspace_count
+        fuzz.time.sleep, fuzz.workspace_count = sleep, count
+        try:
+            return fuzz.check_input(Guest(), Vnc())
+        finally:
+            fuzz.time.sleep, fuzz.workspace_count = real_sleep, real_count
+
+    def test_a_workspace_that_lands_after_two_seconds_passes(self) -> None:
+        r = self.run_check(3.0)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["cmd_keysym"], "Alt_R")
+
+    def test_a_workspace_seen_only_at_the_next_try_is_credited_to_the_keysym_before(self) -> None:
+        r = self.run_check(10.2)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["cmd_keysym"], "Alt_R")
+        self.assertTrue(r.get("late"), r)
+
+    def test_no_workspace_fails(self) -> None:
+        r = self.run_check(10_000.0)
+        self.assertFalse(r["ok"], r)
+
+
 if __name__ == "__main__":
     unittest.main()
