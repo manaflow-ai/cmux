@@ -56,7 +56,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
     private var presentedReport = PresentedContentReport() // what this pane last reported as presented to focus
     private(set) var appliedRecordTabs: [String] = [] // the record's tab ids at the last apply: a record that differs is a stale strip (`stripIsStale`); only a tab of that record can leave by a move (a mirror's close is a close)
     private var remapsViewedTab = false // a newly selected tab lost its attention dot: map the strip once, after the apply
-    /// Its workspace draws nothing (`WorkspaceContentController.drawsNothing`): no strip observation runs and
+    /// Its workspace draws nothing (`WorkspaceContentController.drawsNothing`): the strip's observations map nothing and
     /// no content is shown; `resume` maps the strip once and shows the selection then (PL-script A2).
     private(set) var isSuspended = false
     /// The window gives this pane's fullscreen page the whole screen (`WindowController+FullScreen`):
@@ -78,6 +78,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
     private var windowController: WindowController? { view.window?.delegate as? WindowController }
     #if DEBUG
     private(set) var debugSnapshotRuns = 0 // this pane's strip maps (`structure()`), read by tests
+    var debugTabItemMaps: Int { tabItems.mapped } // this pane's tab item maps, read by tests
     #endif
 
     /// The strip. `structure()` reads no tab field (a confirm that draws the same applies nothing); `compose` adds `tabItems`.
@@ -172,12 +173,13 @@ final class PaneController: SurfacePresenter, PresentablePane {
     func observe() {
         // One snapshot now (the first frame), tracked; the stream brings the later ones. A trigger:
         // `apply` is also called outside the stream (`syncStripFromStore`) and compares with what it applied.
-        tabItems.cancelAll() // a new record's tabs are new objects
-        guard !isSuspended else { // `resume` starts it: the strip is mapped once, when the workspace draws again
-            observation?.cancel(); observation = nil
-            return
-        }
-        let (first, later) = ObservationStream.current({ [weak self] in ObservationTrigger(self?.structure()) })
+        // A new record's tabs are new objects: `tabItems` observes them anew (it keeps a watch only for the same object).
+        guard !isSuspended else { tabItems.cancelAll(); observation?.cancel(); observation = nil; return } // `resume` starts it: the strip is mapped once, when the workspace draws again
+        // A change while parked arms nothing and ends the stream (`resume` observes anew): a cancel left its tracking registered on what it read until that changed, one more per park.
+        let (first, later) = ObservationStream.current({ [weak self] () -> ObservationTrigger<Snapshot?> in
+            guard let self, !self.isSuspended else { self?.observation = nil; return ObservationTrigger(nil) }
+            return ObservationTrigger(self.structure())
+        })
         observation?.cancel(); observation = Task { [weak self] in
             for await structure in later {
                 guard let self, let structure = structure.value else { return }
@@ -201,25 +203,25 @@ final class PaneController: SurfacePresenter, PresentablePane {
         apply(compose(structure()))
     }
 
-    /// Its workspace stopped drawing: the strip observation stops (a change marks nothing but the
-    /// store; `resume` reads it then) and no content is shown or made.
+    /// Its workspace stopped drawing: the strip's observations stay armed but map nothing (a title or busy-dot change
+    /// in a parked workspace maps no tab item; `resume` reads it then) and no content is shown or made.
     func suspend() {
         guard !isSuspended else { return }
         isSuspended = true
         syncGuestTerminal()
         stoppedDrawing(currentTabKey)
-        observation?.cancel(); observation = nil
-        tabItems.cancelAll() // a title or busy-dot change in a parked workspace maps no tab item
+        tabItems.suspend()
         services.presentation.cancel(self)
     }
 
-    /// Its workspace draws again: one strip map (the observation starts over, tracked), whose apply
-    /// shows the selection as it is now, with no page or surface made for a selection it passed.
+    /// Its workspace draws again: one strip map, whose apply shows the selection as it is now, with no page or surface made for a selection it passed.
+    /// Nothing the strip read changed while parked: its tracking is still armed, the map is untracked and maps only the changed tabs again.
     func resume() {
         guard isSuspended else { return }
         isSuspended = false
         syncGuestTerminal()
-        observe()
+        tabItems.resume()
+        if observation != nil { apply(compose(structure())) } else { observe() }
     }
 
     private func compose(_ structure: Snapshot, refresh: Bool = false) -> Snapshot {
@@ -411,10 +413,9 @@ final class PaneController: SurfacePresenter, PresentablePane {
     /// The daemon pane's controller that took this stand-in over (Cmd-N's): a create made here that lands later selects there.
     var successor: PaneController? { daemon.store.daemonPane(takingOver: pane.handle).flatMap { workspace?.pane(for: $0) } }
 
-    /// Selects the tab on `surface`, which this app just created here, once
-    /// the daemon reports it, and shows it now when it already does. An
-    /// action run without view-change permission (a CLI, script or agent
-    /// run without `focus: true`) creates the tab in the background.
+    /// Selects the tab on `surface`, which this app just created here, once the daemon reports it, and shows it now when it
+    /// already does. An action run without view-change permission (a CLI, script or agent run without `focus: true`) creates
+    /// the tab in the background.
     func selectWhenReported(surface: SurfaceID) {
         if let successor { return successor.selectWhenReported(surface: surface) }
         guard ActionRunScope.viewChangeAllowed() else { return apply(snapshot()) }
@@ -435,8 +436,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         apply(snapshot(), force: true)
     }
 
-    /// Pushes the store's current tabs into the strip now (no reset of
-    /// optimistic strip state), ahead of the next observation step.
+    /// Pushes the store's current tabs into the strip now (no reset of optimistic strip state), ahead of the next observation step.
     func syncStripFromStore() {
         if layoutFirst() { apply(snapshot()) }
     }
