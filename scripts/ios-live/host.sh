@@ -591,9 +591,12 @@ for devs in json.load(sys.stdin)["devices"].values():
     for d in devs:
         if d["name"] == sys.argv[1] and d.get("isAvailable", True): print(d["udid"], d["state"]); raise SystemExit' "$device_name"; }
 device_state() { local u s; read -r u s < <(find_udid) || true; echo "${s:-missing}"; }
-app_running() {  # the app has a live process in the device's launchd
-  bounded 20 xcrun simctl --set "$sims" spawn "$udid" launchctl list 2>/dev/null \
-    | awk -v b="UIKitApplication:$bundle_id" 'index($3, b) == 1 && $1 ~ /^[0-9]+$/ { f = 1 } END { exit !f }'
+# The app's own process on this Mac: a simulator app is a host process, so `pgrep` reads it at once. It was
+# `simctl spawn launchctl list` under a 20 s bound, which took 22 s on a slot host busy with a CI build: every
+# supervise pass read the live app as not running, reinstalled and relaunched it, and the slot's app was killed
+# every 2 to 3 minutes (20 restarts in a few hours, a person's screenshot landing on the home screen).
+app_running() {
+  pgrep -f "^$sims/$udid/data/Containers/Bundle/Application/[^/ ]+/[^/ ]+\.app/[^/ ]+( |$)" >/dev/null
 }
 # device_tree: "PID RSS_KB" of this device's launchd_sim and everything under it (every process the
 # device runs). Matched by the device's UDID in launchd_sim's arguments, so never another device's.
@@ -738,8 +741,9 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$base_root/logs/warm.log" "$self" _
 # checkout's host.sh (any call copies its own to bin/host.sh) never takes supervision away.
 plist_label=com.cmux.ios-live.supervise
 # Raise it with any change the running supervisor must pick up (slot-take installs a higher one; 1: warm keeper,
-# 2: Homebrew rustup for its FFI builds, 3: host.conf slot and warm counts).
-supervisor_version=3
+# 2: Homebrew rustup for its FFI builds, 3: host.conf slot and warm counts, 4: app_running reads the host's
+# process list, not a slow `simctl spawn`).
+supervisor_version=4
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
