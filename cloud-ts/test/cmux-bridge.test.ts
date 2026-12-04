@@ -307,7 +307,7 @@ test("prompt blocks become one text; a github: folder names the repository to cl
   expect(splitModel("sonnet")).toEqual([undefined, "sonnet"]);
 });
 
-test("a chat started in a checkout names its GitHub repository and pushed branch for the machine to clone", async () => {
+test("with folders off, a chat started in a checkout names its GitHub repository and pushed branch for the machine to clone", async () => {
   const repo = `${dir}/checkout`;
   mkdirSync(repo, { recursive: true });
   const run = (...args: string[]) => Bun.spawnSync(["git", "-C", repo, ...args], { stdout: "ignore", stderr: "ignore" });
@@ -319,7 +319,8 @@ test("a chat started in a checkout names its GitHub repository and pushed branch
   expect(gitRepoOf(repo)).toEqual({ owner: "acme", name: "paint" });
   expect(gitRepoOf(`${dir}/not-there`)).toBeUndefined();
 
-  const b = bridge();
+  // With folders on (the default) the folder itself goes: test/folders.test.ts.
+  const b = bridge({ CMUX_CLOUD_V2_FOLDERS: "off" });
   await b.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
   const { sessionId } = await b.peer.request<{ sessionId: string }>("session/new", { cwd: repo, mcpServers: [] });
   const r = await prompt(b, sessionId, "Reply with exactly: ok");

@@ -100,7 +100,7 @@ export type BringBackResult = {
   cwd: string;
 };
 
-function blobs(client: CloudClient): BlobIO {
+export function blobs(client: CloudClient): BlobIO {
   const f = client.o.fetch ?? fetch;
   const auth: Record<string, string> = client.o.token ? { authorization: `Bearer ${client.o.token}` } : {};
   return {

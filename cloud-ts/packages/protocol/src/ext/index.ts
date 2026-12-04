@@ -2,6 +2,7 @@
 export * as auth from "./auth.ts";
 export * from "./bin.ts";
 export * from "./env.ts";
+export * from "./folder.ts";
 export * from "./fs.ts";
 export * from "./github.ts";
 export * from "./host.ts";

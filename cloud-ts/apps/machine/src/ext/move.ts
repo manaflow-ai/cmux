@@ -35,7 +35,7 @@ import type { MachineApi, MachineExt } from "./types.ts";
 type ChatState = { root: string; cwd: string; agent: AgentKind; agentSessionId: string };
 
 /** Chunks travel over HTTP to the control plane this machine is linked to, with its link token. */
-function controlBlobs(): BlobIO {
+export function controlBlobs(): BlobIO {
   const u = new URL(process.env.CLOUD_TS_CONTROL ?? "");
   const base = `${u.protocol === "wss:" ? "https:" : "http:"}//${u.host}/v1/move/machine`;
   const q = `machine=${encodeURIComponent(process.env.CLOUD_TS_MACHINE_ID ?? "")}&token=${encodeURIComponent(process.env.CLOUD_TS_MACHINE_TOKEN ?? "")}`;

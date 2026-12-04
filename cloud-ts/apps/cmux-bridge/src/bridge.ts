@@ -21,6 +21,7 @@ import { SIZES } from "@cloud-ts/protocol";
 import { type AccountAuth, accountAuth } from "./auth.ts";
 import type { LocalChats } from "./acpmux.ts";
 import { type ExtSession, Extras } from "./extras.ts";
+import { bringsFolder, folderStart } from "./folders.ts";
 import { type Json, RpcError, type RpcPeer } from "./rpc.ts";
 import { type SessionRecord, SessionStore } from "./state.ts";
 
@@ -282,9 +283,9 @@ export class Bridge {
       mode: "default",
       size: this.o.size,
       cwd,
-      // The chat's folder on this computer names what the machine clones: the folder itself is
-      // not copied (docs/composer-integration.md, "needs from v2").
-      repo: repoOf(cwd) ?? gitRepoOf(cwd),
+      // A folder on this computer goes to the machine with the start (folders.ts); with that off,
+      // a GitHub checkout names the repository the machine clones.
+      repo: repoOf(cwd) ?? (bringsFolder(cwd, this.o.env ?? process.env) ? undefined : gitRepoOf(cwd)),
       createdAt: Date.now(),
     };
     this.store.put(id, rec);
@@ -523,6 +524,7 @@ export class Bridge {
       await this.extras.beforePrompt(s as ExtSession);
       if (!s.threadId) {
         const extra = await this.extras.startFields(s as ExtSession);
+        const folder = !s.repo && bringsFolder(s.cwd, this.o.env ?? process.env) ? await folderStart(this.client, s.cwd, (l) => this.log(l)) : undefined;
         const req: CreateThreadRequest = {
           prompt: text,
           agent: s.agent,
@@ -534,11 +536,13 @@ export class Bridge {
           ...(content.length ? { content } : {}),
           ...(s.config && Object.keys(s.config).length ? { config: s.config } : {}),
           ...(s.repo ? { repo: s.repo } : {}),
+          ...(folder ? { folder: folder.field } : {}),
           // The chat's own id: another computer, or this one without its state file, finds the thread by it.
           clientRef: s.id,
           ...extra,
         };
         const thread = await this.client.createThread(req);
+        folder?.send();
         this.extras.started(thread, extra);
         s.threadId = thread.id;
         s.thread = thread;
