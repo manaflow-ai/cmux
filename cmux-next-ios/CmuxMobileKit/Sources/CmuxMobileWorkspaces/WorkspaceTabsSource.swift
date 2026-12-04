@@ -1179,7 +1179,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     private func dropLocalBrowser(_ id: String) {
-        browsers.removeValue(forKey: id)?.tearDown()
+        browsers.removeValue(forKey: id)?.pause()
     }
 
     /// A browser tab opened here (+NewTabNow): its page, blank, ready for an address.
