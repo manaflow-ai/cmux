@@ -104,8 +104,15 @@ struct WorkspaceTabPage: View {
         let context = context
         let tabID = tabID
         let ended = source.showsEndedShell(tab)
-        let restart: (@MainActor () async -> Void)? = ended && source.canEditTabs
-            ? { [weak source] in await source?.restartShell(tabID) } : nil
+        // Spelled as a statement body: Xcode 27.2 types a single-expression closure in a ternary
+        // as `() async -> ()?` and refuses it here.
+        var restart: (@MainActor () async -> Void)?
+        if ended, source.canEditTabs {
+            restart = { [weak source] in
+                guard let source else { return }
+                await source.restartShell(tabID)
+            }
+        }
         return TerminalTabContext(safeAreaInsets: context.safeAreaInsets, isInteractive: context.isInteractive,
                                   isZoomGestureActive: context.isZoomGestureActive,
                                   reportScroll: { context.reportScroll(fingerDelta: $0) },
