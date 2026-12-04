@@ -28,4 +28,5 @@ assert n == 1, "Package.swift appFFI block not found"
 open(p, "w").write(new)
 PY
 echo "proof: Package.swift links ProofFFI/CCmuxAppFFI.xcframework (universal)"
+[[ "${1:-}" == --prep-only ]] && exit 0
 exec "$repo_root/scripts/cmux-next/check-release-compile.sh" --archs x86_64

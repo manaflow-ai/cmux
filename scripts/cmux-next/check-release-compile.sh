@@ -64,6 +64,10 @@ if [[ "${1:-}" == --archs ]]; then
   esac
   shift 2
 fi
+if [[ "$archs" == x86_64 ]]; then
+  # PROOF ONLY (branch lane/app-ffi-universal-proof): link against a locally built universal app FFI.
+  bash "$repo_root/scripts/cmux-next/proof-x86-release-compile.sh" --prep-only
+fi
 swift_other_flags='$(inherited)'
 bench_label=''
 size_opt_settings=()
