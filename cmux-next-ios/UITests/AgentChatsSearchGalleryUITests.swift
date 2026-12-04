@@ -98,6 +98,9 @@ final class AgentChatsSearchGalleryUITests: XCTestCase {
         if row(app, "seed-09999").waitForExistence(timeout: 15) {
             type(app, "kumquat")
             shot(app, "failed", look, when: any(app, "agentChats.searchFailed"), &missing)
+            // Rows held match "startup": they stay, the Mac's words close above them (the rows' header).
+            type(app, "startup")
+            shot(app, "failed-rows", look, when: any(app, "agentChats.searchFailed"), &missing)
         } else {
             missing.append("searchfail")
         }

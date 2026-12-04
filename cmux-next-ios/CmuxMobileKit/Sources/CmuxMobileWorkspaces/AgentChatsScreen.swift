@@ -805,14 +805,27 @@ struct AgentChatsList: View {
             // The kept rows show while the Mac's newest page loads (a pull to refresh has its own), and
             // while the Mac the search asks can't be reached or refused the search. The line is the rows'
             // section header, not a row: it sits a header's spacing under the search field, and the
-            // rows' rounded group starts at the first chat (a row above it made a tall gap and squared
-            // the group's top corners, Aziz 2026-12-04).
+            // rows' rounded group starts at the first chat (a row above it, or the search's failure after
+            // the rows, made a tall gap and squared the group's top corners, Aziz 2026-12-04).
             Section {
                 ForEach(rows) { chat in
                     row(chat)
                 }
             } header: {
-                if model.refreshing || reconnecting {
+                if case .failed(let message) = end, !rows.isEmpty {
+                    // The rows held that match stay; the Mac's own answer failed (no rows: the overlay).
+                    VStack(spacing: 8) {
+                        Text(message)
+                            .font(.footnote)
+                            .foregroundStyle(theme.colors.label2.color)
+                            .multilineTextAlignment(.center)
+                        RetryButton("Try Again", style: .inline) { await model.searchOnMac(refresh: true) }
+                            .accessibilityIdentifier("agentChats.searchRetry")
+                    }
+                    .frame(maxWidth: .infinity)
+                    .textCase(nil)
+                    .accessibilityIdentifier("agentChats.searchFailed")
+                } else if model.refreshing || reconnecting {
                     ListStatusRow(stale ? .stale : reconnecting ? .reconnecting : .updating)
                         .accessibilityIdentifier(stale ? "agentChats.stale" : reconnecting ? "agentChats.reconnecting" : "agentChats.updating")
                 }
@@ -845,21 +858,6 @@ struct AgentChatsList: View {
                         .accessibilityElement()
                         .accessibilityLabel("Searching")
                         .accessibilityIdentifier("agentChats.searching")
-                }
-            case .failed(let message) where !rows.isEmpty:
-                // The rows held that match stay; the Mac's own answer failed (no rows: the overlay).
-                Section {
-                    VStack(spacing: 8) {
-                        Text(message)
-                            .font(.footnote)
-                            .foregroundStyle(theme.colors.label2.color)
-                            .multilineTextAlignment(.center)
-                        RetryButton("Try Again", style: .inline) { await model.searchOnMac(refresh: true) }
-                            .accessibilityIdentifier("agentChats.searchRetry")
-                    }
-                    .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
-                    .accessibilityIdentifier("agentChats.searchFailed")
                 }
             case .end, .waiting, .failed:
                 EmptyView()
