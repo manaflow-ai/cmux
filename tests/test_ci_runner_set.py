@@ -39,6 +39,10 @@ INPUT = re.compile(r"^inputs\.[A-Za-z0-9_-]+$")
 # The persistent Linux pool's label (cmux-linux): a runner group, not one size, so naming it
 # literally is reading the pool. Only this exact label; any other literal still fails.
 POOL_LABELS = frozenset({"'cmux-linux'"})
+# The same pool narrowed by capability labels (cmux-has-*): the Docker service-container jobs ask for
+# fromJSON('["cmux-linux","cmux-has-netem"]') so only a pool VM with Docker starts them (cmux#73705).
+# Still the pool, not one size; any label but cmux-linux plus cmux-has-* still fails.
+POOL_WITH_CAPABILITY = re.compile(r"""^fromJSON\('\[\s*"cmux-linux"(?:\s*,\s*"cmux-has-[a-z0-9-]+")+\s*\]'\)$""")
 POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*\)\.([A-Za-z0-9_]+)")
 
 # workflow file -> (why it is not on a pool yet, its jobs that still name only literals)
@@ -319,7 +323,7 @@ def has_live_source(expression: str) -> bool:
         value = terms[-1]
         if value.startswith("(") and value.endswith(")") and has_live_source(value[1:-1]):
             return True
-        if LIVE.match(value) or value in POOL_LABELS:
+        if LIVE.match(value) or value in POOL_LABELS or POOL_WITH_CAPABILITY.match(value):
             return True
         if INPUT.match(value) and len(terms) == 1 and index == len(alternatives) - 1:
             return True
@@ -385,10 +389,13 @@ class RuleTests(unittest.TestCase):
             fork + "'cmux-linux'",
             fork + "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
                    "github.repository && 'blacksmith-4vcpu-ubuntu-2404' || 'cmux-linux'",
+            fork + "fromJSON('[\"cmux-linux\",\"cmux-has-netem\"]')",
         ):
             with self.subTest(expression=expression):
                 self.assertTrue(runs_on_is_live("${{ " + expression + " }}"))
         self.assertTrue(runs_on_is_live({"group": "linux"}))
+        self.assertFalse(runs_on_is_live("${{ fromJSON('[\"blacksmith-4vcpu-ubuntu-2404\",\"cmux-has-netem\"]') }}"))
+        self.assertFalse(runs_on_is_live("${{ fromJSON('[\"cmux-linux\",\"blacksmith-4vcpu-ubuntu-2404\"]') }}"))
 
 
 class WorkflowTests(unittest.TestCase):
