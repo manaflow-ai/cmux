@@ -1051,8 +1051,11 @@ async fn chat_steps(
         );
         return Err(());
     }
+    // AutoCloud: only a login file made on the machine counts, not a token the launch handed in.
+    let file_only =
+        if acpmux::placement::auto_cloud_on() { "CMUX_AGENT_LOGIN_FILE_ONLY=1 " } else { "" };
     let own = exec
-        .run(". /etc/cmux/agent-auth.sh >/dev/null 2>&1 && HOME=/home/cmux cmux_agent_has_own_login claude && echo own-login", 60_000)
+        .run(&format!(". /etc/cmux/agent-auth.sh >/dev/null 2>&1 && HOME=/home/cmux {file_only}cmux_agent_has_own_login claude && echo own-login"), 60_000)
         .await
         .map(|r| r.stdout.contains("own-login"))
         .unwrap_or(false);

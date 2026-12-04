@@ -1137,6 +1137,9 @@ fn read_login(
     let unreadable = || refused_login(login::Refusal::Unreadable);
     read.map_err(|_| unreadable())?;
     let login = login::read(&bytes).map_err(refused_login)?;
+    // AutoCloud: a plan login is made on the machine, never sent with the move.
+    let policy = acpmux::autocloud_login::Policy::now();
+    login::keep_on_machine(&login, |name| policy.refuses_variable(name)).map_err(refused_login)?;
     let selection: Selection = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
     if let Some(binding) = &selection.connection
         && !selection.consent.as_ref().is_some_and(|consent| {

@@ -16,7 +16,9 @@ fn a_logins_debug_and_every_refusal_never_hold_the_value() {
     let shown = format!("{login:?}");
     assert!(shown.contains("CLAUDE_CODE_OAUTH_TOKEN"), "{shown}");
     assert!(!shown.contains(TOKEN), "{shown}");
-    for refusal in [Refusal::Unreadable, Refusal::NotOwner, Refusal::Outdated] {
+    for refusal in
+        [Refusal::Unreadable, Refusal::NotOwner, Refusal::Outdated, Refusal::SignInOnMachine]
+    {
         assert!(!refusal.message().contains(TOKEN));
         assert!(!refusal.code().contains(TOKEN));
     }
@@ -63,4 +65,18 @@ fn only_the_owners_machine_with_the_capability_takes_the_login() {
 #[test]
 fn the_capability_is_the_daemons() {
     assert_eq!(CAPABILITY, "agent-transfer-credentials-v1");
+}
+
+#[test]
+fn a_plan_login_the_policy_keeps_on_the_machine_is_refused_by_name() {
+    let stdin = format!(r#"{{"env":{{"CLAUDE_CODE_OAUTH_TOKEN":"{TOKEN}"}}}}"#);
+    let login = read(stdin.as_bytes()).expect("a login");
+    assert_eq!(login.names().collect::<Vec<_>>(), ["CLAUDE_CODE_OAUTH_TOKEN"]);
+    let plans = |name: &str| name == "CLAUDE_CODE_OAUTH_TOKEN";
+    assert_eq!(keep_on_machine(&login, plans), Err(Refusal::SignInOnMachine));
+    // Policy off: nothing refused.
+    assert_eq!(keep_on_machine(&login, |_| false), Ok(()));
+    let key = read(br#"{"env":{"ANTHROPIC_API_KEY":"k"}}"#).expect("a key");
+    assert_eq!(keep_on_machine(&key, plans), Ok(()));
+    assert_eq!(Refusal::SignInOnMachine.side(), None);
 }

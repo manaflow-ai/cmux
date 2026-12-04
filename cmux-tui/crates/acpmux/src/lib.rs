@@ -48,6 +48,7 @@ pub mod author;
 /// Auto mode: a chat keeps running in the Cloud when the laptop goes away (`auto_session/`).
 pub mod auto_session;
 pub mod autocloud_enroll;
+pub mod autocloud_login;
 /// One budget and background priority for the agent CLIs the daemon starts unasked.
 pub mod background_cli;
 pub mod beads;

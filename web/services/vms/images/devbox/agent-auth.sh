@@ -53,7 +53,15 @@ cmux_agent_own_login_allowed() {
 #   codex     `codex login` (ChatGPT tokens or an API key) in auth.json, or
 #             CODEX_API_KEY
 #   opencode  any provider credential from `opencode auth login`
+#
+# CMUX_AGENT_LOGIN_FILE_ONLY=1 (AutoCloud's check, cloud.autoCloud): only a
+# login file the agent's own sign-in made on this machine counts, never a
+# token in the env or in settings, which the launch could have handed in.
 cmux_agent_has_own_login() {
+  if [ "${CMUX_AGENT_LOGIN_FILE_ONLY-}" = 1 ]; then
+    cmux_agent_has_own_login_file "$1"
+    return
+  fi
   case "$1" in
     claude)
       [ -n "${CLAUDE_CODE_OAUTH_TOKEN-}" ] && return 0
@@ -94,6 +102,30 @@ sys.exit(0 if isinstance(auth, dict) and auth else 1)
 ' "$cmux_aa_login" 2>/dev/null
       ;;
     *) return 1 ;;
+  esac
+}
+
+# 0 when <agent>'s own sign-in left its login file on this machine (the
+# file half of cmux_agent_has_own_login; acpmux's agent_login::signed_in_at).
+cmux_agent_has_own_login_file() {
+  case "$1" in
+    claude)
+      cmux_aa_login="${CLAUDE_CONFIG_DIR:-${HOME:-/root}/.claude}/.credentials.json"
+      [ -f "$cmux_aa_login" ] && grep -q '"claudeAiOauth"' "$cmux_aa_login" 2>/dev/null
+      ;;
+    codex)
+      cmux_aa_login="${CODEX_HOME:-${HOME:-/root}/.codex}/auth.json"
+      [ -f "$cmux_aa_login" ] && python3 -c '
+import json, sys
+try:
+    auth = json.load(open(sys.argv[1]))
+except Exception:
+    sys.exit(1)
+tokens = auth.get("tokens") if isinstance(auth, dict) else None
+sys.exit(0 if isinstance(tokens, dict) and tokens else 1)
+' "$cmux_aa_login" 2>/dev/null
+      ;;
+    *) CMUX_AGENT_LOGIN_FILE_ONLY= cmux_agent_has_own_login "$1" ;;
   esac
 }
 

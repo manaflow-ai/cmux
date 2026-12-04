@@ -1324,6 +1324,34 @@ async fn claude_token_begin_and_wait_add_a_connection_by_reference_only() {
 }
 
 #[test]
+fn autocloud_keeps_mac_held_subscription_logins_off_cloud_machines() {
+    use crate::autocloud_login::Policy;
+    let fresh = || {
+        vec![
+            conn("claude", "claude-token", true, &[]),
+            conn("chatgpt", "chatgpt-plan", true, &[]),
+            conn("openai-key", "api-key", true, &[]),
+        ]
+    };
+    // AutoCloud off (the default) and the Mac-login opt-in: unchanged.
+    for policy in [Policy::default(), Policy { auto_cloud: true, mac_login: true }] {
+        let mut list = fresh();
+        keep_subscriptions_on_vm(&mut list, policy);
+        assert!(list.iter().all(|c| c.serves_cloud && c.can_serve_cloud), "{policy:?}");
+    }
+    // AutoCloud on: neither plan serves (or can serve) Cloud, so the start and the move fall
+    // through to the VM's own sign-in; the key and local use are untouched.
+    let mut list = fresh();
+    keep_subscriptions_on_vm(&mut list, Policy { auto_cloud: true, mac_login: false });
+    for c in &list {
+        let plan = c.kind != "api-key";
+        assert_eq!(c.serves_cloud, !plan, "{}", c.id);
+        assert_eq!(c.can_serve_cloud, !plan, "{}", c.id);
+        assert!(c.enabled && c.signed_in, "{} still serves local chats", c.id);
+    }
+}
+
+#[test]
 fn antigravity_sign_in_lists_antigravity_not_gemini_cli() {
     let row = |id: &str| conn(id, "native-login", true, &[]);
     let ids = |rows: Vec<Connection>| rows.into_iter().map(|r| r.id).collect::<Vec<_>>();

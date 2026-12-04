@@ -521,6 +521,30 @@ fn list(
     b: &Bindings,
     sources: &ProfileSources,
 ) -> Vec<Connection> {
+    let mut out = listed(dir, home, b, sources);
+    keep_subscriptions_on_vm(&mut out, crate::autocloud_login::Policy::now());
+    out
+}
+
+/// With AutoCloud on, a subscription login is made on the agent VM by the provider's own
+/// sign-in, so a Mac-held one serves no Cloud chat ([`crate::autocloud_login`]): a Cloud start
+/// or move finds none and the VM shows its sign-in card. It still serves local chats.
+pub(super) fn keep_subscriptions_on_vm(
+    list: &mut [Connection],
+    policy: crate::autocloud_login::Policy,
+) {
+    for c in list.iter_mut().filter(|c| policy.keeps_from_cloud(c.kind)) {
+        c.serves_cloud = false;
+        c.can_serve_cloud = false;
+    }
+}
+
+fn listed(
+    dir: Option<&Path>,
+    home: &Path,
+    b: &Bindings,
+    sources: &ProfileSources,
+) -> Vec<Connection> {
     let mut out = Vec::new();
     if let Ok(codex) = routes::find(dir, routes::CODEX_LOGIN_ROUTE_ID) {
         let folder = codex
