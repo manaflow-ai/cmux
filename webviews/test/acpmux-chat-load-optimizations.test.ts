@@ -428,6 +428,16 @@ class FakeDaemon {
       }
       return reply({});
     }
+    if (req.method === "_acpmux/peer_snapshot") {
+      return reply({
+        peer: "cloud-1",
+        sessionId: req.params?.sessionId,
+        stale: false,
+        events: this.sessions.get(String(req.params?.sessionId ?? ""))?.events.slice(0, 8) ?? [],
+        lastSeq: 8,
+        generation: START,
+      });
+    }
     return reply({});
   }
 
@@ -963,6 +973,221 @@ test("scrolling up while landNewestTail RPC is in flight aborts the tail jump an
   expect(scrolled).toBe(true);
   // Turn 1 must STILL be preserved because scroll-up aborted the tail jump!
   expect(hasAnswer(latest, 1)).toBe(true);
+});
+
+test("landNewestTail ignores stale skipped-range status, clears asks on turn_result without decisions, and emits no mid-rebuild permission snapshot", async () => {
+  const daemon = new FakeDaemon();
+  daemon.addSession("chat-cancel", 3, 20_000);
+  let latest: AcpmuxSnapshot | undefined;
+  let midRebuildPermEmits = 0;
+  let trackMidRebuild = false;
+  const client = await AcpmuxDirectClient.connect(
+    {
+      protocolVersion: 1,
+      transport: "acpmux-websocket",
+      endpoint: "ws://127.0.0.1/",
+      token: "t",
+      sessionId: "chat-cancel",
+    },
+    (snap) => {
+      if (snap.type !== "snapshot") return;
+      latest = snap;
+      if (trackMidRebuild && snap.connection === "permission") midRebuildPermEmits += 1;
+    },
+    undefined,
+    () => daemon as unknown as WebSocket,
+  );
+  liveClients.push(client);
+  await until(() => hasAnswer(latest, 3), "initial chat-cancel open");
+  // Open pre-gap permission, secret, and queued prompt on turn 3.
+  const permAsk = daemon.pushRaw("chat-cancel", "mux", "permission_request", {
+    permissionId: "perm-cancelled",
+    request: {
+      toolCall: { toolCallId: "tc-c", title: "run" },
+      options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }],
+    },
+  });
+  const secAsk = daemon.pushRaw("chat-cancel", "mux", "secret_request", {
+    secretId: "sec-cancelled",
+    name: "TOKEN",
+    reason: "test",
+  });
+  const qDispatched = daemon.pushRaw("chat-cancel", "mux", "queued", { promptId: "p-4", text: "Prompt 4" });
+  daemon.notify("_acpmux/event", permAsk);
+  daemon.notify("_acpmux/event", secAsk);
+  daemon.notify("_acpmux/event", qDispatched);
+  await until(
+    () =>
+      latest?.permission?.permissionId === "perm-cancelled" &&
+      latest?.secret?.secretId === "sec-cancelled" &&
+      latest?.queue.some((q) => q.id === "p-4"),
+    "pre-gap asks set",
+  );
+  client.setFollowing(true);
+
+  hidden = true;
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", phase: "start", sessionIds: ["chat-cancel"] });
+  await tick();
+
+  // Turn 3 ends via turn_result WITHOUT permission_decision or secret_decision (daemon cancel_pending_*),
+  // AND a stale `"status": "running"` record sits in the skipped range while the chat finishes idle.
+  daemon.pushRaw("chat-cancel", "mux", "turn_result", { turnId: "t-3", status: "cancelled" });
+  daemon.pushRaw("chat-cancel", "mux", "status", { status: "running" });
+  daemon.appendTurns("chat-cancel", 24, false, 20_000);
+  // Final turn inside the newest tail has an answered permission_request + permission_decision:
+  // rebuild must NOT emit an intermediate `"permission"` snapshot mid-rebuild!
+  daemon.pushRaw("chat-cancel", "mux", "user_message", { promptId: "p-28", text: "Prompt 28" });
+  daemon.pushRaw("chat-cancel", "mux", "turn_started", { turnId: "t-28" });
+  daemon.pushRaw("chat-cancel", "mux", "permission_request", {
+    permissionId: "perm-in-tail",
+    request: {
+      toolCall: { toolCallId: "tc-28", title: "check" },
+      options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }],
+    },
+  });
+  daemon.pushRaw("chat-cancel", "mux", "permission_decision", {
+    permissionId: "perm-in-tail",
+    outcome: { outcome: "selected", optionId: "allow" },
+  });
+  daemon.pushRaw("chat-cancel", "in", "agent_message_chunk", {
+    method: "session/update",
+    params: {
+      sessionId: "chat-cancel",
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        messageId: "m-28",
+        content: { type: "text", text: "Answer 28." },
+      },
+    },
+  });
+  daemon.pushRaw("chat-cancel", "mux", "turn_result", { turnId: "t-28", status: "completed" });
+
+  trackMidRebuild = true;
+  hidden = false;
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", dropped: 210, sessionIds: ["chat-cancel"] });
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+
+  await until(() => hasAnswer(latest, 28), "landNewestTail landed turn 28");
+  expect(latest?.isWorking).toBe(false);
+  expect(latest?.permission).toBeUndefined();
+  expect(latest?.secret).toBeUndefined();
+  // p-4 was dispatched by user_message (no dequeued record) -> cleared from queue.
+  expect(latest?.queue).toEqual([]);
+  // Zero intermediate `"permission"` snapshots emitted mid-rebuild!
+  expect(midRebuildPermEmits).toBe(0);
+});
+
+test("fetchMissedEvents does not retry jumpToNewestTail on subsequent forward pages after fetchSkippedMux falls back", async () => {
+  const daemon = new FakeDaemon();
+  daemon.addSession("chat-fb", 3, 2500);
+  let latest: AcpmuxSnapshot | undefined;
+  const client = await AcpmuxDirectClient.connect(
+    {
+      protocolVersion: 1,
+      transport: "acpmux-websocket",
+      endpoint: "ws://127.0.0.1/",
+      token: "t",
+      sessionId: "chat-fb",
+    },
+    (snap) => {
+      if (snap.type === "snapshot") latest = snap;
+    },
+    undefined,
+    () => daemon as unknown as WebSocket,
+  );
+  liveClients.push(client);
+  await until(() => hasAnswer(latest, 3), "initial open");
+  client.setFollowing(true);
+
+  hidden = true;
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", phase: "start", sessionIds: ["chat-fb"] });
+  await tick();
+  // Enough turns (> HELD_RECORDS = 1000 records, > 2 MiB) that forward catch-up takes multiple
+  // 1 MiB pages with `observedEnd - next > HELD_RECORDS` after page 1.
+  daemon.appendTurns("chat-fb", 220, false, 4000);
+
+  // Force `fetchSkippedMux` (`kinds: ["mux"]`) to stall/exceed cap so `landNewestTail` falls back once.
+  daemon.overrideEvents = (params) => {
+    if (Array.isArray(params?.kinds) && params.kinds.length === 1 && params.kinds[0] === "mux") {
+      return { events: [], hasMore: true, lastSeq: daemon.sessions.get("chat-fb")!.events.at(-1)!.seq };
+    }
+    return undefined;
+  };
+  const before = daemon.asked.length;
+  hidden = false;
+  daemon.notify("_acpmux/lagged", { reason: "host_hidden", dropped: 1760, sessionIds: ["chat-fb"] });
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+
+  await until(() => hasAnswer(latest, 223), "forward fallback completed through turn 223");
+  const asks = daemon.asked.slice(before).filter((m) => m.method === "_acpmux/events");
+  const forwardPages = asks.filter((m) => typeof m.params?.afterSeq === "number" && m.params?.beforeSeq === undefined);
+  const jumpToNewestTailCalls = asks.filter(
+    (m) => m.params?.beforeSeq === Number.MAX_SAFE_INTEGER && m.params?.afterSeq === undefined,
+  );
+  const muxCalls = asks.filter((m) => Array.isArray(m.params?.kinds) && m.params.kinds[0] === "mux");
+  // Genuinely ran multiple forward pages past HELD_RECORDS, with ZERO repeated jumpToNewestTail / fetchSkippedMux calls!
+  expect(forwardPages.length).toBeGreaterThanOrEqual(2);
+  expect(jumpToNewestTailCalls.length).toBe(0);
+  expect(muxCalls.length).toBe(1);
+});
+
+test("cold-tab selectOnce skips drawPeerCopy flash when readHostTail returns a stale tail for an online peer", async () => {
+  const daemon = new FakeDaemon();
+  daemon.addSession("peer-online", 3);
+  daemon.addSession("peer-other", 2);
+  const oldPeerEvents = [...daemon.sessions.get("peer-online")!.events];
+  const oldPeerSummary = daemon.summary("peer-online");
+  // Mark peer-online as an online remote peer and advance it 20 turns ahead of the host-cached tail.
+  daemon.appendTurns("peer-online", 20, false);
+  const origSummary = daemon.summary.bind(daemon);
+  daemon.summary = (id: string) => ({
+    ...origSummary(id),
+    ...(id === "peer-online" ? { peer: "cloud-1", stale: false } : {}),
+  });
+
+  // Expose host cache returning the stale 3-turn tail from another tab.
+  (dom.window as unknown as Record<string, unknown>).cmuxAcpmuxActions = {
+    "chat.tail.get": async (params: Record<string, unknown>) =>
+      params.sessionId === "peer-online"
+        ? {
+            events: oldPeerEvents,
+            summary: { ...oldPeerSummary, peer: "cloud-1" },
+            historyExhausted: true,
+            queue: [],
+            configSeq: 0,
+            usageFromSeq: 0,
+          }
+        : null,
+  };
+  try {
+    let latest: AcpmuxSnapshot | undefined;
+    const client = await AcpmuxDirectClient.connect(
+      {
+        protocolVersion: 1,
+        transport: "acpmux-websocket",
+        endpoint: "ws://127.0.0.1/",
+        token: "t",
+        sessionId: "peer-other",
+      },
+      (snap) => {
+        if (snap.type === "snapshot") latest = snap;
+      },
+      undefined,
+      () => daemon as unknown as WebSocket,
+    );
+    liveClients.push(client);
+    await until(() => hasAnswer(latest, 2), "initial peer-other open");
+
+    const before = daemon.asked.length;
+    await client.select("peer-online");
+    await until(() => latest?.sessionId === "peer-online" && hasAnswer(latest, 23), "fresh peer-online attached");
+    const peerSnapshots = daemon.asked.slice(before).filter((m) => m.method === "_acpmux/peer_snapshot");
+    expect(peerSnapshots.length).toBe(0);
+  } finally {
+    delete (dom.window as unknown as Record<string, unknown>).cmuxAcpmuxActions;
+  }
 });
 
 test("hidden-tab return merges small gaps seamlessly without dropping held history, and never tail-jumps while scrolled up", async () => {
