@@ -4,7 +4,8 @@
 //!
 //! ```text
 //! cmux dev stress-mock seed   --tag TAG [--count 500] [--groups 8] [--mock PATH] [--speed 1]
-//!                             [--approval-timeout 120] [--seed N] [--json]
+//!                             [--approval-timeout 120] [--seed N] [--terminals 0] [--browsers 0]
+//!                             [--json]
 //! cmux dev stress-mock run    --tag TAG [--rate 2] [--active 80] [--seconds N]
 //! cmux dev stress-mock status --tag TAG [--json]
 //! cmux dev stress-mock clear  --tag TAG [--json]
@@ -14,9 +15,13 @@
 //! own folder, read by no other build; a `codex.toml` it had is set aside until `clear`), so nothing
 //! above acpmux can tell it from Codex, then
 //! makes COUNT chats on it, each in its own background workspace spread over GROUPS sidebar groups
-//! (`agent.openSessionWorkspace`, never focused). `run` keeps sending prompts to idle chats at RATE
-//! turns a second, at most ACTIVE at once, so turns start and end at random; Ctrl-C stops it. `clear`
-//! closes the workspaces, ends their chats and gives the build its Codex back. The made state is in
+//! (`agent.openSessionWorkspace`, never focused); `--terminals` and `--browsers` add that many
+//! workspaces beside them, each a terminal that keeps drawing (`top`, `vm_stat`, a build log) or
+//! a browser tab on a public page, in the same groups. `run` keeps sending prompts to idle chats at RATE
+//! turns a second, at most ACTIVE at once, so turns start and end at random; Ctrl-C stops it. When
+//! the DEV app is replaced and relaunched (a new DEV build), `run` connects again and goes on. `clear`
+//! closes the workspaces (the terminals and pages too), ends their chats and gives the build its
+//! Codex back. The made state is in
 //! `<ACPMUX_HOME>/stress-mock/state.json`.
 //!
 //! Only a tagged DEV build is a target (`--tag`): NIGHTLY, release, RC and an untagged DEV build are
@@ -36,11 +41,12 @@ use serde_json::{Value, json};
 
 use super::GlobalArgs;
 use super::surface::Surface;
-use plan::{PROFILE, Seat};
+use plan::{Extra, PROFILE, Seat, Shows};
 use target::Target;
 
 const USAGE: &str = "usage: cmux dev stress-mock seed|run|status|clear --tag TAG [options]
   seed    --count N (500) --groups N (8) --mock PATH --speed X (1) --approval-timeout S (120) --seed N (1)
+          --terminals N (0) --browsers N (0): busy terminals and live pages beside the chats
   run     --rate TURNS_PER_SECOND (2) --active N (80) --seconds N (until Ctrl-C)
   status, clear
   every command takes --json";
@@ -73,6 +79,8 @@ struct Options {
     rate: f64,
     active: usize,
     seconds: Option<u64>,
+    terminals: usize,
+    browsers: usize,
     json: bool,
 }
 
@@ -94,6 +102,8 @@ impl Options {
             rate: 2.0,
             active: 80,
             seconds: None,
+            terminals: 0,
+            browsers: 0,
             json: false,
         };
         let mut it = flags.iter();
@@ -116,6 +126,8 @@ impl Options {
                 "--rate" => o.rate = num(value).filter(|n| *n > 0.0).ok_or_else(bad)?,
                 "--active" => o.active = value.parse().map_err(|_| bad())?,
                 "--seconds" => o.seconds = Some(value.parse().map_err(|_| bad())?),
+                "--terminals" => o.terminals = value.parse().map_err(|_| bad())?,
+                "--browsers" => o.browsers = value.parse().map_err(|_| bad())?,
                 _ => return Err(format!("unknown flag {flag}")),
             }
         }
@@ -123,6 +135,9 @@ impl Options {
             return Err(
                 "--tag is required: the tagged DEV build to load (e.g. --tag ios-next)".into()
             );
+        }
+        if o.terminals > 200 || o.browsers > 100 {
+            return Err("--terminals is at most 200 and --browsers at most 100".into());
         }
         if o.count > 4000 {
             return Err("--count is at most 4000 (acpmux keeps at most 4096 sessions)".into());
@@ -188,6 +203,9 @@ struct State {
     tag: String,
     mock: String,
     seats: Vec<Seat>,
+    /// The terminals and pages beside the chats.
+    #[serde(default)]
+    extras: Vec<Extra>,
 }
 
 fn load_state(target: &Target) -> State {
@@ -277,12 +295,35 @@ async fn seed(o: &Options, target: &Target) -> Result<Value, String> {
         }
     }
     save_state(target, &state)?;
-    let failures = failures.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut failures = failures.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // The terminals and pages, after the chats so their groups exist.
+    for extra in plan::extras(o.terminals, o.browsers, o.groups) {
+        if !state.extras.iter().any(|e| e.name == extra.name) {
+            state.extras.push(extra);
+        }
+    }
+    let mut extras_made = 0;
+    for i in 0..state.extras.len() {
+        if state.extras[i].key.is_some() {
+            continue;
+        }
+        let (t, extra) = (target.clone(), state.extras[i].clone());
+        match tokio::task::spawn_blocking(move || open_extra(&t, &extra)).await {
+            Ok(Ok(key)) => {
+                state.extras[i].key = Some(key);
+                extras_made += 1;
+            }
+            Ok(Err(e)) => failures.push(e),
+            Err(e) => failures.push(e.to_string()),
+        }
+    }
+    save_state(target, &state)?;
     let live = state.seats.iter().filter(|s| s.session.is_some()).count();
+    let (terminals, pages) = extra_counts(&state.extras);
     let say = format!(
-        "stress-mock: {live} mock Codex chats in cmux DEV {} ({} new in {:.0} s, {} failed); profile {}; next: cmux dev stress-mock run --tag {} --rate 2",
+        "stress-mock: {live} mock Codex chats, {terminals} terminals and {pages} pages in cmux DEV {} ({} new in {:.0} s, {} failed); profile {}; next: cmux dev stress-mock run --tag {} --rate 2",
         target.tag,
-        made.load(Ordering::SeqCst),
+        made.load(Ordering::SeqCst) + extras_made,
         started.elapsed().as_secs_f64(),
         failures.len(),
         profile.display(),
@@ -291,7 +332,8 @@ async fn seed(o: &Options, target: &Target) -> Result<Value, String> {
     if live == 0 && !failures.is_empty() {
         return Err(format!("no chat was made: {}", failures[0]));
     }
-    Ok(json!({"ok": true, "say": say, "chats": live, "made": made.load(Ordering::SeqCst),
+    Ok(json!({"ok": true, "say": say, "chats": live, "terminals": terminals, "pages": pages,
+              "made": made.load(Ordering::SeqCst) + extras_made,
               "failed": failures.len(), "firstFailure": failures.first(), "profile": profile,
               "mock": mock, "state": target.state_file()}))
 }
@@ -350,6 +392,86 @@ async fn open_seat(
     Ok(session)
 }
 
+/// The made terminals and pages.
+fn extra_counts(extras: &[Extra]) -> (usize, usize) {
+    let made = extras.iter().filter(|e| e.key.is_some());
+    let terminals = made.clone().filter(|e| matches!(e.shows, Shows::Terminal { .. })).count();
+    (terminals, made.count() - terminals)
+}
+
+/// One of the app's own `cmux` commands, run by this program on the app's daemon socket (derived
+/// from the tag), with none of the caller's cmux or acpmux variables: a command typed in another
+/// cmux's terminal never reaches that cmux or names its workspace. The JSON answer.
+fn app_cli(target: &Target, args: &[&str]) -> Result<Value, String> {
+    let socket = cmux_tui_core::server::try_default_socket_path(&target.app_session)
+        .map_err(|e| format!("the {} app's daemon socket: {e:#}", target.tag))?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut command = cmux_process::Command::new(exe);
+    for (k, _) in std::env::vars_os() {
+        let k = k.to_string_lossy();
+        if k.starts_with("CMUX_") || k.starts_with("ACPMUX_") {
+            command.env_remove(k.as_ref());
+        }
+    }
+    let output = command
+        .arg("--socket")
+        .arg(&socket)
+        .arg("--json")
+        .args(args)
+        .output()
+        .map_err(|e| format!("cmux {}: {e}", args.join(" ")))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let why = if stderr.trim().is_empty() { stdout.trim() } else { stderr.trim() };
+        return Err(format!("cmux {}: {}", args.join(" "), cut(why, 300)));
+    }
+    // The last JSON line: a retried mutation prints the first try's note before its answer.
+    stdout
+        .lines()
+        .rev()
+        .find_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
+        .ok_or_else(|| format!("cmux {}: no JSON answer: {}", args.join(" "), cut(&stdout, 300)))
+}
+
+fn cut(text: &str, max: usize) -> &str {
+    acpmux::complete::cut(text, max)
+}
+
+/// One terminal or page workspace, in the background (no `--focus`), in its group; its key.
+fn open_extra(target: &Target, extra: &Extra) -> Result<String, String> {
+    let cwd = target.workspace_dir(&extra.name);
+    std::fs::create_dir_all(&cwd).map_err(|e| format!("{}: {e}", cwd.display()))?;
+    let cwd = cwd.to_string_lossy().into_owned();
+    let created = match &extra.shows {
+        Shows::Terminal { argv } => {
+            let mut args = vec!["workspace", "create", "--name", &extra.name, "--cwd", &cwd, "--"];
+            args.extend(argv.iter().map(String::as_str));
+            app_cli(target, &args)?
+        }
+        Shows::Browser { .. } => {
+            app_cli(target, &["workspace", "create", "--name", &extra.name, "--empty"])?
+        }
+    };
+    let id = created
+        .pointer("/value/workspace_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{}: no workspace in {created}", extra.name))?
+        .to_owned();
+    if let Shows::Browser { url } = &extra.shows {
+        app_cli(target, &["workspace", &id, "open-url", "--url", url])?;
+    }
+    if let Some(group) = &extra.group {
+        app_cli(target, &["workspace", "group", group, "add", "--workspace", &id])?;
+    }
+    let shown = app_cli(target, &["workspace", &id, "show"])?;
+    shown
+        .pointer("/extra/key")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{}: no key in {shown}", extra.name))
+}
+
 // ------------------------------------------------------------------ run
 
 async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
@@ -358,10 +480,12 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
     if sessions.is_empty() {
         return Err(format!("no mock chats yet: cmux dev stress-mock seed --tag {}", target.tag));
     }
-    let client = connect(target).await?;
+    let link = Link::new(target.clone());
+    link.first().await?;
     let busy: Arc<std::sync::Mutex<Vec<bool>>> =
         Arc::new(std::sync::Mutex::new(vec![false; sessions.len()]));
-    let (started, ended, failed) = (
+    let (started, ended, failed, lost) = (
+        Arc::new(AtomicUsize::new(0)),
         Arc::new(AtomicUsize::new(0)),
         Arc::new(AtomicUsize::new(0)),
         Arc::new(AtomicUsize::new(0)),
@@ -386,8 +510,12 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
         o.rate,
         o.active
     );
-    while !stop.load(Ordering::SeqCst) && o.seconds.is_none_or(|s| began.elapsed().as_secs() < s) {
+    let done =
+        || stop.load(Ordering::SeqCst) || o.seconds.is_some_and(|s| began.elapsed().as_secs() >= s);
+    while !done() {
         tokio::time::sleep(Duration::from_millis(plan::gap_ms(&mut rng, o.rate))).await;
+        // The app's acpmux, connected again when a new DEV build replaced the app.
+        let Some(client) = link.live(&done).await else { break };
         let pick = {
             let mut b = busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let running = b.iter().filter(|x| **x).count();
@@ -400,15 +528,15 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
         if let Some(i) = pick {
             let session = sessions[i].clone();
             let text = plan::prompt(&mut rng);
-            let (client, busy, started, ended, failed) =
-                (client.clone(), busy.clone(), started.clone(), ended.clone(), failed.clone());
+            let (busy, started, ended, failed, lost) =
+                (busy.clone(), started.clone(), ended.clone(), failed.clone(), lost.clone());
             scope.spawn_named("stress-mock-turn", async move {
-                let ok = one_turn(&client, &session, &text).await;
+                let turn = one_turn(&client, &session, &text).await;
                 started.fetch_add(1, Ordering::SeqCst);
-                if ok {
-                    ended.fetch_add(1, Ordering::SeqCst)
-                } else {
-                    failed.fetch_add(1, Ordering::SeqCst)
+                match turn {
+                    Turn::Ended => ended.fetch_add(1, Ordering::SeqCst),
+                    Turn::Refused => failed.fetch_add(1, Ordering::SeqCst),
+                    Turn::Cut => lost.fetch_add(1, Ordering::SeqCst),
                 };
                 busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[i] = false;
             });
@@ -422,31 +550,106 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
                 .filter(|x| **x)
                 .count();
             eprintln!(
-                "stress-mock: {:.0} s: {running} running, {} turns done, {} failed to start",
+                "stress-mock: {:.0} s: {running} running, {} turns done, {} failed to start, {} cut off by a relaunch",
                 began.elapsed().as_secs_f64(),
                 ended.load(Ordering::SeqCst),
-                failed.load(Ordering::SeqCst)
+                failed.load(Ordering::SeqCst),
+                lost.load(Ordering::SeqCst)
             );
         }
     }
     let _ = scope.close(Duration::from_secs(5)).await;
+    let reconnects = link.reconnects.load(Ordering::SeqCst);
     let say = format!(
-        "stress-mock: stopped after {:.0} s: {} turns done, {} failed to start",
+        "stress-mock: stopped after {:.0} s: {} turns done, {} failed to start, {} cut off by a relaunch, {reconnects} reconnects",
         began.elapsed().as_secs_f64(),
         ended.load(Ordering::SeqCst),
-        failed.load(Ordering::SeqCst)
+        failed.load(Ordering::SeqCst),
+        lost.load(Ordering::SeqCst)
     );
-    Ok(
-        json!({"ok": true, "say": say, "turns": ended.load(Ordering::SeqCst), "failed": failed.load(Ordering::SeqCst)}),
-    )
+    Ok(json!({
+        "ok": true,
+        "say": say,
+        "turns": ended.load(Ordering::SeqCst),
+        "failed": failed.load(Ordering::SeqCst),
+        "cut": lost.load(Ordering::SeqCst),
+        "reconnects": reconnects,
+    }))
 }
 
-/// Sends `text` to `session` and waits until its turn ends (or 10 minutes pass). False when acpmux
-/// refused the prompt.
-async fn one_turn(client: &Arc<acpmux::client::Client>, session: &str, text: &str) -> bool {
+/// The DEV app's acpmux for `run`. A new DEV build replaces and relaunches the app (its daemon
+/// with it), which closes this connection: the next turn waits until the relaunched app answers
+/// on the same tag-derived socket, instead of sending every prompt to a closed connection.
+struct Link {
+    target: Target,
+    client: tokio::sync::Mutex<Option<Arc<acpmux::client::Client>>>,
+    reconnects: AtomicUsize,
+}
+
+/// The longest wait between two tries to reach a relaunching app.
+const RECONNECT_MAX: Duration = Duration::from_secs(5);
+
+impl Link {
+    fn new(target: Target) -> Self {
+        Self { target, client: tokio::sync::Mutex::new(None), reconnects: AtomicUsize::new(0) }
+    }
+
+    /// The first connection: a target that is not running is an error, as before.
+    async fn first(&self) -> Result<(), String> {
+        *self.client.lock().await = Some(connect(&self.target).await?);
+        Ok(())
+    }
+
+    /// A connection that is still open, made again after the app went away; None once `done`.
+    async fn live(&self, done: &dyn Fn() -> bool) -> Option<Arc<acpmux::client::Client>> {
+        let mut held = self.client.lock().await;
+        if let Some(client) = held.as_ref().filter(|c| !c.is_closed()) {
+            return Some(client.clone());
+        }
+        *held = None;
+        eprintln!(
+            "stress-mock: the {} app's acpmux went away (a new DEV build?); waiting for it to come back",
+            self.target.tag
+        );
+        let (gone, mut wait) = (Instant::now(), Duration::from_millis(250));
+        while !done() {
+            match connect(&self.target).await {
+                Ok(client) => {
+                    self.reconnects.fetch_add(1, Ordering::SeqCst);
+                    eprintln!(
+                        "stress-mock: connected again after {:.0} s",
+                        gone.elapsed().as_secs_f64()
+                    );
+                    *held = Some(client.clone());
+                    return Some(client);
+                }
+                Err(_) => {
+                    // Retry backoff while the app restarts, not a wait for a known event.
+                    tokio::time::sleep(wait).await;
+                    wait = (wait * 2).min(RECONNECT_MAX);
+                }
+            }
+        }
+        None
+    }
+}
+
+/// How one turn went.
+#[derive(Debug, PartialEq, Eq)]
+enum Turn {
+    /// Sent, started and ended.
+    Ended,
+    /// acpmux refused the prompt.
+    Refused,
+    /// The connection closed under it (the app was relaunched): its end was not seen.
+    Cut,
+}
+
+/// Sends `text` to `session` and waits until its turn ends (or 10 minutes pass).
+async fn one_turn(client: &Arc<acpmux::client::Client>, session: &str, text: &str) -> Turn {
     let id = uuid::Uuid::new_v4().to_string();
     if acpmux::deliver::deliver(client.clone(), session, text, &id, false, None).await.is_err() {
-        return false;
+        return if client.is_closed() { Turn::Cut } else { Turn::Refused };
     }
     // Wait for the turn to start, then to end: "ready" alone would answer at once for a chat whose
     // prompt is still queued.
@@ -458,7 +661,7 @@ async fn one_turn(client: &Arc<acpmux::client::Client>, session: &str, text: &st
     };
     let _ = wait(json!(["running", "closed"]), 30_000).await;
     let _ = wait(json!(["ready", "closed"]), 600_000).await;
-    true
+    if client.is_closed() { Turn::Cut } else { Turn::Ended }
 }
 
 // ------------------------------------------------------------------ status, clear
@@ -468,14 +671,16 @@ fn status(target: &Target) -> Result<Value, String> {
     let live = state.seats.iter().filter(|s| s.session.is_some()).count();
     let groups: std::collections::BTreeSet<&str> =
         state.seats.iter().filter_map(|s| s.group.as_deref()).collect();
+    let (terminals, pages) = extra_counts(&state.extras);
     let say = format!(
-        "stress-mock: cmux DEV {}: {live} mock chats in {} groups; mock {}; acpmux {}",
+        "stress-mock: cmux DEV {}: {live} mock chats, {terminals} terminals and {pages} pages in {} groups; mock {}; acpmux {}",
         target.tag,
         groups.len(),
         if state.mock.is_empty() { "-" } else { &state.mock },
         target.acpmux_socket.display()
     );
-    Ok(json!({"ok": true, "say": say, "chats": live, "groups": groups, "mock": state.mock,
+    Ok(json!({"ok": true, "say": say, "chats": live, "terminals": terminals, "pages": pages,
+              "groups": groups, "mock": state.mock,
               "acpmux": target.acpmux_socket, "app": target.app_socket, "state": target.state_file()}))
 }
 
@@ -504,6 +709,16 @@ async fn clear(target: &Target) -> Result<Value, String> {
                 .is_ok()
         {
             ended += 1;
+        }
+    }
+    for extra in &mut state.extras {
+        let Some(key) = extra.key.take() else { continue };
+        let request = json!({"cmd": "close-workspace", "key": key, "end_terminals": true});
+        let g = global.clone();
+        if let Ok(Ok(Ok(_))) =
+            tokio::task::spawn_blocking(move || super::ext::daemon_call(&g, request)).await
+        {
+            closed += 1;
         }
     }
     let _ = std::fs::remove_file(target.state_file());

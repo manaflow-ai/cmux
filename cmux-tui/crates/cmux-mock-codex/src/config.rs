@@ -6,8 +6,8 @@
 //! - `CMUX_MOCK_CODEX_SEED`: the seed every turn's content follows from (default 1);
 //! - `CMUX_MOCK_CODEX_APPROVAL_TIMEOUT_S`: an unanswered approval ends its turn as interrupted
 //!   after this many seconds (default: waits as Codex does);
-//! - `CMUX_MOCK_CODEX_SCRATCH`: where edited files' before text is written (default
-//!   `$TMPDIR/cmux-mock-codex`).
+//! - `CMUX_MOCK_CODEX_SCRATCH`: where edited files' before text and the `exec` log are written
+//!   (default `$TMPDIR/cmux-mock-codex`).
 
 use std::path::PathBuf;
 use std::time::Duration;

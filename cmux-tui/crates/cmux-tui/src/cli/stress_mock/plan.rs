@@ -62,6 +62,81 @@ pub(super) fn seats(count: usize, groups: usize, seed: u64) -> Vec<Seat> {
         .collect()
 }
 
+/// What one of the other workspaces shows: the mix a person has beside their agent chats.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub(super) enum Shows {
+    /// A terminal running a program that keeps drawing.
+    Terminal { argv: Vec<String> },
+    /// A browser tab on a public page (no sign-in).
+    Browser { url: String },
+}
+
+/// One workspace that is not a mock chat: a busy terminal or a live page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Extra {
+    pub index: usize,
+    pub name: String,
+    pub group: Option<String>,
+    pub shows: Shows,
+    /// The workspace's stable key, once made.
+    #[serde(default)]
+    pub key: Option<String>,
+}
+
+/// Programs that keep a terminal drawing: a ticking `top`, live system counters and a build log.
+const TERMINALS: [(&str, &[&str]); 4] = [
+    ("top", &["top", "-o", "cpu", "-s", "2"]),
+    ("vm_stat", &["vm_stat", "2"]),
+    ("iostat", &["iostat", "-w", "2"]),
+    (
+        "Build log",
+        &[
+            "/bin/sh",
+            "-c",
+            "i=0; while :; do i=$((i+1)); printf '%s worker %d: step %05d ok in %d ms\\n' \"$(date +%T)\" $$ $i $((i * 37 % 900 + 40)); sleep 1; done",
+        ],
+    ),
+];
+
+/// Public pages that need no sign-in; several change while open.
+const PAGES: [(&str, &str); 8] = [
+    ("Hacker News", "https://news.ycombinator.com/"),
+    ("Time", "https://time.is/"),
+    ("Wikipedia", "https://en.wikipedia.org/wiki/Special:Random"),
+    ("GitHub Trending", "https://github.com/trending"),
+    ("SwiftUI docs", "https://developer.apple.com/documentation/swiftui"),
+    ("Rust std", "https://doc.rust-lang.org/std/"),
+    ("MDN", "https://developer.mozilla.org/en-US/"),
+    ("BBC News", "https://www.bbc.com/news"),
+];
+
+/// `terminals` busy terminals then `browsers` live pages, over the same `groups` as the chats
+/// (every `UNGROUPED_EVERY`th in none).
+pub(super) fn extras(terminals: usize, browsers: usize, groups: usize) -> Vec<Extra> {
+    let groups = groups.clamp(1, MAX_GROUPS);
+    let terminal = (0..terminals).map(|i| {
+        let (name, argv) = TERMINALS[i % TERMINALS.len()];
+        (name, Shows::Terminal { argv: argv.iter().map(|w| (*w).to_owned()).collect() })
+    });
+    let browser = (0..browsers).map(|i| {
+        let (name, url) = PAGES[i % PAGES.len()];
+        (name, Shows::Browser { url: url.to_owned() })
+    });
+    terminal
+        .chain(browser)
+        .enumerate()
+        .map(|(index, (name, shows))| Extra {
+            index,
+            name: format!("{name} #{index:02}"),
+            group: (index % UNGROUPED_EVERY != UNGROUPED_EVERY - 1)
+                .then(|| GROUPS[(index + 3) % groups].to_owned()),
+            shows,
+            key: None,
+        })
+        .collect()
+}
+
 /// A lowercase UUID (version 4 layout) from the seed and the index.
 pub(super) fn key(seed: u64, index: usize) -> String {
     let mut rng = Rng::from_text(&format!("stress-mock:{seed}:{index}"));

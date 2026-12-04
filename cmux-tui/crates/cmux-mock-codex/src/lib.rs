@@ -6,9 +6,11 @@
 //!
 //! It never calls a model. It has no network code and no dependency that has any (only
 //! `serde_json`), reads no credentials (only its own `CMUX_MOCK_CODEX_*` knobs, [`config`]) and
-//! writes only the before text of its made-up edits under a scratch folder. It is for stress tests:
-//! hundreds of busy chats without spending anyone's usage.
+//! writes only the before text of its made-up edits under a scratch folder and the answer of an
+//! `exec` to the file acpmux names. It is for stress tests: hundreds of busy chats without spending
+//! anyone's usage.
 //!
+//! - [`exec`]: `codex exec`, acpmux's own completions (chat titles), answered with a made-up title;
 //! - [`turn`]: one turn as steps (pure, seeded);
 //! - [`server`]: the stdio loop that plays them;
 //! - [`content`]: the made-up text;
@@ -16,6 +18,7 @@
 
 pub mod config;
 pub mod content;
+pub mod exec;
 pub mod rng;
 pub mod server;
 pub mod turn;
@@ -27,6 +30,8 @@ pub const VERSION_LINE: &str = "codex-cli 0.162.1";
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     AppServer,
+    /// `exec` and the words after it.
+    Exec(Vec<String>),
     LoginStatus,
     Version,
     Usage,
@@ -39,6 +44,7 @@ pub fn command(args: &[String]) -> Command {
     while let Some(a) = args.get(i) {
         match a.as_str() {
             "app-server" => return Command::AppServer,
+            "exec" | "e" => return Command::Exec(args[i + 1..].to_vec()),
             "login" if args.get(i + 1).map(String::as_str) == Some("status") => {
                 return Command::LoginStatus;
             }

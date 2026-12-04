@@ -156,6 +156,11 @@ fn quoted(text: &str) -> String {
 
 /// The profile: the mock as the build's `codex`, as acpmux finds Codex (`codex app-server`, the
 /// found Codex's description), with its knobs in its environment.
+///
+/// `CODEX_PATH` names the mock too. acpmux picks the Codex it runs for its own work (chat titles,
+/// the prompt coach and other `codex exec` completions, the live model list, login and usage
+/// reads) from `CODEX_PATH`, else from a program named exactly `codex`, else the `codex` on PATH:
+/// without it a title for every seeded chat ran the person's real Codex (incident 2026-12-04 02:11Z).
 pub(super) fn profile_toml(
     mock: &Path,
     speed: f64,
@@ -171,9 +176,11 @@ pub(super) fn profile_toml(
          args = [\"app-server\"]\n\
          \n\
          [env]\n\
+         CODEX_PATH = {}\n\
          CMUX_MOCK_CODEX_SPEED = \"{speed}\"\n\
          CMUX_MOCK_CODEX_APPROVAL_TIMEOUT_S = \"{approval_timeout}\"\n\
          CMUX_MOCK_CODEX_SCRATCH = {}\n",
+        quoted(&mock.to_string_lossy()),
         quoted(&mock.to_string_lossy()),
         quoted(&scratch.to_string_lossy()),
     )

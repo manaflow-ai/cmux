@@ -20,6 +20,10 @@ fn defaults_are_500_chats_over_8_groups_at_two_turns_a_second() {
     ])
     .expect("parses");
     assert_eq!((o.rate, o.active, o.seconds, o.json), (5.0, 200, Some(60), true));
+    assert_eq!((o.terminals, o.browsers), (0, 0), "chats only unless asked");
+    let o = parse_for_test(&["seed", "--tag", "ios-next", "--terminals", "32", "--browsers", "16"])
+        .expect("parses");
+    assert_eq!((o.terminals, o.browsers), (32, 16));
 }
 
 #[test]
@@ -34,6 +38,8 @@ fn bad_command_lines_are_refused() {
         vec!["seed", "--tag", "x", "--count", "5000"],
         vec!["seed", "--tag", "x", "--bogus", "1"],
         vec!["seed", "--tag"],
+        vec!["seed", "--tag", "x", "--terminals", "201"],
+        vec!["seed", "--tag", "x", "--browsers", "101"],
     ] {
         assert!(parse_for_test(&args).is_err(), "{args:?} parsed");
     }
@@ -72,6 +78,7 @@ fn the_profile_runs_the_mock_as_codex_with_its_knobs() {
     assert_eq!(keys, ["args", "command", "description", "env", "id"]);
     assert_eq!(v["command"].as_str(), Some("/opt/m \"x\"/cmux-mock-codex"));
     assert_eq!(v["args"][0].as_str(), Some("app-server"));
+    assert_eq!(v["env"]["CODEX_PATH"].as_str(), Some("/opt/m \"x\"/cmux-mock-codex"));
     assert_eq!(v["env"]["CMUX_MOCK_CODEX_SPEED"].as_str(), Some("2.5"));
     assert_eq!(v["env"]["CMUX_MOCK_CODEX_APPROVAL_TIMEOUT_S"].as_str(), Some("90"));
     assert_eq!(v["env"]["CMUX_MOCK_CODEX_SCRATCH"].as_str(), Some("/s"));
@@ -106,6 +113,67 @@ fn acpmux_loads_the_profile_as_a_codex_harness() {
     assert_eq!(profile.argv, ["/opt/bin/cmux-mock-codex", "app-server"]);
     assert_eq!(profile.env.get("CMUX_MOCK_CODEX_SPEED").map(String::as_str), Some("1"));
     assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+/// Incident 2026-12-04 02:11Z: with the stress profile installed, acpmux titled each seeded chat
+/// with the person's real Codex (the `codex` on PATH, through their model route), because the
+/// mock's name is not exactly `codex` and the profile set no `CODEX_PATH`. Every program acpmux
+/// resolves for the stress profile's completions must be the mock, even where a real `codex` is
+/// installed.
+#[test]
+fn no_completion_for_the_stress_profile_can_run_a_real_codex() {
+    use acpmux::complete::recipes::{self, Folders, Recipe};
+    use acpmux::config::profiles::{ProfileSource, parse_profile_toml};
+    let mock = "/opt/bin/cmux-mock-codex";
+    let text = profile_toml(Path::new(mock), 1.0, 120, Path::new("/s"));
+    let (id, profile, _meta, _warnings) = parse_profile_toml(
+        &text,
+        Path::new("/h/harnesses/codex.toml"),
+        Some("codex"),
+        ProfileSource::UserFile,
+    )
+    .expect("acpmux accepts it");
+    // A login PATH where every CLI is really installed: a PATH lookup is a real program.
+    let real = |bin: &str| Some(format!("/usr/local/bin/{bin}"));
+    let none = |_: &str| None;
+    let recipe = recipes::recipe_for(&id, &profile).expect("a completion recipe");
+    assert_eq!(recipe, Recipe::Codex, "titles and the prompt coach run `codex exec`");
+    for which in [&real as &dyn Fn(&str) -> Option<String>, &none] {
+        let (program, prefix) =
+            recipes::program(recipe, &profile, &profile.env, which).expect("the mock is there");
+        assert_eq!((program.as_str(), prefix.len()), (mock, 0), "the completion's program");
+    }
+    // The other recipes take the profile's own program, the mock. (Pi's alone looks `pi` up on
+    // PATH, and only a `pi` family profile gets it: the rig seeds no other harness.)
+    for other in [Recipe::Claude, Recipe::OpenCode, Recipe::Omp, Recipe::Grok] {
+        let program = recipes::program(other, &profile, &profile.env, &real).map(|(p, _)| p);
+        assert_eq!(program.as_deref(), Some(mock), "{other:?}");
+    }
+    // The run itself, with the person's Codex config overrides added after `exec`.
+    let dir = std::env::temp_dir();
+    let (program, prefix) = recipes::program(recipe, &profile, &profile.env, &real).expect("mock");
+    let run = recipes::invocation(
+        recipe,
+        program,
+        prefix,
+        Some("gpt-x"),
+        Folders { cwd: &dir, run: &dir },
+    )
+    .with_codex_overrides(&["model_provider=\"route\"".to_owned()]);
+    assert_eq!(run.program, mock);
+    // The mock answers that command line as `codex exec`, into the file acpmux reads.
+    match cmux_mock_codex::command(&run.args) {
+        cmux_mock_codex::Command::Exec(rest) => assert_eq!(
+            cmux_mock_codex::exec::Exec::parse(&rest).output_last_message,
+            run.output_file,
+            "{:?}",
+            run.args
+        ),
+        other => panic!("the mock reads {:?} as {other:?}", run.args),
+    }
+    // The live model list, login status, usage reads, the cmux MCP check and the chat launch read
+    // `CODEX_PATH` before any `codex` on PATH: it names the mock.
+    assert_eq!(profile.env.get("CODEX_PATH").map(String::as_str), Some(mock));
 }
 
 #[test]
@@ -145,4 +213,70 @@ fn project_folders_read_as_projects() {
     let dir = t.workspace_dir("api-server #003");
     assert_eq!(dir, t.projects().join("api-server-003"));
     assert!(!dir.to_string_lossy().contains("mock"));
+}
+
+/// A stand-in acpmux on `socket` that answers every request with `{}` until its task is aborted
+/// (the app quit): enough for `acpmux::client::Client`'s hello.
+fn fake_acpmux(socket: &Path) -> tokio::task::JoinHandle<()> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let _ = std::fs::remove_file(socket);
+    let listener = tokio::net::UnixListener::bind(socket).expect("bind the fake acpmux");
+    tokio::spawn(async move {
+        let mut conns = tokio::task::JoinSet::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            conns.spawn(async move {
+                let (rd, mut wr) = stream.into_split();
+                let mut lines = BufReader::new(rd).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+                    if let Some(id) = msg.get("id") {
+                        let reply = json!({"jsonrpc": "2.0", "id": id, "result": {}});
+                        if wr.write_all(format!("{reply}\n").as_bytes()).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+            });
+        }
+    })
+}
+
+/// The ios-next cycle replaces and relaunches the DEV app every 30 minutes (2026-12-04 02:57Z):
+/// `run` kept its closed connection and failed every prompt after it (1747). Its link now waits
+/// for the relaunched app on the same socket and goes on.
+#[tokio::test]
+async fn run_connects_again_after_the_app_is_relaunched() {
+    let dir = std::env::temp_dir().join(format!("smrl{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut target = Target::of_tag("ios-next", &dir).expect("a DEV tag");
+    target.acpmux_socket = dir.join("a.sock");
+    let app = fake_acpmux(&target.acpmux_socket);
+    let link = Link::new(target.clone());
+    link.first().await.expect("the app is up");
+    let never = || false;
+    let before = link.live(&never).await.expect("a connection");
+    // The app quits: the connection closes and its socket goes away.
+    app.abort();
+    let _ = app.await;
+    let _ = std::fs::remove_file(&target.acpmux_socket);
+    assert!(before.request("ping", json!({})).await.is_err(), "the old connection is closed");
+    assert!(before.is_closed());
+    // While the app is down a run that is done stops waiting.
+    let done = || true;
+    assert!(link.live(&done).await.is_none());
+    // The new build comes up on the same socket while the link waits for it.
+    let relaunched = {
+        let socket = target.acpmux_socket.clone();
+        tokio::spawn(async move {
+            tokio::task::yield_now().await;
+            fake_acpmux(&socket)
+        })
+    };
+    let after = link.live(&never).await.expect("connected again");
+    assert!(!after.is_closed());
+    assert!(!Arc::ptr_eq(&before, &after));
+    assert!(after.request("ping", json!({})).await.is_ok());
+    assert_eq!(link.reconnects.load(Ordering::SeqCst), 1);
+    relaunched.await.expect("the relaunched app").abort();
+    let _ = std::fs::remove_dir_all(&dir);
 }

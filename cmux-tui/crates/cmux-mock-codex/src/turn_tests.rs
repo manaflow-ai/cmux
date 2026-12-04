@@ -93,7 +93,8 @@ fn argv_is_parsed_as_codex_parses_it() {
     assert_eq!(command(&v(&["--enable=foo", "app-server"])), Command::AppServer);
     assert_eq!(command(&v(&["login", "status"])), Command::LoginStatus);
     assert_eq!(command(&v(&["--version"])), Command::Version);
-    assert_eq!(command(&v(&["exec", "hi"])), Command::Usage);
+    assert_eq!(command(&v(&["exec", "hi"])), Command::Exec(v(&["hi"])));
+    assert_eq!(command(&v(&["mcp", "get", "cmux"])), Command::Usage);
 }
 
 #[test]
