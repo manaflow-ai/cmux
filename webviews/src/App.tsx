@@ -112,7 +112,8 @@ import { DiffPill, Toolbar } from "./diff-viewer/Toolbar";
 import { WorkerRenderOptionsSync } from "./diff-viewer/WorkerRenderOptionsSync";
 import { useKindOrder, type KindOrderHandlers } from "./diff-viewer/useKindOrder";
 import { useSyncedRef } from "./diff-viewer/useSyncedRef";
-import { DiffChatAnnotations, diffAnnotate, type DiffAnnotationHost } from "./diff-viewer/DiffChatAnnotations";
+import { DiffChatAnnotations, type DiffAnnotationHost } from "./diff-viewer/DiffChatAnnotations";
+import { diffAnnotate } from "./diff-viewer/diffAnnotationStore";
 import { useViewedFilesBootstrap, useViewerPrefsBootstrap } from "./diff-viewer/bootstrap";
 import {
   closeFileSearch,

@@ -10,7 +10,7 @@
 //   - `cmux.diff.comments {method, params}` carries the classic `cmuxDiffComments` messages
 //     (comments, viewed files, viewer prefs). The page uses it only when `ops` lists it;
 //   - `cmux.diff.annotate {change}` and the stream `cmux.diff.annotations` carry the chat
-//     annotations of selected code (diff-viewer/DiffChatAnnotations.tsx, ViewerAnnotationRelay).
+//     annotations of selected code (diff-viewer/DiffChatAnnotations.tsx, diffAnnotationStore.ts, ViewerAnnotationRelay).
 // Patches are served by the host at `cmux-page://cmux.diff/__patch/<token>/...`.
 import { createPageClient, isPageError, type PageClient } from "../pages/shared/pageClient";
 import type { DiffViewerConfig } from "../types";

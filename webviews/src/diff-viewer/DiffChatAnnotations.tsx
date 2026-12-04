@@ -8,20 +8,17 @@ import { useEffect, useState } from "react";
 import { AnnotationOverlay, type AnnotationLabels, type AnnotationSurface } from "../annotations/AnnotationOverlay";
 import { annotationOffset, annotationTextNodes, unionOf, visibleRects } from "../annotations/annotationAnchor";
 import {
-  createViewerAnnotationStore,
   newViewerAnnotationId,
   useViewerOverlayStore,
-  type ViewerAnnotation,
   type ViewerAnnotationChange,
 } from "../annotations/viewerAnnotationStore";
 import { fileName, type DiffItem } from "../diff-stream";
-import { DIFF_PAGE_ANNOTATE_OP, DIFF_PAGE_ANNOTATIONS_STREAM } from "../diff/page";
+import { DIFF_PAGE_ANNOTATIONS_STREAM } from "../diff/page";
 import type { PageClient } from "../pages/shared/pageClient";
 import type { DiffViewerLabelResolver } from "../labels";
-
-export type DiffSide = "additions" | "deletions";
-type DiffWhere = { kind: "diff"; root: string; path: string; side: DiffSide; startLine: number; endLine: number };
-export type DiffAnnotation = ViewerAnnotation<DiffWhere>;
+import { diffAnnotations, type DiffAnnotation, type DiffSide } from "./diffAnnotationStore";
+import "../annotations/viewerAnnotations.css";
+import { followSolidAnnotationFills } from "./solidAnnotationFills";
 
 type Candidate = {
   rect: DOMRect;
@@ -36,13 +33,6 @@ type Candidate = {
 
 /** A drawn file: Pierre's host element and the diff item it shows. */
 export type RenderedDiffFile = { element: HTMLElement; item: DiffItem };
-
-export const diffAnnotations = createViewerAnnotationStore<DiffAnnotation, string>((value, root) => {
-  const raw = (value ?? {}) as Partial<DiffAnnotation>;
-  if (typeof raw.id !== "string" || typeof raw.text !== "string" || !raw.source || !raw.where) return undefined;
-  if (raw.where.kind !== "diff" || raw.where.root !== root) return undefined;
-  return raw as DiffAnnotation;
-});
 
 /** The side a code line belongs to, as Pierre decides it for its own line annotations. */
 function lineSide(line: Element): DiffSide {
@@ -232,6 +222,8 @@ export function DiffChatAnnotations({
   label: DiffViewerLabelResolver;
 }) {
   useDiffAnnotationStream(page, root);
+  // The selection and the wash as one even fill over Pierre's changed-word tint.
+  useEffect(() => followSolidAnnotationFills(document), []);
   // One surface for the page's life: the overlay places markers again when it changes.
   const [surface] = useState(() => diffSurface(host));
   const store = useViewerOverlayStore<DiffAnnotation, Candidate, string>(
@@ -269,14 +261,4 @@ export function DiffChatAnnotations({
     save: label("annotationSave"),
   };
   return <AnnotationOverlay enabled={root != null} surface={surface} store={store} labels={labels} />;
-}
-
-/** The host's side of the page's annotations: each change goes to the chat; a refused one leaves the
- *  page's copy. */
-export function diffAnnotate(page: PageClient | null) {
-  return (change: ViewerAnnotationChange<DiffAnnotation>) => {
-    const id = change.op === "remove" ? change.id : change.annotation.id;
-    if (!page) return diffAnnotations.refuse(id);
-    void page.call(DIFF_PAGE_ANNOTATE_OP, { change }).catch(() => diffAnnotations.refuse(id));
-  };
 }
