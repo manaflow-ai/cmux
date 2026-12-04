@@ -62,13 +62,7 @@ struct TerminalComposer: View {
                 AttachmentStrip(model: model)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            GlassEffectContainer(spacing: 0) {
-                HStack(alignment: .bottom, spacing: 8) {
-                    if model.attachmentsAvailable { attachMenu }
-                    if let source = model.voiceSource, source.voiceAvailable, voice.isAvailable { voiceButton(source) }
-                    fieldContainer
-                }
-            }
+            probeRow
         }
         .padding(.horizontal, TerminalDockMetrics.horizontalInset)
         // Always its own height, never the hosting view's current one (kept
@@ -191,7 +185,26 @@ struct TerminalComposer: View {
         // rounded shape clips the cut lines at the corners too.
         .frame(minHeight: TerminalDockMetrics.control, alignment: .top)
         .clipShape(.rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
-        .glassSurface(in: .rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
+        .modifier(ProbeFieldGlass(probe: Self.glassProbe))
+    }
+
+    // GLASS PROBE (temporary, not for merge): CMUX_COMPOSER_GLASS_PROBE picks a glass variant.
+    static let glassProbe = ProcessInfo.processInfo.environment["CMUX_COMPOSER_GLASS_PROBE"] ?? ""
+
+    @ViewBuilder private var probeRow: some View {
+        let own = Self.glassProbe == "nc-own"
+        let row = HStack(alignment: .bottom, spacing: 8) {
+            if model.attachmentsAvailable {
+                if own { GlassEffectContainer(spacing: 0) { attachMenu } } else { attachMenu }
+            }
+            if let source = model.voiceSource, source.voiceAvailable, voice.isAvailable { voiceButton(source) }
+            if own { GlassEffectContainer(spacing: 0) { fieldContainer } } else { fieldContainer }
+        }
+        if Self.glassProbe.isEmpty {
+            GlassEffectContainer(spacing: 0) { row }
+        } else {
+            row
+        }
     }
 
     private var sendButton: some View {
@@ -382,6 +395,31 @@ struct MovieFile: Transferable {
             return MovieFile(url: copy)
         }
     }
+}
+
+struct ProbeFieldGlass: ViewModifier {
+    let probe: String
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous)
+        switch probe {
+        case "nc-plain": content.glassEffect(.regular, in: shape)
+        case "nc-clear": content.glassEffect(.clear.interactive(), in: shape)
+        case "nc-uikit": content.background { ProbeUIKitGlass(radius: TerminalDockMetrics.fieldCornerRadius) }
+        default: content.glassSurface(in: shape)
+        }
+    }
+}
+
+struct ProbeUIKitGlass: UIViewRepresentable {
+    let radius: CGFloat
+    func makeUIView(context: Context) -> UIVisualEffectView {
+        let effect = UIGlassEffect(style: .regular)
+        effect.isInteractive = true
+        let view = UIVisualEffectView(effect: effect)
+        view.cornerConfiguration = .corners(radius: .fixed(radius))
+        return view
+    }
+    func updateUIView(_ view: UIVisualEffectView, context: Context) {}
 }
 
 /// Inline previews: 56 x 56 thumbnails (radius 12) for photos and videos, 56 h
