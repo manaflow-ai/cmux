@@ -54,8 +54,8 @@ nonisolated struct ProviderPromptWire {
         }
     }
 
-    /// The host's answer (`{kind, text?}`). Never "always for the site", a password or a screen: an agent cannot
-    /// give those, whatever a host sends.
+    /// The host's answer (`{kind, text?}`), after the host's policy chose it per kind. Never "always for the site",
+    /// a password or a screen, whatever a host sends: those are refused here too.
     static func response(_ value: DriverJSON?) -> BrowserPromptResponse? {
         guard case .object(let fields)? = value, case .string(let kind)? = fields["kind"] else { return nil }
         switch kind {

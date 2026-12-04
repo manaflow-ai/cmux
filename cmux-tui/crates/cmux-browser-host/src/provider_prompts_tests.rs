@@ -51,12 +51,7 @@ fn every_kind() -> Vec<(Value, &'static str, Option<&'static str>, &'static str)
             Some("allowOnce"),
             "cancel",
         ),
-        (
-            json!({"kind": "permission", "permission": "clipboard"}),
-            "permission",
-            Some("allowOnce"),
-            "cancel",
-        ),
+        (json!({"kind": "permission", "permission": "clipboard"}), "permission", None, "cancel"),
         (
             json!({"kind": "permission", "permission": "notifications"}),
             "permission",
@@ -123,7 +118,10 @@ fn every_prompt_kind_reaches_the_agent_and_answers_as_its_policy_says() {
                 let call = respond(&prompts, &id, true).unwrap();
                 assert_eq!(call["response"]["kind"], answer, "{prompt}");
                 assert_eq!(call["promptId"], id);
-                // Answered: it is gone.
+                // Kept until the app took the answer (a failed call can try
+                // again), then gone.
+                assert!(respond(&prompts, &id, true).is_ok());
+                prompts.answered(&format!("{DIALOG_PREFIX}{id}"));
                 assert_eq!(respond(&prompts, &id, true).unwrap_err().code, ErrorCode::NotFound);
             }
             None => {
@@ -195,7 +193,17 @@ fn text_blocking_and_closed_prompts() {
     assert_eq!(other.unwrap_err().code, ErrorCode::NotFound);
     prompts.forget_tab("c1");
     assert_eq!(respond(&prompts, "o", true).unwrap_err().code, ErrorCode::NotFound);
-    // An unknown kind is not described (the app is newer than this host).
+    // A kind this host does not know (a newer app) still reaches the agent,
+    // which may only dismiss it: the app never holds a prompt nobody sees.
     let unknown = json!({"targetId": "c1", "promptId": "u", "prompt": {"kind": "later"}});
-    assert!(prompts.translate("prompt.opened", &unknown).is_none());
+    let (_, dialog) = prompts.translate("prompt.opened", &unknown).unwrap();
+    assert_eq!(
+        (dialog["type"].clone(), dialog["needsPerson"].clone()),
+        (json!("unknown"), json!(true))
+    );
+    let refused =
+        prompts.respond(&json!({"targetId": "c1", "dialogId": "prompt:u", "accept": true}));
+    assert_eq!(refused.unwrap_err().code, ErrorCode::Forbidden);
+    let kindless = json!({"targetId": "c1", "promptId": "k", "prompt": {}});
+    assert!(prompts.translate("prompt.opened", &kindless).is_none());
 }

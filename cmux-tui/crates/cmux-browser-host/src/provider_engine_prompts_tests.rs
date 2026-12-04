@@ -78,6 +78,12 @@ fn an_external_app_prompt_reaches_the_session_and_its_answer_reaches_the_app() {
             vec![json!({"targetId": target, "promptId": "P1", "response": {"kind": "allowOnce"}})],
             "{engine}"
         );
+        // Answered: a second answer finds no prompt.
+        let again = session.call(
+            "dialog.respond",
+            &json!({"targetId": target, "dialogId": "prompt:P1", "accept": true}),
+        );
+        assert_eq!(again.unwrap_err().code, crate::protocol::ErrorCode::NotFound);
         if engine == "cef" {
             assert!(
                 app.frames.lock().unwrap().iter().all(|f| !matches!(f, Frame::CdpAttach { .. }))

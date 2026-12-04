@@ -346,8 +346,18 @@ impl TabSource for ProviderSource {
             let mut params = call.params.clone();
             params.set("targetId", Value::String(call.target_id.to_owned()));
             let respond = self.0.prompts.respond(&params)?;
-            return Driver::call(&*self.0, "prompt.respond", &respond)
-                .map(|_| Reply::Value(Value::Null));
+            let dialog_id = params.get("dialogId").and_then(Value::as_str).unwrap_or("");
+            // Forgotten once the app took the answer (or no longer has the
+            // prompt); a link failure leaves it to answer again.
+            let result = Driver::call(&*self.0, "prompt.respond", &respond);
+            match &result {
+                Ok(_) => self.0.prompts.answered(dialog_id),
+                Err(error) if error.code == crate::protocol::ErrorCode::NotFound => {
+                    self.0.prompts.answered(dialog_id);
+                }
+                Err(_) => {}
+            }
+            return result.map(|_| Reply::Value(Value::Null));
         }
         if call.engine == "cef"
             && !matches!(call.method, "tabs.close" | "tabs.activate" | "tab.bringToFront")

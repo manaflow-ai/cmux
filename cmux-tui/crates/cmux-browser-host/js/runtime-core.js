@@ -2190,8 +2190,19 @@
       this._handled = true;
       if (this._page._heldDialog === this) this._page._heldDialog = null;
       if (this._page._listenedDialog === this) this._page._listenedDialog = null;
-      this._page._heldPrompts = this._page._heldPrompts.filter((d) => d !== this);
-      await this._page._session.call("dialog.respond", { targetId: this._page._targetId, dialogId: this._p.dialogId, accept, promptText });
+      const prompts = this._page._heldPrompts;
+      this._page._heldPrompts = prompts.filter((d) => d !== this);
+      try {
+        await this._page._session.call("dialog.respond", { targetId: this._page._targetId, dialogId: this._p.dialogId, accept, promptText });
+      } catch (error) {
+        // An app prompt whose answer was refused (an accept only the person
+        // may give) stays open: the agent can still dismiss it.
+        if (prompts.includes(this) && error && error.code !== "not_found") {
+          this._handled = false;
+          if (!this._page._heldPrompts.includes(this)) this._page._heldPrompts.push(this);
+        }
+        throw error;
+      }
     }
     accept(promptText) {
       return this._respond(true, promptText);
@@ -2645,6 +2656,12 @@
     _pendingChooser() {
       const c = this._heldChooser;
       return c && !c._handled ? c : null;
+    }
+    // The open dialog that stops the page's script (a JavaScript dialog), not
+    // an app prompt, which leaves the page running.
+    _blockingDialog() {
+      const d = this._heldDialog || this._listenedDialog;
+      return d && !d._handled ? d : null;
     }
     _blockedError() {
       const d = this._heldDialog;

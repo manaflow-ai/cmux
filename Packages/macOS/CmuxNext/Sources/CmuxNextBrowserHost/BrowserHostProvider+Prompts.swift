@@ -49,13 +49,25 @@ extension BrowserHostProvider {
         guard promptWatches[targetID] != nil else { return }
         let pending = tabSource?.prompts(ofTab: targetID) ?? []
         let open = pending.filter { !$0.isResolved }
-        let holds = Self.agentHolds(leases[targetID])
-        for prompt in open where prompt.heldForAgent != holds { prompt.heldForAgent = holds }
+        let engine = announced[targetID]?.engine
+        // Held only while the agent drives the tab and some route tells it of the prompt: this one, or the
+        // engine's own for a JavaScript dialog (the WebKit driver once it drove the tab, a Chromium tab's
+        // DevTools relay while one is attached). A prompt no route reports stays on the person's screen.
+        let drives = Self.agentHolds(leases[targetID]) && connection != nil
+        let held = open.filter { prompt in
+            guard drives, let engine else { return false }
+            if ProviderPromptWire.wire(prompt.kind, engine: engine) != nil { return true }
+            return engine == .cef ? relays[targetID] != nil : calledTargets.contains(targetID)
+        }
+        for prompt in open {
+            let holds = held.contains { $0 === prompt }
+            if prompt.heldForAgent != holds { prompt.heldForAgent = holds }
+        }
         for prompt in promptsHeld[targetID] ?? [] where prompt.heldForAgent && !open.contains(where: { $0 === prompt }) {
             prompt.heldForAgent = false
         }
-        promptsHeld[targetID] = holds ? open : []
-        guard connection != nil, let engine = announced[targetID]?.engine else { return }
+        promptsHeld[targetID] = held
+        guard connection != nil, let engine else { return }
         var sent = promptsSent[targetID] ?? [:]
         for prompt in open where sent[prompt.id] == nil {
             guard let wire = ProviderPromptWire.wire(prompt.kind, engine: engine) else { continue }

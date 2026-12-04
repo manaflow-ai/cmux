@@ -1176,11 +1176,17 @@
   async function blockingLines(page) {
     // Dialogs cmux dismissed during Copy, Cut or Paste, reported once.
     const lines = page._dismissedDialogs.splice(0).map((d) => `dialog dismissed: ${d.type()} ${q(d.message())} (it opened during a ${d._p.dismissedDuring})`);
-    const dialog = page._pendingDialog();
+    const dialog = page._blockingDialog();
     if (dialog) {
       let line = `dialog: ${dialog.type()} ${q(dialog.message())}`;
       if (dialog.type() === "prompt") line += ` [default=${q(dialog.defaultValue())}]`;
       lines.push(line + " (answer with page.dialog().accept() or .dismiss())");
+    }
+    // The app's prompts leave the page running: listed, the page still read.
+    for (const p of page._heldPrompts) {
+      if (p._handled) continue;
+      const answer = p._p.needsPerson ? "only .dismiss(), or hand the tab back to the person" : "page.dialog().accept() or .dismiss()";
+      lines.push(`prompt: ${p.type()} ${q(p.message())} (answer with ${answer})`);
     }
     const chooser = page._pendingChooser();
     if (chooser && !dialog) {
@@ -1192,7 +1198,7 @@
 
   async function capture(page, target, options) {
     await page._syncInfo().catch(() => {});
-    if (!page._pendingDialog()) await page._refreshFrames().catch(() => {});
+    if (!page._blockingDialog()) await page._refreshFrames().catch(() => {});
     const header = [`title: ${page._title || ""}`, `url: ${page.url()}`];
     const blocking = await blockingLines(page);
     header.push(...blocking.lines);

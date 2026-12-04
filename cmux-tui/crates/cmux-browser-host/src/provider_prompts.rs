@@ -29,7 +29,7 @@ use std::sync::{Mutex, PoisonError};
 pub const DIALOG_PREFIX: &str = "prompt:";
 
 /// What the agent is told of one prompt: `dialog.opened`'s fields besides
-/// the tab and the id. None for a payload without a known kind.
+/// the tab and the id. None for a payload without a kind.
 pub fn describe(prompt: &Value, origin: &str) -> Option<Map<String, Value>> {
     let text = |key: &str| prompt.get(key).and_then(Value::as_str).unwrap_or("").to_owned();
     let site = if origin.is_empty() { "The page".to_owned() } else { origin.to_owned() };
@@ -137,7 +137,16 @@ pub fn describe(prompt: &Value, origin: &str) -> Option<Map<String, Value>> {
                 "Not Now",
                 false,
             ),
-            _ => return None,
+            // A kind this host does not know yet (a newer app): the agent is
+            // still told, and may only dismiss it, so the app never holds a
+            // prompt nobody can see.
+            _ => (
+                "unknown",
+                format!("{site} asks a question this cmux cannot describe yet"),
+                None,
+                "Cancel",
+                false,
+            ),
         };
     let mut fields = Map::new();
     fields.insert("type".into(), json!(kind_name));
@@ -166,7 +175,8 @@ fn permission_words(permission: &str) -> (&'static str, bool) {
         "screenShare" => ("share your screen", true),
         "location" => ("know your location", true),
         "automaticDownloads" => ("download multiple files", false),
-        "clipboard" => ("see text and images copied to the clipboard", false),
+        // The clipboard can hold a password the person just copied.
+        "clipboard" => ("see text and images copied to the clipboard", true),
         "notifications" => ("show notifications", false),
         // A permission this host does not know yet: the person decides.
         _ => ("use a permission", true),
@@ -277,18 +287,24 @@ impl ProviderPrompts {
         }
     }
 
+    /// The app took the answer to `dialog_id`: it is gone.
+    pub fn answered(&self, dialog_id: &str) {
+        self.open.lock().unwrap_or_else(PoisonError::into_inner).remove(dialog_id);
+    }
+
     /// The tab's prompts end with it (or with the app's link).
     pub fn forget_tab(&self, target: &str) {
         self.open.lock().unwrap_or_else(PoisonError::into_inner).retain(|_, (t, _)| t != target);
     }
 
     /// `dialog.respond` on an app prompt: the `prompt.respond` call's
-    /// params for the app, or the refusal. A gone prompt is `not_found`;
-    /// an answered one is forgotten.
+    /// params for the app, or the refusal. A gone prompt is `not_found`.
+    /// The prompt stays known until the app took the answer (`answered`), so
+    /// a failed call can be tried again.
     pub fn respond(&self, params: &Value) -> Result<Value, DriverError> {
         let dialog_id = params.get("dialogId").and_then(Value::as_str).unwrap_or("");
         let target = params.get("targetId").and_then(Value::as_str).unwrap_or("");
-        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         let Some((tab, prompt)) = open.get(dialog_id).filter(|(tab, _)| tab == target).cloned()
         else {
             return Err(DriverError::new(
@@ -297,7 +313,6 @@ impl ProviderPrompts {
             ));
         };
         let response = answer(&prompt, params)?;
-        open.remove(dialog_id);
         Ok(json!({
             "targetId": tab,
             "promptId": dialog_id.strip_prefix(DIALOG_PREFIX).unwrap_or(dialog_id),

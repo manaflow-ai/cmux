@@ -82,10 +82,10 @@ final class DialogBroker {
         return (type, message, reply["defaultValue"]?.stringValue ?? "")
     }
 
-    /// A prompt kind as the rules read it. Permission and HTTP credential
-    /// prompts, another app, a saved password, an email's verification code
-    /// and a page's "Leave site?" stay the person's: an agent never answers
-    /// them (plans/cmux-next/passwords.md), so they cross with no fields.
+    /// A prompt kind as the rules read it. Every other kind (permission and HTTP credential prompts, another app,
+    /// a saved password, an email's verification code, "Leave site?") reaches the agent through the browser
+    /// host's provider instead (`BrowserHostProvider+Prompts`, cmux-browser-host provider_prompts.rs), which
+    /// owns what an agent may answer; here it crosses with no fields.
     static func wire(_ kind: BrowserPromptKind) -> [String: Any] {
         switch kind {
         case .alert(let message): ["kind": "alert", "message": message]

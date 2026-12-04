@@ -96,11 +96,11 @@ public nonisolated enum BrowserPromptKind: Hashable, Sendable {
     /// Email verification AutoFill (plans/cmux-next/email-verification-autofill/DESIGN.md):
     /// the code or link of a verification email from the page's own site, shown in native
     /// chrome the page cannot read. Answered `.accept` (Fill Code), `.allowOnce` (Open Link)
-    /// or `.cancel` (Not Now). Never answered for an agent, never submits the form.
+    /// or `.cancel` (Not Now). An agent may only dismiss it (cmux-browser-host provider_prompts.rs), never submits the form.
     case verificationOffer(VerificationOffer)
     /// The page's beforeunload asks before it unloads (Chrome's "Leave
     /// site?", "Reload site?" with `isReload`). Answered `.accept` (Leave or
-    /// Reload) or `.cancel` (Cancel: the page stays). Never answered for an agent.
+    /// Reload) or `.cancel` (Cancel: the page stays). The agent that drives the tab answers it (provider_prompts.rs).
     case beforeUnload(isReload: Bool)
 
     /// A beforeunload question (`beforeUnload`).
