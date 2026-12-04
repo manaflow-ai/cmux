@@ -147,6 +147,14 @@ public nonisolated struct AgentPaneSpareSlot<Spare> {
         spares.isEmpty ? nil : spares.removeFirst()
     }
 
+    /// Takes the first spare matching `predicate`, else the oldest spare (`take()`).
+    public mutating func take(preferring predicate: (Spare) -> Bool) -> Spare? {
+        if let index = spares.firstIndex(where: predicate) {
+            return spares.remove(at: index)
+        }
+        return take()
+    }
+
     /// Every spare, out of the queue (memory pressure, the last window closing).
     public mutating func dropAll() -> [Spare] {
         defer { spares.removeAll() }

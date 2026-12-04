@@ -34,9 +34,11 @@ struct PermissionCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Image(systemName: "hand.raised.fill").foregroundStyle(Color.cmuxMobileWarning)
-                    Text("\(agentName) wants to \(action)").font(.headline)
+                    Text(record.request.heading ?? "\(agentName) wants to \(action)").font(.headline)
                 }
-                if let plan = record.request.plan {
+                if record.request.heading != nil {
+                    Text(record.request.toolCall.title).font(.subheadline)
+                } else if let plan = record.request.plan {
                     // The plan as the transcript renders a reply (the Mac pane's plan card).
                     StreamingMarkdown(markdown: plan, isStreaming: false, animatesBlocks: false)
                 } else if let command = record.request.toolCall.command {

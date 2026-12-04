@@ -6185,6 +6185,9 @@ class UnreadPartFirstTests(unittest.TestCase):
         state["part_stored"]["hot-swap"] = {"sha": self.OLD, "at": cron.iso(T0), "rows": 6,
                                             "incomplete": "unfocused: never changed in 0 runs"}
         state["part_rows"] = {"hot_swap.mac.drafts_lost@h": {"p95": 0, "at": cron.iso(T0)}}
+        if "memory-agents" in state["part_stored"]:  # the other goal parts stored their goal rows
+            state["part_rows"]["memory.app_agents.ratio_vs_empty@h"] = {
+                "p95": 1.3, "at": state["part_stored"]["memory-agents"]["at"]}
         self.assertEqual(state["current"]["parts"]["hot-swap"]["state"], "done")
         return state
 
@@ -6331,6 +6334,37 @@ class UnreadPartFirstTests(unittest.TestCase):
             cron.record_part(state["current"], "chat-anim", {"state": "done", "worker": cron.BENCH_WORKER}, "u", T0)
             self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), [], "it ran already")
             self.assertEqual(cron.goal_product_fixed(self.product_tip(), state["current"], self.OLD), [], "no newer tip")
+
+    def test_a_goal_part_not_run_yet_gives_way_to_a_harness_fix(self):
+        # 2026-12-04: cmux#73877 fixed bench_memory.py (every acp new went to Chief's acpmux daemon: "opened 1 of 10
+        # chat workspaces") after tip cb15b277; memory-agents had not run there, and goal idle-gpu-disk read no value.
+        state = cron.empty_state(T0)
+        cron.decide(state, T0, self.OLD, None, lambda sha: ALL, None)
+        cur = state["current"]
+        for name in [n for n in cur["parts_todo"] if n not in ("wake", "power", "coord-sim", "memory-agents")]:
+            cron.record_part(cur, name, {"state": "done", "worker": cron.BENCH_WORKER}, "u", T0)
+        old = cron.iso(T0 - datetime.timedelta(hours=cron.PART_STALE_HOURS + 1))
+        state["part_stored"] = {n: {"sha": "c" * 40, "at": old if n == "memory-agents" else cron.iso(T0), "rows": 1}
+                                for n in ALL if n != "build"}
+        bench = lambda a, b, paths: "scripts/cmux-next/bench_memory.py" in paths
+        with mock.patch.object(cron, "harness_changed", bench):
+            self.assertEqual(cron.goal_product_fixed(state, cur, self.NEW), ["memory-agents"])
+            cron.decide(state, at(1), None, None, lambda sha: ALL, None, newest=self.NEW)
+        self.assertIn("superseded", cur, "the part would run the broken bench: the newer tip runs it")
+        self.assertIn("memory-agents", cur["superseded"]["why"])
+        self.assertEqual(cur["parts"]["memory-agents"]["state"], "superseded")
+        fresh = cron.empty_state(T0)
+        cron.decide(fresh, T0, self.OLD, None, lambda sha: ALL, None)
+        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: False):
+            self.assertEqual(cron.goal_product_fixed(fresh, fresh["current"], self.NEW), [], "no change to its bench")
+
+    def test_memory_agents_goal_rows_cover_both_goals_it_feeds(self):
+        pat = cron.PART_BY_NAME["memory-agents"]["goal_rows"]
+        for row in ("memory.app_agents.ratio_vs_empty@cmux20-bench",
+                    "memory.app_agents.breakdown.idle_gpu_disk_settled_windows@cmux20-bench"):
+            self.assertTrue(re.match(pat, row), row)
+        self.assertFalse(re.match(pat, "memory.app_agents.settled.ratio_vs_empty@cmux20-bench"))
+        self.assertIn("scripts/cmux-next/bench_memory.py", cron.PART_BY_NAME["memory-agents"]["harness"])
 
     def test_a_fresh_goal_store_from_before_the_product_fix_still_gives_way(self):
         # 2026-11-29 17:54Z: after cmux#68209 the tick kept tip e21b12629599: chat-anim's rows (870585ff, stored
