@@ -1,0 +1,4 @@
+{
+  "agent": "userOnly",
+  "why": "The floating turn Preview window opened over chats uninvited (issue 73995); only the person turns it on, never an agent."
+}
