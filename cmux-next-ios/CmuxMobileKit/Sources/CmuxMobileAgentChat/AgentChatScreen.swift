@@ -351,10 +351,11 @@ public final class AgentChatSurface {
                 text = ""
             }
         case .chatScroll(let toTop):
-            following = !toTop
             if let scroller {
+                // The transcript sets the follow itself, after laying out where the reader is (I57).
                 scroller.scrollTranscript(toTop: toTop, animated: true)
             } else {
+                following = !toTop
                 withAnimation(.smooth(duration: 0.9).unlessReduceMotion) { position.scrollTo(edge: toTop ? .top : .bottom) }
             }
         case .chatPermission(let kind):

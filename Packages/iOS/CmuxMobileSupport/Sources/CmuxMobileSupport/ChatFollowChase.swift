@@ -212,7 +212,7 @@ public struct ChatFollowStepMeter: Sendable {
         }
         if step > (motion == .jump ? Self.jumpSnap : Self.snap) {
             snaps += 1
-            log.append(String(format: "%.2f:%@%.0f", time, motion == .jump ? "j" : "f", Double(step)))
+            log.append("\((time * 100).rounded() / 100):\(motion == .jump ? "j" : "f")\(Int(step.rounded()))")
             if log.count > 8 { log.removeFirst(log.count - 8) }
         }
     }
