@@ -6,6 +6,10 @@ import { join } from "node:path";
 import {
   CLOUD_V2_HARNESS,
   cloudV2Agent,
+  cloudV2Icon,
+  cloudV2ModelName,
+  cloudV2PickerCatalog,
+  cloudV2Sessions,
   cloudV2Meta,
   cloudV2ModelId,
   cloudV2PickerEntries,
@@ -16,6 +20,9 @@ import {
   isCloudV2Chat,
 } from "./cloudV2";
 import { modelIdName } from "./defaultChoice";
+import { chatMachine, chatOnThisMac } from "./chatMachine";
+import { headerState, resetHeaderStateForTests, setHeaderState, setPagePlace } from "./header/headerState";
+import { machineWhere } from "./machine/machineChipModel";
 
 test("the start reads the catalog the pane fetched, never the client's own snapshot (which carries none)", () => {
   // The bug: `on` read `snapshotRef.current.catalog`, always empty, so in the app a Cloud send never reached v2
@@ -36,7 +43,15 @@ test("a v2 chat's summary is a Cloud chat's; any other chat's summary is the sam
     host: "My Mac",
     model: "claude/claude-opus-5-5",
   };
-  expect(cloudV2Summary(v2, "Cloud")).toEqual({ ...v2, hostKind: "cloud", host: "Cloud" });
+  // Its family is the agent it runs, so its mark, mode menu and model rows are Claude Code's.
+  expect(cloudV2Summary(v2, "Cloud")).toEqual({ ...v2, hostKind: "cloud", host: "Cloud", family: "claude" });
+  // An agent not known yet: Cloud all the same.
+  expect(cloudV2Summary({ ...v2, model: "default" }, "Cloud")).toEqual({
+    ...v2,
+    model: "default",
+    hostKind: "cloud",
+    host: "Cloud",
+  });
   expect(isCloudV2Chat(v2)).toBe(true);
   expect(isCloudV2Chat(local)).toBe(false);
 });
@@ -45,7 +60,9 @@ test("the model chip names the model, not the bridge's `<agent>/<model>` id", ()
   const t = ((key: string, vars?: { name?: string }) => `${key}:${vars?.name ?? ""}`) as never;
   expect(modelIdName("claude/claude-opus-5-5", t)).toBe("Opus 5.5");
   expect(modelIdName("claude-haiku-4-5-20251001", t)).toBe("Haiku 4.5");
-  expect(modelIdName("codex/gpt-5", t)).toBe("codex/gpt-5");
+  expect(modelIdName("claude/claude-opus-5-5[1m]", t)).toBe("model.wideContext:Opus 5.5");
+  expect(modelIdName("codex/gpt-5", t)).toBe("gpt-5");
+  expect(modelIdName("openrouter/gpt-5", t)).toBe("openrouter/gpt-5");
   expect(cloudV2Agent("claude/claude-opus-5-5")).toBe("claude");
   expect(cloudV2Agent("claude")).toBeUndefined();
   expect(cloudV2Agent("gemini/pro")).toBeUndefined();
@@ -66,6 +83,14 @@ test("the model picker never lists the bridge as an agent: a new chat hides it, 
   expect(cloudV2PickerEntries(entries, { harness: CLOUD_V2_HARNESS, model: "codex/default" }, name)).toEqual([
     { id: CLOUD_V2_HARNESS, name: "Codex" },
   ]);
+  // An entry with a family takes the agent's, so the picker draws the agent's mark.
+  expect(
+    cloudV2PickerEntries(
+      [{ id: CLOUD_V2_HARNESS, name: "Cloud v2", family: CLOUD_V2_HARNESS }],
+      { harness: CLOUD_V2_HARNESS, model: "claude/claude-opus-5-5" },
+      name,
+    ),
+  ).toEqual([{ id: CLOUD_V2_HARNESS, name: "Claude Code", family: "claude" }]);
   // An agent the page cannot name keeps the entry's own name.
   expect(cloudV2PickerEntries(entries, { harness: CLOUD_V2_HARNESS }, name)).toEqual([
     { id: CLOUD_V2_HARNESS, name: "Cloud v2" },
@@ -123,4 +148,117 @@ test("the terminal button opens the machine's shell only for a v2 chat whose bri
   expect(cloudV2Terminal({ harness: CLOUD_V2_HARNESS, cloudV2: {} })).toBeUndefined();
   expect(cloudV2Terminal({ harness: "claude", cloudV2: { terminal: "x" } })).toBeUndefined();
   expect(cloudV2Terminal(undefined)).toBeUndefined();
+});
+
+const say = ((key: string, vars?: { name?: string }) =>
+  key === "model.wideContext" ? `${vars?.name} 1M` : key) as never;
+
+test("the model chip and picker name a v2 model as its agent's, with the agent's levels", () => {
+  const row = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    name,
+    shortName: name,
+    efforts: [] as string[],
+    searchText: id,
+    ...extra,
+  });
+  const catalog = {
+    provisional: false,
+    harnesses: [
+      {
+        id: "claude",
+        family: "claude",
+        acpmuxHarness: "claude",
+        models: [row("claude-opus-5-5", "Opus 5.5", { shortName: "Opus", efforts: ["low", "medium", "high"], defaultEffort: "medium" })],
+      },
+      {
+        id: CLOUD_V2_HARNESS,
+        family: CLOUD_V2_HARNESS,
+        acpmuxHarness: CLOUD_V2_HARNESS,
+        models: [
+          // The names the bridge reported: the id again, the bare id, a real name.
+          row("claude/claude-opus-5-5", "claude/claude-opus-5-5"),
+          row("claude/claude-sonnet-5", "claude-sonnet-5"),
+          row("codex/gpt-6", "GPT-6"),
+        ],
+      },
+    ],
+  };
+  const shown = cloudV2PickerCatalog(catalog, (bare) => modelIdName(bare, say));
+  const models = shown.harnesses[1]!.models;
+  expect(models.map((model) => [model.id, model.name])).toEqual([
+    ["claude/claude-opus-5-5", "Opus 5.5"],
+    ["claude/claude-sonnet-5", "Sonnet 5"],
+    ["codex/gpt-6", "GPT-6"],
+  ]);
+  // The agent's own row lends its levels and short name; the id stays the bridge's.
+  expect(models[0]).toMatchObject({ shortName: "Opus", efforts: ["low", "medium", "high"], defaultEffort: "medium" });
+  // The other harnesses are the same objects; a catalog with no bridge is the same catalog.
+  expect(shown.harnesses[0]).toBe(catalog.harnesses[0]);
+  const plain = { provisional: false, harnesses: [catalog.harnesses[0]!] };
+  expect(cloudV2PickerCatalog(plain, (bare) => bare)).toBe(plain);
+
+  expect(cloudV2ModelName("claude/claude-opus-5-5", "claude/claude-opus-5-5", undefined, (b) => modelIdName(b, say))).toBe(
+    "Opus 5.5",
+  );
+  expect(cloudV2ModelName("codex/gpt-6", "GPT-6", undefined, (b) => b)).toBe("GPT-6");
+  expect(cloudV2ModelName("codex/gpt-6", "GPT-6", { name: "GPT 6" }, (b) => b)).toBe("GPT 6");
+});
+
+test("the chat list reads each v2 chat as Cloud and its agent; other rows and an unchanged list keep their identity", () => {
+  const local = { sessionId: "a", harness: "claude", hostKind: "local" as const };
+  const v2 = { sessionId: "b", harness: CLOUD_V2_HARNESS, hostKind: "local" as const, model: "codex/gpt-6" };
+  const plain = [local];
+  expect(cloudV2Sessions(plain, "Cloud")).toBe(plain);
+  const shown = cloudV2Sessions([local, v2], "Cloud");
+  expect(shown[0]).toBe(local);
+  expect(shown[1]).toEqual({ ...v2, hostKind: "cloud", host: "Cloud", family: "codex" });
+  expect(cloudV2Sessions([local, v2], "Cloud")[1]).toBe(shown[1]);
+});
+
+test("the footer chip, Session Info and every 'on this Mac' check read a v2 chat as Cloud", () => {
+  const summary = cloudV2Summary(
+    { sessionId: "s", harness: CLOUD_V2_HARNESS, hostKind: "local" as const, model: "claude/claude-opus-5-5" },
+    "Cloud",
+  );
+  expect(chatMachine(summary, "My Mac")).toMatchObject({ kind: "cloud", icon: "cloud" });
+  expect(chatOnThisMac(summary)).toBe(false);
+});
+
+test("the App's place says This Mac for a v2 chat (a bridge session here): the page's place wins while it shows one", () => {
+  try {
+    // The bug: the chip read "This Mac" with a green dot, from the App's `place` (`at: local`).
+    const app = { place: { mode: "local", at: "local" }, moveTargets: [{ id: "m1", label: "big", kind: "cloud" }], version: 1 };
+    setHeaderState(app);
+    expect(headerState().place?.at).toBe("local");
+    setPagePlace(true);
+    expect(headerState().place).toBeUndefined();
+    expect(headerState().moveTargets).toEqual([]);
+    expect(machineWhere(headerState().place, { kind: "cloud" })).toEqual({ kind: "cloud" });
+    // A push while the page holds the place: kept, not shown.
+    setHeaderState({ ...app, place: { mode: "auto", at: "local" }, pinned: true, version: 2 });
+    expect(headerState().place).toBeUndefined();
+    expect(headerState().pinned).toBe(true);
+    // Another chat in the pane: the App's latest place again.
+    setPagePlace(false);
+    expect(headerState().place?.mode).toBe("auto");
+    expect(headerState().moveTargets.map((target) => target.id)).toEqual(["m1"]);
+    // Another view is untouched.
+    setPagePlace(true, "other");
+    expect(headerState().place?.mode).toBe("auto");
+  } finally {
+    resetHeaderStateForTests();
+  }
+});
+
+test("a v2 chat takes its agent's mark once, so the tab and its card draw Claude or Codex, never the bridge's", () => {
+  expect(cloudV2Icon({ harness: CLOUD_V2_HARNESS, model: "claude/claude-opus-5-5" })).toBe("claude");
+  expect(cloudV2Icon({ harness: CLOUD_V2_HARNESS, model: "codex/default" })).toBe("codex");
+  // The agent unknown yet, a mark already set (the person's or this one), any other chat: nothing.
+  expect(cloudV2Icon({ harness: CLOUD_V2_HARNESS, model: "default" })).toBeUndefined();
+  expect(cloudV2Icon({ harness: CLOUD_V2_HARNESS, model: "claude/x", icon: { kind: "emoji" } })).toBeUndefined();
+  expect(cloudV2Icon({ harness: "claude", model: "claude/x" })).toBeUndefined();
+  const source = readFileSync(join(import.meta.dir, "App.tsx"), "utf8");
+  expect(source).toMatch(/directClient\.current\?\.setSessionIcon\(cloudV2IconChat, cloudV2IconFor\)/);
+  expect(source).toMatch(/useLayoutEffect\(\(\) => setPagePlace\(cloudV2Placed, paneView\)/);
 });

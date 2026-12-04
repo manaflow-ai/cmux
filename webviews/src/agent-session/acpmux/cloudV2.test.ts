@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CloudStart, CloudStartAnswer } from "./cloudRun";
-import { CLOUD_V2_HARNESS, cloudV2Model, cloudV2On, cloudV2Start, type CloudV2Port } from "./cloudV2";
+import { CLOUD_V2_HARNESS, cloudV2Model, cloudV2On, cloudV2Start, cloudV2StartMode, type CloudV2Port } from "./cloudV2";
 
 type Opened = Parameters<CloudV2Port["open"]>;
 
@@ -141,4 +141,19 @@ test("the pane puts Cloud v2 in front of its Cloud start and reserves no machine
   expect(source).toMatch(/startCloud: startCloudOrV2,/);
   expect(source).toMatch(/cloudPicked && cloudOfferable && !cloudV2On\(snapshot\.catalog\)/);
   expect(source).toMatch(/mode === "cloud" && cloudOffered && !cloudV2On\(snapshot\.catalog\)/);
+});
+
+test("on: a start that picked no mode goes in the mode the Mode chip showed, never this Mac's start mode", async () => {
+  // The bug: the chip read Auto (Cloud's start mode for Claude Code), the send carried no mode, and this
+  // computer's acpmux started the bridge's chat in its highest mode (`session/set_mode bypassPermissions`).
+  const v2 = port();
+  const start = cloudV2Start(host().start, v2.value);
+  await start({ task: "a", cwd: "/Users/me/paint", harness: "claude", model: "claude-opus-5-5" });
+  await start({ task: "b", cwd: "/Users/me/paint", harness: "codex" });
+  await start({ task: "c", cwd: "/Users/me/paint", harness: "claude", mode: "default" });
+  expect(v2.opened.map((call) => call[2].mode)).toEqual(["auto", "agent-full-access", "default"]);
+  expect(cloudV2StartMode("claude/default")).toBe("auto");
+  // An agent the page has no menu for, or no agent: the machine decides.
+  expect(cloudV2StartMode(undefined)).toBeUndefined();
+  expect(cloudV2StartMode("opus")).toBeUndefined();
 });
