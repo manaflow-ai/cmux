@@ -26,13 +26,28 @@ public struct WorkspaceZoom {
 
 /// The rows a workspace page zooms from and back into: each row registers its UIKit probe
 /// (`FrameProbe`), so the page finds its row's cell when it closes, wherever the list scrolled.
+/// Only a page its row opened zooms (`arm`): one opened from code (a link, a notification, a
+/// started task, Open in New Workspace) has no row under the finger and pushes as any page.
 @MainActor
 public final class WorkspaceZoomSources {
     private var rows: [String: Weak] = [:]
+    private var armed: String?
 
     private struct Weak { weak var view: UIView? }
 
     public init() {}
+
+    /// A row is opening `workspaceID`'s page.
+    func arm(_ workspaceID: String) {
+        armed = workspaceID
+    }
+
+    /// Whether `workspaceID`'s page was opened by its row (once: the page asks when it is made).
+    func takeArmed(_ workspaceID: String) -> Bool {
+        guard armed == workspaceID else { return false }
+        armed = nil
+        return true
+    }
 
     func register(_ view: UIView, for workspaceID: String) {
         rows[workspaceID] = Weak(view: view)
@@ -78,10 +93,18 @@ extension View {
 private struct WorkspaceZoomTransitionModifier: ViewModifier {
     let zoom: WorkspaceZoom?
     let id: String
+    /// Its row opened this page: decided once, when the page is made, for its push and its pop.
+    @State private var fromRow: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    init(zoom: WorkspaceZoom?, id: String) {
+        self.zoom = zoom
+        self.id = id
+        _fromRow = State(initialValue: zoom?.sources.takeArmed(id) ?? false)
+    }
+
     func body(content: Content) -> some View {
-        if let zoom, !reduceMotion {
+        if let zoom, fromRow, !reduceMotion {
             content
                 .navigationTransition(.zoom(sourceID: id, in: zoom.namespace))
                 .background(WorkspaceZoomGate(sources: zoom.sources, id: id))

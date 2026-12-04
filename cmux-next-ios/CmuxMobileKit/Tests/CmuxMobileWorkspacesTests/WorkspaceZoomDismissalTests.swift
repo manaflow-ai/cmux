@@ -27,6 +27,18 @@ import UIKit
         #expect(!WorkspaceZoomDismissal.allows(velocity: CGVector(dx: 600, dy: 0), willBegin: false, excluded: false))
     }
 
+    @Test func onlyAPageItsRowOpenedZooms() {
+        let sources = WorkspaceZoomSources()
+        // Opened from code (a link, a notification): nothing armed, a plain push.
+        #expect(!sources.takeArmed("ws-a"))
+        sources.arm("ws-a")
+        // Another page made meanwhile does not take it.
+        #expect(!sources.takeArmed("ws-b"))
+        #expect(sources.takeArmed("ws-a"))
+        // Once: the same workspace opened again from code pushes.
+        #expect(!sources.takeArmed("ws-a"))
+    }
+
     @Test func theRowLandsOnTheTopBar() {
         let bounds = CGRect(x: 0, y: 0, width: 402, height: 874)
         let landing = WorkspaceZoomDismissal.landing(in: bounds, safeTop: 62, rowHeight: 66)

@@ -374,6 +374,7 @@ public struct WorkspacesList: View {
         // Its tabs come from its Mac: opening a workspace links that Mac.
         if let id = MacScope.macToLink(opening: ws, in: macs) { linking?.link(id) }
         markZoomSource(ws)
+        zoom?.sources.arm(ws.id)
         open(ws)
     }
 
