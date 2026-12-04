@@ -184,6 +184,34 @@ async fn a_daemon_without_list_hands_the_transport_back() {
     assert!(matches!(opened.unwrap(), Opened::Fallback { bytes, .. } if bytes.is_empty()));
 }
 
+/// cmux-tui-core polls these futures in `block_on` on small worker threads (`mux-agent-attach`,
+/// `mux-agent-call`), and `block_on` keeps its future on that stack. A 16 KiB read buffer in each
+/// overflowed the attach's stack on every Cloud machine and aborted its daemon (#73990): the
+/// buffer lives with the connection, on the heap, and the futures stay small.
+#[tokio::test]
+async fn the_list_futures_hold_no_read_buffer_of_their_own() {
+    const MOST: usize = 4 * 1024;
+    let (hub, mut rows) = Hub::new(SummaryIndex::new());
+    rows.apply(row("live-0001", "idle", 1_000)).unwrap();
+    let (reader, writer) = daemon(Arc::new(hub), true);
+    let opening = tokio_list::open(reader, writer);
+    let open_bytes = std::mem::size_of_val(&opening);
+    let Opened::List(mut connection) = tokio::time::timeout(WAIT, opening).await.unwrap().unwrap()
+    else {
+        panic!("the daemon upgraded");
+    };
+    let asking = connection.read(Read::Walk { view: ListView::Live, filter: None });
+    let read_bytes = std::mem::size_of_val(&asking);
+    let mut reading = tokio::time::timeout(WAIT, asking).await.unwrap().unwrap();
+    let next_bytes = std::mem::size_of_val(&reading.next());
+    let page = tokio::time::timeout(WAIT, reading.next()).await.unwrap().unwrap();
+    assert_eq!(page.map(|page| page.rows.len()), Some(1));
+    assert!(
+        open_bytes < MOST && read_bytes < MOST && next_bytes < MOST,
+        "open {open_bytes} B, read {read_bytes} B, next {next_bytes} B: each under {MOST} B"
+    );
+}
+
 #[tokio::test]
 async fn a_walk_holds_at_most_one_page_it_has_not_handed_out() {
     let (hub, mut writer) = Hub::new(SummaryIndex::new());
