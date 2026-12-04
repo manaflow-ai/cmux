@@ -66,7 +66,7 @@ final class AppearanceCardsUITests: XCTestCase {
                     XCTAssertTrue(card.exists, "\(style) \(item.name): no \(mode) card")
                     XCTAssertEqual(card.isSelected, mode == item.selection, "\(style) \(item.name): \(mode) card's selected trait")
                 }
-                attach(cards, name: "cards~\(style)~\(item.name)")
+                attach(cards, in: app, name: "cards~\(style)~\(item.name)")
                 app.terminate()
             }
         }
@@ -94,15 +94,15 @@ final class AppearanceCardsUITests: XCTestCase {
 
     /// The whole screen, and the cards' row cropped from the same frame (the selection ring included).
     @MainActor
-    private func attach(_ cards: XCUIElement, name: String) {
+    private func attach(_ cards: XCUIElement, in app: XCUIApplication, name: String) {
         let screen = XCUIScreen.main.screenshot()
         let full = XCTAttachment(screenshot: screen)
         full.name = "\(name)~screen"
         full.lifetime = .keepAlways
         add(full)
         guard let whole = screen.image.cgImage else { return }
-        // Pixels per point, from the shot's own width (the runner shares the app's screen).
-        let scale = CGFloat(whole.width) / UIScreen.main.bounds.width
+        // Pixels per point: the shot's width over the app window's (the whole screen, in points).
+        let scale = CGFloat(whole.width) / max(app.windows.firstMatch.frame.width, 1)
         let frame = cards.frame.insetBy(dx: -12, dy: -12)
         let pixels = CGRect(x: frame.minX * scale, y: frame.minY * scale, width: frame.width * scale, height: frame.height * scale)
         guard let cropped = whole.cropping(to: pixels.integral) else { return }

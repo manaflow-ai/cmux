@@ -215,7 +215,7 @@ struct ChevronCard: View {
         ZStack {
             palette.page
             CmuxMark()
-                .fill(selected ? AnyShapeStyle(CardPalette.brand) : AnyShapeStyle(palette.faint))
+                .fill(selected ? AnyShapeStyle(CardPalette.brand) : AnyShapeStyle(palette.dim))
                 .frame(width: 20, height: 28)
                 .shadow(color: CardPalette.glow.opacity(selected ? 0.55 : 0), radius: 7)
         }
