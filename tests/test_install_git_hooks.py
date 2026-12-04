@@ -50,6 +50,8 @@ class InstallGitHooksTests(unittest.TestCase):
             "scripts/ci/test_execution_registry.py",
             "scripts/ci/workload_entrypoints.py",
             "scripts/normalize-pbxproj.py",
+            "scripts/check-profanity.py",
+            "scripts/profanity",
         ):
             source, target = SOURCE / relative, root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -77,10 +79,13 @@ class InstallGitHooksTests(unittest.TestCase):
         installed = self.common_dir() / "cmux-git-hooks"
         self.assertEqual(Path(self.local_hooks_path()).resolve(), installed.resolve())
         self.assertNotEqual(installed.resolve(), (self.repo / "scripts/git-hooks").resolve())
-        for name in ("pre-commit", "post-merge", "prepare-commit-msg", "check-git-remotes.sh"):
+        for name in ("pre-commit", "post-merge", "pre-push", "prepare-commit-msg", "check-git-remotes.sh"):
             self.assertTrue((installed / name).is_file(), name)
             self.assertTrue(os.access(installed / name, os.X_OK), name)
         for name in (
+            "check-profanity.py",
+            "profanity/words.rot13",
+            "profanity/allowlist.txt",
             "validate_test_execution_registry.py",
             "test_execution_registry.py",
             "workload_entrypoints.py",
@@ -442,6 +447,7 @@ class InstallGitHooksTests(unittest.TestCase):
         self.assertIn("pre-push", result.stderr)
         self.assertIn("cmux-git-hooks/pre-commit", result.stderr, "must say how to chain the hook")
         self.assertIn("cmux-git-hooks/post-merge", result.stderr, "must say how to refresh merge drivers")
+        self.assertIn("cmux-git-hooks/pre-push", result.stderr, "must say how to chain the profanity check")
         self.assert_merge_driver_installed()
 
     def check_remotes(self, *args):

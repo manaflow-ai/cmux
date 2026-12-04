@@ -1593,6 +1593,10 @@ path = "tests/test_normalize_pbxproj.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_check_profanity.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_notarize_computer_use_helper.py"
 lane = "legacy"
 
