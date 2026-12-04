@@ -6,7 +6,7 @@ fn the_tool_names_sizes_restart_and_apply() {
     assert_eq!(t["name"], NAME);
     let d = t["description"].as_str().unwrap();
     assert!(d.contains("confirm_restart"), "{d}");
-    assert!(d.contains("spending cap"), "{d}");
+    assert!(d.contains("in plan"), "{d}");
     assert_eq!(t["inputSchema"]["properties"]["apply"]["enum"], json!(["now", "pause"]));
     assert_eq!(t["inputSchema"]["required"], json!(["for"]));
 }

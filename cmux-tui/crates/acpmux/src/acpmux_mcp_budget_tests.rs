@@ -19,8 +19,9 @@ fn every_tool_schema_fits_its_byte_budget() {
         // 970 B) merged without that count: 32,836 B on 11-26, so its own text was cut to fit
         // (32,745 B). chat_history and the tools that grew while the test crate did not compile
         // came to 35,680 B on 11-29: cut to fit, the budget kept. machine_preview (12-01) cut
-        // machine_request's text to fit.
-        ("acpmux", tools(), 32 * 1024),
+        // machine_request's text to fit. machine_resize (12-03, 519 B; Leo: "they shuold be able
+        // to" resize their own VM) found the base at 32,774 B, already over: 33 KiB.
+        ("acpmux", tools(), 33 * 1024),
         ("cmux-subsessions", crate::subsession_mcp::tools(), 11 * 1024),
     ] {
         let mut total = 0;

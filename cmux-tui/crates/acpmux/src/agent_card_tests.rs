@@ -82,7 +82,7 @@ fn a_cloud_card_says_edits_sync_back_and_the_machine_grows_and_ends_with_its_num
     assert!(text.contains("sets THIS machine's size"), "{text}");
     // Leo, 2026-12-03: "they shuold be able to" resize their own VM, up or down.
     assert!(text.contains("`cmux machine resize L --for"), "{text}");
-    assert!(text.contains("a shrink restarts its processes"), "{text}");
+    assert!(text.contains("A shrink restarts this machine's processes"), "{text}");
     // From inside a Cloud machine the person's verb (`cmux vm resize NAME`) needs the app and
     // the person's token; the machine's own is `cmux machine request` (cmux-host
     // `cloud/machine_request.rs`), and the card never sends an agent to the one it cannot run.

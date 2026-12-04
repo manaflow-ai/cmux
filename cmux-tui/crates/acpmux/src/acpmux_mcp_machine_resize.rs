@@ -22,16 +22,16 @@ pub(super) const NAME: &str = "machine_resize";
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "Resize THIS cmux Cloud machine (`cmux machine resize`): size S, M, L, L+, XL, 2XL (sm 2 vCPU/4 GiB/16 GiB disk, md 4/8/32, lg 8/16/64, lgx 12/24/96, xl 16/32/128, 2xl 32/64/128) or vcpu/mem_gib/disk_gib. A grow is live within the person's plan and spending cap. A shrink restarts this machine's processes, this chat's too: without apply it answers confirm_restart and changes nothing; tell the person, then ask again with apply now, or apply pause to shrink at the next pause. A target smaller than what runs or is stored now is refused.",
+        "description": "Resize THIS cmux Cloud machine (`cmux machine resize`): size S/M/L/L+/XL/2XL or vcpu/mem_gib/disk_gib. A grow is live, in plan. A shrink restarts this chat: first answer confirm_restart, tell the person, then apply now or pause.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "size": {"type": "string", "description": "S, M, L, L+, XL, 2XL (or sm, md, lg, lgx, xl, 2xl)."},
-                "vcpu": {"type": "integer", "minimum": 1, "maximum": 32},
-                "mem_gib": {"type": "integer", "minimum": 1, "maximum": 64},
-                "disk_gib": {"type": "integer", "minimum": 4, "maximum": 256},
-                "apply": {"type": "string", "enum": ["now", "pause"], "description": "For a shrink: now (restarts) or at the next pause."},
-                "for": {"type": "string", "description": "Why this size; the chat shows it."}
+                "size": {"type": "string"},
+                "vcpu": {"type": "integer"},
+                "mem_gib": {"type": "integer"},
+                "disk_gib": {"type": "integer"},
+                "apply": {"type": "string", "enum": ["now", "pause"]},
+                "for": {"type": "string"}
             },
             "required": ["for"]
         }
