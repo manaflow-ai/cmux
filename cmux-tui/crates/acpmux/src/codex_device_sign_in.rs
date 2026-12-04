@@ -27,7 +27,11 @@ use serde_json::{Value, json};
 
 use crate::rpc::RpcError;
 
-/// `signIn.kind`: the provider's device code flow, run by the agent's own CLI.
+/// `signIn.kind`: the machine's own Codex sign-in. The wire name stays `device_code` (no reader
+/// branches on it); the start it names now runs Sign in with ChatGPT in the browser
+/// (`chatgpt::codex_login`, its automatic page returning to this machine's listener) unless
+/// `CMUX_CODEX_DEVICE_AUTH=1` brings back `codex login --device-auth` (TODO(cmux): the device
+/// code login is off for now).
 pub(crate) const DEVICE_CODE: &str = "device_code";
 
 /// The longest a launch waits on a device step already pending on this machine. Stop ends the

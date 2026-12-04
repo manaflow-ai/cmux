@@ -130,7 +130,7 @@ test("a finished in-place sign-in reads Models again, so the row shows it", asyn
   expect(document.querySelector('[role="menuitem"][data-value="signOutClaude"]')?.textContent).toBe("Sign Out");
 });
 
-test("Sign In Again renews a standalone ChatGPT plan through its device flow on an in-place host", async () => {
+test("Sign In Again renews a standalone ChatGPT plan in the browser on an in-place host", async () => {
   const rendered = await open();
   const models = structuredClone(mockModels.macLogins);
   const plan = models.personal.connections.find((row) => row.kind === "chatgpt-plan")!;
@@ -140,12 +140,13 @@ test("Sign In Again renews a standalone ChatGPT plan through its device flow on 
   await click(rendered.container.querySelector('[data-menu="connection-chatgpt"]')!);
   await click(document.querySelector('[role="menuitem"][data-value="signInAgain"]')!);
   const form = document.querySelector("[data-models-dialog]")!;
-  await click(form.querySelector('[data-models-action="connectChatGPTDevice"]')!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", openBrowser: true, id: plan.id }]);
+  expect(form.querySelector('[data-models-action="connectChatGPTDevice"]')).toBeNull();
+  await click(form.querySelector('[data-models-action="connectChatGPT"]')!);
+  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT", id: plan.id }]);
   expect(rendered.provider.accountRuns).toEqual([]);
 });
 
-test("Connect with ChatGPT on an in-place host offers one way in: Connect for a device code, no browser button", async () => {
+test("Connect with ChatGPT on an in-place host offers one way in: Connect signs Codex in (its own ChatGPT login), no second button", async () => {
   const rendered = await open();
   await click(document.querySelector<HTMLButtonElement>("[data-models-add]")!);
   await click(document.querySelector<HTMLElement>('[data-models-choice="chatgpt"]')!);

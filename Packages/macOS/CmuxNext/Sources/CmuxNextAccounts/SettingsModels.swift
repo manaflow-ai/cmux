@@ -448,7 +448,7 @@ public final class SettingsModels {
             }
             try await mutate(.connectionsRemove, ["id": id, "instance": instance])
         case "connectChatGPT":
-            return try await connectChatGPT(id: params["id"]?.stringValue)
+            return try await connectChatGPT(id: params["id"]?.stringValue, servesCloud: params["servesCloud"]?.boolValue == true)
         case "cancelChatGPT":
             await cancelChatGPT()
         case "connectChatGPTDevice":

@@ -17,6 +17,7 @@
 //! Cloud Settings starts a device code through `begin_device` and uses the same account store.
 //! Every OAuth URL comes from [`Endpoints`], so tests run the whole flow against a local server.
 
+pub mod codex_login;
 mod device;
 mod import;
 mod jwt;

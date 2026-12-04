@@ -348,7 +348,8 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       (setup?.id === devicePreset && (device === "waiting" || device === "starting"))
     ) {
       void rowRun({ action: "cancelChatGPTDevice" });
-    } else if (allowChatGPTBrowser && browserPending) {
+    } else if (setup?.id === "chatgpt" && browserPending) {
+      // A Reconnect's browser sign-in too (its dialog names a target).
       void rowRun({ action: "cancelChatGPT" });
     } else if (allowClaudeToken && tokenPending) {
       void rowRun({ action: "cancelClaudeToken" });
@@ -383,27 +384,32 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
         ...(machineName ? { machineName } : {}),
       });
     }
+    // Signing a disabled, signed-out ChatGPT plan in again from Cloud Models turns it on for Cloud too.
+    const enablePlan = (provider: string, id: string | undefined) =>
+      cloud &&
+      provider === "chatgpt" &&
+      id === activeRow?.id &&
+      activeRow?.enabled === false &&
+      !activeRow.signedIn;
     if (gesture.action === "connectChatGPT" || gesture.action === "connectClaudeToken") {
+      const sent =
+        gesture.action === "connectChatGPT" && enablePlan("chatgpt", gesture.id)
+          ? { ...gesture, servesCloud: true }
+          : gesture;
       const attempt = {
         cancel: gesture.action === "connectChatGPT" ? ("cancelChatGPT" as const) : ("cancelClaudeToken" as const),
         dismissed: false,
       };
       startingAlternative.current = attempt;
-      return run(gesture).then((ok) => {
+      return run(sent).then((ok) => {
         startingAlternative.current = null;
         if (ok && attempt.dismissed) void rowRun({ action: attempt.cancel });
         return ok;
       });
     }
     if (gesture.action !== "connectChatGPTDevice") return run(gesture, onVerificationFailure);
-    const enablePlan =
-      cloud &&
-      (gesture.provider ?? "chatgpt") === "chatgpt" &&
-      gesture.id === activeRow?.id &&
-      activeRow?.enabled === false &&
-      !activeRow.signedIn;
     startingDevice.current = true;
-    return run(enablePlan ? { ...gesture, servesCloud: true } : gesture).finally(() => {
+    return run(enablePlan(gesture.provider ?? "chatgpt", gesture.id) ? { ...gesture, servesCloud: true } : gesture).finally(() => {
       startingDevice.current = false;
     });
   };

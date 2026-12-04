@@ -848,6 +848,18 @@ export function isGoogleSignIn(signIn: ModelDeviceProvider | LocalSignIn): signI
   return signIn === "gemini" || signIn === "antigravity";
 }
 
+/** TODO(cmux): ChatGPT's device code sign-in is off for now. Sign in with ChatGPT runs in the
+ * browser: Codex's own OAuth login (PKCE, a loopback callback, acpmux `chatgpt.begin` for a ChatGPT
+ * plan connection, `agent_login` for Codex's own login). acpmux also refuses the device code unless
+ * its daemon sets `CMUX_CODEX_DEVICE_AUTH=1`; `device: true` with it brings the device form back
+ * (the device form's tests turn it on to keep that form covered). */
+export const chatgptSignIn = { device: false };
+
+/** Whether `signIn` signs in with a device code here (ChatGPT's only while `chatgptSignIn.device`). */
+export function usesDeviceForm(signIn: ModelDeviceProvider | LocalSignIn): signIn is ModelDeviceProvider {
+  return isDeviceSignIn(signIn) && (signIn !== "chatgpt" || chatgptSignIn.device);
+}
+
 export function isDeviceSignIn(signIn: ModelDeviceProvider | LocalSignIn): signIn is ModelDeviceProvider {
   return (
     signIn === "chatgpt" || signIn === "grok" || signIn === "copilot" || signIn === "kimi" || signIn === "openrouter"

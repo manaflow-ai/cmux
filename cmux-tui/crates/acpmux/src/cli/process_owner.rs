@@ -241,7 +241,12 @@ fn read_record(hosts: &Path, session: &str) -> Record {
 /// Whether `argv` is acpmux's own: its daemon (`daemon run`), an agent host, a task runner or
 /// the Bash hook.
 pub fn is_acpmux_own(argv: &[String]) -> bool {
-    let own = [agent_host::HOST_ARG, crate::bg_run::RUN_ARG, crate::bg_hook::HOOK_ARG];
+    let own = [
+        agent_host::HOST_ARG,
+        crate::bg_run::RUN_ARG,
+        crate::bg_hook::HOOK_ARG,
+        crate::chatgpt::codex_login::ARG,
+    ];
     argv.iter()
         .skip(1)
         .any(|a| own.contains(&a.as_str()) || is_task_runner_arg(a) || is_pipe_host(a))
