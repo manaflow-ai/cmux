@@ -84,6 +84,8 @@ public enum DevSwitches {
         DevSwitch("billing.enabled", title: "Billing", default: "off", [
             "off": "Off (as v1 ships)", "on": "On (plans and StoreKit)",
         ]),
+        // The Feed tab, its routes and its loads (FeedGate): hidden by default; release builds ignore the switch.
+        FeedGate.devSwitch,
         // Unfinished features (UnfinishedFeature): hidden as v1 ships; release builds ignore these.
         DevSwitch("features.screenSharing", title: "Screen Sharing", default: "off", [
             "off": "Hidden (as v1 ships)", "on": "Shown",
