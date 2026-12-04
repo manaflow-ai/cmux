@@ -1374,6 +1374,10 @@ path = "tests/test_submodule_forward_only.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_superseded_paths.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_supplychain_security.py"
 lane = "linux-guard"
 

@@ -73,7 +73,7 @@ pub fn meta(
 
 /// Puts a session of `meta` in `hub`, as a store load does.
 pub fn insert(hub: &Hub, meta: crate::store::SessionMeta) {
-    hub.insert_test_session(meta);
+    hub.load_test_session(meta);
 }
 
 /// A peer `name` that listed `rows` (v1 rows, each with `sessionId`) and is down now: its
