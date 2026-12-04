@@ -43,8 +43,14 @@ public final class BrowserTabModel: BrowserTabState {
     /// Whether the page's port already forwards to this tab's Mac (its redirects and
     /// same-port links need no new port).
     @ObservationIgnored var loopbackIsOpen: (@MainActor (URL) -> Bool)?
-    /// The Mac's last refusal of a forwarded port ("Nothing is listening on port 3000 on this Mac.").
-    @ObservationIgnored var loopbackRefusal: (@MainActor (URL) -> String?)?
+    /// The Mac's last refusal of a forwarded port ("Nothing is listening on port 3000 on this
+    /// Mac."), and whether it said nothing listens there (the dev server isn't running).
+    @ObservationIgnored var loopbackRefusal: (@MainActor (URL) -> (detail: String, serverDown: Bool)?)?
+    /// A page that can't load here: true when the tab goes back to its Mac's page
+    /// instead (then no problem shows; `NativeBrowserTabs` moves it after this turn).
+    @ObservationIgnored var cantLoadHere: (@MainActor () -> Bool)?
+    /// A page committed in this web view: it shows something of its own now.
+    @ObservationIgnored var pageShown: (@MainActor () -> Void)?
     /// Reads an HTML file on the tab's Mac (`file:///…/report.html`) over the link (nil:
     /// such a page is the Mac's only).
     @ObservationIgnored var readMacHTML: (@MainActor (URL) async throws -> String)?
@@ -66,6 +72,9 @@ public final class BrowserTabModel: BrowserTabState {
         public var message: String
         /// What the card says instead of its usual explanation.
         public var detail: String?
+        /// The Mac refused the page's connection in its own words (`detail`): nothing
+        /// listens on that `localhost` port on the Mac (its dev server isn't running).
+        public var macRefused = false
     }
 
     /// Whether a Mac `localhost:<port>` page may load here.
@@ -154,16 +163,19 @@ public final class BrowserTabModel: BrowserTabState {
 
     func refuse(_ target: URL, detail: String? = nil) {
         url = target
+        if cantLoadHere?() == true { return }
         problem = Problem(url: target, isMacOnly: true, isPrivateNetwork: false, message: "", detail: detail)
     }
 
     func unreachable(_ target: URL, _ error: any Error) {
         let code = (error as NSError).code
         url = target
+        if cantLoadHere?() == true { return }
+        let refusal = PhoneReach(target) == .macLoopback ? loopbackRefusal?(target) : nil
         problem = Problem(url: target, isMacOnly: false, isPrivateNetwork: PhoneReach(target) == .privateNetwork,
                           isInsecure: (error as NSError).domain == NSURLErrorDomain && code == NSURLErrorAppTransportSecurityRequiresSecureConnection,
                           message: UserFacingError.message(error, fallback: "This page couldn't load."),
-                          detail: PhoneReach(target) == .macLoopback ? loopbackRefusal?(target) : nil)
+                          detail: refusal?.detail, macRefused: refusal?.serverDown == true)
     }
 
     public func clearProblem() { problem = nil }
@@ -385,6 +397,10 @@ final class MacAddressGuard: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         // A navigation this guard let through (Back from a refused address too): the page shows again.
         model?.clearProblem()
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        model?.pageShown?()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
