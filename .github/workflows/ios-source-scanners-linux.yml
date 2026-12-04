@@ -103,7 +103,7 @@ jobs:
           swift test --package-path cmux-next-ios 2>&1 | tee "$log" || rc=$?
           if [ "$rc" -ne 0 ]; then
             # Each hit the scanners list ("Folder/File.swift:LINE: text"), as an annotation on the check.
-            hits=$(grep -E '^[[:space:]]*(↳[[:space:]]*)?[^[:space:]]+\.swift:[0-9]+: ' "$log" | sed -E 's/^[[:space:]]*(↳[[:space:]]*)?//' || true)
+            hits=$(grep -E '^[[:space:]]*(↳[[:space:]]*)?[^[:space:]]+\.swift:[0-9]+: ' "$log" | sed -E 's/^[[:space:]]*(↳[[:space:]]*)?//' | sort -u || true)
             if [ -n "$hits" ]; then
               while IFS= read -r hit; do
                 echo "::error title=iPhone source scanner::${hit//%/%25}"
