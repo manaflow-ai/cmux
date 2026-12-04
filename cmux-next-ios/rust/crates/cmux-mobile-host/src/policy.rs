@@ -184,6 +184,12 @@ const PERSONAL_WORKSPACE_FIELDS: &[&str] = &["session_id", "workspace_key", "ind
 ///   before the sidebar document).
 /// - `sidebar.get`: the sidebar document (`sidebar-doc-v1`), whose Pinned section
 ///   the Mac draws; its old `sidebar_layout` store is frozen once it has one.
+/// - `workspace.agent_start.get`: where a new agent chat of a workspace (`ws_…`)
+///   starts, the daemon's one answer the Mac's own New Agent Chat reads (its chosen
+///   folder, a terminal's folder, else the workspace's private agent-home folder).
+///   A read: no idempotency key. Never a `cwd` seed: the daemon checks a seed on
+///   disk, and a phone's would tell it which folders exist on the Mac
+///   ([`agent_start_refusal`]).
 /// - `sidebar.pin` / `sidebar.unpin`: Pin / Unpin Workspace on a Mac with the
 ///   document, exactly one workspace item (`itm_w_<session>_ws_…`); they only move
 ///   it between Pinned and its own machine section, never a section or another kind.
@@ -206,6 +212,7 @@ const ALLOWED_RESOURCE_OPERATIONS: &[(&str, &[&str])] = &[
     ("notification.clear", &["machine", "session"]),
     ("sidebar_layout.get", &["machine", "session"]),
     ("sidebar.get", &["machine", "session"]),
+    ("workspace.agent_start.get", &["machine", "session", "workspace"]),
     ("sidebar.pin", &["machine", "session", "items"]),
     ("sidebar.unpin", &["machine", "session", "items"]),
     ("sidebar_layout.update", &["machine", "session", "op"]),
@@ -564,6 +571,9 @@ fn check_resource(object: &Map<String, Value>) -> Result<(), String> {
         return Err("only cmux.protocol/2 requests".into());
     }
     let operation = object.get("operation").and_then(Value::as_str).unwrap_or_default();
+    if operation == "workspace.agent_start.get" {
+        return agent_start_refusal(object).map_or(Ok(()), Err);
+    }
     let Some((_, allowed)) = ALLOWED_RESOURCE_OPERATIONS.iter().find(|(name, _)| *name == operation) else {
         return Err(format!("{operation} is not available to a phone"));
     };
@@ -616,6 +626,32 @@ fn short_id(value: Option<&Value>, max: usize) -> bool {
         (1..=max).contains(&text.len())
             && text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
     })
+}
+
+/// Why a phone's `workspace.agent_start.get` is refused, or None: the current machine and
+/// session, one live workspace id (`ws_…`) and nothing else, no idempotency key (a read).
+fn agent_start_refusal(object: &Map<String, Value>) -> Option<String> {
+    const OPERATION: &str = "workspace.agent_start.get";
+    let Some(Value::Object(params)) = object.get("params") else {
+        return Some("params is not an object".into());
+    };
+    if let Some(key) = params.keys().find(|key| !matches!(key.as_str(), "machine" | "session" | "workspace"))
+    {
+        return Some(format!("{OPERATION} does not take {key} from a phone"));
+    }
+    for key in ["machine", "session"] {
+        if params.get(key).is_some_and(|value| value.as_str() != Some("current")) {
+            return Some(format!("{key} must be current"));
+        }
+    }
+    if object.contains_key("idempotency_key") {
+        return Some(format!("{OPERATION} takes no idempotency_key"));
+    }
+    let workspace = params.get("workspace").and_then(Value::as_str).unwrap_or_default();
+    if !workspace.starts_with("ws_") || !short_id(params.get("workspace"), 128) {
+        return Some(format!("{OPERATION} needs a workspace of this Mac"));
+    }
+    None
 }
 
 /// The values of a workspace group operation from a phone: a group name of
@@ -1283,6 +1319,48 @@ mod tests {
                 serde_json::from_slice::<Value>(&sent).unwrap(),
                 serde_json::from_slice::<Value>(&line).unwrap()
             );
+        }
+    }
+
+    /// New Agent Chat in a workspace asks the daemon where the chat starts, as the Mac does: the
+    /// workspace alone, a read with no idempotency key. Never a `cwd` seed (a probe of which
+    /// folders exist on the Mac), another workspace form, or any other field.
+    #[test]
+    fn a_phone_reads_where_a_workspaces_new_chat_starts_and_names_no_folder() {
+        let line = resource(
+            "workspace.agent_start.get",
+            json!({"machine": "current", "session": "current", "workspace": "ws_b2c3483ae996a3f7f8f21c42d17f407e"}),
+            None,
+        );
+        let Verdict::Rewrite(sent) = policy().evaluate(&line) else {
+            panic!("not forwarded {}", String::from_utf8_lossy(&line));
+        };
+        assert_eq!(
+            serde_json::from_slice::<Value>(&sent).unwrap(),
+            serde_json::from_slice::<Value>(&line).unwrap()
+        );
+        assert_eq!(ownership(&line), None, "a read of the daemon's own answer needs no ownership check");
+        let with = |extra: Value| {
+            let mut params = json!({"machine": "current", "session": "current", "workspace": "ws_1"});
+            params.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            params
+        };
+        let keyed = resource(
+            "workspace.agent_start.get",
+            json!({"machine": "current", "session": "current", "workspace": "ws_1"}),
+            Some("k"),
+        );
+        assert_eq!(refused(&keyed)["ok"], false, "a read takes no idempotency key");
+        for params in [
+            with(json!({"cwd": "/Users/me/.ssh"})),
+            with(json!({"workspace": "current"})),
+            with(json!({"workspace": "ws_a b"})),
+            with(json!({"workspace": 7})),
+            json!({"machine": "current", "session": "current"}),
+            with(json!({"machine": "other"})),
+        ] {
+            let answer = refused(&resource("workspace.agent_start.get", params.clone(), None));
+            assert_eq!(answer["ok"], false, "{params}");
         }
     }
 
