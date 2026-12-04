@@ -9,12 +9,11 @@ use std::time::{Duration, Instant};
 use anyhow::bail;
 use serde_json::{Value, json};
 
-use super::super::{base, local};
+use super::super::local;
 use super::{
-    CarryFiles, GIVE_UP_AFTER, Listed, Offer, Snapshot, base_of_listing, code, dial, elapsed_ms,
-    fitted, from_set, keep_base, note_failure, ok, packs, print_ready, projection_carry,
-    ready_timing, record_listing, redial, retry_wait, serve_full, serve_reads, serving_identity,
-    stamp_ready, supports,
+    CarryFiles, GIVE_UP_AFTER, Listed, Offer, Snapshot, code, dial, elapsed_ms, fitted, from_set,
+    note_failure, ok, packs, prepare, print_ready, projection_carry, ready_timing, redial,
+    retry_wait, serve_full, serve_reads, serving_identity, stamp_ready, supports,
 };
 
 /// The head: the root's own entries and its folders, and the harness folders' files (`.claude`,
@@ -29,7 +28,7 @@ pub(super) fn list_head(folder: &Path) -> anyhow::Result<(Listed, Vec<String>)> 
 /// folders, so it holds every entry the head mounted (the machine refuses an extend that drops
 /// one: `projection.extend_not_superset`).
 /// The carry files are served from their own folder for as long as the listing is: the caller
-/// keeps them.
+/// keeps them. A server lists in a child process ([`prepare`]), which calls this.
 pub(super) fn list_full(
     folder: &Path,
     dirs: Vec<String>,
@@ -89,23 +88,19 @@ pub(super) fn serve_head(
     let prepared = std::thread::scope(|scope| {
         scope.spawn(|| serve_reads(reader, &index, packed));
         let result = (|| -> anyhow::Result<_> {
-            let (full, carry) = list_full(folder, dirs)?;
-            let encoded = Snapshot::new(&full.manifest)?;
-            let made = (!base::kept(folder, at)).then(|| base_of_listing(folder, &full));
-            let stream = extend(socket, name, at, &encoded)?;
+            // Listed in a child that exits once its files are written ([`prepare`]): this server
+            // lives as long as the chat and never holds the whole folder's listing itself.
+            let mut full = prepare::prepare(folder, Some(&dirs), machine, name, at, started)?;
+            let stream = extend(socket, name, at, &full.snapshot)?;
             // The whole folder behind the head: what the start no longer waits for.
             eprintln!(
                 "cmux link project: whole folder {}",
-                json!({"entries": full.manifest.len(), "manifest_bytes": encoded.len(),
+                json!({"entries": full.entries, "manifest_bytes": full.snapshot.len(),
                        "full_ms": elapsed_ms(started)})
             );
-            if let Some(base) = made
-                && let Err(error) = base.and_then(|base| keep_base(folder, at, &base))
-            {
-                eprintln!("cmux link project: no base for Bring Back: {error:#}");
-            }
-            record_listing(machine, name, at, folder, &encoded);
-            Ok((full, carry, encoded, stream))
+            // The child keeps Bring Back's base and record now that the machine took it.
+            full.events.mounted();
+            Ok((full, stream))
         })();
         // The old dial can still be blocked reading an ask after the machine switches writers.
         // End it on every exit before joining its reader.
@@ -114,13 +109,13 @@ pub(super) fn serve_head(
     });
     drop(close_head);
     drop(index);
-    let (full, _carry, encoded, stream) = prepared.map_err(|error| {
+    let (full, stream) = prepared.map_err(|error| {
         // The whole folder will not come: the machine goes on with the head and tells the agent
         // why, instead of holding the folder's sync for good (`projection-head-only-v1`).
         end_at_head(socket, name, &head_only_reason(&error));
         error.context(AfterHeadReady(at.to_owned()))
     })?;
-    serve_full(socket, name, at, folder, full, &encoded, (stream, packed));
+    serve_full(socket, name, at, full, (stream, packed));
     Ok(Value::Null)
 }
 

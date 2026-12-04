@@ -55,6 +55,10 @@ use index::Index;
 mod snapshot;
 use snapshot::Snapshot;
 
+#[path = "project_prepare.rs"]
+mod prepare;
+use prepare::{Event, Prepared};
+
 /// How long a start waits for the machine to mount the folder.
 const START_WAIT: Duration = Duration::from_secs(120);
 /// How long a restart waits for the older server to exit.
@@ -155,6 +159,18 @@ struct CarryFiles {
     folder: PathBuf,
 }
 
+impl CarryFiles {
+    /// The carry files a listing's child made in `folder` ([`prepare`]), removed when dropped.
+    fn owning(folder: PathBuf) -> Self {
+        Self { base_path: folder.join("carry.base"), pack_path: folder.join("carry.pack"), folder }
+    }
+
+    /// Leaves the folder in place: another process serves from it and removes it.
+    fn disown(self) {
+        std::mem::forget(self);
+    }
+}
+
 impl Drop for CarryFiles {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.folder);
@@ -193,6 +209,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
     }
     let outcome = match args.first().map(String::as_str) {
         Some("serve") => serve_command(args.get(1..).unwrap_or_default()),
+        Some("prepare") => prepare::command(args.get(1..).unwrap_or_default()),
         Some("enable") => set_enabled(true).map(|()| json!({"ok": true, "enabled": true})),
         Some("disable") => set_enabled(false).map(|()| json!({"ok": true, "enabled": false})),
         Some("status") => Ok(json!({"ok": true, "enabled": enabled(), "moves": moves_enabled()})),
@@ -711,7 +728,10 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
     // Every dial of this server names the folder, so the machine's mount says which it mirrors.
     let _ = SERVED_FOLDER.set(folder.to_string_lossy().into_owned());
     let registered = machine.is_some();
-    let machine = machine.or_else(|| machine_id(&socket));
+    // One identify answers both what [`start`] did not hand over: the machine and its dials.
+    let identity =
+        (machine.is_none() || head_first.is_none()).then(|| serving_identity(&socket)).flatten();
+    let machine = machine.or_else(|| identity.as_ref().and_then(identity_id).map(str::to_owned));
     let _lock = if registered {
         Some(hold_lock(&server_key(machine.as_deref().context("missing machine id")?, &at))?)
     } else {
@@ -722,58 +742,40 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
     // harness folders), and the whole folder extends it in place: the chat's start no longer
     // waits on the listing, sending and mounting of every file (cmux#53069).
     if head_first.unwrap_or_else(|| {
-        serving_identity(&socket).is_some_and(|id| supports(&id, PROJECTION_EXTEND_CAPABILITY))
+        identity.as_ref().is_some_and(|id| supports(id, PROJECTION_EXTEND_CAPABILITY))
     }) {
         return head::serve_head(&socket, machine.as_deref(), &name, &at, &folder, started);
     }
-    let set = local::listed(&folder, local::Rules::Copy, None)?.0;
-    let carry = projection_carry(&folder);
-    let listed = fitted(&folder, set, Vec::new(), carry.as_ref())?;
-    let listed_ms = elapsed_ms(started);
     // Every attached folder is projected, a small one too (`--any-size` stays for old callers).
     let _ = any_size;
-    let encoded = Snapshot::new(&listed.manifest)?;
-    let encoded_ms = elapsed_ms(started);
-    // Bring Back's base, made here while the machine mounts the folder, unless one is kept.
-    let kept_already = super::base::kept(&folder, &at);
-    let (dialed, made) = std::thread::scope(|scope| {
-        let made = (!kept_already).then(|| scope.spawn(|| base_of_listing(&folder, &listed)));
-        (
-            dial(&socket, &name, &at, Some(&encoded), Offer::Full, false),
-            made.map(|made| made.join()),
-        )
-    });
-    let (stream, mut answer) = dialed?;
+    // Listed in a child that exits once its files are written: this server, which lives as long
+    // as the chat, never holds the folder's listing in its own memory ([`prepare`]).
+    let mut prepared = prepare::prepare(&folder, None, machine.as_deref(), &name, &at, started)?;
+    let (stream, mut answer) =
+        dial(&socket, &name, &at, Some(&prepared.snapshot), Offer::Full, false)?;
     if !ok(&answer) {
         return Ok(answer);
     }
     let packed = packs(&answer);
-    // The folder is mounted and the chat can start; without a base, Bring Back says so
-    // (`sync_no_base`) rather than guess.
-    let kept = match made {
-        None => Ok(()),
-        Some(Ok(made)) => made.and_then(|base| keep_base(&folder, &at, &base)),
-        Some(Err(_)) => Err(anyhow::anyhow!("its thread panicked")),
-    };
-    if let Err(error) = kept {
-        eprintln!("cmux link project: no base for Bring Back: {error:#}");
-    }
+    // The folder is mounted: the child keeps Bring Back's base (without one, Bring Back says so,
+    // `sync_no_base`, rather than guess) and what Bring Back plans against (project_back.rs): the
+    // manifest this session starts from.
+    prepared.events.mounted();
+    prepared.events.recorded();
     let timing = ready_timing(
-        listed.manifest.len(),
-        listed_ms,
-        encoded_ms,
-        encoded.len(),
+        prepared.entries,
+        prepared.listed_ms,
+        prepared.encoded_ms,
+        prepared.snapshot.len(),
         elapsed_ms(started),
         answer.pointer("/data/mount_ms").and_then(Value::as_u64),
     );
     // The start's gate, split, in the server's log (`start` makes it `projections/<server>.log`): the
     // start-chat answer does not reach `cloud start-chat --from-folder`'s caller, and the log does
     // (cmuxterm-hq goals/cloud-no-network-wait.md, "Ceiling": is the O(files) cost the listing or the send).
-    stamp_ready(&mut answer, timing, listed.manifest.kept_count());
-    // What Bring Back plans against (project_back.rs): the manifest this session starts from.
-    record_listing(machine.as_deref(), &name, &at, &folder, &encoded);
+    stamp_ready(&mut answer, timing, prepared.kept);
     print_ready(&answer);
-    serve_full(&socket, &name, &at, &folder, listed, &encoded, (stream, packed));
+    serve_full(&socket, &name, &at, prepared, (stream, packed));
     Ok(Value::Null)
 }
 
@@ -803,58 +805,35 @@ fn print_ready(answer: &Value) {
 }
 
 /// Serves the whole listing on `stream` and every redial after it, until the machine is gone.
+/// The listing's child ([`prepare`]) goes on in the background: the files to warm, then the
+/// listing in the store, so a resume fetches it from there instead of over this Mac's uplink.
 fn serve_full(
     socket: &Path,
     name: &str,
     at: &str,
-    folder: &Path,
-    listed: Listed,
-    encoded: &Snapshot,
+    prepared: Prepared,
     stream: (BufReader<UnixStream>, bool),
 ) {
-    let Listed { manifest, index, links } = listed;
-    drop(links);
-    // The listing goes to the store in the background: the chat is already running, and a resume
-    // fetches it from there instead of sending it over this Mac's uplink.
+    let Prepared { index, snapshot, mut events, .. } = prepared;
     let published: Published = Arc::new(Mutex::new(None));
     let mut revisions = Revisions { published: Arc::clone(&published), resent: 0 };
-    let pair = pair_of(name);
     std::thread::scope(|scope| {
-        if super::store::on() || super::project_hot::enabled() {
-            scope.spawn(|| {
-                // Only this startup task owns the assembled manifest. Drop it before any
-                // network operation; the serving loop has only its disk-backed read index.
-                let hot = super::project_hot::enabled().then(|| {
-                    let dirty = super::project_hot::dirty(folder);
-                    super::project_hot::pick(&manifest, &dirty)
-                });
-                let split = super::store::on()
-                    .then(|| cmux_projection::revision::split(&manifest));
-                drop(manifest);
-                if let Some(hot) = hot {
-                    scope.spawn(move || super::project_hot::warm(socket, name, &hot));
-                }
-                if let Some(split) = split {
-                    match split.and_then(|split| super::store::publish(split, &pair)) {
-                        Ok(done) => {
-                            eprintln!(
-                                "cmux link project: the listing is in the store: {} pieces, {} bytes sent",
-                                done.pieces, done.sent
-                            );
-                            if let Ok(mut slot) = published.lock() {
-                                *slot = Some(done.root);
-                            }
-                        }
-                        Err(error) => {
-                            eprintln!("cmux link project: the listing stays off the store: {error:#}");
+        scope.spawn(move || {
+            while let Some(event) = events.next() {
+                match event {
+                    Event::Hot(hot) => {
+                        scope.spawn(move || super::project_hot::warm(socket, name, &hot));
+                    }
+                    Event::Published(root) => {
+                        if let Ok(mut slot) = published.lock() {
+                            *slot = Some(root);
                         }
                     }
+                    Event::Recorded => {}
                 }
-            });
-        } else {
-            drop(manifest);
-        }
-        serve_until_gone(socket, name, at, &index, encoded, stream, &mut revisions);
+            }
+        });
+        serve_until_gone(socket, name, at, &index, &snapshot, stream, &mut revisions);
     });
 }
 
@@ -1455,8 +1434,11 @@ fn keep_base(folder: &Path, at: &str, base: &super::Manifest) -> anyhow::Result<
 /// revision the one the machine's `fs-v1` gives a file of that size and mtime, which the
 /// projection reports for every file it did not change), the symlinks, and in git the branch and
 /// staged changes. `cmux link sync pull` merges against it as against a push's record.
-fn base_of_listing(folder: &Path, listed: &Listed) -> anyhow::Result<super::Manifest> {
-    let manifest = &listed.manifest;
+fn base_of_listing(
+    folder: &Path,
+    manifest: &Manifest,
+    links: &BTreeMap<String, super::Linked>,
+) -> anyhow::Result<super::Manifest> {
     let mut files = BTreeMap::new();
     for index in 0..u32::try_from(manifest.len()).unwrap_or(u32::MAX) {
         let Some(entry) = manifest.entry(index).filter(|entry| entry.kind == Kind::File) else {
@@ -1478,14 +1460,7 @@ fn base_of_listing(folder: &Path, listed: &Listed) -> anyhow::Result<super::Mani
     }
     let git = local::GitDirs::of(folder)?.map(|_| super::git_back::base_of(folder)).transpose()?;
     let repos = super::git_back::nested_bases(folder, files.keys());
-    Ok(super::Manifest {
-        version: 1,
-        files,
-        git,
-        links: listed.links.clone(),
-        projected: true,
-        repos,
-    })
+    Ok(super::Manifest { version: 1, files, git, links: links.clone(), projected: true, repos })
 }
 
 fn mtime_ns(meta: &std::fs::Metadata) -> i64 {

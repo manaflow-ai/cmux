@@ -1,5 +1,8 @@
-//! Local read index for a single manifest's entry numbers. SQLite's temporary database is
-//! private to the process, spills to disk, and needs no registration or crash cleanup.
+//! Local read index for a single manifest's entry numbers, in SQLite: on disk, with a few MB of
+//! page cache, whatever the folder holds. [`Index::build`] makes it in a private temporary
+//! database; the listing's child process ([`super::prepare`]) [`Index::save`]s it to a file, and
+//! the serving process [`Index::open`]s that file read-only and unlinks it, so it needs no crash
+//! cleanup either.
 
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
@@ -78,6 +81,36 @@ impl Index {
             }
         }
         transaction.commit()?;
+        Ok(Self { db: Mutex::new(db), root: root.to_owned(), root_identity })
+    }
+
+    pub(super) fn root_identity(&self) -> Option<(u64, u64)> {
+        self.root_identity
+    }
+
+    /// Writes the index to a new file at `path`, for [`Index::open`] in another process.
+    pub(super) fn save(&self, path: &Path) -> anyhow::Result<()> {
+        let db = self.db.lock().unwrap_or_else(PoisonError::into_inner);
+        let target = path.to_str().ok_or_else(|| anyhow::anyhow!("a non-UTF-8 index path"))?;
+        db.execute("VACUUM INTO ?1", params![target])?;
+        Ok(())
+    }
+
+    /// The index [`Index::save`]d at `path`, read-only, for files below `root`. The caller may
+    /// unlink `path` once this returns: the connection keeps its descriptor.
+    pub(super) fn open(
+        path: &Path,
+        root: &Path,
+        root_identity: Option<(u64, u64)>,
+    ) -> anyhow::Result<Self> {
+        use rusqlite::OpenFlags;
+        let db = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        db.execute_batch("PRAGMA cache_size=-2048; PRAGMA mmap_size=0;")?;
+        // Open the file now, while it still has a name: SQLite opens it lazily.
+        db.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))?;
         Ok(Self { db: Mutex::new(db), root: root.to_owned(), root_identity })
     }
 

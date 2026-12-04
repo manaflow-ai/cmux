@@ -1,9 +1,10 @@
-//! The compressed manifest for a mount. Its temporary file is closed on exit,
+//! The compressed manifest for a mount. Its file is unlinked while open, so it goes on exit,
 //! even when detach terminates the helper, and carries the same bytes on redial.
 
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::FileExt as _;
+use std::path::Path;
 
 use cmux_projection::manifest::Manifest;
 
@@ -22,6 +23,23 @@ impl Snapshot {
     ) -> anyhow::Result<Self> {
         let mut file = tempfile::tempfile()?;
         encode(&mut file)?;
+        let len = usize::try_from(file.metadata()?.len())?;
+        Ok(Self { file, len })
+    }
+
+    /// The manifest encoded into a new file at `path` (the listing's child process,
+    /// [`super::prepare`]), which this handle keeps reading after the server unlinks it.
+    pub(super) fn create(path: &Path, manifest: &Manifest) -> anyhow::Result<Self> {
+        let mut file =
+            std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(path)?;
+        manifest.encode_to(&mut file)?;
+        let len = usize::try_from(file.metadata()?.len())?;
+        Ok(Self { file, len })
+    }
+
+    /// The snapshot [`Snapshot::create`] wrote at `path`. The caller may unlink `path` then.
+    pub(super) fn open(path: &Path) -> anyhow::Result<Self> {
+        let file = File::open(path)?;
         let len = usize::try_from(file.metadata()?.len())?;
         Ok(Self { file, len })
     }
