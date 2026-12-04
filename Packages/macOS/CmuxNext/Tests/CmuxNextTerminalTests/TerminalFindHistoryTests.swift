@@ -117,6 +117,9 @@ struct TerminalFindHistoryTests {
         defer { harness.close() }
         let terminal = harness.terminals[0], session = terminal.session
         terminal.io.send(.output(Data("one needle\r\ntwo needle\r\nthree\r\n".utf8)))
+        // Ghostty searches the rows it holds when the needle is set: search after the output lands.
+        await Self.until { session.surfaceView.viewportText()?.contains("three") == true }
+        try #require(session.surfaceView.viewportText()?.contains("three") == true, "the output did not reach the terminal")
         let history = ScriptedHistory(pages: [TerminalFindPage(matches: [Self.match(1, fromBottom: 2)], nextBefore: nil, epoch: 1,
                                                                 columns: 80)])
         session.historyFind = history
