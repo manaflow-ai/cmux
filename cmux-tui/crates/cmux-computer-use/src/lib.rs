@@ -23,10 +23,12 @@
 //! - [`platform`]: the macOS, Windows and Linux (X11, Wayland, headless)
 //!   desktops, behind the `desktop` feature.
 
+pub mod activity;
 pub mod alerts;
 #[cfg(unix)]
 pub mod client;
 pub mod cursor;
+pub mod cursor_draw;
 pub mod desktop;
 pub mod displays;
 pub mod engine;
@@ -38,14 +40,19 @@ pub mod observe;
 pub mod outcome;
 pub mod policy;
 pub mod preview;
+pub mod preview_poll;
 pub mod record;
+pub mod reread;
 pub mod session;
 pub mod stop;
+pub mod takeover;
 pub mod tools;
 pub mod wire;
 
 #[cfg(feature = "desktop")]
 pub mod platform;
+#[cfg(feature = "server")]
+pub mod replaced;
 #[cfg(feature = "server")]
 pub mod server;
 #[cfg(feature = "server")]

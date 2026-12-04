@@ -10,21 +10,18 @@ name: iOS streamed-screenshot CI validation
 # we run the dev web app locally on the runner (no prod, no email verification).
 # The dev secret bundle (Stack keys etc., dogfood creds swapped to a DEDICATED CI
 # test account) is provided as CMUXTERM_DEV_ENV_B64.
+#
+# Claude Code always talks to the shared model stub (tests/fixtures/model-stub) with a throwaway login; no run
+# calls a real model (Leo, 11-30: "id rather we just remove all the true calls to models").
 on:
   workflow_dispatch:
-    inputs:
-      model:
-        description: "stub: Claude Code talks to the shared model stub with a throwaway login (default). real: the team's Claude login, for the weekly real-login canary."
-        type: choice
-        options: [stub, real]
-        default: stub
 
 permissions:
   contents: read
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   validate:
@@ -61,7 +58,7 @@ jobs:
       CMUX_FEEDBACK_RATE_LIMIT_ID: "ci-dummy"
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.ref }}
           persist-credentials: false
@@ -87,6 +84,13 @@ jobs:
 
       # The cmux-next web bundles the Mac app build makes need bun 1.4.4 or
       # newer; the runner's own bun is older, so pin it as nightly.yml does.
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+
       - name: Set up bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -109,17 +113,19 @@ jobs:
               { mkdir -p /usr/local/bin && ln -sf "$COMP" /usr/local/bin/idb_companion; } || true
           fi
           echo "idb_companion: ${COMP:-<not found>} ; /usr/local/bin symlink: $(ls -l /usr/local/bin/idb_companion 2>/dev/null || echo none)"
-          # fb-idb (the `idb` CLI) needs a Python it supports; the runner's default
-          # python3 may be too new (3.14). Install it into a dedicated venv on a
-          # pinned Python and put that venv's bin on PATH for later steps, so `idb`
-          # resolves deterministically regardless of the system python.
-          brew install python@3.12 || true
-          PY312="$(brew --prefix python@3.12 2>/dev/null)/bin/python3.12"
-          [ -x "$PY312" ] || PY312="$(command -v python3.12 || true)"
-          [ -x "$PY312" ] || PY312="$(command -v python3.11 || true)"
-          [ -x "$PY312" ] || PY312="python3"
-          echo "using python for fb-idb: $PY312 ($($PY312 --version 2>&1))"
-          "$PY312" -m venv /tmp/idbvenv
+          # fb-idb (the `idb` CLI, requires-python >=3.10) goes into a dedicated venv on the fleet's
+          # pinned Python (3.15: cmuxterm-hq scripts/lib/pinned-python, ~/.local/bin/python3.15), and
+          # that venv's bin goes on PATH for later steps, so `idb` resolves the same on every host.
+          IDB_PY="$HOME/.local/bin/python3.15"
+          [ -x "$IDB_PY" ] || IDB_PY="$(command -v python3.15 || true)"
+          if [ -z "$IDB_PY" ] && command -v uv >/dev/null 2>&1; then
+            uv python install 3.15 >/dev/null 2>&1 || true
+            IDB_PY="$(uv python find 3.15 2>/dev/null || true)"
+          fi
+          [ -n "$IDB_PY" ] || { brew install python@3.15 || true; IDB_PY="$(brew --prefix python@3.15 2>/dev/null)/bin/python3.15"; }
+          [ -x "$IDB_PY" ] || IDB_PY="python3"
+          echo "using python for fb-idb: $IDB_PY ($($IDB_PY --version 2>&1))"
+          "$IDB_PY" -m venv /tmp/idbvenv
           /tmp/idbvenv/bin/pip install --quiet --upgrade pip
           /tmp/idbvenv/bin/pip install --quiet fb-idb
           echo "/tmp/idbvenv/bin" >> "$GITHUB_PATH"
@@ -190,7 +196,7 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$HOME/.bun/bin:$PATH"
-          # Claude Code (authenticates in CI via CLAUDE_CODE_OAUTH_TOKEN).
+          # Claude Code (talks to the model stub with a throwaway login; see the capture step).
           curl -fsSL https://claude.ai/install.sh | bash || npm install -g @anthropic-ai/claude-code || true
           # bun-global agents (package names verified from a working install).
           command -v bun >/dev/null || curl -fsSL https://bun.sh/install | bash
@@ -284,10 +290,7 @@ jobs:
           # Agent auth for the streamed sessions. codex/opencode/pi get FAKE
           # per-provider auth (seeded above) so each resumes its own recorded
           # model. claude gets a throwaway login pointed at the shared model stub
-          # (tests/fixtures/model-stub), so nothing it sends reaches Anthropic;
-          # only the real-login canary (model=real) gives it the team's login.
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.model == 'real' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
-          MODEL: ${{ inputs.model || 'stub' }}
+          # (tests/fixtures/model-stub), so nothing it sends reaches Anthropic.
         run: |
           set -euo pipefail
           export PATH="/tmp/idbvenv/bin:$HOME/.bun/bin:$PATH"
@@ -311,34 +314,27 @@ jobs:
           # shell's, so agent terminals spawned by the app won't see step env vars.
           # Push the agent auth into the GUI session env BEFORE launching so the
           # workspace shells (and the agents they run) inherit it.
-          if [ "$MODEL" = real ]; then
-            [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] || { echo "::error::model=real needs CLAUDE_CODE_OAUTH_TOKEN"; exit 1; }
-            # No stub routing left from an earlier job on a reused runner.
-            launchctl unsetenv ANTHROPIC_BASE_URL 2>/dev/null || true
-            launchctl unsetenv ANTHROPIC_AUTH_TOKEN 2>/dev/null || true
-            launchctl setenv CLAUDE_CODE_OAUTH_TOKEN "$CLAUDE_CODE_OAUTH_TOKEN"
-          else
-            # No team login or other model route left in the GUI environment from an
-            # earlier job on a reused runner: the stub run sends only its throwaway login.
-            for key in CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL \
-              CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX ANTHROPIC_CUSTOM_HEADERS; do
-              launchctl unsetenv "$key" 2>/dev/null || true
-            done
-            # The shared model stub on loopback, for as long as this step runs.
-            STUB_DIR="$RUNNER_TEMP/model-stub"
-            mkdir -p "$STUB_DIR"
-            nohup python3 tests/fixtures/model-stub/model_stub.py --port 0 \
-              --ready-file "$STUB_DIR/ready.json" --log "$STUB_DIR/requests.jsonl" \
-              > "$STUB_DIR/out.txt" 2>&1 < /dev/null &
-            echo $! > "$STUB_DIR/pid"
-            for _ in $(seq 600); do [ -s "$STUB_DIR/ready.json" ] && break; sleep 0.2; done
-            [ -s "$STUB_DIR/ready.json" ] || { echo "::error::the model stub did not start ($(command -v python3))"; cat "$STUB_DIR/out.txt"; exit 1; }
-            STUB_URL="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["url"])' "$STUB_DIR/ready.json")"
-            echo "model stub on $STUB_URL"
-            launchctl setenv ANTHROPIC_BASE_URL "$STUB_URL"
-            # A throwaway bearer login: Claude Code signs in without the team's login.
-            launchctl setenv ANTHROPIC_AUTH_TOKEN "stub-$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
-          fi
+          # No team login or other model route left in the GUI environment from an
+          # earlier job on a reused runner: the stub run sends only its throwaway login.
+          for key in CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL \
+            CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX ANTHROPIC_CUSTOM_HEADERS; do
+            launchctl unsetenv "$key" 2>/dev/null || true
+          done
+          # The shared model stub on loopback, for as long as this step runs.
+          STUB_DIR="$RUNNER_TEMP/model-stub"
+          mkdir -p "$STUB_DIR"
+          nohup python3 tests/fixtures/model-stub/model_stub.py --port 0 \
+            --ready-file "$STUB_DIR/ready.json" --log "$STUB_DIR/requests.jsonl" \
+            > "$STUB_DIR/out.txt" 2>&1 < /dev/null &
+          echo $! > "$STUB_DIR/pid"
+          for _ in $(seq 600); do [ -s "$STUB_DIR/ready.json" ] && break; sleep 0.2; done
+          [ -s "$STUB_DIR/ready.json" ] || { echo "::error::the model stub did not start ($(command -v python3))"; cat "$STUB_DIR/out.txt"; exit 1; }
+          STUB_URL="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["url"])' "$STUB_DIR/ready.json")"
+          echo "model stub on $STUB_URL"
+          launchctl setenv ANTHROPIC_BASE_URL "$STUB_URL"
+          # A throwaway bearer login: Claude Code signs in without the team's login.
+          STUB_LOGIN="stub-$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+          launchctl setenv ANTHROPIC_AUTH_TOKEN "$STUB_LOGIN"
           # The fresh CI runner boots in Light Mode, so cmux resolves a LIGHT
           # terminal theme and streams a white background -> the phone shows white
           # bands on unpainted cells. Force cmux to a dark appearance for the
@@ -371,7 +367,19 @@ jobs:
           idb ui describe-all --udid "$SIM_ID" > /tmp/streamed-ci/_diag/post-capture-a11y.json 2>&1 || true
           echo "=== captured files ==="; ls -laR /tmp/streamed-ci || true
           # How many requests Claude Code sent the stub (counts only, no bodies).
-          [ "$MODEL" = real ] || echo "model stub requests: $(wc -l < "$RUNNER_TEMP/model-stub/requests.jsonl" 2>/dev/null || echo 0)" | tee /tmp/streamed-ci/_diag/model-stub.txt
+          echo "model stub requests: $(wc -l < "$RUNNER_TEMP/model-stub/requests.jsonl" 2>/dev/null || echo 0)" | tee /tmp/streamed-ci/_diag/model-stub.txt
+          # Every model request the stub saw carried the throwaway login this step set (its SHA-256, never the value).
+          python3 - "$RUNNER_TEMP/model-stub/requests.jsonl" "$STUB_LOGIN" <<'PY'
+          import hashlib, json, os, sys
+          want = hashlib.sha256(sys.argv[2].encode()).hexdigest()
+          rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()] if os.path.exists(sys.argv[1]) else []
+          turns = [r for r in rows if r.get("method") == "POST" and str(r.get("path", "")).endswith("/messages")]
+          bad = [r for r in turns if r.get("cred_sha256") != want]
+          print(f"model stub: {len(turns)} message request(s), {len(bad)} without the run's login")
+          if bad:
+              print(f"::error::model stub: {len(bad)} of {len(turns)} message requests did not carry the login this run set")
+              sys.exit(1)
+          PY
           # Assert on an AGENT shot at the top level (_diag/*.png are diagnostics).
           ls /tmp/streamed-ci/*.png >/dev/null 2>&1 || { echo "::error::no streamed screenshot was captured (capture rc=$CAP_RC); see _diag artifacts"; exit 1; }
 
@@ -384,7 +392,7 @@ jobs:
             /tmp/streamed-ci
             /tmp/webdev.log
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
       - name: Remove dev secret bundle
         # The runner user's home outlives the job on a reused machine; never

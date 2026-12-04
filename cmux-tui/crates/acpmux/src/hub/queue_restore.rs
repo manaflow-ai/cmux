@@ -33,8 +33,18 @@ impl Hub {
         only: Option<&str>,
         from: Option<(u64, &QueueCarry)>,
     ) -> Option<QueueCarry> {
-        if session.meta().status == SessionStatus::Closed {
-            return None;
+        if session.read_meta(|m| m.status) == SessionStatus::Closed {
+            // A closed chat restores no queue, so what its point carries is none: it waits for
+            // nothing and holds nothing (the point is then saved at the first load, and the
+            // next start does not fold its log). A partial read says nothing.
+            if only.is_some() {
+                return None;
+            }
+            return Some(QueueCarry {
+                git_branch: session.read_meta(|m| m.git_branch.clone()),
+                order: serde_json::to_value(queue_waiting::Order::default()).unwrap_or_default(),
+                ..Default::default()
+            });
         }
         let after = from.map_or(0, |(seq, _)| seq);
         let carried = from.map(|(_, carry)| carry);
@@ -61,7 +71,7 @@ impl Hub {
         let mut digests = queue_waiting::Digests::default();
         let mut branch = match carried {
             Some(c) => c.git_branch.clone(),
-            None => session.meta().git_branch,
+            None => session.read_meta(|m| m.git_branch.clone()),
         };
         // Past the restore point, and what was changed here but is not in the journal yet
         // (`kept_unstored`).
@@ -248,8 +258,12 @@ impl Hub {
                 self.restore_git_branch(session, branch);
             }
             self.restore_agent_pairs(&session.id, pair_records, &recorded);
-            *session.moving.lock().unwrap_or_else(|e| e.into_inner()) =
-                transfer_out::restored_moving(scanned.is_ok(), moving);
+            let restored = transfer_out::restored_moving(scanned.is_ok(), moving);
+            let mut mark = session.moving.lock().unwrap_or_else(|e| e.into_inner());
+            // Auto's hold (`auto_hold.rs`) on a chat being restored is not the log's to end: only
+            // the holder loop frees it, when the store says the chat is this machine's.
+            let held = mark.as_deref() == Some(crate::hub::AUTO_AWAY);
+            *mark = if held && restored.is_none() { mark.take() } else { restored };
         }
         // Accepted direct prompts whose turn never started go back first (`unstarted_prompt.rs`).
         if scanned.is_ok() && only.is_none() {

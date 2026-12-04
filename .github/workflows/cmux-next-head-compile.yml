@@ -1,4 +1,5 @@
 name: cmux-next head compile
+run-name: cmux-next head compile ${{ inputs.head || github.sha }}
 # Compiles the feat-cmux-next head after every push, and when it does not compile, names the merge that broke it
 # (scripts/ci/head_compile.py, scripts/ci/head-compile.sh).
 #
@@ -48,11 +49,15 @@ concurrency:
   group: cmux-next-head-compile${{ inputs.head && format('-replay-{0}', inputs.head) || '' }}
   cancel-in-progress: false
 
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
   compile:
     name: cmux-next head compile
     if: ${{ github.repository == 'manaflow-ai/cmux' && (github.ref == 'refs/heads/feat-cmux-next' || inputs.head != '') && vars.CI_COMPILE_CHECK_GATEWAY != '' && vars.CI_HEAD_COMPILE == 'on' }}
-    runs-on: ${{ vars.CI_COMPILE_CHECK_GATEWAY }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_COMPILE_CHECK_GATEWAY (#54437)
     permissions:
       contents: read
       actions: read
@@ -67,7 +72,7 @@ jobs:
       culprit_pr: ${{ steps.run.outputs.culprit_pr }}
     steps:
       - name: Checkout the head
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.head || github.sha }}
           persist-credentials: false
@@ -84,7 +89,7 @@ jobs:
         run: |
           set -euo pipefail
           # History without blobs: the range's commits and trees only.
-          git fetch --no-tags --filter=blob:none --depth=400 origin "$HEAD_SHA"
+          git fetch --no-recurse-submodules --no-tags --filter=blob:none --depth=400 origin "$HEAD_SHA"
           base="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cmux-next-head-compile.yml/runs?branch=feat-cmux-next&event=push&status=success&per_page=1" \
             --jq '.workflow_runs[0].head_sha // ""' || true)"
           [ -z "${FORCED_BASE:-}" ] || base="$FORCED_BASE"

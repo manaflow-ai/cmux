@@ -94,7 +94,8 @@ public nonisolated struct PageEngineOptions: Sendable, Equatable {
     public var chromiumAgentChat: Bool
     /// A first click in a window that is not key reaches the page even when its descriptor does
     /// not opt in (``PageDescriptor/acceptsFirstMouse``): a page in the window's chrome, such as
-    /// the sidebar's Updated card, while a Chromium page's own window holds the key. Off by default.
+    /// the sidebar's Updated card, while a Chromium page's own window holds the key. Only WebKit can
+    /// take it, so the page shows there (``PageWebKitReason/firstClick``). Off by default.
     public var acceptsFirstMouse: Bool
     /// The page keeps the web update it loaded with until it closes: a newer one never reloads it in place
     /// (``WebBundleServedViews/keepLoadedTree(_:)``). For a small page always in sight, such as the sidebar's

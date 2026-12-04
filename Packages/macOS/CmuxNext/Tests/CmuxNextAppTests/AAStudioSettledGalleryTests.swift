@@ -145,7 +145,7 @@ import Testing
     }
 
     /// On, each project's seen, finished threads fold at the end of its rows; the selected, working, waiting, unread
-    /// and failed threads stay where they are; archived threads stay in the Archive.
+    /// and failed threads stay where they are; archived threads draw dimmed at the end of their project.
     @Test func eachProjectFoldsItsSettledThreadsAtItsEnd() throws {
         let keys = Self.keys(Self.variants[1])
         let todo = try #require(keys.firstIndex(of: Self.settled("todo-app")))
@@ -158,10 +158,15 @@ import Testing
             #expect((keys.firstIndex(of: Self.w(id)) ?? .max) < billing, "\(id) stays above billing-api's Settled row")
         }
         #expect(todo < billing && billing < marketing)
-        for id in ["search", "invoice-pdf", "pricing-copy", "og-images", "lighthouse", "old-hero"] {
-            #expect(!keys.contains(Self.w(id)), "\(id) is folded (settled or archived)")
+        for id in ["search", "invoice-pdf", "pricing-copy", "og-images"] {
+            #expect(!keys.contains(Self.w(id)), "\(id) is folded (settled)")
         }
-        #expect(keys.contains(.doneFold(.archive)), "archived threads keep the Archive row")
+        // Archived threads stay in their project, dimmed, after its rows (`sinksArchived`), with no fold row.
+        for id in ["lighthouse", "old-hero"] {
+            #expect((keys.firstIndex(of: Self.w(id)) ?? -1) > marketing, "\(id) draws at the end of marketing-site")
+        }
+        #expect(!keys.contains { if case let .doneFold(fold) = $0 { fold.kind == .archived } else { false } },
+                "archived threads draw no fold row")
     }
 
     @Test func anOpenSettledRowListsItsThreadsUnderIt() throws {

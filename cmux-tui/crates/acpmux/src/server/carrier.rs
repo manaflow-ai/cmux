@@ -439,6 +439,7 @@ pub(super) fn audit(
         prompt,
         permission = text("permissionId"),
         option = text("optionId"),
+        choice = text("choiceId"),
         refused = reason,
         "carrier request"
     );
@@ -537,7 +538,7 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::UnixListener) -> anyhow:
         // The socket's mode admits this user only; the peer's uid says so again.
         // SAFETY: geteuid has no preconditions and cannot fail.
         let own = unsafe { libc::geteuid() };
-        if stream.peer_cred().map(|c| c.uid()).ok() != Some(own) {
+        if crate::server::stream_peer_uid(&stream) != Some(own) {
             tracing::warn!("carrier socket: refused a connection from another user");
             continue;
         }
@@ -584,7 +585,7 @@ where
     let Some(who) = attested.lock().unwrap_or_else(|e| e.into_inner()).take() else {
         return;
     };
-    let (mut sink, mut source) = ws.split();
+    let (mut sink, source) = ws.split();
     let (in_tx, in_rx) = tokio::sync::mpsc::channel::<String>(256);
     let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<String>(4096);
     // The owner's link may carry the v2 list stream: its frames wait here, never in `out_tx`.
@@ -593,13 +594,18 @@ where
     let reader_end = crate::link_v2::ReaderEnd::new(slot.clone());
     let reader = tokio::spawn(async move {
         let _reader_end = reader_end;
-        while let Some(Ok(frame)) = source.next().await {
-            match frame {
-                Frame::Text(t) if in_tx.send(t.to_string()).await.is_err() => break,
-                Frame::Close(_) => break,
-                _ => {}
+        // Pings are answered while a frame waits to be taken (`ws_read_ahead.rs`).
+        super::ws_read_ahead::read_ahead(source, |frame| {
+            let in_tx = in_tx.clone();
+            async move {
+                match frame {
+                    Frame::Text(t) => in_tx.send(t.to_string()).await.is_ok(),
+                    Frame::Close(_) => false,
+                    _ => true,
+                }
             }
-        }
+        })
+        .await;
     });
     let (stop, mut stopped) = tokio::sync::oneshot::channel::<()>();
     let writer = tokio::spawn(async move {
@@ -657,7 +663,7 @@ pub async fn serve_attested_link(
         origin,
         auth,
         None,
-        false,
+        super::Transport::Messages,
         crate::sender_harness::SocketPeer::Unknown,
         None,
         None,
@@ -669,6 +675,6 @@ pub async fn serve_attested_link(
     .await
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "carrier_tests.rs"]
 mod tests;

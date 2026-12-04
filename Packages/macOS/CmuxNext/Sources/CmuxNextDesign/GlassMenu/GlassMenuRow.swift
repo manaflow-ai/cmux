@@ -5,18 +5,11 @@ struct GlassMenuRow {
     let item: NSMenuItem?
 
     /// The visible rows of `menu`: no hidden items, no item with a view of its own (the native header
-    /// rows stay in `NSMenu`s), no separator first, last or twice.
+    /// rows stay in `NSMenu`s), no separator first, last or twice (cmux-design-core `menu.rows`).
     static func rows(of menu: NSMenu) -> [GlassMenuRow] {
-        var rows: [GlassMenuRow] = []
-        for item in menu.items where !item.isHidden && item.view == nil {
-            if item.isSeparatorItem {
-                if let last = rows.last, last.item != nil { rows.append(GlassMenuRow(item: nil)) }
-            } else {
-                rows.append(GlassMenuRow(item: item))
-            }
-        }
-        if let last = rows.last, last.item == nil { rows.removeLast() }
-        return rows
+        let items = menu.items
+        let picks: [Int?] = DesignCore.value("menu.rows", ItemsRequest(items: items.map(Item.init)), else: [])
+        return picks.map { GlassMenuRow(item: $0.map { items[$0] }) }
     }
 
     /// The enabled, visible item of `menu` (or of one of its submenus) whose key equivalent `event`
@@ -42,18 +35,42 @@ struct GlassMenuRow {
         return nil
     }
 
-    /// `item`'s shortcut as the menu draws it (⌘, for Settings), or nil without one.
+    /// `item`'s shortcut as the menu draws it (⌘, for Settings), or nil without one (cmux-design-core
+    /// `menu.shortcut`).
     static func shortcut(_ item: NSMenuItem) -> String? {
-        let key = item.keyEquivalent
-        guard !key.isEmpty else { return nil }
-        let mask = item.keyEquivalentModifierMask
-        var text = ""
-        if mask.contains(.control) { text += "⌃" }
-        if mask.contains(.option) { text += "⌥" }
-        let shifted = key != key.lowercased()
-        if mask.contains(.shift) || shifted { text += "⇧" }
-        if mask.contains(.command) { text += "⌘" }
-        let names: [String: String] = ["\r": "↩", "\u{1b}": "⎋", "\t": "⇥", " ": "Space", "\u{8}": "⌫", "\u{7f}": "⌫"]
-        return text + (names[key] ?? key.uppercased())
+        guard !item.keyEquivalent.isEmpty else { return nil }
+        return DesignCore.value("menu.shortcut", ShortcutRequest(keyEquivalent: item.keyEquivalent,
+                                                                 modifiers: Modifiers(item.keyEquivalentModifierMask)),
+                                else: nil)
+    }
+
+    /// The Command, Option, Control and Shift flags (`menu::rows::Modifiers`).
+    private nonisolated struct Modifiers: Encodable {
+        let command, option, control, shift: Bool
+
+        init(_ mask: NSEvent.ModifierFlags) {
+            command = mask.contains(.command)
+            option = mask.contains(.option)
+            control = mask.contains(.control)
+            shift = mask.contains(.shift)
+        }
+    }
+
+    /// An item as the row rules read it (`menu::rows::MenuItem`).
+    private nonisolated struct Item: Encodable {
+        let hidden, separator, hasView: Bool
+
+        @MainActor init(_ item: NSMenuItem) {
+            hidden = item.isHidden
+            separator = item.isSeparatorItem
+            hasView = item.view != nil
+        }
+    }
+
+    private nonisolated struct ItemsRequest: Encodable { let items: [Item] }
+
+    private nonisolated struct ShortcutRequest: Encodable {
+        let keyEquivalent: String
+        let modifiers: Modifiers
     }
 }

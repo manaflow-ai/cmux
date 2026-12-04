@@ -4,23 +4,9 @@ import CmuxNextSettings
 import Foundation
 
 extension AgentPaneRequest {
-    private static let maximumUploadStageChunk = 512 * 1024
+    private nonisolated static let maximumUploadStageChunk = 512 * 1024
 
-    /// A Cloud environment id as the platform makes them (`env_` and up to 64 letters, digits, `_`
-    /// or `-`): the only `environment` `action.run` passes on.
-    static func isCloudEnvironmentID(_ id: String) -> Bool {
-        id.hasPrefix("env_") && (5...68).contains(id.count)
-            && id.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-") }
-    }
-
-    /// A page's one-time hand-off token (webviews commandPlace.ts: a UUID): 16 to 64 ASCII letters,
-    /// digits and dashes, so it names a stored entry and carries nothing itself.
-    static func isHandoffToken(_ token: String) -> Bool {
-        (16...64).contains(token.count)
-            && token.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "-") }
-    }
-
-    private static func uploadStage(_ method: String, _ params: [String: Any]?) -> AgentPaneRequest {
+    nonisolated static func uploadStage(_ method: String, _ params: [String: Any]?) -> AgentPaneRequest {
         guard let params else { return .unsupported(method) }
         switch method {
         case "chat.upload.begin":
@@ -98,6 +84,12 @@ extension AgentPaneRequest {
             self = AgentPaneCloudEnvironmentRequest(method: method, params: params).map(Self.cloudEnvironment) ?? .unsupported(method)
             return
         }
+        if AgentPaneCloudSnapshotRequest.methods.contains(method) { self = AgentPaneCloudSnapshotRequest(method: method, params: params).map(Self.cloudSnapshotList) ?? .unsupported(method); return }
+        if AgentPaneCloudSpareWarmRequest.methods.contains(method) { self = AgentPaneCloudSpareWarmRequest(method: method, params: params).map(Self.cloudSpareWarm) ?? .unsupported(method); return }
+        if AgentPaneCloudFolderEnvRequest.methods.contains(method) {
+            self = AgentPaneCloudFolderEnvRequest(method: method, params: params).map(Self.cloudFolderEnv) ?? .unsupported(method)
+            return
+        }
         if AgentPaneCloudRepositoryRequest.methods.contains(method) {
             self = AgentPaneCloudRepositoryRequest(method: method, params: params).map(Self.cloudRepository) ?? .unsupported(method)
             return
@@ -107,61 +99,30 @@ extension AgentPaneRequest {
             return
         }
         switch method {
+        // Rust's (cmux-agent-pane-policy page_request.rs): it checks the params and names the case.
+        case "ready", "chat.missing", "chat.persistSession", "chat.cloudStartQueue", "chat.unsentDraft", "chat.leftover",
+             "chat.leftoverTaken", "pane.checkpointAvailability", "pane.composerFilled", "pane.commandAvailability",
+             "pane.framePacing", "pane.setRemoteControl", "pane.noticeAction", "pane.clientReady", "pane.painted",
+             "pane.renderFailed", "pane.inputEchoed", "pane.launchSettle", "pane.renderRate", "tab.typeAhead", "harness.update",
+             "acpmux.restart", "harness.restart", "shell.run", "shell.complete", "newTab.inputReady", "newTab.touched",
+             "newTab.context", "newTab.cloudPick", "newTab.warm", "newTab.setTemplate", "tab.jump", "project.browse",
+             "sandbox.state", "cloud.handoffTurn", "cloud.signInCancel", "cloud.signIn", "sandbox.run", "workspace.chooseFolder",
+             "chat.folder.choose", "machine.share.self", "chat.attach.choose", "chat.attach.external", "workspace.useFolder",
+             "project.list", "agent.avatar", "agent.avatar.set", "agent.avatar.remove", "agent.mini", "agent.mini.show",
+             "chief.face", "project.icon", "chats.open", "chats.openInTerminal", "chats.watch", "chats.resume", "app.action",
+             "pane.moveToMachine", "pane.tabState", "pane.tabRowTools", "pane.toast", "pane.copyText", "customizations.menu",
+             "pane.tabRowTools.openMenu", "chat.btw.inline", "chat.sideChat", "chat.offer.open", "cloud.preview.open",
+             "editors.list", "quick.dismiss", "quick.openInWindow", "quick.setOnTop", "quick.setCollapsed", "quick.floatingState",
+             "quick.context", "composer.capture", "git.githubRepository", "transport.open", "transport.gesture.release",
+             "transport.close", "dictation.toggle", "dictation.start", "dictation.stop", "dictation.cancel", "dictation.handoff",
+             "dictation.sources", "dictation.audio", "dictation.recording.upload", "dictation.recording.cancel",
+             "dictation.openSettings", "action.run":
+            self = Self.policyDecoded(method: method, params: params) ?? .unsupported(method)
         case "uiPointer.report":
             guard let params, JSONSerialization.isValidJSONObject(params),
                   let data = try? JSONSerialization.data(withJSONObject: params),
                   let text = String(data: data, encoding: .utf8) else { self = .unsupported(method); return }
             self = .uiPointerReport(text)
-        case "ready":
-            self = params?["reconnect"] as? Bool == true ? .reconnect : .ready
-        case "chat.missing":
-            if let session = params?["session"] as? String, !session.isEmpty {
-                self = .missingChat(session: session, reason: params?["reason"] as? String ?? "unknown")
-            } else {
-                self = .unsupported(method)
-            }
-        case "chat.persistSession":
-            if let id = params?["sessionId"] as? String, !id.isEmpty {
-                self = .persistSession(id)
-            } else {
-                self = .unsupported(method)
-            }
-        case "chat.unsentDraft":
-            if let text = params?["text"] as? String {
-                self = .unsentDraft(text)
-            } else {
-                self = .unsupported(method)
-            }
-        case "chat.leftover":
-            if let text = params?["text"] as? String {
-                self = .newChatLeftover(text)
-            } else {
-                self = .unsupported(method)
-            }
-        case "chat.leftoverTaken":
-            if let text = params?["text"] as? String {
-                self = .newChatLeftoverTaken(text)
-            } else {
-                self = .unsupported(method)
-            }
-        case "pane.checkpointAvailability":
-            if let available = params?["available"] as? Bool {
-                self = .checkpointAvailability(available)
-            } else {
-                self = .unsupported(method)
-            }
-        case "pane.commandAvailability":
-            if let commands = params?["commands"] as? [String] {
-                self = .commandAvailability(commands)
-            } else {
-                self = .unsupported(method)
-            }
-        case "pane.framePacing":
-            if let intervals = params?["intervals"] as? [Double], !intervals.isEmpty {
-                self = .framePacing(Array(intervals.prefix(Self.maximumPacingFrames)))
-            } else {
-                self = .unsupported(method)
-            }
         case "pane.saveLog":
             if let save = AgentPaneSave(text: params?["text"], suggestedName: params?["suggestedName"], kind: .log) {
                 self = .saveFile(save)
@@ -215,20 +176,6 @@ extension AgentPaneRequest {
             } else {
                 self = .unsupported(method)
             }
-        case "pane.setRemoteControl":
-            // Session Info's Remote Control switch: one Bool, nothing else.
-            if let on = params?["on"] as? Bool, Set((params ?? [:]).keys) == ["on"] {
-                self = .remoteControl(on: on)
-            } else {
-                self = .unsupported(method)
-            }
-        case "pane.noticeAction":
-            // A native notice's button (AgentPaneNotice): its id, nothing else.
-            if let id = params?["id"] as? String, Set((params ?? [:]).keys) == ["id"] {
-                self = .paneNoticeAction(id: id)
-            } else {
-                self = .unsupported(method)
-            }
         case "tips.state":
             // `{}` reads the records, `{id, state}` keeps one, `{claim, feature?}` asks to show a tip.
             if let tips = AgentPaneFeatureTipRequest(params) {
@@ -249,30 +196,6 @@ extension AgentPaneRequest {
             } else {
                 self = .unsupported(method)
             }
-        case "pane.clientReady":
-            if let ready = params?["ready"] as? Bool {
-                self = .clientReady(ready)
-            } else {
-                self = .unsupported(method)
-            }
-        case "pane.painted":
-            self = .painted(fromKeptTail: params?["drewKeptTail"] as? Bool ?? false,
-                            settled: params?["settled"] as? Bool ?? false)
-        case "pane.launchSettle":
-            if let epochMs = params?["settledEpochMs"] as? Double, epochMs.isFinite,
-               let px = params?["maxMovePx"] as? Double, px.isFinite, px >= 0,
-               let shifts = params?["shifts"] as? Double, shifts.isFinite, shifts >= 0 {
-                self = .launchSettle(settledAt: Date(timeIntervalSince1970: epochMs / 1_000), maxMovePx: px,
-                                     element: params?["element"] as? String ?? "other", shifts: Int(min(shifts, 1_000_000)))
-            } else {
-                self = .unsupported(method)
-            }
-        case "pane.renderRate":
-            if let full = params?["full"] as? Bool {
-                self = .renderRate(full)
-            } else {
-                self = .unsupported(method)
-            }
         case "tab.open":
             if let kind = (params?["kind"] as? String).flatMap(AgentPaneTabKind.init(rawValue:)), kind != .agent {
                 let text = params?["text"] as? String ?? ""
@@ -289,150 +212,71 @@ extension AgentPaneRequest {
             }
         case "run.attach":
             self = AgentPaneRunAttach(params: params ?? [:]).map(AgentPaneRequest.runAttach) ?? .invalidRunAttach
-        case "tab.typeAhead":
-            if let text = params?["text"] as? String {
-                self = .typeAhead(String(text.prefix(Self.maximumOpenTabText)))
-            } else {
-                self = .unsupported(method)
-            }
         case "account.add":
             self = AgentPaneAddAccount(params: params).map(AgentPaneRequest.addAccount) ?? .unsupported(method)
-        case "harness.update":
-            // Harness ids (profile file names), never a command: one `id`, or `ids` for Update all.
-            let harnessId = { (value: Any?) -> String? in
-                guard let id = value as? String, !id.isEmpty, id.utf8.count <= 128,
-                      id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) }) else { return nil }
-                return id
-            }
-            if let id = harnessId(params?["id"]) {
-                self = .harnessUpdate(ids: [id], each: false)
-            } else if let list = params?["ids"] as? [Any], (1 ... 32).contains(list.count) {
-                let ids = list.compactMap(harnessId)
-                self = ids.count == list.count && Set(ids).count == ids.count ? .harnessUpdate(ids: ids, each: true) : .unsupported(method)
-            } else {
-                self = .unsupported(method)
-            }
-        case "acpmux.restart":
-            self = .restartAcpmux
-        case "acpmux.restartStuck":
-            self = .restartStuckAcpmux
-        case "harness.restart":
-            self = .harnessRestart
-        case "shell.run":
-            if let command = params?["command"] as? String,
-               !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               command.utf8.count <= Self.maximumOpenTabText {
-                // A relative folder would resolve against the app's, not the chat's.
-                let cwd = (params?["cwd"] as? String).flatMap { $0.hasPrefix("/") && $0.utf8.count <= 4096 ? $0 : nil }
-                self = .shellRun(command: command, cwd: cwd)
-            } else {
-                self = .unsupported(method)
-            }
         case "shell.read":
             if let id = Self.shellID(params), let after = (params?["after"] as? NSNumber)?.intValue, after >= 0 {
                 self = .shellRead(id: id, after: after)
             } else {
                 self = .unsupported(method)
             }
-        case "shell.complete":
-            if let line = params?["line"] as? String, line.utf8.count <= AgentPaneShellCompletion.maximumLine {
-                let cwd = (params?["cwd"] as? String).flatMap { $0.hasPrefix("/") && $0.utf8.count <= 4096 ? $0 : nil }
-                self = .shellComplete(line: line, cwd: cwd)
-            } else {
-                self = .unsupported(method)
-            }
         case "shell.stop":
             if let id = Self.shellID(params) { self = .shellStop(id: id) } else { self = .unsupported(method) }
-        case "newTab.inputReady":
-            if let token = params?["token"] as? String, !token.isEmpty, token.count <= 128 { self = .newTabInputReady(token) }
-            else { self = .unsupported(method) }
-        case "newTab.touched":
-            self = .touched
-        case "newTab.context":
-            self = .newTabContext
-        case "newTab.warm":
-            // The page's own JSON text (newtab/warmSnapshot.ts), kept as it is: one list has one text, so the pages of one
-            // list share one part (``AgentPaneNewTabShared``). No parse and sorted re-encode of up to 512 KB on main.
-            if let text = params?["warm"] as? String, !text.isEmpty, text.utf8.count <= AgentPaneNewTab.maximumWarmBytes {
-                self = .newTabWarm(text)
-            } else {
-                self = .unsupported(method)
-            }
-        case "newTab.setTemplate":
-            if let template = params?["template"] as? String, !template.isEmpty, template.count <= 32 {
-                self = .editNewTab(.template(template))
-            } else {
-                self = .unsupported(method)
-            }
         case "readAloud.speak", "readAloud.stop":
             self = AgentPaneReadAloud.Command(method: method, params: params).map(AgentPaneRequest.readAloud) ?? .unsupported(method)
         case "nowPlaying.command":
             if let command = AgentPaneNowPlaying.Command(params) { self = .nowPlaying(command) } else { self = .unsupported(method) }
         case "newTab.remember":
             // One input (R86): the agent pick, and the model picked on it in `folder`.
-            if let agent = params?["agent"] as? String, !agent.isEmpty, agent.count <= 128 {
-                let model = (params?["model"] as? String).flatMap { !$0.isEmpty && $0.count <= 256 ? $0 : nil }
-                let folder = (params?["folder"] as? String).flatMap { !$0.isEmpty && $0.count <= 4096 ? $0 : nil }
-                self = .rememberNewTab(AgentPaneRememberedPick(agent: agent, model: model, folder: folder))
-            } else if let started = params?["started"] as? String, started.hasPrefix("/"), started.count <= 4096 {
-                // The project of a chat the person picked and started (a page choice like the agent pick).
-                var pick = AgentPaneRememberedPick(agent: "")
-                pick.started = started
-                self = .rememberNewTab(pick)
-            } else if params?["harnessHint"] as? String == "dismissed" {
-                // Integrate a harness dismissed for good (a page choice like the agent pick).
-                var pick = AgentPaneRememberedPick(agent: "")
-                pick.dismissesHarnessHint = true
-                self = .rememberNewTab(pick)
-            } else {
-                self = .unsupported(method)
-            }
-        case "tab.jump":
-            if let target = (params?["target"] as? String).flatMap(AgentPaneJumpTarget.init(rawValue:)),
-               let id = params?["id"] as? String, !id.isEmpty, id.count <= 256 {
-                self = .jump(target, id: id)
-            } else {
-                self = .unsupported(method)
-            }
-        case "project.browse": self = .browseProject
-        case "sandbox.state": self = .sandboxState(wait: params?["wait"] as? Bool == true)
-        case "cloud.handoffTurn":
-            // The store's session ids only (`SESSION` in backend handoffs/routes.ts).
-            guard let session = params?["sessionId"] as? String,
-                  session.range(of: #"^[A-Za-z0-9_.:-]{1,128}$"#, options: .regularExpression) != nil else {
-                self = .unsupported(method)
-                return
-            }
-            self = .cloudHandoffTurn(sessionId: session)
-        case "cloud.signInCancel": self = .cloudSignInCancel(expired: params?["expired"] as? Bool == true)
+            if let pick = AgentPaneRememberedPick(params: params) { self = .rememberNewTab(pick) } else { self = .unsupported(method) }
+        case "cloud.forkFirst":
+            if let fork = AgentPaneForkFirst(params: params) { self = .cloudForkFirst(fork) } else { self = .unsupported(method) }
         case "cloud.plan.subscribe":
             // Only the plans the cards may name; anything else is refused here.
             if let plan = params?["plan"] as? String, AgentPaneCloudMachines.Plan.subscribable.contains(plan) { self = .cloudPlanSubscribe(plan: plan) } else { self = .unsupported(method) }
-        case "cloud.signIn":
-            // The start's key only (`AgentPaneCloudStart`'s): the start itself goes after, as `cloud.startChat`.
-            if let key = params?["key"] as? String, UUID(uuidString: key) != nil { self = .cloudSignIn(key: key) } else { self = .unsupported(method) }
         case "cloud.setUp":
-            // The start's key, one of the card's ways in and the family it waits for (CloudSetup).
-            if let key = params?["key"] as? String, UUID(uuidString: key) != nil, let action = params?["action"] as? String,
-               CloudSetup.Action(rawValue: action) != nil, let family = params?["family"] as? String, CloudSetup.families.contains(family) {
-                self = .cloudSetUp(key: key, action: action, family: family)
+            let environment = params?["environment"] as? String
+            guard params?["environment"] == nil || environment.map(CloudSetup.isConnectionID) == true else {
+                self = .unsupported(method)
+                return
+            }
+            // A start supplies its key. The picker's setup supplies only the action and family, with optional placement.
+            let machine = params?["machine"] as? String
+            let key = params?["key"] as? String
+            if key.map({ UUID(uuidString: $0) != nil }) ?? (params?["key"] == nil), let action = params?["action"] as? String,
+               CloudSetup.Action(rawValue: action) != nil, let family = params?["family"] as? String, CloudSetup.isSetupFamily(family),
+               params?["machine"] == nil || machine.map(CloudSetup.isConnectionID) == true {
+                self = .cloudSetUp(key: key, action: action, family: family, machine: machine, environment: environment)
             } else { self = .unsupported(method) }
-        case "cloud.startChat": self = AgentPaneCloudStart(params: params).map(Self.cloudStartChat) ?? .unsupported(method)
-        case "cloud.repickChat": self = AgentPaneCloudRepick(params: params).map(Self.cloudRepickChat) ?? .unsupported(method)
-        case "cloud.answerStart": self = AgentPaneCloudAnswer(params: params).map(Self.cloudAnswerStart) ?? .unsupported(method)
-        case "sandbox.run":
-            // The task is the person's prompt (never logged); the server checks the agent by name.
-            let agent = params?["agent"] as? String
-            if let task = params?["task"] as? String, !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               task.count <= Self.maximumSandboxTask, agent.map({ !$0.isEmpty && $0.count <= 32 }) ?? true,
-               let key = params?["key"] as? String, UUID(uuidString: key) != nil {
-                self = .sandboxRun(task: task, agent: agent, key: key)
+        case "cloud.setup.state":
+            let environment = params?["environment"] as? String
+            guard params?["environment"] == nil || environment.map(CloudSetup.isConnectionID) == true else {
+                self = .unsupported(method)
+                return
+            }
+            let machine = (params?["machine"] as? String).flatMap { CloudSetup.isConnectionID($0) ? $0 : nil }
+            self = .cloudSetupState(machine: machine, environment: environment)
+        case "cloud.connect":
+            let environment = params?["environment"] as? String
+            guard params?["environment"] == nil || environment.map(CloudSetup.isConnectionID) == true else {
+                self = .unsupported(method)
+                return
+            }
+            // The picker lists catalog families even when the Cloud gateway cannot run them yet.
+            if let family = params?["family"] as? String, CloudSetup.isConnectionID(family) {
+                let machine = params?["machine"] as? String
+                if params?["machine"] == nil || machine.map(CloudSetup.isConnectionID) == true {
+                    self = .cloudConnect(family: family, machine: machine, environment: environment)
+                } else {
+                    self = .unsupported(method)
+                }
             } else {
                 self = .unsupported(method)
             }
-        case "workspace.chooseFolder": self = .chooseFolder
-        case "chat.folder.choose": self = .chooseChatFolder
-        case "machine.share.self": self = .shareMachineWithMe
+        case "cloud.setupState": self = .cloudPickerSetupState
+        case "cloud.startChat": self = AgentPaneCloudStart(params: params).map(Self.cloudStartChat) ?? .unsupported(method)
+        case "cloud.repickChat": self = AgentPaneCloudRepick(params: params).map(Self.cloudRepickChat) ?? .unsupported(method)
+        case "cloud.answerStart": self = AgentPaneCloudAnswer(params: params).map(Self.cloudAnswerStart) ?? .unsupported(method)
         case "share.op":
             // As `action.run`: a `session` that is there must be a usable id, never dropped.
             let session = params?["session"].map { $0 as? String }
@@ -441,7 +285,6 @@ extension AgentPaneRequest {
             } else {
                 self = .unsupported(method)
             }
-        case "chat.attach.choose": self = .chooseAttachments
         case "chat.attach.dropped":
             if let kind = (params?["kind"] as? String).flatMap(AgentPaneDroppedPaths.Kind.init(rawValue:)),
                let names = params?["names"] as? [String], !names.isEmpty,
@@ -462,65 +305,16 @@ extension AgentPaneRequest {
             } else {
                 self = .unsupported(method)
             }
-        case "chat.attach.external": self = .attachExternal
         case "attachment.sourceIcon":
             if let bundleId = params?["bundleId"] as? String, AttachmentSource.isBundleId(bundleId) { self = .attachmentSourceIcon(bundleId) }
             else { self = .unsupported(method) }
-        case "workspace.useFolder":
-            // Any text: a path that is not an existing absolute folder is refused by the host
-            // (`transport.path_invalid`), so the page never takes it for an older host.
-            if let cwd = params?["cwd"] as? String, cwd.utf8.count <= Self.maximumOpenTabText {
-                self = .useFolder(cwd, confirm: params?["confirm"] as? Bool == true)
-            } else {
-                self = .unsupported(method)
-            }
-        case "project.list":
-            let query = (params?["query"] as? String).map { String($0.prefix(512)) }
-            self = .listProjects(query)
-        case "agent.avatar", "agent.avatar.set", "agent.avatar.remove":
-            // A session id is short; anything else never names a stored avatar.
-            if let session = params?["sessionId"] as? String, !session.isEmpty, session.utf8.count <= 256 {
-                self = method == "agent.avatar" ? .agentAvatar(session) : method == "agent.avatar.set" ? .setAgentAvatar(session) : .removeAgentAvatar(session)
-            } else { self = .unsupported(method) }
-        case "agent.mini":
-            self = .miniSubject
-        case "agent.mini.show":
-            // A session id is short; null (or absent) is the Chief.
-            if let session = params?["sessionId"] as? String {
-                self = !session.isEmpty && session.utf8.count <= 256 ? .showInMini(session) : .unsupported(method)
-            } else { self = .showInMini(nil) }
-        case "chief.face":
-            // A Chief's participant id (acpmux `fromChief`): `agent_` and a short token.
-            if let chief = params?["chief"] as? String, chief.hasPrefix("agent_"), (7...64).contains(chief.utf8.count),
-               chief.utf8.allSatisfy({ $0 == UInt8(ascii: "_") || $0 == UInt8(ascii: "-") || (0x30...0x39).contains($0) || (0x41...0x5A).contains($0) || (0x61...0x7A).contains($0) }) {
-                self = .chiefFace(chief)
-            } else { self = .unsupported(method) }
         case "harness.symbol":
             if let name = params?["name"] as? String, HarnessSymbolImages.isSymbolName(name) { self = .harnessSymbol(name) }
             else { self = .unsupported(method) }
         case "folder.complete":
             if let path = params?["path"] as? String, AgentPaneFolderCompletion.isWellFormed(path) { self = .completeFolder(path) }
             else { self = .unsupported(method) }
-        case "project.icon":
-            if let cwd = params?["cwd"] as? String, cwd.hasPrefix("/"), cwd.utf8.count <= 4096 { self = .projectIcon(cwd) }
-            else { self = .unsupported(method) }
-        case "chats.open":
-            if let key = params?["key"] as? String, key.contains(":"), key.count <= 512 { self = .openChat(key) }
-            else { self = .unsupported(method) }
-        case "chats.resume":
-            if let ref = params?["ref"] as? String, !ref.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, ref.utf8.count <= 4096 {
-                self = .resumeChat(ref)
-            } else { self = .unsupported(method) }
-        case "chats.openInTerminal":
-            if let key = params?["key"] as? String, key.contains(":"), key.count <= 512 { self = .openChatInTerminal(key) }
-            else { self = .unsupported(method) }
-        case "chats.watch":
-            if let key = params?["key"] as? String, key.contains(":"), key.count <= 512 { self = .watchChat(key) }
-            else { self = .unsupported(method) }
         case "chats.page": self = .chatsPage(AgentPaneChatsQuery(params: params))
-        case "app.action":
-            if let id = params?["id"] as? String, !id.isEmpty, id.count <= 128 { self = .appAction(id) }
-            else { self = .unsupported(method) }
         case "pane.action":
             if params?["id"] as? String == AgentPaneModel.previewAction {
                 self = Self.preview(params, method: method)
@@ -537,20 +331,6 @@ extension AgentPaneRequest {
             } else {
                 self = .unsupported(method)
             }
-        case "pane.moveToMachine":
-            if let machine = params?["machine"] as? String, !machine.isEmpty, machine.count <= 256,
-               let session = params?["session"] as? String, !session.isEmpty, session.count <= 256 {
-                self = .moveToMachine(machine, session: session)
-            } else {
-                self = .unsupported(method)
-            }
-        case "pane.tabState": self = .tabState(refresh: params?["refresh"] as? Bool == true, terminalSwitch: params?["terminalSwitch"] as? Bool == true)
-        case "pane.tabRowTools":
-            if let width = (params?["width"] as? NSNumber)?.doubleValue, width.isFinite, (0...2000).contains(width) {
-                self = .tabRowTools(width: width)
-            } else {
-                self = .unsupported(method)
-            }
         case "pane.sessionInfo":
             let info = params?["info"]
             if info == nil || info is NSNull { self = .sessionInfo(nil) }
@@ -563,44 +343,17 @@ extension AgentPaneRequest {
             if let pinch = AgentPaneSessionInfoPinch.decode(params) { self = .sessionInfoPinch(pinch) }
             else { self = .unsupported(method) }
         case "pane.toastAvoidance":
-            if let rects = AgentPaneSessionInfoOverlay.decode(params?["rects"]), rects.count <= 1 { self = .toastAvoidance(rects.first?.rect) }
+            if let rects = AgentPaneSessionInfoOverlay.decode(params?["rects"]), rects.count <= 1 { self = .toastAvoidance(rects.first) }
             else { self = .unsupported(method) }
-        case "pane.toast":
-            if let message = params?["message"] as? String, !message.isEmpty {
-                self = .toast(message: message, isError: params?["tone"] as? String == "error", group: params?["group"] as? String)
-            } else { self = .unsupported(method) }
         case "pane.glass":
             if let surfaces = AgentPaneHostGlassSurface.decode(params?["surfaces"], zoom: params?["zoom"]) { self = .hostGlass(surfaces) }
-            else { self = .unsupported(method) }
-        case "pane.copyText":
-            if let text = params?["text"] as? String { self = .copyText(text) }
             else { self = .unsupported(method) }
         case "pane.tabRowTools.set":
             if let tools = AgentPaneTabRowTools.list(params?["tools"]) { self = .tabRowToolsSet(tools) }
             else { self = .unsupported(method) }
-        case "pane.tabRowTools.openMenu":
-            guard let id = params?["id"] as? String, id == "chat-menu",
-                  let rawMenuItemID = params?["menuItemId"], !(rawMenuItemID is NSNull) else {
-                if params?["menuItemId"] == nil || params?["menuItemId"] is NSNull,
-                   params?["id"] as? String == "chat-menu" { self = .tabRowToolsOpenMenu(id: "chat-menu", menuItemID: nil) }
-                else { self = .unsupported(method) }
-                return
-            }
-            guard let menuItemID = rawMenuItemID as? String, !menuItemID.isEmpty,
-                  menuItemID.utf8.count <= 256, menuItemID.count <= 64 else { self = .unsupported(method); return }
-            self = .tabRowToolsOpenMenu(id: id, menuItemID: menuItemID)
         case "pane.setQuickActions":
             if let list = AgentPaneQuickAction.list(params?["quickActions"]) { self = .setQuickActions(list) }
             else { self = .unsupported(method) }
-        case "chat.btw.inline":
-            if let question = params?["question"] as? String, !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, question.utf8.count <= 32 * 1024,
-               let sessionId = params?["sessionId"] as? String, !sessionId.isEmpty, sessionId.utf8.count <= 256 {
-                self = .btwInline(question: question, sessionId: sessionId)
-            } else { self = .unsupported(method) }
-        case "chat.sideChat":
-            if let id = params?["sessionId"] as? String, !id.isEmpty, id.count <= 256 {
-                self = .sideChat(id, splitRight: params?["split"] as? String == "right")
-            } else { self = .unsupported(method) }
         case "chat.subagentPane":
             if let id = params?["subagent"] as? String, !id.isEmpty, id.count <= 256 {
                 // `title`: the subagent's own name, which its pane's tab shows (SubagentTabTitles).
@@ -613,24 +366,26 @@ extension AgentPaneRequest {
                 self = .subagentShown(id, title: id == nil ? nil : params?["title"] as? String, tone: id == nil ? nil : params?["tone"] as? Int,
                                       facts: id == nil ? nil : SubagentTabFacts(params), mark: id == nil ? nil : SubagentTabTitles.mark(params?["mark"]))
             }
+        case "chat.subagentBack":
+            self = .subagentBack
         case "chat.processTerminal":
             if let id = params?["toolCallId"] as? String, AgentPaneProcessViewer.isToken(id) { self = .processTerminal(toolCall: id) } else { self = .unsupported(method) }
         case "chat.newHere":
             if let cwd = (params?["cwd"] as? String).flatMap(Self.headerFolder) { self = .newChatHere(cwd) } else { self = .unsupported(method) }
         case AgentPaneTryAnotherApproach.method:
             self = AgentPaneTryAnotherApproach(params: params).map(AgentPaneRequest.tryAnotherApproach) ?? .unsupported(method)
+        case AgentPaneModel.cloudFolderAddMethod:
+            self = .cloudFolderAdd
         case AgentPaneCloudTurnRewind.checkpointMethod, AgentPaneCloudTurnRewind.rewindMethod:
             self = AgentPaneCloudTurnRewind(method: method, params: params).map(AgentPaneRequest.cloudTurnRewind) ?? .unsupported(method)
         case "chat.openTab":
             if let id = params?["sessionId"] as? String, !id.isEmpty, id.count <= 256 { self = .chatTab(id, AgentForkDestination(placement: params?["placement"] as? String)) } else { self = .unsupported(method) }
         case "chat.asks.open":
-            if let id = params?["sessionId"] as? String, !id.isEmpty, id.count <= 256, let place = AgentPaneAskPlace(params?["where"]) { self = .asksOpen(id, place) } else { self = .unsupported(method) }
+            if let id = params?["sessionId"] as? String, !id.isEmpty, id.count <= 256, let place = AgentPaneAskPlace(params?["where"]), let there = AgentPaneAskThere(params) { self = .asksOpen(id, place, there) } else { self = .unsupported(method) }
         case "chat.attention.open":
             if let id = params?["tabId"] as? String, !id.isEmpty, id.utf8.count <= AgentPaneAttentionTabs.maximumTabID { self = .attentionOpen(id) } else { self = .unsupported(method) }
         case "chat.asks.answer":
             if let ask = AgentPaneAskAnswer(params) { self = .asksAnswer(ask) } else { self = .unsupported(method) }
-        case "chat.offer.open":
-            if let id = params?["sessionId"] as? String, !id.isEmpty, id.count <= 256 { self = .offerOpen(id, sender: params?["sender"] as? Bool == true) } else { self = .unsupported(method) }
         case "chat.upload":
             if let files = AgentPaneUpload.files(params) { self = .upload(files) } else { self = .unsupported(method) }
         case "chat.upload.begin", "chat.upload.chunk", "chat.upload.finish", "chat.upload.cancel":
@@ -642,23 +397,6 @@ extension AgentPaneRequest {
         case "shortcut.edit":
             if let kind = (params?["kind"] as? String).flatMap(AgentPaneTabKind.init(rawValue:)) {
                 self = .editShortcut(kind)
-            } else {
-                self = .unsupported(method)
-            }
-        case "action.run":
-            // A `session` that is there must be a usable id: a malformed one is refused, never
-            // dropped (which would run the action on whatever the tab shows).
-            let session = params?["session"].map { $0 as? String }
-            // An `environment` is New Cloud Machine's only, and a Cloud environment id (`env_…`);
-            // any other is refused, never dropped (which would make a machine in another one).
-            let environment = params?["environment"].map { $0 as? String }
-            // A `handoff` is New Cloud Chat's only, and a token; any other is refused, never dropped.
-            let handoff = params?["handoff"].map { $0 as? String }
-            if let id = params?["id"] as? String, !id.isEmpty, id.count <= 128,
-               session.map({ $0.map { !$0.isEmpty && $0.count <= 256 } ?? false }) ?? true,
-               environment.map({ $0.map { id == "newCloudMachine" && AgentPaneRequest.isCloudEnvironmentID($0) } ?? false }) ?? true,
-               handoff.map({ $0.map { id == "palette.newCloudChat" && AgentPaneRequest.isHandoffToken($0) } ?? false }) ?? true {
-                self = .runAction(id, session: session ?? nil, environment: environment ?? nil, handoff: handoff ?? nil)
             } else {
                 self = .unsupported(method)
             }
@@ -676,37 +414,14 @@ extension AgentPaneRequest {
             } else {
                 self = .unsupported(method)
             }
-        case "cloud.preview.open":
-            if let params, Set(params.keys) == ["port"],
-               let port = params["port"] as? NSNumber, CFGetTypeID(port) != CFBooleanGetTypeID(),
-               Double(port.intValue) == port.doubleValue, (1...65535).contains(port.intValue) {
-                self = .openCloudPreview(port: port.intValue)
-            } else {
-                self = .unsupported(method)
-            }
-        case "quick.dismiss": self = .quickDismiss
-        case "quick.openInWindow":
-            let id = params?["sessionId"] as? String
-            self = .quickOpenInWindow(sessionId: id?.isEmpty == false ? id : nil)
         case "quick.startInBackground":
             self = AgentPaneQuickStart(params: params).map(AgentPaneRequest.quickStartInBackground) ?? .unsupported(method)
-        case "quick.setOnTop": self = (params?["onTop"] as? Bool).map(AgentPaneRequest.quickSetOnTop) ?? .unsupported(method)
-        case "quick.setCollapsed": self = (params?["collapsed"] as? Bool).map(AgentPaneRequest.quickSetCollapsed) ?? .unsupported(method)
-        case "quick.floatingState": self = .quickFloatingState
-        case "quick.context": self = .quickContext
         case "turn.undo": self = AgentPaneTurnUndo(params: params).map(AgentPaneRequest.turnUndo) ?? .invalidTurnUndo
         case "git.stage", "git.unstage", "git.stageHunk", "git.unstageHunk":
             self = .gitStage(AgentPaneGitStage(method: method, params: params))
         case "git.pullRequest": self = .gitPullRequest(AgentPaneGitPullRequest(params: params))
         case "project.instructions": self = .projectInstructions(AgentPaneProjectInstructions(params: params))
         case "project.addFiles": self = .projectAddFiles(AgentPaneProjectInstructions(params: params))
-        case "composer.capture": self = .composerCapture(mode: params?["mode"] as? String)
-        case "git.githubRepository":
-            if let cwd = params?["cwd"] as? String, cwd.hasPrefix("/"), !cwd.contains("\0") {
-                self = .githubRepository(cwd: cwd)
-            } else {
-                self = .invalidGit(method)
-            }
         case "git.diff", "git.status", "file.search", "git.checkpoint.diff", "git.worktree.setup":
             if let git = AgentPaneGitRequest(method: method, params: params) {
                 self = .git(git)
@@ -716,12 +431,10 @@ extension AgentPaneRequest {
         case "git.commit", "git.push", "git.worktree.create", "git.worktree.apply", "git.worktree.remove",
              "git.worktree.setup.run":
             self = AgentPaneGitWrite(method: method, params: params).map(AgentPaneRequest.gitWrite) ?? .invalidGit(method)
-        case "transport.open": self = .transportOpen
         case "transport.gesture":
             var refusal: String?
             let intent = AgentPaneGestureIntent(gestureParams: params, refusal: &refusal)
             self = .transportGesture(intent, method: AgentPaneGestureIntent.method(gestureParams: params), refusal: refusal)
-        case "transport.gesture.release": self = .transportGestureRelease
         case "transport.send":
             if let connection = params?["connection"] as? Int, let frames = params?["frames"] as? [String],
                !frames.isEmpty, frames.count <= Self.maximumSendFrames {
@@ -729,9 +442,9 @@ extension AgentPaneRequest {
             } else {
                 self = .unsupported(method)
             }
-        case "transport.close":
-            if let connection = params?["connection"] as? Int {
-                self = .transportClose(connection: connection)
+        case "transport.ack":
+            if let connection = params?["connection"] as? Int, let seq = params?["seq"] as? Int {
+                self = .transportAck(connection: connection, seq: seq, inputPending: params?["inputPending"] as? Bool ?? false)
             } else {
                 self = .unsupported(method)
             }
@@ -739,30 +452,6 @@ extension AgentPaneRequest {
             if let params, let raw = params["kind"] as? String, let kind = AgentPaneExternalAccessKind(rawValue: raw),
                Set(params.keys) == ["kind"] {
                 self = .externalAccessOpenSettings(kind)
-            } else {
-                self = .unsupported(method)
-            }
-        case "dictation.toggle": self = .dictation(.toggle)
-        case "dictation.handoff": self = .dictationHandoff
-        case "dictation.sources": self = .dictationSources
-        case "dictation.start": self = .dictation(.start)
-        case "dictation.stop": self = .dictation(.stop)
-        case "dictation.cancel": self = .dictation(.cancel)
-        case "dictation.audio":
-            if let enabled = params?["enabled"] as? Bool {
-                self = .dictation(.recordAudio(enabled))
-            } else {
-                self = .unsupported(method)
-            }
-        case "dictation.recording.upload", "dictation.recording.cancel":
-            if let path = params?["path"] as? String, path.hasPrefix("/"), path.utf8.count <= 4096 {
-                self = method == "dictation.recording.upload" ? .dictationRecordingUpload(path: path) : .dictationRecordingCancel(path: path)
-            } else {
-                self = .unsupported(method)
-            }
-        case "dictation.openSettings":
-            if let raw = params?["permission"] as? String, let permission = DictationPermission(rawValue: raw) {
-                self = .dictation(.openSettings(permission))
             } else {
                 self = .unsupported(method)
             }

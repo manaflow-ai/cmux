@@ -18,6 +18,13 @@ struct BrowserSiteEnginesTests {
         #expect(engine(.fallback, address) == .webkit)
     }
 
+    /// Issue 57785: an empty default sent Spotify to Chromium, whose Widevine CDM loads but gets no license (no VMP),
+    /// so each track played its clear lead, stalled and skipped down the album. The album page opens in WebKit.
+    @Test func spotifyAlbumOpensInWebKitByDefault() {
+        #expect(engine(.fallback, "https://open.spotify.com/album/2mxjaerL9JdNbLnGdCfh8Q") == .webkit)
+        #expect(BrowserSiteEngines.fallback.rules["spotify.com"] == .webkit)
+    }
+
     @Test(arguments: [
         "https://music.youtube.com/", "https://www.amazon.com/", "https://www.amazon.com/gp/videos", "https://apple.com/",
         "https://notspotify.com/", "https://spotify.com.evil.example/", "file:///tmp/spotify.com", "cmux://spotify.com",

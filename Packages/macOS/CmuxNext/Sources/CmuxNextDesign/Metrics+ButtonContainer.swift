@@ -18,7 +18,7 @@ public extension Metrics {
     ///   the near side.
     /// - Returns: The container's concentric geometry.
     static func buttonContainer(padding: CGFloat) -> ConcentricContainer {
-        ConcentricContainer(childRadius: buttonCornerRadius, padding: padding)
+        Metrics.memo.rules.answer(ButtonContainerRule(buttonCornerRadius: buttonCornerRadius, padding: padding)).container
     }
 
     /// A close x (or another control) in the corner of a card or a toast rounded by `outerRadius`, concentric
@@ -34,6 +34,6 @@ public extension Metrics {
     /// - Parameter side: The control's side.
     /// - Returns: The control's concentric geometry in the corner.
     static func cornerControl(outerRadius: CGFloat, side: CGFloat) -> ConcentricContainer {
-        .cornerControl(outerRadius: outerRadius, side: side, minimumPadding: space1)
+        Metrics.memo.rules.answer(CornerControlRule(outerRadius: outerRadius, side: side, space1: space1)).container
     }
 }

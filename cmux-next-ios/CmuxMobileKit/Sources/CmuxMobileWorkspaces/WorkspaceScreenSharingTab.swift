@@ -55,7 +55,7 @@ extension WorkspaceTabsSource {
             subtitle: "Your Macs", systemImage: "rectangle.on.rectangle",
             address: .title(Self.screenSharingTitle, subtitle: "Your Macs"),
             // Back leaves the workspace: the tab has no history of its own.
-            navigation: TabsKitNavigationState(canGoBack: true),
+            navigation: TabsKitNavigationState(canGoBack: true, canGoBackInPage: false),
             features: [.history, .pageMenu]
         )
     }
@@ -81,7 +81,7 @@ struct ScreenSharingTabPage: View {
         Group {
             if let service = source.screenSharing {
                 ScreenSharingPage(service: service)
-                    .contentMargins(.top, context.safeAreaInsets.top, for: .scrollContent)
+                    .contentMargins(.top, context.chromeInsets.top, for: .scrollContent)
                     .contentMargins(.bottom, context.safeAreaInsets.bottom, for: .scrollContent)
             } else {
                 Text("Sign in to cmux to share your Mac's screen.")

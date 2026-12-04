@@ -10,7 +10,7 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func keystrokeThroughputAt500msRTT() async throws {
         for dropFirstReply in [false, true] {
             let channel = LatencyTerminalChannel(dropFirstReply: dropFirstReply)
-            let session = DaemonTerminalSession(surface: 7) { DaemonClient(channel: channel) }
+            let session = DaemonTerminalSession.patient(surface: 7) { DaemonClient(channel: channel) }
             session.tailProbeDelay = .seconds(60)
             let (attachment, attached) = AsyncStream<Bool>.makeStream()
             session.start { event in

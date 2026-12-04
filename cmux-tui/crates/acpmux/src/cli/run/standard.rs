@@ -21,28 +21,36 @@ pub(super) fn handles(cmd: &Command) -> bool {
             | Command::Search { .. }
             | Command::SessionSearch(..)
             | Command::TagCmd { .. }
+            | Command::UnsettleCmd { .. }
             | Command::Archive { .. }
+            | Command::AuditExport(..)
             | Command::Unarchive { .. }
             | Command::RulesCmd { .. }
             | Command::Compare { .. }
             | Command::Preset { .. }
             | Command::Models { .. }
+            | Command::WarmHome { .. }
+            | Command::SpareShapes
             | Command::Reload
             | Command::Schema
             | Command::Defaults { .. }
             | Command::Skill
             | Command::Last { .. }
+            | Command::LastMessage { .. }
             | Command::Pending
             | Command::Ls(..)
             | Command::New(..)
             | Command::Send { .. }
             | Command::Inbox(..)
+            | Command::Listen { .. }
             | Command::Deliver { .. }
             | Command::Chats(..)
             | Command::Board
             | Command::Process(..)
             | Command::Gc { .. }
             | Command::Worktree(..)
+            | Command::Care(..)
+            | Command::Fetch(..)
             | Command::Group(..)
             | Command::Account(..)
             | Command::ShareHost(..)
@@ -115,7 +123,15 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             };
             orchestrate::wait(
                 client,
-                orchestrate::WaitOpts { sessions, until, all, timeout, print, notify, matcher },
+                orchestrate::WaitOpts {
+                    sessions,
+                    until,
+                    all,
+                    timeout: Some(timeout),
+                    print,
+                    notify,
+                    matcher,
+                },
                 json_out,
             )
             .await
@@ -165,8 +181,14 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             orchestrate::tag(connect(true).await?, &session, assignments, remove, ttl, json_out)
                 .await
         }
+        Command::UnsettleCmd { session } => {
+            orchestrate::unsettle(connect(true).await?, &session, json_out).await
+        }
         Command::Archive { sessions } => {
             crate::cli::archive::run(connect(true).await?, sessions, true, json_out).await
+        }
+        Command::AuditExport(args) => {
+            crate::cli::audit_export::run(connect(true).await?, args).await
         }
         Command::Unarchive { sessions } => {
             crate::cli::archive::run(connect(true).await?, sessions, false, json_out).await
@@ -209,6 +231,36 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                     println!("  {id}");
                 }
             }
+            Ok(())
+        }
+        Command::WarmHome { wait, shapes } => {
+            let client = connect(true).await?;
+            // `HARNESS[:MODEL]`: the model is everything after the first colon.
+            let shapes: Vec<Value> = shapes
+                .iter()
+                .map(|s| match s.split_once(':') {
+                    Some((h, m)) => json!({"harness": h, "model": m}),
+                    None => json!({"harness": s}),
+                })
+                .collect();
+            let v = client
+                .request(
+                    method::MUX_PREWARM,
+                    json!({"reserveHome": true, "wait": wait, "shapes": shapes}),
+                )
+                .await?;
+            if json_out {
+                print_json(&v);
+            } else {
+                let state = v.get("state").and_then(Value::as_str).unwrap_or("not accepted");
+                println!("home chat warm: {state}");
+            }
+            Ok(())
+        }
+        Command::SpareShapes => {
+            // Read from this machine's own file, no daemon: the shapes a Cloud spare warms for
+            // this person (`warm-home --shape`).
+            print_json(&Value::Array(crate::hub::person_spare_shapes()));
             Ok(())
         }
         Command::Reload => {
@@ -258,6 +310,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             }
             Ok(())
         }
+        Command::LastMessage(crate::cli::command::LastMessageArgs { session, count }) => {
+            let client = connect(true).await?;
+            let id = resolve_id(&client, &session).await?;
+            crate::cli::last_reply::print_slot(&client, &id, count, json_out).await
+        }
         Command::Pending => {
             let client = connect(true).await?;
             let via = crate::cli::list_read::Via::daemon();
@@ -279,9 +336,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // A promptless `new` opens the full-screen TUI. In a pipe (the
             // common agent/scripting case), refuse before connecting so the
             // caller gets an immediate, stable usage error.
+            let promptless =
+                args.prompt.join(" ").trim().is_empty() && launch.file_prompt.is_none();
             if new_requires_tty(
                 json_out,
-                args.prompt.join(" ").trim().is_empty() && launch.file_prompt.is_none(),
+                promptless,
                 args.detach,
                 std::io::stdin().is_terminal(),
                 std::io::stdout().is_terminal(),
@@ -301,9 +360,20 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // (`cli/place.rs` `new_target`); the app's chats never come through here.
             let interactive = crate::cli::place::here_is_interactive();
             let folder_named = args.cwd.is_some() || launch.worktree.is_some();
-            let target =
-                crate::cli::place::new_target(args.host.as_deref(), interactive, folder_named);
-            let host = match target {
+            let agent = crate::cli_caller::in_session_env(crate::tool_env::var);
+            let target = crate::cli::place::new_target(
+                args.host.as_deref(),
+                interactive,
+                folder_named,
+                agent,
+            );
+            // The work the pick placed, to place again after a refusal (`place::try_next`).
+            let placed_work = match &target {
+                crate::cli::place::Target::Place(work) => Some(*work),
+                _ => None,
+            };
+            let placed = placed_work.is_some();
+            let mut host = match target {
                 crate::cli::place::Target::Place(work) => {
                     before_deadline(
                         deadline,
@@ -315,6 +385,14 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                             launch.reuse,
                             interactive,
                             args.host.is_none(),
+                            &[],
+                            args.host
+                                .as_deref()
+                                .is_some_and(|host| host.eq_ignore_ascii_case("auto")),
+                            crate::cli::place::Agent {
+                                model: args.model.as_deref(),
+                                preset: args.preset.as_deref(),
+                            },
                         ),
                     )
                     .await?
@@ -324,6 +402,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 crate::cli::place::Target::HereForFolder => {
                     eprintln!("{}", crate::cli::place::FOLDER_HERE);
                     None
+                }
+                crate::cli::place::Target::FolderRefused => {
+                    return Err(errors::AppError::usage(crate::cli::place::FOLDER_REFUSED).into());
                 }
             };
             let cwd = match &launch.worktree {
@@ -344,11 +425,19 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             if let Some(h) = &host {
                 meta["peer"] = json!(h);
             }
+            if placed {
+                meta["autoPlace"] = json!(true);
+            }
             if args.force_admit {
                 meta["forceAdmit"] = json!(true);
             }
             if let Some(n) = &launch.name {
                 meta.set("name", json!(n));
+                // Placed or started on another machine, it keeps its name: a taken one gets a
+                // `-N` suffix there, never the agent's name. `--reuse` finds the one running.
+                if keeps_name_suffixed(placed, host.as_deref(), launch.reuse) {
+                    meta.set("ifNameTaken", json!(crate::hub::SUFFIX_TAKEN_NAME));
+                }
             }
             if let Some(p) = &args.policy {
                 meta["policy"] = json!(p);
@@ -361,8 +450,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 if !client.daemon_lists(crate::hub::require_asking::FEATURE) {
                     anyhow::bail!(
                         "the running acpmux daemon is older than this CLI and cannot refuse a \
-                         start that would not ask, so nothing started; run `acpmux daemon \
-                         restart`, then try again"
+                         start that would not ask, so nothing started; `acpmux daemon restart` \
+                         runs the installed one"
                     );
                 }
                 meta.set(crate::hub::require_asking::FIELD, json!(true));
@@ -380,9 +469,14 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             }
             // A detached launch only queues its prompt, with --json too. Known
             // before the create (a prompt file or words make the first prompt).
+            // `--ephemeral` is never such a launch: a throwaway's session goes once its
+            // reply is printed, and a detached one had nothing left to purge it. `acpmux
+            // run` and `exec` detach, and a prompt file made that a launch, so the
+            // condition-trigger evaluator's `run --ephemeral --prompt-file -` (no
+            // `--wait`) left 138 of its decision chats on a lane VM (2026-11-26).
             let one_shot = launch.first_prompt(&args, &Value::Null).is_some()
                 && (args.quiet || json_out || args.ephemeral)
-                && !(args.detach && launch.launches());
+                && !(args.detach && launch.launches() && !args.ephemeral);
             // Checked before the session exists, so a bad value leaves none behind.
             let on_permission = OnPermission::parse(&args.on_permission)?;
             // A route check an agent runs from its shell ("Reply with only: OK",
@@ -409,10 +503,32 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // A session of this name already running is the one asked for:
             // found before the create, or after losing the create to another
             // launcher with the same name.
-            let key = launch.name.as_ref().map(|n| match &host {
-                Some(h) => format!("{h}/{n}"),
-                None => n.clone(),
-            });
+            let key_on = |host: &Option<String>| {
+                launch.name.as_ref().map(|n| match host {
+                    Some(h) => format!("{h}/{n}"),
+                    None => n.clone(),
+                })
+            };
+            let mut key = key_on(&host);
+            // The machines whose remote chain refused this automatic start (`place::try_next`).
+            let mut refused_here: Vec<String> = Vec::new();
+            // A lane host with no room starts it on the peer its placement picks
+            // (`hub/admission_redirect.rs`): asked only of a daemon that lists it, so an
+            // older daemon gets the create it always did.
+            if asks_place_redirect(
+                host.as_deref(),
+                placed,
+                interactive,
+                folder_named,
+                ephemeral || probe,
+                launch.reuse,
+            ) && client.daemon_lists(crate::hub::admission_redirect::CAPABILITY)
+            {
+                meta.set(crate::hub::admission_redirect::FIELD, json!(1));
+            }
+            // This create's key (`hub/create_key.rs`): sent again with it after a restart, it
+            // gets the session the first one made, or makes it, never a second one.
+            meta.set(crate::hub::create_key::FIELD, json!(uuid::Uuid::now_v7().to_string()));
             let mut p = json!({"mcpServers": [], "_meta": {"acpmux": meta}});
             if let Some(cwd) = &cwd {
                 p["cwd"] = json!(cwd);
@@ -424,12 +540,20 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // and runs the whole find-or-create again, so it finds that session and
             // never makes a second one; a handover can happen twice in a row
             // (systemd's daemon taking over one the CLI started), hence two tries.
-            // Without a name to find it by, a retry could make a duplicate: no retry,
-            // except after the daemon's shutdown refused the create before making
-            // anything (`refused_before_create`): a self-update's restart, or one on a
-            // failing disk, then never fails a new session.
+            // Any other create resends its create key (`hub/create_key.rs`) to a daemon that
+            // keeps keys, when the one that closed kept them too: the next daemon answers
+            // with the session the first made, or makes it. A restart while it waits (a
+            // self-update under a benchmark's `new -d`, a lane VM 2026-11-21) then
+            // never fails the create, and never makes two. Only to this daemon's own
+            // sessions: one on a peer may run a daemon that ignores the key. Without a key
+            // a retry could make a duplicate: no retry, except after the daemon's shutdown
+            // refused the create before making anything (`refused_before_create`).
             let mut reconnects = 0;
             let (v, reused, lost_race) = loop {
+                // An Auto start may wait for a machine being added: say so when it begins.
+                if placed {
+                    client.print_admission_waiting();
+                }
                 match find_or_create(
                     &client,
                     deadline,
@@ -443,16 +567,116 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                     Err(error)
                         if reconnects < NEW_RECONNECTS
                             && ((launch.reuse && key.is_some() && daemon_closed_error(&error))
-                                || refused_before_create(&error)) =>
+                                || refused_before_create(&error)
+                                || (daemon_closed_error(&error)
+                                    && keyed_resend(host.as_deref(), &client))) =>
                     {
                         reconnects += 1;
-                        client =
+                        let named = launch.reuse && key.is_some();
+                        let next =
                             before_deadline(deadline, setup_name, reconnect_after_update()).await?;
+                        // A daemon that keeps no keys (a rollback) could make a second one.
+                        if !named
+                            && !refused_before_create(&error)
+                            && !keyed_resend(host.as_deref(), &next)
+                        {
+                            return Err(error);
+                        }
+                        client = next;
+                    }
+                    // The pick's own remote chain refused the start, so nothing started there:
+                    // place it again without that machine for the rest of this start, and start on the next one.
+                    Err(error)
+                        if crate::cli::place::try_next(
+                            placed,
+                            host.as_deref(),
+                            refused_here.len() + 1,
+                            &error,
+                        ) =>
+                    {
+                        let refused = host.clone().unwrap_or_default();
+                        refused_here.push(refused.clone());
+                        let said = error.to_string();
+                        eprintln!("{}", said.lines().next().unwrap_or_default());
+                        eprintln!("{}", crate::cli::place::next_line(&refused, &error));
+                        if launch.worktree.is_some() {
+                            eprintln!("{}", crate::cli::place::worktree_left_line(&refused));
+                        }
+                        let next = match before_deadline(
+                            deadline,
+                            setup_name,
+                            crate::cli::place::resolve(
+                                &client,
+                                placed_work.unwrap_or("agent"),
+                                launch.name.as_deref(),
+                                launch.reuse,
+                                interactive,
+                                args.host.is_none(),
+                                &refused_here,
+                                args.host
+                                    .as_deref()
+                                    .is_some_and(|host| host.eq_ignore_ascii_case("auto")),
+                                crate::cli::place::Agent {
+                                    model: args.model.as_deref(),
+                                    preset: args.preset.as_deref(),
+                                },
+                            ),
+                        )
+                        .await
+                        {
+                            Ok(next) => next,
+                            Err(none) => {
+                                return Err(error.context(format!(
+                                    "{refused} refused the start, and no next machine took it \
+                                     ({none:#})"
+                                )));
+                            }
+                        };
+                        // A daemon without `skip` may pick it again, under any spelling of its name
+                        // (canonical names, as the daemon compares them): that is no next machine.
+                        let again = |n: &String| {
+                            let n = crate::placement::canonical(n);
+                            refused_here.iter().any(|r| crate::placement::canonical(r) == n)
+                        };
+                        if next.as_ref().is_some_and(again) {
+                            return Err(error);
+                        }
+                        host = next;
+                        key = key_on(&host);
+                        // `p` was built above as `{"_meta": {"acpmux": {..}}}`: both are objects.
+                        if let Some(m) =
+                            p.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut)
+                        {
+                            match &host {
+                                Some(h) => {
+                                    m.insert("peer".to_owned(), json!(h));
+                                }
+                                None => {
+                                    m.remove("peer");
+                                }
+                            }
+                        }
+                        if launch.worktree.is_none() {
+                            let cwd = new_session_cwd(host.as_deref(), args.cwd.clone())?;
+                            if let Some(o) = p.as_object_mut() {
+                                match cwd {
+                                    Some(cwd) => {
+                                        o.insert("cwd".to_owned(), json!(cwd));
+                                    }
+                                    None => {
+                                        o.remove("cwd");
+                                    }
+                                }
+                            }
+                        }
                     }
                     // A machine this daemon has no peer for may still be reached by the
                     // configured new relay (`new_relay.rs`).
-                    Err(error) => match crate::cli::new_relay::for_refusal(host.as_deref(), &error)
-                    {
+                    Err(error) => match crate::cli::new_relay::for_refusal(
+                        host.as_deref(),
+                        &error,
+                        promptless,
+                    ) {
                         Some((relay, machine, words)) => {
                             return crate::cli::new_relay::start(
                                 relay, &machine, words, json_out, deadline,
@@ -477,12 +701,18 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             if reused.is_none() {
                 launch::print_new_warnings(&v);
             }
+            // Placed on a peer by the daemon: it runs there, as if `--host` had named it.
+            let host = host.or_else(|| placed_on(&v));
             let name = v
                 .pointer("/_meta/acpmux/name")
                 .or_else(|| v.get("name"))
                 .and_then(Value::as_str)
                 .unwrap_or(session_id)
                 .to_owned();
+            // Its name was taken there: it runs under the suffixed one (`ifNameTaken`).
+            if let Some(asked) = v.pointer("/_meta/acpmux/requestedName").and_then(Value::as_str) {
+                eprintln!("{asked:?} is taken there, so the session is named {name:?}");
+            }
             // A failed sidebar step is an error after the session has been
             // created, so scripts can retry only the exact open command.
             let daemon_cli_path = client.daemon_cli_path();
@@ -528,7 +758,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                     )
                     .await?;
                     if !json_out {
-                        warn_host_pressure(&accepted);
+                        warn_host_pressure(&accepted, crate::cli::host_budget::Done::Started);
                     }
                 }
                 show()?;
@@ -565,7 +795,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 )
                 .await?;
                 if !json_out {
-                    warn_host_pressure(&accepted);
+                    warn_host_pressure(&accepted, crate::cli::host_budget::Done::Started);
                 }
             }
             if let Err(mut open_error) = show() {
@@ -728,6 +958,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             tag,
             dry_run,
             notice,
+            gather,
+            within,
+            fanout_ok,
         } => {
             if let Some(delivery) = status {
                 let client = before_deadline(deadline, &delivery, connect(true)).await?;
@@ -781,6 +1014,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // Clap already validated the explicit class. Keep it separate from inferred defaults.
             let relay_class = class.as_deref().and_then(crate::prompt_class::PromptClass::parse);
             prompt_id.class = class;
+            prompt_id.within = within;
             prompt_id.notice = notice.as_ref().map(|n| n.0.clone());
             (prompt_id.pr, prompt_id.thread) = (inbox.pr, inbox.thread);
             prompt_id.relay = relay_fields(relay);
@@ -789,8 +1023,23 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // An agent's send, or one with --class, goes to this daemon's outbox and returns
             // once it is on disk there; the daemon delivers it however slow the peer or loaded
             // the machine (`send_queues`).
+            // `--gather` (`hub/cold_wake.rs`): a named sender's message that can wait for the
+            // receiver's batch, refused here as the daemon would refuse it.
+            if gather {
+                let fire =
+                    notice.as_ref().and_then(|n| n.0.get("severity")).and_then(Value::as_str)
+                        == Some("fire");
+                if let Some(refused) =
+                    crate::hub::cold_wake::gather_refusal(agent, relay_class, fire, false)
+                {
+                    return Err(errors::AppError::usage(refused.message).into());
+                }
+                prompt_id.gather = true;
+            }
+            // A tag picks its sessions on purpose; a script past the limit says so.
+            prompt_id.fanout_ok = fanout_ok || tag.is_some();
             let no_wait = send_queues(SendWait {
-                no_wait,
+                no_wait: no_wait || gather,
                 wait: wait || quiet || timeout.is_some(),
                 classed,
                 agent: agent || crate::cli::sender::in_an_agent_harness(),
@@ -874,6 +1123,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // The fan-out note runs beside the send and is never waited on (`send_fanout.rs`).
             let fanout = Arc::new(std::sync::Mutex::new(None));
             let fanout_slot = fanout.clone();
+            // Set when the name resolved to a chat only the mesh hub reaches: the send goes
+            // through the hub even when a send relay is configured, as `last`, `info` and
+            // `look` reach it, never to the relay as mail for a name nothing resolves.
+            let hub_reached = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let hub_reached_slot = hub_reached.clone();
             let sent = async move {
                 let client = before_deadline(deadline, &session, connect(true)).await?;
                 let note = note_fanout(&client, &session, &text, prompt_id.from_agent.as_deref());
@@ -930,6 +1184,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 // (`server/mesh_read.rs`), with no turn to follow here: the send goes through
                 // the hub as one to a name nobody here runs (below).
                 if read_through_hub(&info) {
+                    hub_reached_slot.store(true, std::sync::atomic::Ordering::SeqCst);
                     return Err(errors::AppError::no_session(&session).into());
                 }
                 announce_machine_wake_value(&info);
@@ -996,8 +1251,12 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             if let Some(line) = note.and_then(fanout_warning_if_known) {
                 eprintln!("{line}");
             }
+            let through_hub = hub_reached.load(std::sync::atomic::Ordering::SeqCst);
             match (sent, relay) {
-                (Err(e), Some(relay)) if crate::cli::send_relay::no_such_session(&e) => {
+                (Err(e), Some(relay))
+                    if crate::cli::send_relay::no_such_session(&e)
+                        && !hub_send_first(through_hub, no_wait, attaching) =>
+                {
                     crate::cli::send_relay::send_with_deadline(
                         &relay,
                         &relay_session,
@@ -1008,10 +1267,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                         deadline,
                     )
                 }
-                (Err(e), None)
+                (Err(e), relay)
                     if !no_wait
                         && !attaching
                         && crate::cli::send_relay::no_such_session(&e)
+                        && (relay.is_none() || hub_send_first(through_hub, no_wait, attaching))
                         && crate::mesh_http::configured() =>
                 {
                     let client = before_deadline(deadline, &relay_session, connect(true)).await?;
@@ -1077,28 +1337,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                     println!("team inbox is empty");
                 } else {
                     for message in messages.into_iter().flatten() {
-                        let id = message.get("messageId").and_then(Value::as_str).unwrap_or("?");
-                        let from = message
-                            .pointer("/from/teamAddress")
-                            .and_then(Value::as_str)
-                            .or_else(|| message.pointer("/from/user").and_then(Value::as_str))
-                            .or_else(|| message.pointer("/from/name").and_then(Value::as_str))
-                            .unwrap_or("teammate");
-                        let to = message
-                            .pointer("/to/teamAddress")
-                            .and_then(Value::as_str)
-                            .unwrap_or("?");
-                        let state =
-                            message.get("state").and_then(Value::as_str).unwrap_or("queued");
-                        let subject = message
-                            .get("subject")
-                            .and_then(Value::as_str)
-                            .or_else(|| message.get("body").and_then(Value::as_str))
-                            .unwrap_or("");
-                        println!(
-                            "{id}\t{from}\t{to}\t{state}\t{}",
-                            subject.lines().next().unwrap_or("")
-                        );
+                        print_team_message(message);
                     }
                 }
                 if let Some(next) = value.get("next").and_then(Value::as_u64) {
@@ -1113,6 +1352,57 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 );
             } else {
                 println!("ok");
+            }
+            Ok(())
+        }
+        Command::Listen { command } => {
+            use crate::cli::command::ListenCmd;
+            let client = connect(true).await?;
+            let params = match &command {
+                ListenCmd::Open { address, ttl } => {
+                    json!({"op": "open", "to": address, "ttlSeconds": ttl})
+                }
+                ListenCmd::Ls => json!({"op": "ls"}),
+                ListenCmd::Close { id } => json!({"op": "close", "id": id}),
+                ListenCmd::Read { address, before } => {
+                    json!({"op": "read", "to": address, "before": before})
+                }
+            };
+            let value = client.request(method::MUX_TEAM_LISTEN, params).await?;
+            if json_out {
+                print_json(&value);
+                return Ok(());
+            }
+            match command {
+                ListenCmd::Open { .. } => print_listen(&value),
+                ListenCmd::Ls | ListenCmd::Close { .. } => {
+                    let all = ["listening", "listeners"]
+                        .into_iter()
+                        .filter_map(|key| value.get(key).and_then(Value::as_array))
+                        .flatten()
+                        .collect::<Vec<_>>();
+                    if all.is_empty() {
+                        println!("no open listens");
+                    }
+                    for listen in all {
+                        print_listen(listen);
+                    }
+                }
+                ListenCmd::Read { address, .. } => {
+                    let messages = value.get("messages").and_then(Value::as_array);
+                    if messages.is_none_or(Vec::is_empty) {
+                        println!("no messages for {address}");
+                    }
+                    for message in messages.into_iter().flatten() {
+                        print_team_message(message);
+                    }
+                    if let Some(next) = value.get("next").and_then(Value::as_u64) {
+                        println!(
+                            "More: {} listen read {address} --before {next}",
+                            crate::cli::entry::program()
+                        );
+                    }
+                }
             }
             Ok(())
         }
@@ -1167,6 +1457,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
         #[cfg(not(unix))]
         Command::Gc { .. } => Err(anyhow::anyhow!("acpmux gc: not supported on this platform")),
         Command::Worktree(cmd) => crate::cli::worktree::run(cmd, json_out),
+        Command::Care(cmd) => crate::cli::care::run(cmd, json_out),
+        Command::Fetch(args) => crate::cli::fetch::run(args, json_out).await,
         Command::Group(cmd) => crate::cli::group::run(cmd, json_out).await,
         Command::Account(cmd) => crate::cli::account::run(cmd, json_out).await,
         Command::ShareHost(cmd) => crate::share_host::cli::run(cmd, json_out).await,
@@ -1198,14 +1490,17 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
         }
         Command::Info { session, fields } => {
             let client = connect(true).await?;
-            let v = match resolve_id(&client, &session).await {
-                Ok(id) => {
-                    crate::cli::slow_notice::noted(
-                        "the session's details",
-                        client.request(method::MUX_INFO, json!({"sessionId": id})),
-                    )
-                    .await?
+            let read = async {
+                match fields.as_deref() {
+                    Some(text) => {
+                        let paths = crate::cli::select::parse_fields(text)?;
+                        super::session_info_fields(&client, &session, &paths).await
+                    }
+                    None => session_info(&client, &session, false).await,
                 }
+            };
+            let v = match crate::cli::slow_notice::noted("the session's details", read).await {
+                Ok(record) => record,
                 // A row only the send relay lists: its details are the relay's row, `via: relay`.
                 Err(e) => match crate::cli::send_relay::relayed_row(&e) {
                     Some(row) => row.clone(),
@@ -1239,6 +1534,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 .map(|why| format!("  (respawn pending: {why})"))
                 .unwrap_or_default();
             println!("status:    {}{respawn}", g("status"));
+            // Its CPU class now and the time it spent demoted (`hub/cpu_pressure.rs`).
+            if let Some(line) = cpu_class_line(&v) {
+                println!("cpu:       {line}");
+            }
             if let Some(line) = crate::hub::views::other_build_host_line(&v) {
                 println!("{line}");
             }
@@ -1251,6 +1550,15 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 g("eventCount"),
                 g("lastSeq")
             );
+            if let Some(line) = super::transfer::move_progress_line(&v) {
+                println!("{line}");
+            }
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+            if let Some(line) = super::transfer::move_undecided_line(&v, now_ms) {
+                println!("{line}");
+            }
             if let Some(modes) = v.pointer("/modes/availableModes").and_then(Value::as_array) {
                 let names: Vec<String> = modes
                     .iter()
@@ -1291,6 +1599,41 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
         }
         _ => Err(anyhow!("command routed to the wrong dispatch family")),
     }
+}
+
+/// Whether a create whose connection `client` closed may be sent again with its create key
+/// (`hub/create_key.rs`): a session on this daemon, which lists that it keeps the key.
+fn keyed_resend(host: Option<&str>, client: &Client) -> bool {
+    host.is_none() && client.daemon_lists(crate::hub::create_key::FEATURE)
+}
+
+/// Whether a named `new` asks the creating daemon to keep a taken name with a `-N` suffix
+/// (`ifNameTaken`): a start placed (`--machine auto`) or sent to another machine, unless it
+/// is `--reuse`, which finds the running session by that name instead.
+fn keeps_name_suffixed(placed: bool, host: Option<&str>, reuse: bool) -> bool {
+    !reuse && (placed || host.is_some())
+}
+
+/// Whether `new` asks a lane host with no room to start it on a peer
+/// (`_meta.acpmux.placeRedirect`, `hub/admission_redirect.rs`): a start here with no
+/// machine, folder or worktree named, no `--reuse` (which finds the session by name here),
+/// no throwaway run, and never one a person types at a terminal.
+fn asks_place_redirect(
+    host: Option<&str>,
+    placed: bool,
+    interactive: bool,
+    folder_named: bool,
+    throwaway: bool,
+    reuse: bool,
+) -> bool {
+    host.is_none() && !placed && !interactive && !folder_named && !throwaway && !reuse
+}
+
+/// The peer the daemon placed a create on (`_meta.acpmux.placedOn`): the `peer` its
+/// answer routes to. None for an answer of a daemon that placed nothing (any older one).
+fn placed_on(created: &Value) -> Option<String> {
+    created.pointer("/_meta/acpmux/placedOn")?.as_str()?;
+    created.get("peer").and_then(Value::as_str).map(str::to_owned)
 }
 
 /// How many times a named `new --reuse` reconnects after the daemon closed its
@@ -1478,15 +1821,23 @@ struct SendWait {
     agent: bool,
 }
 
-/// Whether the send goes to this daemon's outbox and returns once the message is on disk there,
-/// in milliseconds whatever the load or the peer (`send_async.rs`). An agent's message and a
-/// classed one do unless the caller waits for the reply; the person's own send streams the
-/// reply as before. Leo, 2026-11-02: "sends shouldn't time out just bc of load".
+/// Whether a send that failed as "no such session" goes through the mesh hub ahead of a
+/// configured send relay: only when the name resolved to a chat the hub reaches
+/// (`read_through_hub`), so a moved chat's `HOST/NAME` gets the prompt in its own chat, not as
+/// relay mail. `--no-wait` and `--attach` sends never reach the hub check.
+fn hub_send_first(through_hub: bool, no_wait: bool, attaching: bool) -> bool {
+    through_hub && !no_wait && !attaching
+}
+
 /// Whether `info` is a session this daemon read through the mesh hub (`server/mesh_read.rs`).
 fn read_through_hub(info: &Value) -> bool {
     info.get("via").and_then(Value::as_str) == Some("hub")
 }
 
+/// Whether the send goes to this daemon's outbox and returns once the message is on disk there,
+/// in milliseconds whatever the load or the peer (`send_async.rs`). An agent's message and a
+/// classed one do unless the caller waits for the reply; the person's own send streams the
+/// reply as before. Leo, 2026-11-02: "sends shouldn't time out just bc of load".
 fn send_queues(w: SendWait) -> bool {
     w.no_wait || (!w.wait && (w.classed || w.agent))
 }
@@ -1537,7 +1888,13 @@ pub(crate) async fn pending_output(
 ) -> Result<String> {
     let source = via.open(client).await?;
     let sessions = match source {
-        Some(mut source) => source.rows(acpmux_client::wire::ListView::Live, &|_| true).await?,
+        Some(mut source) => {
+            // Only the rows that wait on a permission or hold a message are fetched: the
+            // whole live view's rows cost the daemon as much as every chat on each call.
+            let may_keep =
+                |s: &_| crate::cli::list_read::pending(s) || crate::cli::list_read::held(s);
+            source.rows(acpmux_client::wire::ListView::Live, &may_keep).await?
+        }
         None => {
             let v = client.whole_list(method::MUX_SESSIONS, json!({})).await?;
             v.get("sessions").and_then(Value::as_array).cloned().unwrap_or_default()
@@ -1716,118 +2073,57 @@ fn relay_fields(relay: crate::cli::command::SendRelay) -> Option<Value> {
     Some(fields)
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn relay_flags_are_the_relay_record_the_daemon_reads() {
-        use crate::cli::command::{Cli, Command};
-        use clap::Parser;
-        let args = [
-            "acpmux",
-            "send",
-            "--relay",
-            "lane-gh",
-            "--relayed-from",
-            "vm-1/lane",
-            "--relayed-harness",
-            "codex",
-            "coord",
-            "-",
-        ];
-        let Ok(Cli { command: Some(Command::Send { relay, .. }), .. }) = Cli::try_parse_from(args)
-        else {
-            panic!("did not parse")
-        };
-        let fields = super::relay_fields(relay).unwrap();
-        assert_eq!(
-            fields,
-            json!({"fromRelay": {"by": "lane-gh", "machine": "vm-1", "session": "lane"}, "fromHarness": "codex"})
-        );
-        // A relay names where the message came from, or it is no relay.
-        assert!(
-            Cli::try_parse_from(["acpmux", "send", "--relay", "lane-gh", "coord", "-"]).is_err()
-        );
-    }
-
-    #[test]
-    fn team_receipt_shows_the_hubs_canonical_resolution() {
-        let receipt = serde_json::json!({"to":{"teamAddress":"@user_42/coordinator"},"startWork":"information","state":"queued","messageId":"message-1"});
-        let line = super::team_receipt_line(&receipt);
-        assert!(line.contains("@user_42/coordinator"));
-        assert!(line.contains("startWork=information"));
-    }
-    use super::{new_requires_tty, new_without_prompt_requires_tty, send_steers};
-    use serde_json::json;
-
-    /// The send never waits on its fan-out note: an unanswered note yields nothing at once, an
-    /// answered one its warning.
-    #[tokio::test]
-    async fn a_fanout_note_is_read_only_if_already_answered() {
-        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-        let pending = super::FANOUT_NOTES.spawn(async move {
-            let _ = rx.await;
-            Some("late".to_owned())
-        });
-        let started = std::time::Instant::now();
-        assert_eq!(super::fanout_warning_if_known(pending), None);
-        assert!(started.elapsed() < std::time::Duration::from_millis(50));
-        drop(tx);
-        let done = super::FANOUT_NOTES.spawn(async { Some("warned".to_owned()) });
-        while !done.is_finished() {
-            tokio::task::yield_now().await;
-        }
-        assert_eq!(super::fanout_warning_if_known(done).as_deref(), Some("warned"));
-    }
-
-    #[test]
-    fn an_agents_or_classed_send_is_queued_unless_it_waits_for_the_reply() {
-        use super::{SendWait, send_queues};
-        let w =
-            |no_wait, wait, classed, agent| send_queues(SendWait { no_wait, wait, classed, agent });
-        assert!(!w(false, false, false, false), "the person's plain send streams the reply");
-        assert!(w(true, false, false, false), "--no-wait queues");
-        assert!(w(false, false, true, false), "--class queues");
-        assert!(w(false, false, false, true), "an agent's send queues");
-        assert!(!w(false, true, true, true), "--wait (or --quiet, --timeout) waits");
-        assert!(w(true, true, false, false), "--no-wait wins where clap lets both through");
-    }
-
-    #[test]
-    fn send_steers_messages_by_default_and_queues_the_persons_waiting_sends() {
-        assert!(send_steers(false, false, true, false), "--no-wait steers by default");
-        assert!(!send_steers(false, true, true, false), "--no-steer opts out");
-        assert!(!send_steers(false, false, false, false), "the person's send that waits queues");
-        assert!(send_steers(true, false, false, false), "--steer steers a waiting send");
-    }
-
-    /// Leo, 2026-10-25: "I don't know why these things are queued up." An agent's send steers
-    /// whether or not it waits for the reply; `--no-steer` still queues it.
-    #[test]
-    fn an_agents_send_steers_by_default_even_when_it_waits() {
-        assert!(send_steers(false, false, false, true), "an agent's waiting send steers");
-        assert!(send_steers(false, false, true, true), "and so does its --no-wait send");
-        assert!(!send_steers(false, true, false, true), "--no-steer opts out");
-        assert!(!send_steers(false, true, true, true), "--no-steer opts out with --no-wait too");
-    }
-
-    /// A waiting send to a session only the hub reaches is sent through the hub, never run as
-    /// a local turn on the id its read named (own-machines e2e run 42071975275).
-    #[test]
-    fn a_session_read_through_the_hub_is_sent_through_the_hub() {
-        use super::read_through_hub;
-        assert!(read_through_hub(&json!({"sessionId": "s", "peer": "machine-b", "via": "hub"})));
-        assert!(!read_through_hub(&json!({"sessionId": "s", "peer": "machine-b"})));
-        assert!(!read_through_hub(&json!({"sessionId": "s"})));
-    }
-
-    #[test]
-    fn a_promptless_new_requires_a_terminal_unless_detached() {
-        assert!(new_without_prompt_requires_tty(true, false, false, true));
-        assert!(new_without_prompt_requires_tty(true, false, true, false));
-        assert!(!new_without_prompt_requires_tty(true, true, false, false));
-        assert!(!new_without_prompt_requires_tty(false, false, false, false));
-        assert!(!new_without_prompt_requires_tty(true, false, true, true));
-        assert!(!new_requires_tty(true, true, false, false, false));
-        assert!(new_requires_tty(false, true, false, false, true));
-    }
+/// One team message as `acpmux inbox` lists it: id, from, to, state and its first line.
+fn print_team_message(message: &Value) {
+    let id = message.get("messageId").and_then(Value::as_str).unwrap_or("?");
+    let from = message
+        .pointer("/from/teamAddress")
+        .and_then(Value::as_str)
+        .or_else(|| message.pointer("/from/user").and_then(Value::as_str))
+        .or_else(|| message.pointer("/from/name").and_then(Value::as_str))
+        .unwrap_or("teammate");
+    let to = message.pointer("/to/teamAddress").and_then(Value::as_str).unwrap_or("?");
+    let state = message.get("state").and_then(Value::as_str).unwrap_or("queued");
+    let subject = message
+        .get("subject")
+        .and_then(Value::as_str)
+        .or_else(|| message.get("body").and_then(Value::as_str))
+        .unwrap_or("");
+    println!("{id}\t{from}\t{to}\t{state}\t{}", subject.lines().next().unwrap_or(""));
 }
+
+/// One listen as `acpmux listen ls` lists it: id, address, listener and how long it stays open.
+fn print_listen(listen: &Value) {
+    let field = |key: &str| listen.get(key).and_then(Value::as_str).unwrap_or("?");
+    let expires = listen
+        .get("expiresAt")
+        .and_then(Value::as_u64)
+        .map_or_else(|| "?".to_owned(), |at| crate::cli::ls_table::ago(at, crate::store::now_ms()));
+    println!("{}\t{}\t{}\t{expires}", field("id"), field("teamAddress"), field("listener"));
+}
+
+/// `session info`'s CPU line from its `cpuClass`: the class asked for, the one it runs at now,
+/// and the time it spent demoted. None when the chat has no live harness.
+pub(crate) fn cpu_class_line(v: &Value) -> Option<String> {
+    let c = v.get("cpuClass").filter(|c| c.is_object())?;
+    let ms = c.get("demotedMs").and_then(Value::as_u64).unwrap_or(0);
+    let spells = c.get("demotions").and_then(Value::as_u64).unwrap_or(0);
+    let mut line = format!(
+        "{}, now {} (demoted {:.0} s in {spells} spell{})",
+        c.get("class").and_then(Value::as_str).unwrap_or("-"),
+        c.get("now").and_then(Value::as_str).unwrap_or("-"),
+        ms as f64 / 1000.0,
+        if spells == 1 { "" } else { "s" },
+    );
+    if c.get("waitedOn").and_then(Value::as_bool) == Some(true) {
+        line.push_str("; the person waits on its turn");
+    }
+    if c.pointer("/host/yielding").and_then(Value::as_bool) == Some(true) {
+        line.push_str("; the host is contended");
+    }
+    Some(line)
+}
+
+#[cfg(test)]
+#[path = "standard_tests.rs"]
+mod tests;

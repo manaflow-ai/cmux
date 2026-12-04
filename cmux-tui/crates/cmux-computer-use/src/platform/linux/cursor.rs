@@ -14,14 +14,14 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use crate::cursor::{CMUX_BLUE, CursorEvent, CursorSink, NoCursor, OUTLINE};
+use crate::cursor_draw::codex_glide;
 use crate::desktop::Point;
 
 mod layer;
 mod x11;
 
 pub const SIZE: u32 = 24;
-const GLIDE: Duration = Duration::from_millis(180);
-const FRAME: Duration = Duration::from_millis(16);
+const FRAME: Duration = Duration::from_millis(8);
 
 pub fn open() -> Arc<dyn CursorSink> {
     let env = super::Env::from_process();
@@ -169,12 +169,10 @@ pub(crate) fn run(mut overlay: impl Overlay, rx: Receiver<CursorEvent>) {
             Err(RecvTimeoutError::Disconnected) => return,
         }
         if let Some((from, to, start)) = glide {
-            let t = (start.elapsed().as_secs_f64() / GLIDE.as_secs_f64()).min(1.0);
-            let e = 1.0 - (1.0 - t).powi(3);
-            let p = Point { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e };
+            let (p, settled) = codex_glide(from, to, start.elapsed());
             overlay.show_at(p);
             at = Some(p);
-            if t >= 1.0 {
+            if settled {
                 glide = None;
             }
         }

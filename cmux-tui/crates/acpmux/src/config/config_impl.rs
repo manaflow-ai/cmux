@@ -1,11 +1,19 @@
 use super::*;
 
 impl Config {
+    /// Whether the hub carrier binds its iroh path (`hub_carrier_iroh.rs`): `irohDirect` when it
+    /// is set, else on exactly where `directPort` names a port (not 0).
+    pub fn iroh_on(&self) -> bool {
+        iroh_on_by(self.iroh_direct, self.direct_port)
+    }
+
     /// Set a host-wide session resource setting from the CLI. `default`,
     /// `none`, and `clear` remove an override and restore the computed default.
     /// `acpmux config --set KEY=VALUE`: a permission-mode key
     /// (`set_permission_mode`), `remote_daemon` (a loopback `host:port`, or `none`),
-    /// `transport.wireguard` (`true`/`false`), else a
+    /// `remote_pipe.ssh` (`true`/`false`),
+    /// `lane_gh_broker` (the broker's socket path, or `none`), `lane_gh_carrier` (owners, comma
+    /// separated, or `none`), `transport.wireguard` (`true`/`false`), else a
     /// session resource limit (`set_session_resource`).
     ///
     /// The whole resulting config must pass the daemon's start check
@@ -36,6 +44,63 @@ impl Config {
             self.remote_daemon = match value.to_ascii_lowercase().as_str() {
                 "" | "none" | "clear" | "off" => None,
                 _ => Some(loopback_daemon_address(value)?.to_string()),
+            };
+            return Ok(());
+        }
+        // sshd on loopback :22 over the carrier, beside `remoteDaemon` (`cmux_tui_service.rs`).
+        if matches!(
+            key.trim().replace('-', "_").to_ascii_lowercase().as_str(),
+            "remote_pipe.ssh" | "remotepipe.ssh"
+        ) {
+            self.remote_pipe.ssh = match value.trim().to_ascii_lowercase().as_str() {
+                "true" | "on" | "1" => true,
+                "false" | "off" | "0" | "none" | "clear" | "default" => false,
+                _ => anyhow::bail!("remote_pipe.ssh must be true or false"),
+            };
+            return Ok(());
+        }
+        if matches!(
+            key.trim().replace('-', "_").to_ascii_lowercase().as_str(),
+            "lane_gh_broker" | "laneghbroker"
+        ) {
+            let value = value.trim();
+            self.lane_gh_broker = match value.to_ascii_lowercase().as_str() {
+                "" | "none" | "clear" | "off" => None,
+                _ if value.starts_with('/') || value.starts_with("~/") => Some(value.to_owned()),
+                _ => anyhow::bail!(
+                    "lane_gh_broker must be the broker's socket as an absolute path (or ~/...)"
+                ),
+            };
+            return Ok(());
+        }
+        if matches!(
+            key.trim().replace('-', "_").to_ascii_lowercase().as_str(),
+            "lane_gh_carrier" | "laneghcarrier"
+        ) {
+            self.lane_gh_carrier = parse_lane_gh_carrier(value)?;
+            return Ok(());
+        }
+        if matches!(
+            key.trim().replace('-', "_").to_ascii_lowercase().as_str(),
+            "direct_port" | "directport"
+        ) {
+            self.direct_port = match value.trim().to_ascii_lowercase().as_str() {
+                "" | "none" | "clear" | "off" => None,
+                port => Some(port.parse::<u16>().ok().filter(|p| *p != 0).ok_or_else(|| {
+                    anyhow::anyhow!("direct_port must be a TCP port (1-65535) or none")
+                })?),
+            };
+            return Ok(());
+        }
+        if matches!(
+            key.trim().replace('-', "_").to_ascii_lowercase().as_str(),
+            "iroh_direct" | "irohdirect"
+        ) {
+            self.iroh_direct = match value.trim().to_ascii_lowercase().as_str() {
+                "true" | "on" | "1" => Some(true),
+                "false" | "off" | "0" => Some(false),
+                "" | "none" | "unset" => None,
+                _ => anyhow::bail!("iroh_direct must be true, false or none"),
             };
             return Ok(());
         }
@@ -105,7 +170,7 @@ impl Config {
             self.session.cpu_class = match value.to_ascii_lowercase().as_str() {
                 "" | "default" | "none" | "clear" => None,
                 _ => Some(crate::cpu_class::CpuClass::parse(value).ok_or_else(|| {
-                    anyhow::anyhow!("{key} must be `background`, `normal` or `default`")
+                    anyhow::anyhow!("{key} must be `dynamic`, `background`, `normal` or `default`")
                 })?),
             };
             return Ok(());
@@ -124,13 +189,17 @@ impl Config {
             | "session.sessionstasksmax"
             | "sessions_tasks_max"
             | "sessionstasksmax" => &mut self.session.sessions_tasks_max,
+            "session.lanes" | "lanes" => &mut self.session.lanes,
+            "session.disk_mb" | "session.diskmb" | "disk_mb" | "diskmb" => {
+                &mut self.session.disk_mb
+            }
             _ => anyhow::bail!(
                 "unknown session resource setting `{key}` (use session.memory_mb, \
-                 session.swap_mb, session.tasks_max, session.sessions_tasks_max or \
-                 session.cpu_class)"
+                 session.swap_mb, session.tasks_max, session.sessions_tasks_max, \
+                 session.lanes, session.disk_mb or session.cpu_class)"
             ),
         };
-        let tasks = key.contains("tasks");
+        let tasks = key.contains("tasks") || key.contains("lanes");
         let value = value.trim();
         *slot = match value.to_ascii_lowercase().as_str() {
             "" | "default" | "none" | "clear" => None,
@@ -311,8 +380,7 @@ impl Config {
         if let Some(fixture) = crate::harness_fixture::active() {
             cfg.join_fixture(fixture);
         } else {
-            let route = coderouter_claude_route(cfg.coderouter_claude_route.as_deref());
-            cfg.join_discovered(discover_harnesses(route.as_deref()));
+            cfg.join_discovered(discover_harnesses());
             cfg.pick_auto_default();
         }
         // Installed ACP Registry agents (the cached copy; no network, nothing
@@ -386,53 +454,6 @@ impl Config {
                 cfg.harnesses.insert(name, profile);
             }
         }
-        // A configured CodeRouter route (`claude-cr`) is the first `claude`
-        // preference and the direct login's fallback. The subrouter pool
-        // (`claude-sr`) stays a profile a user names; discovery never
-        // prefers it or falls back onto it.
-        let route = CODEROUTER_CLAUDE_PROFILE;
-        if cfg.discovered.contains(route) {
-            if let Some(c) = cfg.harnesses.get_mut("claude")
-                && c.fallback.is_none()
-                && c.kind == HarnessKind::ClaudeStdio
-            {
-                c.fallback = Some(route.into());
-                cfg.auto_fallback = Some(("claude".into(), route.into()));
-            }
-            // The route falls back to, and `-m claude` prefers, a direct
-            // login only on acpmux's own adapter, never an ACP `claude`.
-            let has_direct =
-                cfg.harnesses.get("claude").is_some_and(|c| c.kind == HarnessKind::ClaudeStdio);
-            if let Some(p) = cfg.harnesses.get_mut(route)
-                && p.fallback.is_none()
-                && has_direct
-            {
-                p.fallback = Some("claude".into());
-            }
-            let entry = cfg.defaults.entry("claude".into()).or_default();
-            if entry.prefer.is_empty() {
-                entry.prefer = [route, "claude"]
-                    .iter()
-                    .filter(|n| has_direct || **n != "claude")
-                    .map(|n| n.to_string())
-                    .collect();
-                cfg.auto_prefer = Some(entry.prefer.clone());
-            }
-        }
-        // Without a CodeRouter route, Claude falls back to the cmux router on DeepSeek V4 Flash
-        // (its profile default). The free tier serves it to a signed-out attested Mac, and a
-        // signed-in account pays under its plan (paid-plan.md §2). Only when no route took the slot.
-        let claude_has_no_fallback = cfg
-            .harnesses
-            .get("claude")
-            .is_some_and(|c| c.kind == HarnessKind::ClaudeStdio && c.fallback.is_none());
-        if cfg.discovered.contains(discover::CMUX_ROUTER_PROFILE)
-            && claude_has_no_fallback
-            && let Some(c) = cfg.harnesses.get_mut("claude")
-        {
-            c.fallback = Some(discover::CMUX_ROUTER_PROFILE.into());
-            cfg.auto_fallback = Some(("claude".into(), discover::CMUX_ROUTER_PROFILE.into()));
-        }
     }
 
     /// Where preset directories live (`presets/` next to config.json); None
@@ -497,8 +518,49 @@ impl Config {
         self.harnesses.get(name)
     }
 
+    /// Whether harness `name`'s chats call no model, so they spend nothing (`hub/usage_view.rs`
+    /// meters them as zero tokens): a profile file that declares `no_model = true`, or the
+    /// built-in `chief` (`cmux-tui chief acp`), which only posts each prompt into the Chief
+    /// conversation: the Chief's model turns run as their own optchat chats, metered there.
+    /// Never inferred from the argv: `acpmux cli-agent` can wrap a model CLI too.
+    pub fn runs_no_model(&self, name: &str) -> bool {
+        match self.profile_meta.get(name) {
+            Some(meta) => meta.no_model,
+            None => name == super::CHIEF_PROFILE && self.discovered.contains(name),
+        }
+    }
+
     /// The web listener this daemon actually serves, if any.
     pub fn web_listener(&self) -> Option<&WebSocketConfig> {
         self.websocket.as_ref().filter(|_| !self.web_unbound)
     }
+}
+
+/// `lane_gh_carrier`'s value: owner names, comma or space separated, in order of preference;
+/// `none`, `off`, `clear` or empty for none. A name is a machine name (letters, digits, `-`, `_`,
+/// `.`), never a path or a flag.
+pub(crate) fn parse_lane_gh_carrier(value: &str) -> Result<Option<Vec<String>>> {
+    let value = value.trim();
+    if matches!(value.to_ascii_lowercase().as_str(), "" | "none" | "clear" | "off") {
+        return Ok(None);
+    }
+    let mut owners: Vec<String> = Vec::new();
+    for name in value.split(|c: char| c == ',' || c.is_whitespace()).filter(|n| !n.is_empty()) {
+        let ok = !name.starts_with('-')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        if !ok {
+            anyhow::bail!(
+                "lane_gh_carrier takes machine names, comma separated (or none): {name:?} is not one"
+            );
+        }
+        if !owners.iter().any(|o| o == name) {
+            owners.push(name.to_owned());
+        }
+    }
+    Ok(Some(owners))
+}
+
+/// [`Config::iroh_on`] from the two keys.
+pub(crate) fn iroh_on_by(iroh_direct: Option<bool>, direct_port: Option<u16>) -> bool {
+    iroh_direct.unwrap_or(matches!(direct_port, Some(port) if port != 0))
 }

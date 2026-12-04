@@ -32,13 +32,18 @@
 
 use super::*;
 use crate::mesh::{
-    Ack, HubError, InMessage, Kind, MAX_READ_RESULT_BYTES, Mode, OutMessage, Sender, Target,
+    Ack, HubError, InMessage, Kind, MAX_READ_RESULT_BYTES, Mode, OutMessage, Receipt, Sender,
+    Target,
 };
 use base64::Engine;
+use cmux_deadline::IdleDeadline;
 use std::time::Duration;
 
 #[path = "mesh_read_parts.rs"]
 pub(crate) mod parts;
+
+#[path = "mesh_read_wait.rs"]
+pub(crate) mod hub_wait;
 
 /// The methods a read may run: each answers a page of a session and changes nothing.
 const READ_METHODS: &[&str] = &[
@@ -46,6 +51,7 @@ const READ_METHODS: &[&str] = &[
     method::MUX_EVENTS,
     method::MUX_ATTACH,
     method::MUX_HISTORY,
+    method::MUX_LAST,
     method::MUX_SESSION_SEARCH,
 ];
 
@@ -53,15 +59,34 @@ const READ_METHODS: &[&str] = &[
 /// read carries them, so a session only the hub reaches answers that, never `no session` from
 /// this daemon's own handlers (2026-11-19: `acpmux history` of one answered no_session while
 /// `acpmux last` of it worked).
-const NOT_CARRIED: &[&str] = &[method::MUX_ATTACHMENT, method::MUX_QUEUE_TEXT, method::MUX_WAIT];
+/// A wait (`_acpmux/wait`) is carried, in bounded slices ([`hub_wait`]).
+const NOT_CARRIED: &[&str] = &[method::MUX_ATTACHMENT, method::MUX_QUEUE_TEXT];
 
-/// The changes a read message carries too: each renames one session, so running it twice (the
+/// The changes a read message carries too: each changes one session so that running it twice (the
 /// hub may lease a message again) leaves it as once. The receiver runs one only for a sender its
 /// `controlFrom` trusts with a lifecycle op, never one granted `read` alone. Leo, 2026-11-23:
 /// "the renaming paradigm still hasn't hit yet" (`acpmux rename HOST/ID NAME [--handle]` from a
 /// lane VM answered no_session for every session only the hub reaches, while `acpmux info` of
-/// the same `HOST/ID` worked).
-const WRITE_METHODS: &[&str] = &[method::MUX_RENAME];
+/// the same `HOST/ID` worked). A retry of a failed turn too (`_acpmux/retry`): a second delivery
+/// finds the first's turn under way (`retry.busy`) or the turn no longer failed
+/// (`retry.nothing_failed`), so it sends nothing twice. 2026-11-24: `acpmux retry HOST/NAME` of
+/// a lane only the hub reaches, cut by the SR2 pool's 503, answered "the mesh hub does not carry
+/// _acpmux/retry", so nothing could resume it from here. A hold or release (`_acpmux/session_hold`
+/// sets the hold tag to `held`) and a tag (`_acpmux/tag` sets and removes the keys it names) leave
+/// a session as once when run twice too. 2026-11-26: a fleet pause's wake of a held lane only the
+/// hub reaches from the waking machine answered "the mesh hub does not carry
+/// _acpmux/session_hold" at `acpmux session release`, every pass, while its `send` went through.
+/// A cancel of the running turn (`session/cancel`) too: cancelling twice leaves the session as
+/// once, and a lane hung in a tool call for hours could not be stopped from another host (2026-11-25:
+/// `acpmux cancel gcp-agent-lane-10/NAME` answered "the mesh hub does not carry session/cancel").
+/// The sender needs the same lifecycle trust as a rename or retry.
+const WRITE_METHODS: &[&str] = &[
+    method::MUX_RENAME,
+    method::MUX_RETRY,
+    method::MUX_SESSION_HOLD,
+    method::MUX_TAG,
+    method::SESSION_CANCEL,
+];
 
 /// Whether `m` reads a page of events, so its params cross and its budget halves.
 fn pages(m: &str) -> bool {
@@ -70,8 +95,18 @@ fn pages(m: &str) -> bool {
 
 /// The params of an events read that go across. The session is the target's; nothing else is
 /// taken from the asker.
-const EVENT_PARAMS: &[&str] =
-    &["afterSeq", "beforeSeq", "limit", "kinds", "maxBytes", "promptIndex", "subagent", "waitLogs"];
+const EVENT_PARAMS: &[&str] = &[
+    "afterSeq",
+    "beforeSeq",
+    "limit",
+    "kinds",
+    "maxBytes",
+    "recordMaxBytes",
+    "match",
+    "promptIndex",
+    "subagent",
+    "waitLogs",
+];
 
 /// The params of `m` that go across: a page's, a history's count of turns, else none.
 fn crossing(m: &str) -> &'static [&'static str] {
@@ -80,6 +115,11 @@ fn crossing(m: &str) -> &'static [&'static str] {
         method::MUX_HISTORY => &["limit"],
         method::MUX_SESSION_SEARCH => &["query", "role", "sinceMs", "limit", "withTurnTime"],
         method::MUX_RENAME => &["newName", "to", "newHandle"],
+        method::MUX_RETRY => &["subagentId"],
+        method::MUX_SESSION_HOLD => &["held"],
+        method::MUX_TAG => &["set", "remove", "ttlSeconds"],
+        method::MUX_LAST => &["count"],
+        method::MUX_WAIT => hub_wait::CROSSING,
         _ => &[],
     }
 }
@@ -92,8 +132,23 @@ const READ_PAGE_BYTES: u64 = 40 * 1024;
 /// The smallest budget a read halves to before it gives up on a page.
 const MIN_READ_PAGE_BYTES: u64 = 4 * 1024;
 
-/// How long a read waits for its answer. The hub expires an unanswered read after a minute.
+/// How long a read waits for its answer with no progress: the hub taking it, or its receipt
+/// moving (leased, a lease renewed, read, another attempt). Each restarts the wait, so a
+/// receiver that is slow but working is not cut off; one that does nothing for this long is.
+/// Leo, 2026-11-24: "if it's making good progress, it shiukd be allowed to keep going?" The hub
+/// still expires a read no one took (`expired`).
 pub(crate) const READ_WAIT: Duration = Duration::from_secs(50);
+
+/// What of a receipt counts as the read moving: a change in any of these.
+fn moved(receipt: &Receipt) -> (String, u32, Option<u64>, Option<u64>, Option<u64>) {
+    (
+        receipt.state.clone(),
+        receipt.attempt,
+        receipt.leased_until,
+        receipt.delivered_at,
+        receipt.read_at,
+    )
+}
 
 /// One wait on the receipt (the hub holds it at most 25 s).
 // timeout: one long-poll on the receipt (the hub holds it 25 s); READ_WAIT bounds the read.
@@ -134,7 +189,12 @@ async fn run(hub: &Arc<Hub>, message: &InMessage, writes: bool) -> Result<String
     if WRITE_METHODS.contains(&m) && !writes {
         return Err("mesh.control_not_allowed".into());
     }
-    if !READ_METHODS.contains(&m) && !WRITE_METHODS.contains(&m) && m != READ_PART {
+    // This machine's health, for placement on a machine only the hub reaches: of no session.
+    if m == HOST_HEALTH {
+        return health_answer(hub).await;
+    }
+    let waits = m == method::MUX_WAIT;
+    if !READ_METHODS.contains(&m) && !WRITE_METHODS.contains(&m) && m != READ_PART && !waits {
         return Err(format!("mesh.read_unsupported: {m:?} is not a read"));
     }
     // Only a session of this daemon, by its exact id or whole name, as a resume or stop does.
@@ -167,11 +227,15 @@ async fn run(hub: &Arc<Hub>, message: &InMessage, writes: bool) -> Result<String
         .and_then(Value::as_u64)
         .unwrap_or(READ_PAGE_BYTES)
         .clamp(MIN_READ_PAGE_BYTES, READ_PAGE_BYTES);
+    if waits {
+        hub_wait::receive(&mut params, &session.id);
+    }
     let (tx, mut rx) = super::relay_connection(hub);
     let init = json!({
         "protocolVersion": 1,
         "clientCapabilities": {},
         "clientInfo": {"name": "acpmux-mesh-read", "version": crate::hub::VERSION},
+        "_meta": crate::abi_hello::meta(),
     });
     super::rpc_call(&tx, &mut rx, 1, method::INITIALIZE, init).await.map_err(failure)?;
     if m == method::MUX_ATTACH {
@@ -204,6 +268,87 @@ async fn run(hub: &Arc<Hub>, message: &InMessage, writes: bool) -> Result<String
         return Ok(json!({PARTS: {"id": held, "count": count}}).to_string());
     }
     Err("mesh.read_too_large: the answer does not fit the hub's 64 KiB".into())
+}
+
+/// The read that asks a machine for its health (`peer_status.rs` `host_health`), as a direct
+/// peer's link asks it every minute (`peer_health.rs`). Addressed to the machine, not a session.
+/// A build before it refuses it as `mesh.read_unsupported`, which the asker keeps as
+/// `{"unsupported": true}`: unknown, and `placement.rs` says to update that machine.
+pub(crate) const HOST_HEALTH: &str = "_acpmux/host_health";
+
+/// The most a health answer holds. A trimmed reading is about 1 KiB; one past this is refused,
+/// never cut, so a reading is whole or none.
+pub(crate) const HEALTH_BYTES: usize = 8 * 1024;
+
+/// How long a health read waits for its answer: placement never waits on a slow machine.
+// timeout: a missing reading reads as unknown; placement goes on without it.
+pub(crate) const HEALTH_WAIT: Duration = Duration::from_secs(8);
+
+/// The answer to a [`HOST_HEALTH`] read: `{"health": READING}`, the reading cut as a direct
+/// peer's is (`peer_health.rs` `trim`), at most [`HEALTH_BYTES`].
+async fn health_answer(hub: &Arc<Hub>) -> Result<String, String> {
+    let reading = crate::server::peer_status::host_health(hub, Origin::Peer).await;
+    let text = json!({"health": crate::peer::health::trim(reading)}).to_string();
+    if text.len() > HEALTH_BYTES {
+        return Err(format!("mesh.read_too_large: the health reading is {} bytes", text.len()));
+    }
+    Ok(text)
+}
+
+/// The body of a [`HOST_HEALTH`] read. Version 1, as every read: a build before the method
+/// then answers `mesh.read_unsupported`, not `unsupported read body version`.
+pub(crate) fn health_body() -> String {
+    json!({"version": 1, "method": HOST_HEALTH, "params": {}}).to_string()
+}
+
+/// What a machine's answer to a [`HOST_HEALTH`] read says: its reading, or `{"unsupported":
+/// true}` from a build without the method (its refusal names `mesh.read_unsupported`).
+pub(crate) fn health_of(answer: Result<String, RpcError>) -> Result<Value, RpcError> {
+    match answer {
+        Ok(text) => {
+            if text.len() > HEALTH_BYTES {
+                return Err(RpcError::internal("the health reading is too large"));
+            }
+            let v: Value = serde_json::from_str(&text)
+                .map_err(|_| RpcError::internal("the health reading is not JSON"))?;
+            match v.get("health") {
+                Some(h) if h.is_object() => Ok(h.clone()),
+                _ => Err(RpcError::internal("the health answer has no reading")),
+            }
+        }
+        Err(e) if e.message.starts_with("mesh.read_unsupported") => {
+            Ok(json!({"unsupported": true}))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// `host`'s health through the hub, asked of the machine itself, within [`HEALTH_WAIT`].
+///
+/// `via` is one session the hub lists on `host` (`Hub::mesh_book_session_on`): the hub refuses a
+/// read that names no session (`mesh.invalid: a read names one session by sessionId or name`,
+/// cmux-platform `Core.ts`), so a read of the machine alone never reached one (every machine only
+/// the hub reaches read "resources unknown", 2026-11-25). The machine answers its health before
+/// it looks the session up, so any of its sessions carries it. With none, the machine alone is
+/// asked, which a hub that takes machine reads answers.
+pub(crate) async fn host_health(
+    mesh: &dyn crate::mesh::MeshHub,
+    host: &str,
+    via: Option<&str>,
+) -> Result<Value, RpcError> {
+    let to = Target {
+        host: Some(host.to_owned()),
+        session_id: via.map(str::to_owned),
+        ..Target::default()
+    };
+    // Capped at HEALTH_WAIT in total, progress or not: placement never waits on a slow machine.
+    let mut wait = IdleDeadline::<tokio::time::Instant>::new(HEALTH_WAIT, Some(HEALTH_WAIT));
+    let answer =
+        ask_once(mesh, to, host, "", health_body(), &mut wait).await.map_err(|e| match e {
+            Asked::Gone(e) => hub_error(host, "", e),
+            Asked::Failed(e) => e,
+        });
+    health_of(answer)
 }
 
 /// The queued prompts an `_acpmux/info` through the hub carries: the next ones to run. The
@@ -252,19 +397,25 @@ pub(crate) async fn forward(
     m: &str,
     params: &Value,
 ) -> Option<Result<Value, RpcError>> {
-    let carried =
-        READ_METHODS.contains(&m) || WRITE_METHODS.contains(&m) || m == method::MUX_DETACH;
+    let carried = READ_METHODS.contains(&m)
+        || WRITE_METHODS.contains(&m)
+        || m == method::MUX_DETACH
+        || m == method::MUX_WAIT;
     if !(carried || NOT_CARRIED.contains(&m)) || !may_reach_hub(conn) {
         return None;
     }
-    let key = session_key(params).ok()?;
+    let key =
+        if m == method::MUX_WAIT { hub_wait::key(params)? } else { session_key(params).ok()? };
     // `HOST/KEY`, or the bare id of a chat the hub lists for one machine (`hub/mesh_book.rs`),
     // which is how the app opens a listed chat.
-    let named = match key.split_once('/') {
-        Some((host, rest)) => (host.to_owned(), rest),
-        None => (hub.mesh_book_host(key)?, key),
+    // A chat named by its handle (`HOST/Mango`, `Mango`) is read by its id: the hub and the
+    // far daemon know it by id and name only (`Hub::mesh_book_handle`).
+    let named = match (hub.mesh_book_handle(key), key.split_once('/')) {
+        (Some(found), _) => found,
+        (None, Some((host, rest))) => (host.to_owned(), rest.to_owned()),
+        (None, None) => (hub.mesh_book_host(key)?, key.to_owned()),
     };
-    let (host, rest) = (named.0.as_str(), named.1);
+    let (host, rest) = (named.0.as_str(), named.1.as_str());
     if host.is_empty() || rest.is_empty() || !hub.mesh_may_route(key) {
         return None;
     }
@@ -282,7 +433,16 @@ pub(crate) async fn forward(
     if m == method::MUX_DETACH {
         return Some(Ok(json!({})));
     }
-    let reply = read(mesh.as_ref(), host, rest, m, params).await;
+    if m == method::MUX_WAIT {
+        // A far build that carries no wait refuses it: the wait runs here on the listed row.
+        let reply = hub_wait::slices(mesh.as_ref(), host, rest, key, params).await?;
+        return Some(settle(conn, device.as_deref(), reply));
+    }
+    let reply = if READ_METHODS.contains(&m) {
+        read_shared(hub, mesh, host, rest, m, params).await
+    } else {
+        read(mesh.as_ref(), host, rest, m, params).await
+    };
     let mut reply = settle(conn, device.as_deref(), reply);
     // The opened chat reads as its listed row does (`HOST/name`, its `qualifiedSessionId`).
     if m == method::MUX_ATTACH
@@ -325,8 +485,26 @@ pub(crate) fn explain_no_session(
     reply: &mut Result<Value, RpcError>,
 ) {
     let Err(e) = reply else { return };
-    if e.code != RpcError::not_found("").code
-        || !super::super::peer_forward::names_a_session(m)
+    if e.code != RpcError::not_found("").code {
+        return;
+    }
+    if m == method::MUX_ATTACH {
+        // The dashboard can list a hub chat, but cannot read it with the listener token.
+        // Explain the refusal only to that dashboard, after local and peer routing failed.
+        if conn.origin == Origin::Web
+            && conn.auth == ConnAuth::ListenerToken
+            && !may_reach_hub(conn)
+            && key
+                .is_some_and(|key| hub.mesh_book_resolve(key).is_some() && hub.mesh_may_route(key))
+        {
+            *e = RpcError::new(-32003, "reading this chat requires an enrolled device")
+                .with_data(json!({"reason": "device.required"}));
+        } else if let Some(data) = e.data.get_or_insert_with(|| json!({})).as_object_mut() {
+            data.entry("reason").or_insert_with(|| json!("no_session"));
+        }
+        return;
+    }
+    if !super::super::peer_forward::names_a_session(m)
         || READ_METHODS.contains(&m)
         || WRITE_METHODS.contains(&m)
     {
@@ -370,15 +548,24 @@ pub(crate) async fn prompt(
 }
 
 /// The `HOST/ID` a prompt for `key` goes to through the hub: a chat the hub lists for one of the
-/// person's other machines (`hub/mesh_book.rs`), that nothing here or on an ssh peer resolves.
+/// person's other machines (`hub/mesh_book.rs`), that nothing here or on an ssh peer resolves,
+/// by `key` as asked and by its `HOST/ID`.
 /// None for anything else, which the usual prompt path takes.
 pub(crate) fn hub_prompt_target(hub: &Hub, key: &str) -> Option<String> {
+    // A chat named by its handle goes by its id (`Hub::mesh_book_handle`).
+    if let Some((host, id)) = hub.mesh_book_handle(key) {
+        return hub.mesh_may_route(key).then(|| format!("{host}/{id}"));
+    }
     let target = match key.split_once('/') {
         Some((host, rest)) if !rest.is_empty() && hub.mesh_book_has_host(host) => key.to_owned(),
         Some(_) => return None,
         None => format!("{}/{key}", hub.mesh_book_host(key)?),
     };
-    hub.mesh_may_route(&target).then_some(target)
+    // The key as asked, as `hub_only` and the reads above judge it: a bare id a live session
+    // here holds is prompted here, though the book still lists it on the machine it moved back
+    // from until that machine's next heartbeat (`hub/transfer_out.rs`). Its `HOST/ID` never
+    // resolves here, so judging that alone sent the prompt to a machine without it.
+    (hub.mesh_may_route(key) && (target == key || hub.mesh_may_route(&target))).then_some(target)
 }
 
 /// The hub client a read or prompt on `conn` goes through, and the device client when it is
@@ -436,6 +623,20 @@ pub(crate) async fn mesh_status(
     let mesh: Arc<dyn crate::mesh::MeshHub> = device.clone();
     let reply = super::super::mesh_send::status(hub, conn, &mesh, id).await;
     Some(settle(conn, Some(&device), reply))
+}
+
+/// The rows a list read by `conn` may hold ([`crate::hub::page_replies::Reach`]): no hub machine's row for a
+/// client that may not reach the hub ([`may_reach_hub`]: a web client with the listener token and
+/// no device, or a local one without the daemon's socket), since every open of one would be
+/// refused (`device.required`); every row for any other. A peer daemon's link keeps what it read
+/// before (its watch reads this daemon's own rows, `list_reply.rs`). `may_read` decides the app
+/// and the local socket with no lock taken.
+pub(crate) fn list_reach(conn: &Conn) -> crate::hub::page_replies::Reach {
+    if conn.origin == Origin::Peer || may_reach_hub(conn) {
+        crate::hub::page_replies::Reach::ALL
+    } else {
+        crate::hub::page_replies::Reach::NO_HUB
+    }
 }
 
 /// Whether anything here may reach the hub for `conn`: [`may_read`], or a device it presented
@@ -502,7 +703,16 @@ pub(crate) async fn read(
     m: &str,
     params: &Value,
 ) -> Result<Value, RpcError> {
-    let text = ask(mesh, host, key, body(m, params)).await?;
+    read_body(mesh, host, key, body(m, params)).await
+}
+
+async fn read_body(
+    mesh: &dyn crate::mesh::MeshHub,
+    host: &str,
+    key: &str,
+    body: String,
+) -> Result<Value, RpcError> {
+    let text = ask(mesh, host, key, body).await?;
     let mut reply: Value = serde_json::from_str(&text)
         .map_err(|_| RpcError::internal(format!("{host}'s answer to the read is not JSON")))?;
     if let Some(held) = reply.get(PARTS).cloned() {
@@ -513,6 +723,38 @@ pub(crate) async fn read(
         object.insert("via".into(), json!("hub"));
     }
     Ok(reply)
+}
+
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub(crate) struct ReadKey {
+    client: usize,
+    host: String,
+    session: String,
+    body: String,
+}
+
+/// Read through the hub once for callers that arrive while the same route and request are active.
+/// The mesh client's identity is part of the key so a browser device never joins the daemon's
+/// credentialed read or another device's read.
+async fn read_shared(
+    hub: &Hub,
+    mesh: Arc<dyn crate::mesh::MeshHub>,
+    host: &str,
+    key: &str,
+    m: &str,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let request = ReadKey {
+        client: Arc::as_ptr(&mesh).cast::<()>() as usize,
+        host: host.to_owned(),
+        session: key.to_owned(),
+        body: body(m, params),
+    };
+    hub.mesh_read_flights
+        .run(request.clone(), || async move {
+            read_body(mesh.as_ref(), &request.host, &request.session, request.body).await
+        })
+        .await
 }
 
 /// An answer the receiver holds in parts, read part by part and put together. A page's answer
@@ -553,21 +795,21 @@ const READ_ROUNDS: usize = 2;
 
 /// One read message to `HOST/KEY` through the hub, and the receiver's answer text. Each hub call
 /// is tried again on a failure that passes (`mesh_retry`), and a read whose receipt the hub let
-/// go of is sent again once, all within `READ_WAIT`: no try runs past it, and nothing is sent
-/// again once it has passed.
+/// go of is sent again once, all within `READ_WAIT` of the read's last progress (`moved`): no
+/// try runs past it, and nothing is sent again once it has passed.
 async fn ask(
     mesh: &dyn crate::mesh::MeshHub,
     host: &str,
     key: &str,
     body: String,
 ) -> Result<String, RpcError> {
-    let deadline = tokio::time::Instant::now() + READ_WAIT;
+    let mut wait = IdleDeadline::<tokio::time::Instant>::new(READ_WAIT, None);
     let mut round = 1;
     loop {
-        match ask_once(mesh, host, key, body.clone(), deadline).await {
+        match ask_once(mesh, recipient(host, key), host, key, body.clone(), &mut wait).await {
             Ok(text) => return Ok(text),
             // A read sent again once its wait has run out is one no one waits for.
-            Err(Asked::Gone(_)) if tokio::time::Instant::now() >= deadline => {
+            Err(Asked::Gone(_)) if wait.stalled().is_some() => {
                 return Err(unanswered(host));
             }
             Err(Asked::Gone(e)) if round < READ_ROUNDS => {
@@ -589,13 +831,14 @@ enum Asked {
 
 async fn ask_once(
     mesh: &dyn crate::mesh::MeshHub,
+    to: Target,
     host: &str,
     key: &str,
     body: String,
-    deadline: tokio::time::Instant,
+    wait: &mut IdleDeadline<tokio::time::Instant>,
 ) -> Result<String, Asked> {
     // A failure once the read's wait has run out (a try it cut short among them) is no answer.
-    let failed = |e| {
+    let failed = |e, deadline: tokio::time::Instant| {
         Asked::Failed(if tokio::time::Instant::now() >= deadline {
             unanswered(host)
         } else {
@@ -603,8 +846,8 @@ async fn ask_once(
         })
     };
     let message = OutMessage {
-        to: recipient(host, key),
-        from: Sender { host: Some(crate::pairing::machine_name()), ..Sender::default() },
+        to,
+        from: Sender { host: Some(crate::pairing::mesh_host()), ..Sender::default() },
         kind: Kind::Control,
         op: Some("read".into()),
         body,
@@ -612,10 +855,19 @@ async fn ask_once(
         idempotency_key: format!("read-{}", uuid::Uuid::now_v7()),
     };
     // One idempotency key for every try, so a send the hub took before a lost answer is one read.
+    let deadline = wait.end();
     let mut receipt = crate::mesh_retry::retry_within(true, deadline, || mesh.send(&message))
         .await
-        .map_err(failed)?;
+        .map_err(|e| failed(e, deadline))?;
+    // The hub took it: progress.
+    wait.progressed();
+    let mut seen = moved(&receipt);
     loop {
+        let now_moved = moved(&receipt);
+        if now_moved != seen {
+            seen = now_moved;
+            wait.progressed();
+        }
         match receipt.state.as_str() {
             "delivered" => break,
             "refused" => {
@@ -629,6 +881,7 @@ async fn ask_once(
             "expired" => return Err(Asked::Failed(unanswered(host))),
             _ => {}
         }
+        let deadline = wait.end();
         let left = deadline.saturating_duration_since(tokio::time::Instant::now());
         if left.is_zero() {
             return Err(Asked::Failed(unanswered(host)));
@@ -640,7 +893,11 @@ async fn ask_once(
             mesh.answer(&id, left.min(ANSWER_WAIT))
         };
         receipt = crate::mesh_retry::retry_within(false, deadline, call).await.map_err(|e| {
-            if e.code.as_deref() == Some("mesh.not_found") { Asked::Gone(e) } else { failed(e) }
+            if e.code.as_deref() == Some("mesh.not_found") {
+                Asked::Gone(e)
+            } else {
+                failed(e, deadline)
+            }
         })?;
     }
     receipt.result.ok_or_else(|| {
@@ -681,6 +938,10 @@ fn through_hub_only(host: &str, why: &str) -> String {
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "mesh_read_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "mesh_read_reach_tests.rs"]
+mod reach_tests;

@@ -26,6 +26,7 @@ public final class AgentLaneStore {
         }
         set {
             if storage != newValue { revision &+= 1 }
+            stepNoticePending = false
             withMutation(keyPath: \.lanes) { storage = newValue }
             waiting = Set(newValue.compactMap { $0.value.state == .input ? $0.key : nil })
             if waitingSessions != waiting { waitingSessions = waiting }
@@ -64,8 +65,17 @@ public final class AgentLaneStore {
         let ownedBefore = Self.chiefOwnership(storage[session])
         let nameBefore = storage[session]?.name
         let startBefore = storage[session]?.createdAt
-        if storage[session] != lane { revision &+= 1 }
-        withMutation(keyPath: \.lanes) { storage[session] = lane }
+        let before = storage[session]
+        if before != lane { revision &+= 1 }
+        if Self.sameShape(before, lane) {
+            // A step of the session's output (its step, preview, activity or times): the session's cell is told now
+            // (`syncCell` below) and whole-map readers at most every `stepNoticeDelay`, so many working agents no
+            // longer rerun every whole-map reader on the main thread at each streamed step.
+            storage[session] = lane
+            noticeStepLater()
+        } else {
+            withMutation(keyPath: \.lanes) { storage[session] = lane }
+        }
         let wasWaiting = waiting.contains(session)
         if lane?.state == .input { waiting.insert(session) } else { waiting.remove(session) }
         if waiting.contains(session) != wasWaiting { waitingSessions = waiting }
@@ -77,17 +87,76 @@ public final class AgentLaneStore {
         syncCell(session)
         // Rescan only when this session's Chief tags change, not on every step of its output.
         if Self.chiefOwnership(lane) != ownedBefore { syncChiefParticipants() }
-        // Only a session that came, went or was renamed changes the names: a step of its output does not.
-        if lane?.name != nameBefore || lane?.createdAt != startBefore { syncNames() }
+        // Only a session that came, went or was renamed changes the names: a step of its output does not. Then
+        // only the name it left and the name it has are looked at, never every lane (hq#22614: 2-8 s hangs in the
+        // old whole-store rebuild, 214 chats and many peers' lanes on Leo's Mac).
+        if lane?.name != nameBefore || lane?.createdAt != startBefore {
+            let touched = nameIndex.move(session, from: nameBefore, to: lane.map { ($0.name, $0.createdAt) })
+            for name in touched { syncName(name) }
+        }
     }
 
+    /// How long a whole-map reader of ``lanes`` may lag a step of a session's output (`set` with ``sameShape(_:_:)``):
+    /// at most four whole-map notices a second, however many agents stream. A session's own cell (``lane(_:)``) is
+    /// told at once. Leo's Mac drew seconds-late keystrokes with most busy main-thread samples in Observation reruns of
+    /// whole-map readers (Chief status, machines sidebar, Dock menu, Priority view), one per streamed step of every
+    /// working agent (Leo, 2026-11-30: "i have multi second delays on inputs").
+    public static let stepNoticeDelay: Duration = .milliseconds(250)
+    @ObservationIgnored private var stepNoticePending = false
+
+    /// Tells whole-map readers of ``lanes`` once, ``stepNoticeDelay`` after the first step not yet told.
+    private func noticeStepLater() {
+        guard !stepNoticePending else { return }
+        stepNoticePending = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.stepNoticeDelay)
+            self?.noticeSteps()
+        }
+    }
+
+    /// Tells whole-map readers of ``lanes`` of the steps written since the last notice, now. Tests call it to skip the delay.
+    public func noticeSteps() {
+        guard stepNoticePending else { return }
+        stepNoticePending = false
+        withMutation(keyPath: \.lanes) {}
+    }
+
+    /// Whether `new` differs from `old` only in what a step of the session's output changes: both are lanes, and
+    /// what a whole-map reader groups, counts or ranks by (presence, state, unread, name, owner, links) is the same.
+    static func sameShape(_ old: AgentActivityLane?, _ new: AgentActivityLane?) -> Bool {
+        guard let old, let new else { return false }
+        return old.id == new.id && old.name == new.name && old.title == new.title && old.peer == new.peer
+            && old.workspaceID == new.workspaceID && old.parent == new.parent
+            && old.chiefChildren == new.chiefChildren && old.chiefParticipant == new.chiefParticipant
+            && old.state == new.state && old.error == new.error && old.harness == new.harness
+            && old.unread == new.unread && old.project == new.project && old.spawnedBy == new.spawnedBy
+            && old.sidebarRequiresOpen == new.sidebarRequiresOpen && old.cwd == new.cwd
+            && old.pullRequests == new.pullRequests && old.chat == new.chat && old.createdAt == new.createdAt
+            && old.markKey == new.markKey && old.agentSession == new.agentSession
+    }
+
+    /// ``names`` and ``sessionStarts`` from the whole store (a whole-store write): O(lanes).
     private func syncNames() {
-        let current = Set(storage.values.map(\.name))
+        nameIndex = LaneNameIndex(storage)
+        let current = nameIndex.names
         if names != current { names = current }
-        let starts = Dictionary(storage.values.compactMap { lane in lane.createdAt.map { (lane.name, $0) } },
-                                uniquingKeysWith: max)
+        let starts = nameIndex.starts
         if sessionStarts != starts { sessionStarts = starts }
     }
+
+    /// ``names`` and ``sessionStarts`` for `name` alone, from the index: O(sessions of that name). Each is written
+    /// only when it changed, so its readers are told only when a name comes, goes or its start moves.
+    private func syncName(_ name: String) {
+        let present = nameIndex.has(name)
+        if names.contains(name) != present {
+            if present { names.insert(name) } else { names.remove(name) }
+        }
+        let start = nameIndex.start(of: name)
+        if sessionStarts[name] != start { sessionStarts[name] = start }
+    }
+    /// Which sessions have each lane name, and their starts: what ``names`` and ``sessionStarts`` are made of, kept
+    /// per session so a session's write updates its names without a pass over every lane.
+    @ObservationIgnored private var nameIndex = LaneNameIndex()
 
     /// A lane's Chief ownership pair (its `mux.children` key and participant), on this Mac only.
     private static func chiefOwnership(_ lane: AgentActivityLane?) -> [String]? {
@@ -184,5 +253,44 @@ public final class AgentLaneStore {
         let wasLive = cell.hasLiveSession
         cell.update(lane)
         if wasLive, lane == nil { cells[session] = nil }
+    }
+}
+
+/// Lane names to the sessions that have them (and each session's start), for ``AgentLaneStore``'s ``names`` and
+/// ``sessionStarts``: moving one session costs the sessions sharing its old and new names, never every lane.
+struct LaneNameIndex {
+    private var sessions: [String: [String: Date?]] = [:]
+
+    init() {}
+
+    init(_ lanes: [String: AgentActivityLane]) {
+        for (session, lane) in lanes { sessions[lane.name, default: [:]][session] = .some(lane.createdAt) }
+    }
+
+    var names: Set<String> { Set(sessions.keys) }
+
+    /// The newest start of each name that has one (as `Dictionary(uniquingKeysWith: max)` made it).
+    var starts: [String: Date] {
+        var starts: [String: Date] = [:]
+        for name in sessions.keys { if let start = start(of: name) { starts[name] = start } }
+        return starts
+    }
+
+    func has(_ name: String) -> Bool { sessions[name] != nil }
+
+    /// The newest start among `name`'s sessions; nil when none knows its start.
+    func start(of name: String) -> Date? {
+        sessions[name]?.values.compactMap { $0 }.max()
+    }
+
+    /// Moves `session` from the name it had (`old`, nil: it had no lane) to `new` (nil: its lane ended); returns the
+    /// names whose sessions changed.
+    mutating func move(_ session: String, from old: String?, to new: (name: String, start: Date?)?) -> [String] {
+        if let old {
+            sessions[old]?[session] = nil
+            if sessions[old]?.isEmpty == true { sessions[old] = nil }
+        }
+        if let new { sessions[new.name, default: [:]][session] = .some(new.start) }
+        return [old, new?.name].compactMap { $0 }.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 }

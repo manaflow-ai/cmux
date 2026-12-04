@@ -135,6 +135,9 @@ extension AppStore {
         var machine = macData[macID] ?? MacDataMachine()
         machine.handle(event)
         if macData[macID] != machine { macData[macID] = machine }
+        // The Mac's live list came: cmux on it answers, so a "not answering" from a slow
+        // first load (the workspaces deadline) no longer stands, on any link.
+        if case .received = event, macFailure[macID] == .serviceDown { macFailure[macID] = nil }
     }
 }
 
@@ -161,21 +164,32 @@ public struct MacStatusLine: Equatable, Sendable {
         self.text = text
     }
 
-    /// `presence` is the offline wording ("Last seen 2h ago") for an offline Mac.
-    public static func make(mac: MacDevice, connection: MacConnection?, live: Bool, presence: String) -> MacStatusLine {
-        guard mac.isOnline else { return MacStatusLine(dot: .offline, text: presence) }
+    /// `presence` is the offline wording ("Last seen 2h ago") for an offline Mac. A Mac the
+    /// phone tried and could not use says how far the try got (``MacReachability``).
+    public static func make(mac: MacDevice, connection: MacConnection?, live: Bool, presence: String,
+                            failure: MacLinkFailure? = nil, now: Date = Date()) -> MacStatusLine {
+        guard mac.isOnline || (live && failure != nil) else { return MacStatusLine(dot: .offline, text: presence) }
         guard live else { return MacStatusLine(dot: .connected, text: presence) }
-        switch connection {
+        let reach = MacReachability.resolve(mac: mac, connection: connection, failure: failure, live: live)
+        switch reach {
         case .connected: return MacStatusLine(dot: .connected, text: "Online")
         case .connecting: return MacStatusLine(dot: .connecting, text: "Online · Connecting…")
-        case .failed: return MacStatusLine(dot: .failed, text: "Online · Can't connect")
-        case nil: return MacStatusLine(dot: .connecting, text: "Online · Not connected")
+        case .notConnected: return MacStatusLine(dot: .connecting, text: "Online · Not connected")
+        case .offline: return MacStatusLine(dot: .offline, text: presence)
+        default: return MacStatusLine(dot: .failed, text: reach.statusText(now: now))
         }
     }
 }
 
 extension AppStore {
     public func macStatusLine(_ mac: MacDevice, presence: String) -> MacStatusLine {
-        MacStatusLine.make(mac: mac, connection: macConnection[mac.id], live: tracksMacData, presence: presence)
+        MacStatusLine.make(mac: mac, connection: macConnection[mac.id], live: tracksMacData, presence: presence,
+                           failure: macFailure[mac.id])
+    }
+
+    /// What the Mac's own view says about it (cmux#52200).
+    public func macReachability(_ mac: MacDevice) -> MacReachability {
+        MacReachability.resolve(mac: mac, connection: macConnection[mac.id], failure: macFailure[mac.id],
+                                live: tracksMacData, phoneOffline: isOffline)
     }
 }

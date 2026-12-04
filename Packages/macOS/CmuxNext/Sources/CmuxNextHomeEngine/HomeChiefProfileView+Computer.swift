@@ -3,63 +3,59 @@ import AppKit
 /// The Computer tab's gate and control (Chief computer take-over): the note that stands in for a
 /// screen, the control bar under a live one, and the person's input while they hold control.
 extension HomeChiefProfileView {
-    /// The note for `gate` (nil: the screen shows).
+    /// The note for `gate` (nil: the screen shows): which words and button, Rust's `chief_settings.gateNote`.
     func showGate(_ gate: Gate?) {
-        gateMoveButton.isHidden = gate != .noComputer || provisionAsk == .unavailable || provisionAsk == .asking || computer.provisioning
-        switch gate {
-        case .paywall:
-            gateLabel.stringValue = HomeEngineStrings.computerPaywall(name())
-            gateButton.title = HomeEngineStrings.computerUpgrade
-            gateButton.isHidden = false
-        case .needsCloudChief:
-            // The popover has the Computer Use picker right under the note; the page has none.
-            gateLabel.stringValue = settings == nil ? HomeEngineStrings.computerNeedsCloudChief(name())
-                : HomeEngineStrings.computerNeedsCloudOrMachine(name())
-            gateButton.title = HomeEngineStrings.computerMove
-            gateButton.isHidden = false
-        case .noComputer, .notSetUp where onProvision != nil || makeMachine != nil:
-            // The person gives the Chief its computer (a Chief of this Mac too, the move beside it); it takes a few
-            // minutes, and the status says when it is there.
-            showSetUp(making: provisionAsk == .asking || computer.provisioning, failed: computer.provisionFailed)
-        case .notSetUp:
-            gateLabel.stringValue = computer.provisioning ? HomeEngineStrings.computerProvisioning(name()) : HomeEngineStrings.computerNotSetUp(name())
-            gateButton.isHidden = true
-        case .machine:
-            gateLabel.stringValue = HomeEngineStrings.computerOnMachine(name())
-            gateButton.isHidden = true
-        case nil:
-            break
-        }
+        let state = HomeChiefCardRules.GateState(gate: gate, popover: settings != nil, computerTab: tabs.selected == .computer,
+                                                 provisionAsk: provisionAsk, provisioning: computer.provisioning,
+                                                 provisionFailed: computer.provisionFailed,
+                                                 offersSetUp: onProvision != nil || makeMachine != nil)
+        let shown = HomeChiefCardRules.gateNote(state)
+        // Upgrade is the popover's one primary action (it opens the plans page): the default button, only while the
+        // Computer tab shows, so Return in the name field on Details never presses it.
+        gateButton.keyEquivalent = shown.defaultButton ? "\r" : ""
+        gateMoveButton.isHidden = shown.moveHidden
+        if let label = shown.label { gateLabel.stringValue = words(label) }
+        if let button = shown.button { gateButton.title = words(button) }
+        if let hidden = shown.buttonHidden { gateButton.isHidden = hidden }
     }
 
-    /// The Set Up Computer note: being made, why the last ask made nothing, or the offer. A server with no
-    /// computers says so with no button, since asking again cannot help.
-    private func showSetUp(making: Bool, failed: Bool) {
+    /// The note's words, with the Chief's name.
+    private func words(_ label: HomeChiefCardRules.GateLabel) -> String {
         let chief = name()
-        gateLabel.stringValue = switch provisionAsk {
-        case _ where making: HomeEngineStrings.computerProvisioning(chief)
-        case .unavailable: HomeEngineStrings.computerNotOnServer
+        return switch label {
+        case .paywall: HomeEngineStrings.computerPaywall(chief)
+        case .needsCloudChief: HomeEngineStrings.computerNeedsCloudChief(chief)
+        case .needsCloudOrMachine: HomeEngineStrings.computerNeedsCloudOrMachine(chief)
+        case .provisioning: HomeEngineStrings.computerProvisioning(chief)
+        case .notOnServer: HomeEngineStrings.computerNotOnServer
         case .localLimit: HomeEngineStrings.computerLocalLimit
-        case .failed: HomeEngineStrings.computerProvisionFailed(chief)
-        case .idle, .asking: failed ? HomeEngineStrings.computerProvisionFailed(chief) : HomeEngineStrings.computerProvisionNote(chief)
+        case .provisionFailed: HomeEngineStrings.computerProvisionFailed(chief)
+        case .provisionNote: HomeEngineStrings.computerProvisionNote(chief)
+        case .notSetUp: HomeEngineStrings.computerNotSetUp(chief)
+        case .onMachine: HomeEngineStrings.computerOnMachine(chief)
+        case .planUnreadable: HomeEngineStrings.computerPlanUnreadable(planError() ?? "")
         }
-        gateButton.title = HomeEngineStrings.computerProvision
-        gateButton.isHidden = making || provisionAsk == .unavailable
     }
 
-    /// Whether the control bar belongs under what the tab shows: a Cloud Chief's computer on screen,
-    /// or the Cloud machine a Chief of this Mac uses.
-    var showsControl: Bool {
-        shownGate == nil || shownGate == .machine
+    private func words(_ button: HomeChiefCardRules.GateButton) -> String {
+        switch button {
+        case .upgrade: HomeEngineStrings.computerUpgrade
+        case .move: HomeEngineStrings.computerMove
+        case .provision: HomeEngineStrings.computerProvision
+        case .retryPlan: HomeEngineStrings.computerRetryPlan
+        }
     }
 
     /// The bar shows under a computer it can change; the screen takes the person's input only while
     /// they hold control of a computer that takes it this way (a Cloud Chief's own; a Cloud machine's
-    /// desktop opens on its own with Take Over).
+    /// desktop opens on its own with Take Over). Rust's `chief_settings.profileControl`.
     func followControl() {
-        let shown = control != nil && showsControl
-        controlBar.isHidden = !shown || controlBar.shown == nil
-        let takesInput = shown && shownGate == nil && tabs.selected == .computer && controlBar.personDrives && !controlBar.givingBack && control?.send != nil && isOpen
+        let state = HomeChiefCardRules.ControlState(gate: shownGate, hasControl: control != nil, barLine: controlBar.shown != nil,
+                                                    computerTab: tabs.selected == .computer, personDrives: controlBar.personDrives,
+                                                    givingBack: controlBar.givingBack, canSend: control?.send != nil, open: isOpen)
+        let shown = HomeChiefCardRules.profileControl(state)
+        controlBar.isHidden = shown.barHidden
+        let takesInput = shown.takesInput
         if takesInput {
             inputs.resume()
         } else {

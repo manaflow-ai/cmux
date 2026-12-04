@@ -76,7 +76,16 @@ public struct TerminalInputRouter: Sendable {
     /// Committed text. With a sticky modifier armed, a single key becomes a
     /// key event with that modifier; Return is the Enter key.
     public mutating func insertText(_ text: String) -> [TerminalInputAction] {
+        // An input method that commits by inserting its candidate (no
+        // `unmarkText`) leaves its preedit drawn at the cursor unless it is
+        // cleared here, before the committed text: the old letters stood
+        // over the new ones until the next composition.
+        let clear: [TerminalInputAction] = markedText == nil ? [] : [.preedit("")]
         markedText = nil
+        return clear + committed(text)
+    }
+
+    private mutating func committed(_ text: String) -> [TerminalInputAction] {
         if text == "\n" || text == "\r" { return press(usage: TerminalHIDUsage.enter, text: nil) }
         if text == "\t" { return press(usage: TerminalHIDUsage.tab, text: nil) }
         var mods = stickyMods()

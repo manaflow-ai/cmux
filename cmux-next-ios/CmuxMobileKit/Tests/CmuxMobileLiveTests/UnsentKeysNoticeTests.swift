@@ -12,6 +12,11 @@ final class UnsentKeysClock {
     var now: TimeInterval = 1000
 }
 
+/// What the screen's surface wrote (keys and Ghostty's own reports), in order.
+final class UnsentKeysWrites {
+    var data = Data()
+}
+
 /// Leo, 2026-11-14, on "Keys typed while your Mac was unreachable were not
 /// sent.": "This one message seems to show up unnecessarily Like all I did
 /// was navigate away and then it showed this, but I didn't type anything".
@@ -49,6 +54,27 @@ final class UnsentKeysClock {
                 .reduce(into: Data()) { $0.append($1) }
         }
 
+        /// What the Mac got besides focus reports (`ESC [ I`, `ESC [ O`). The
+        /// page coming back focuses the surface, and the app that asked for
+        /// focus reports (1004) is told so: Ghostty's reply comes back on the
+        /// main queue, and on a loaded runner it lands after the reattach
+        /// (run 46346205801: `[27, 91, 73]`). That is the page's state now,
+        /// not a report held from the outage.
+        var sentKeys: Data {
+            let bytes = [UInt8](sent)
+            var out: [UInt8] = []
+            var i = 0
+            while i < bytes.count {
+                if i + 2 < bytes.count, bytes[i] == 0x1B, bytes[i + 1] == 0x5B, bytes[i + 2] == 0x49 || bytes[i + 2] == 0x4F {
+                    i += 3
+                    continue
+                }
+                out.append(bytes[i])
+                i += 1
+            }
+            return Data(out)
+        }
+
         /// The link drops: the session is detached.
         func dropLink() async throws {
             await channels.last?.close(code: "link_closed", reason: "outage")
@@ -56,9 +82,11 @@ final class UnsentKeysClock {
             #expect(!session.isAttached)
         }
 
-        /// The outage outlasts the hold limit, then the link is back.
+        /// The Mac stays offline past the hold limit (the reconnect gave up), then the link is back.
         func reattachAfterTheHold() async throws {
+            session.setMacOffline(true)
             clock.now += DaemonTerminalSession.inputHoldLimit + 1
+            session.setMacOffline(false)
             session.reconnect()
             try await UnsentKeysNoticeTests.waitUntil { session.isAttached }
             #expect(session.isAttached)
@@ -92,7 +120,7 @@ final class UnsentKeysClock {
         daemon.afterAttach = "\u{1B}[?1049h\u{1B}[?1000h\u{1B}[?1004h\u{1B}[?2033h\u{1B}[?2048hTUI"
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             // The first attach lands after the size claimer's 1 s delay, as
             // it does in the kit-test job, where every suite starts at once
             // and the attach waits seconds for the main actor.
@@ -152,7 +180,7 @@ final class UnsentKeysClock {
         // The flick starts on the page.
         Self.fling(surface)
         try await rig.dropLink()
-        let sentBefore = rig.sent
+        let sentBefore = rig.sentKeys
 
         // The page leaves (another tab, the grid, the app in the background):
         // the surface leaves the window (a visibility report), the fling's
@@ -163,23 +191,39 @@ final class UnsentKeysClock {
         try await Task.sleep(for: .milliseconds(200)) // test: Ghostty's replies come back on the main queue
 
         // The page comes back (a new size report) and the link with it.
+        // Ghostty writes its focus-in report (ESC [ I) on its own thread and
+        // hands it to the main queue: in the loaded kit-test job it landed
+        // after the reattach below, where it is a live report of a page that
+        // is shown, not one from the outage (run 46346205801). The reattach
+        // waits until the screen has handed it on; while detached the session
+        // drops it.
+        let written = UnsentKeysWrites()
+        let deliver = surface.onInput
+        surface.onInput = { data in
+            written.data.append(data)
+            deliver?(data)
+        }
         rig.window.rootViewController = rig.screen
         try await Task.sleep(for: .milliseconds(200)) // test: the page lays out again
+        try await Self.waitUntil { written.data.range(of: Data("\u{1B}[I".utf8)) != nil }
+        try #require(written.data.range(of: Data("\u{1B}[I".utf8)) != nil, "Ghostty never reported the page's focus coming back")
         try await rig.reattachAfterTheHold()
 
         #expect(rig.model.composerNotice == nil, "said keys were not sent with nothing typed: \(rig.model.composerNotice ?? "")")
-        #expect(rig.sent == sentBefore, "a scroll or report from the outage reached the app after the reattach")
+        #expect(rig.sentKeys == sentBefore, "a scroll or report from the outage reached the app after the reattach")
 
         // Typing works after the reattach, and goes.
         surface.perform([.text("x")])
-        try await Self.waitUntil { rig.sent.count > sentBefore.count }
-        #expect(rig.sent.suffix(1) == Data("x".utf8))
+        try await Self.waitUntil { rig.sentKeys.count > sentBefore.count }
+        #expect(rig.sentKeys.suffix(1) == Data("x".utf8))
         #expect(rig.model.composerNotice == nil)
     }
 
     /// (b) Keys the person typed while the Mac was unreachable, dropped past
-    /// the hold: the notice says so, and they never run.
-    @Test func keysTypedDuringAnOutageSayTheyWereNotSent() async throws {
+    /// the hold: they never run, and nothing is said (Leo, 2026-11-23:
+    /// "remove the 'Keys typed while your Mac was unreachable were not sent.'
+    /// banner ... things just work").
+    @Test func keysTypedDuringAnOutageAreDroppedSilently() async throws {
         let rig = try await Self.makeRig()
         defer { rig.close() }
         try await rig.dropLink()
@@ -188,8 +232,7 @@ final class UnsentKeysClock {
         rig.screen.surface.perform([.text("ls")])
         try await rig.reattachAfterTheHold()
 
-        try await Self.waitUntil { rig.model.composerNotice != nil }
-        #expect(rig.model.composerNotice == TerminalConnectionState.inputNotSentNotice)
+        try await Task.sleep(for: .milliseconds(200)) // test: the drop's event reaches the screen
         #expect(rig.sent == sentBefore, "keys typed in the outage ran after it")
     }
 

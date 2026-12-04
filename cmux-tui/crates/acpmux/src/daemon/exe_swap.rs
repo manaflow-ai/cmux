@@ -12,10 +12,14 @@
 //! 1. start the new build beside this daemon: `<installed> --version` must answer;
 //! 2. readiness: it answered within [`READY_WITHIN`]. A new build that does not run (a cut copy,
 //!    another architecture, a refused signature) is dropped here and this daemon keeps serving;
-//! 3. handover through the owner's own restart command: the service manager's restart for a
-//!    daemon it runs (launchd `kickstart -k`, systemd `restart`), else a `daemon run --take-over`
+//! 3. drain and exit for a KeepAlive launchd job; ask the manager to restart a one-shot
+//!    launchd job or systemd unit. An unmanaged daemon starts `daemon run --take-over`
 //!    of the installed path, which asks this daemon to hand the home over (agents kept) and
 //!    serves it next. If that start ends before it asks, this daemon keeps serving.
+//!
+//! A swap that kept this daemon tries again by itself ([`RETRY_AFTER`]), and a client may ask for
+//! it now (`_acpmux/shutdown` with `swapIfReplaced`, [`request_swap`]): the app does that instead
+//! of stopping a daemon whose bundle an update replaced.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -35,20 +39,164 @@ pub(crate) const READY_WITHIN: Duration = Duration::from_secs(10);
 // timeout: a take-over start that never asks is a failed handover; the old daemon serves on.
 const HANDOVER_WITHIN: Duration = Duration::from_secs(15);
 
+/// After a swap that kept the old daemon (a new build that did not answer, a take-over start that
+/// never asked in time under load), the watch tries again after each of these waits, as long as
+/// the installed path still is not the file this daemon runs. Before, a failed swap waited for the
+/// next change of the path, so the replaced daemon served on until the app stopped it: the app
+/// cannot hand a daemon whose bundle an update replaced this launch's person key (it cannot check
+/// that peer), and its stop left every chat without a daemon until a new one started (Leo's
+/// NIGHTLY, 2026-11-22 23:44Z: the swap failed at :25, the app stopped the daemon at :35, 4.6 s
+/// dark).
+// timeout: not a deadline; the waits between swap attempts, each a `--version` and a take-over start.
+pub(crate) const RETRY_AFTER: [Duration; 5] = [
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+];
+
+/// How long a swap the update watch started waits for chat starts in flight to finish. A swap
+/// restarts the daemon, and a chat whose start it cut ended `chat.lost` even though every
+/// running turn was handed over (a fleet lane host, 2026-11-30: `cmux chat --on auto` probes
+/// lost while the self-update timer swapped builds every few minutes). A client's swap request
+/// is not held: the app asks for it instead of stopping the daemon.
+// timeout: hazard is a start that never ends; fallback is the swap, as before this hold.
+pub(crate) const START_HOLD: Duration = Duration::from_secs(120);
+const START_LOOK: Duration = Duration::from_millis(200);
+
+/// Chat starts (`session/new` on this daemon) in flight now; see [`start_in_flight`].
+static STARTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One chat start in flight, for as long as this lives.
+pub(crate) struct StartInFlight(());
+
+impl Drop for StartInFlight {
+    fn drop(&mut self) {
+        STARTS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Mark a chat start in flight until the returned guard drops: the update watch holds a swap
+/// while any is ([`START_HOLD`]).
+pub(crate) fn start_in_flight() -> StartInFlight {
+    STARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    StartInFlight(())
+}
+
+/// Wait while `starts` is above zero, at most `bound`; whether none was left at the end.
+pub(crate) async fn hold_for_starts(
+    starts: &std::sync::atomic::AtomicUsize,
+    bound: Duration,
+) -> bool {
+    let deadline = tokio::time::Instant::now() + bound;
+    loop {
+        if starts.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(START_LOOK).await;
+    }
+}
+
+/// How long a swap the update watch started waits for the host to stop being overloaded (1-minute
+/// load at or over its cores). A swap hands the home to a new process that reloads all state, and
+/// on a loaded host that cold reload piles onto the load that is already there (a fleet host at
+/// load 540: two swaps in four minutes, then the app, `cmux-tui` and `fseventsd` at 100%). The old
+/// daemon keeps serving meanwhile. A client's swap request is not held.
+// timeout: hazard is a host that never calms; fallback is the swap, as before this hold.
+pub(crate) const LOAD_HOLD: Duration = Duration::from_secs(600);
+const LOAD_LOOK: Duration = Duration::from_secs(5);
+
+/// Wait while `overloaded` says so, looking every `look`, at most `bound`; whether the host was
+/// calm at the end.
+pub(crate) async fn hold_for_calm(
+    mut overloaded: impl FnMut() -> bool,
+    bound: Duration,
+    look: Duration,
+) -> bool {
+    let deadline = tokio::time::Instant::now() + bound;
+    loop {
+        if !overloaded() {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(look).await;
+    }
+}
+
+/// The installed path and its identity when the watch started, for [`replaced`] and a client's
+/// swap request ([`request_swap`]).
+static WATCHED: std::sync::OnceLock<(PathBuf, super::home_watch::Owned)> =
+    std::sync::OnceLock::new();
+/// A client asked for the swap now (`_acpmux/shutdown` with `swapIfReplaced`).
+static SWAP_NOW: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Why the installed executable is no longer the file this daemon runs, when a runnable build
+/// is there now; `None` when it is the same file, the watch is off, or no build runs there yet.
+pub(crate) fn replaced() -> Option<String> {
+    let (installed, owned) = WATCHED.get()?;
+    let why = owned.lost()?;
+    runnable(installed).then_some(why)
+}
+
+/// A client's swap request: when an update replaced this daemon's executable and a build runs at
+/// the installed path, the watch swaps to it now, make-before-break, instead of the client's stop
+/// (the old daemon serves until the new build asks for the home; if it never does, it serves
+/// on). Returns why, or `None` (no update to swap to): then the client's stop goes on.
+pub(crate) fn request_swap() -> Option<String> {
+    let why = replaced()?;
+    SWAP_NOW.notify_one();
+    Some(why)
+}
+
+/// What woke the watch.
+enum Wake {
+    /// The kernel watch saw the path or a folder above it change.
+    Changed,
+    /// A client asked for the swap ([`request_swap`]).
+    Asked,
+    /// The wait after a failed swap ended ([`RETRY_AFTER`]).
+    Retry,
+}
+
 /// Watch the installed executable; swap once an update replaced it. The path, its identity and
 /// the kernel watch are taken here, when this is called (before the daemon says ready: an update
-/// right after ready is then a change, never the baseline); the future it returns never resolves.
+/// right after ready is then a change, never the baseline); the future resolves only to exit for a KeepAlive job.
 pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> + Send + 'static {
     let start = start();
+    if let Some((installed, owned, _, _)) = &start {
+        let _ = WATCHED.set((installed.clone(), owned.clone()));
+    }
     async move {
         let Some((installed, owned, _watcher, mut rx)) = start else {
             return std::future::pending().await;
         };
+        let mut watching = true;
+        // The next wait after a failed swap, by attempt; none after the last.
+        let mut failed = 0usize;
+        // lifetime-ok: this watcher is intentionally long-lived and wakes on kernel events or bounded retries.
         loop {
-            if rx.recv().await.is_none() {
-                return std::future::pending().await;
-            }
-            let Some(why) = owned.lost() else { continue };
+            let retry = failed.checked_sub(1).and_then(|i| RETRY_AFTER.get(i)).copied();
+            let wake = tokio::select! {
+                got = rx.recv(), if watching => match got {
+                    Some(()) => Wake::Changed,
+                    None => {
+                        watching = false;
+                        continue;
+                    }
+                },
+                () = SWAP_NOW.notified() => Wake::Asked,
+                () = tokio::time::sleep(retry.unwrap_or(Duration::MAX)), if retry.is_some() => Wake::Retry,
+            };
+            let Some(why) = owned.lost() else {
+                failed = 0;
+                continue;
+            };
             // The move, the new copy and its mode are separate steps of the update, and the last
             // (a chmod) changes no identity the watch sees: look again until a file runs.
             let mut waited = Duration::ZERO;
@@ -60,20 +208,88 @@ pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> 
                 tracing::info!("update: {why}; waiting for a build at {}", installed.display());
                 continue;
             }
-            tracing::warn!("update: {why}; swapping to the build at {}", installed.display());
-            let mut steps = ExeSwap { installed: installed.clone(), args: args.clone() };
+            // Who asked for the update, in this line and the host's restart ledger file.
+            let asked = dirs::home_dir().map_or_else(
+                || crate::update_caller::UNKNOWN.to_owned(),
+                |home| {
+                    caller_of_swap(
+                        &home,
+                        &crate::config::home(),
+                        &why,
+                        &installed,
+                        std::time::SystemTime::now(),
+                    )
+                },
+            );
+            if !matches!(wake, Wake::Asked) {
+                let held = STARTS.load(std::sync::atomic::Ordering::Relaxed);
+                if held > 0 {
+                    tracing::info!(
+                        "update: {held} chat start(s) in flight; holding the swap up to {}s",
+                        START_HOLD.as_secs()
+                    );
+                    if !hold_for_starts(&STARTS, START_HOLD).await {
+                        tracing::warn!(
+                            "update: chat starts still in flight after {}s; swapping anyway",
+                            START_HOLD.as_secs()
+                        );
+                    }
+                }
+            }
+            if !matches!(wake, Wake::Asked) && crate::gauges::host_overloaded() {
+                tracing::info!(
+                    "update: the host is overloaded; holding the swap up to {}s",
+                    LOAD_HOLD.as_secs()
+                );
+                if !hold_for_calm(crate::gauges::host_overloaded, LOAD_HOLD, LOAD_LOOK).await {
+                    tracing::warn!(
+                        "update: host still overloaded after {}s; swapping anyway",
+                        LOAD_HOLD.as_secs()
+                    );
+                }
+            }
+            match wake {
+                Wake::Changed => {
+                    tracing::warn!(
+                        "update: {why}; swapping to the build at {} ({asked})",
+                        installed.display()
+                    )
+                }
+                Wake::Asked => tracing::warn!(
+                    "update: {why}; a client asked for the swap; swapping to the build at {} ({asked})",
+                    installed.display()
+                ),
+                Wake::Retry => tracing::warn!(
+                    "update: {why}; trying the swap again (attempt {}) to the build at {} ({asked})",
+                    failed + 1,
+                    installed.display()
+                ),
+            }
+            let installed = installed.clone();
+            let args = args.clone();
             match tokio::task::spawn_blocking(move || {
-                cmux_supervise_core::make_before_break(&mut steps, READY_WITHIN)
+                let mut steps = ExeSwap { installed, args, restart: service_restart() };
+                let outcome = cmux_supervise_core::make_before_break(&mut steps, READY_WITHIN);
+                (outcome, steps.restart)
             })
             .await
             {
-                Ok(Swapped::New) => return std::future::pending().await,
-                Ok(Swapped::KeptOld(why)) => {
+                Ok((Swapped::New, ServiceRestart::ExitForLaunchd)) => return,
+                Ok((Swapped::New, _)) => return std::future::pending().await,
+                Ok((Swapped::KeptOld(why), _)) => {
+                    failed += 1;
+                    let next = RETRY_AFTER.get(failed - 1).map_or_else(
+                        || "at the next change or a client's ask".to_owned(),
+                        |d| format!("in {}s", d.as_secs()),
+                    );
                     tracing::warn!(
-                        "update: the new build did not take over; this daemon serves on: {why}"
+                        "update: the new build did not take over; this daemon serves on, trying again {next}: {why}"
                     );
                 }
-                Err(e) => tracing::warn!("update: the swap task: {e}"),
+                Err(e) => {
+                    failed += 1;
+                    tracing::warn!("update: the swap task: {e}");
+                }
             }
         }
     }
@@ -113,6 +329,22 @@ fn start() -> Option<Started> {
     Some((installed, owned, watcher, rx))
 }
 
+/// The swap's caller as its log line names it ("asked by host-a host update, from B1 to B2", or
+/// "caller unknown" when the updater left no fresh record: an older one), after appending the
+/// swap's row to the ledger under `home`; the record is read in `acpmux`, the daemon's acpmux home.
+pub(super) fn caller_of_swap(
+    home: &Path,
+    acpmux: &Path,
+    why: &str,
+    installed: &Path,
+    now: std::time::SystemTime,
+) -> String {
+    let caller = crate::update_caller::read(acpmux, now);
+    let row_why = format!("{why}; swapping to the build at {}", installed.display());
+    crate::update_caller::record(home, "exe swap", caller.as_ref(), &row_why, now);
+    crate::update_caller::swap_note(caller.as_ref())
+}
+
 /// A regular file this user may run.
 fn runnable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
@@ -124,12 +356,14 @@ struct ExeSwap {
     installed: PathBuf,
     /// This daemon's own arguments, after its executable.
     args: Vec<String>,
+    restart: ServiceRestart,
 }
 
 impl Swap for ExeSwap {
     type New = cmux_process::Child;
 
     fn start_new(&mut self) -> Result<cmux_process::Child, String> {
+        // lifetime-ok: wait_timeout reaps readiness; Child drop ends it on timeout/error.
         cmux_process::Command::new(&self.installed)
             .arg("--version")
             .stdin(cmux_process::Stdio::null())
@@ -152,27 +386,49 @@ impl Swap for ExeSwap {
     }
 
     fn hand_over(&mut self, _new: &mut cmux_process::Child) -> Result<(), String> {
-        if let Some(restart) = service_restart()
-            && let Some((program, args)) = restart.split_first()
-        {
-            let command = restart.join(" ");
-            let status = cmux_process::Command::new(program)
-                .args(args)
-                .stdin(cmux_process::Stdio::null())
-                .status()
-                .map_err(|e| format!("{command}: {e}"))?;
-            restart_outcome(&command, status)?;
-            tracing::info!("update: handed over to the new build through {command}");
-            return Ok(());
+        match &self.restart {
+            ServiceRestart::ExitForLaunchd => return Ok(()),
+            ServiceRestart::Command(restart) => {
+                let Some((program, args)) = restart.split_first() else {
+                    return Err("empty service-manager restart command".into());
+                };
+                let command = restart.join(" ");
+                let status = cmux_process::Command::new(program)
+                    .args(args)
+                    .stdin(cmux_process::Stdio::null())
+                    .status()
+                    .map_err(|e| format!("{command}: {e}"))?;
+                restart_outcome(&command, status)?;
+                tracing::info!("update: handed over to the new build through {command}");
+                return Ok(());
+            }
+            ServiceRestart::SupervisedButUnresolved { label, pid } => {
+                return Err(format!(
+                    "launchd job {label} supervises pid {pid}, but its current job could not be resolved; refusing detached takeover"
+                ));
+            }
+            ServiceRestart::Unmanaged => {}
         }
         let (stdout, stderr) = successor_output(&crate::config::home().join("daemon.log"));
         // Its own session, so this daemon's stop does not end it.
+        // lifetime-ok: this child is polled through the handover deadline, then reaped or detached.
         let mut successor = cmux_process::Command::new(&self.installed);
         // A daemon started from a chat's shell by an older build kept that chat's marks; the
         // successor drops them (`STARTER_SESSION_MARKS`).
         for k in super::STARTER_SESSION_MARKS {
             successor.env_remove(k);
         }
+        // It follows the owner this daemon follows now (a relaunched app adopted after an update,
+        // `owner_exit::adopt_if_relaunched`), not the pid this daemon inherited, which an update
+        // quit; and it learns the owner's executable, so it can adopt the relaunched app too.
+        if let Some(pid) = crate::owner_exit::current_pid() {
+            successor.env(crate::owner_exit::OWNER_APP_PID_ENV, pid.to_string());
+        }
+        if let Some(exe) = crate::owner_exit::current_exe() {
+            successor.env(crate::owner_exit::OWNER_APP_EXE_ENV, exe);
+        }
+        // The unmanaged path must not inherit a launchd marker from the daemon that spawned it.
+        successor.env_remove("XPC_SERVICE_NAME");
         let mut child = successor
             .args(handover_args(&self.args))
             .stdin(cmux_process::Stdio::null())
@@ -222,22 +478,13 @@ fn successor_output(log: &Path) -> (cmux_process::Stdio, cmux_process::Stdio) {
 /// This daemon's arguments (after its executable: `daemon run ...`, or `acp daemon run ...` as
 /// `cmux-tui`) for its successor, with `--take-over` right after `run`. Its fds are not the
 /// successor's, so `--ready-fd` and `--person-key-fd` stay out (the app that holds the person key
-/// gives it again when it checks the daemon it started, `hub/person.rs`).
+/// gives it again when it checks the daemon it started, `hub/person.rs`), and so do the flags of
+/// an earlier restart's exec in place (`--handoff-*`, `daemon/handoff.rs`).
 pub(super) fn handover_args(args: &[String]) -> Vec<String> {
-    let run = args.iter().position(|a| a == "run").map_or(0, |i| i + 1);
+    let (run, rest) = super::handoff::split_run(args);
     let mut out: Vec<String> = args.iter().take(run).cloned().collect();
     out.push("--take-over".into());
-    let mut it = args.iter().skip(run);
-    while let Some(arg) = it.next() {
-        match arg.as_str() {
-            "--ready-fd" | "--person-key-fd" => {
-                it.next();
-            }
-            "--take-over" => {}
-            a if a.starts_with("--ready-fd=") || a.starts_with("--person-key-fd=") => {}
-            _ => out.push(arg.clone()),
-        }
-    }
+    out.extend(rest);
     out
 }
 
@@ -262,10 +509,25 @@ fn restart_outcome(command: &str, status: std::process::ExitStatus) -> Result<()
     }
 }
 
-/// The service manager's own restart command for the job that runs this daemon, if one does.
-fn service_restart() -> Option<Vec<String>> {
+/// How this daemon's lifecycle owner should receive an executable swap.
+#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+enum ServiceRestart {
+    /// No service manager owns this daemon, so a detached handover is safe.
+    Unmanaged,
+    /// This job has unconditional KeepAlive; leaving the normal shutdown path restarts it.
+    ExitForLaunchd,
+    /// Restart through the service manager that owns this daemon.
+    Command(Vec<String>),
+    /// A launchd marker is present, but its current job could not be resolved to this PID.
+    /// Treating this as unmanaged would create a second daemon outside launchd.
+    SupervisedButUnresolved { label: String, pid: u32 },
+}
+
+/// The service manager's own restart plan for the job that runs this daemon.
+fn service_restart() -> ServiceRestart {
     if super::managed_by_acpmux_unit() {
-        return Some(
+        return ServiceRestart::Command(
             [
                 "systemctl",
                 "--user",
@@ -278,99 +540,99 @@ fn service_restart() -> Option<Vec<String>> {
         );
     }
     #[cfg(target_os = "macos")]
-    if std::env::var("XPC_SERVICE_NAME").ok().as_deref()
-        == Some(crate::cli::daemon_service::LAUNCHD_LABEL)
     {
+        let Some(label) = std::env::var("XPC_SERVICE_NAME").ok() else {
+            return ServiceRestart::Unmanaged;
+        };
+        if !is_acpmux_launchd_label(&label) {
+            // Terminal and GUI applications also export XPC_SERVICE_NAME. Only an acpmux
+            // LaunchAgent/LaunchDaemon label proves that launchd owns this daemon.
+            return ServiceRestart::Unmanaged;
+        }
         // SAFETY: getuid has no preconditions.
         let uid = unsafe { libc::getuid() };
-        return Some(vec![
+        let pid = std::process::id();
+        #[allow(
+            clippy::needless_return,
+            reason = "the cfg(not(macos)) tail follows on other OSes"
+        )]
+        return launchd_restart_plan(&label, uid, pid, |job| {
+            let output =
+                cmux_process::Command::new("launchctl").args(["print", job]).output().ok()?;
+            output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    ServiceRestart::Unmanaged
+}
+
+/// Whether an XPC marker names one of acpmux's launchd jobs.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn is_acpmux_launchd_label(label: &str) -> bool {
+    label == crate::cli::daemon_service::LAUNCHD_LABEL
+        || label.starts_with(crate::daemon::login_placement::LABEL_PREFIX)
+}
+
+/// Resolve a launchd-owned daemon before choosing its manager restart command.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn launchd_restart_plan(
+    label: &str,
+    uid: u32,
+    pid: u32,
+    mut print: impl FnMut(&str) -> Option<String>,
+) -> ServiceRestart {
+    let gui = format!("gui/{uid}/{label}");
+    let system = format!("system/{label}");
+    let mut gui_without_pid = false;
+    for job in [&gui, &system] {
+        let output = print(job);
+        let owner = output
+            .as_deref()
+            .and_then(|text| launchd_field(text, "pid"))
+            .and_then(|pid| pid.parse::<u32>().ok());
+        if job == &gui {
+            gui_without_pid = owner.is_none();
+        }
+        if owner == Some(pid) {
+            let keepalive = output
+                .as_deref()
+                .and_then(|text| launchd_field(text, "properties"))
+                .is_some_and(|props| props.split('|').any(|prop| prop.trim() == "keepalive"));
+            if keepalive {
+                return ServiceRestart::ExitForLaunchd;
+            }
+            // The per-home Aqua job is deliberately one-shot. A clean exit alone leaves it down.
+            return ServiceRestart::Command(vec![
+                "launchctl".into(),
+                "kickstart".into(),
+                "-k".into(),
+                job.clone(),
+            ]);
+        }
+    }
+    // The legacy LaunchAgent has a stable, exact label. If launchctl's GUI output is
+    // unavailable or has no parseable pid, keep the old label-specific handoff rather
+    // than detaching a second daemon. Hashed LaunchDaemon labels remain fail-closed.
+    if label == crate::cli::daemon_service::LAUNCHD_LABEL && gui_without_pid {
+        return ServiceRestart::Command(vec![
             "launchctl".into(),
             "kickstart".into(),
             "-k".into(),
-            format!("gui/{uid}/{}", crate::cli::daemon_service::LAUNCHD_LABEL),
+            gui,
         ]);
     }
-    None
+    ServiceRestart::SupervisedButUnresolved { label: label.into(), pid }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The status of a real child that ends as `script` makes it.
-    fn ended(script: &str) -> std::process::ExitStatus {
-        cmux_process::Command::new("sh")
-            .args(["-c", script])
-            .stdin(cmux_process::Stdio::null())
-            .status()
-            .unwrap()
-    }
-
-    /// The restart child killed by the stop it issued (signal 15) handed over; one that exited
-    /// non-zero or died of another signal did not.
-    #[test]
-    fn a_restart_child_killed_by_sigterm_handed_over() {
-        let restart = "systemctl --user restart --no-block acpmux.service";
-        assert_eq!(restart_outcome(restart, ended("kill -TERM $$")), Ok(()));
-        assert_eq!(restart_outcome(restart, ended("exit 0")), Ok(()));
-        let failed = restart_outcome(restart, ended("exit 5")).unwrap_err();
-        assert!(failed.starts_with(restart) && failed.contains('5'), "{failed}");
-        let killed = restart_outcome(restart, ended("kill -KILL $$")).unwrap_err();
-        assert!(killed.contains("signal: 9"), "{killed}");
-        let hup = restart_outcome(restart, ended("kill -HUP $$"));
-        assert!(hup.is_err(), "only the stop's own SIGTERM counts");
-    }
-
-    /// Before/after over one harness (cmuxterm-hq #19255 section 2: 33 of 33 handovers logged
-    /// "did not take over"): N restart children that die of SIGTERM, read as the old check did
-    /// (`status.success()`) and as `restart_outcome` does.
-    #[test]
-    fn handover_sigterm_before_and_after() {
-        const N: usize = 8;
-        let statuses: Vec<_> = (0..N).map(|_| ended("kill -TERM $$")).collect();
-        let before = statuses.iter().filter(|s| !s.success()).count();
-        let after = statuses.iter().filter(|s| restart_outcome("systemctl", **s).is_err()).count();
-        eprintln!(
-            "handover-bench: {N} handovers, 'did not take over' before={before} after={after}"
-        );
-        assert_eq!((before, after), (N, 0));
-    }
-
-    #[test]
-    fn the_take_over_daemon_writes_to_the_daemon_log() {
-        let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("daemon.log");
-        std::fs::write(&log, "before the update\n").unwrap();
-        let (stdout, stderr) = successor_output(&log);
-        let status = cmux_process::Command::new("sh")
-            .args(["-c", "echo out; echo err >&2"])
-            .stdin(cmux_process::Stdio::null())
-            .stdout(stdout)
-            .stderr(stderr)
-            .status()
-            .unwrap();
-        assert!(status.success());
-        assert_eq!(std::fs::read_to_string(&log).unwrap(), "before the update\nout\nerr\n");
-    }
-
-    #[test]
-    fn the_successor_gets_this_daemons_flags_but_not_its_fds() {
-        let args: Vec<String> = [
-            "acp",
-            "daemon",
-            "run",
-            "--ready-fd",
-            "3",
-            "--memory",
-            "--person-key-fd=4",
-            "--take-over",
-            "--dev",
-        ]
-        .map(String::from)
-        .to_vec();
-        assert_eq!(
-            handover_args(&args),
-            ["acp", "daemon", "run", "--take-over", "--memory", "--dev"]
-        );
-    }
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn launchd_field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    // launchctl indents job fields by one tab; resource coalitions have their own nested fields.
+    text.lines().find_map(|line| {
+        let (name, value) = line.strip_prefix('\t').unwrap_or(line).split_once(" = ")?;
+        (name == key).then_some(value)
+    })
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "exe_swap_tests.rs"]
+mod tests;

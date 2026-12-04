@@ -7,13 +7,14 @@
 use crate::no_panic::LockExt;
 use crate::peer_link::{
     Backoff, Heard, Link, LinkTimings, PeerState, SilenceBudget, SleepWatch, WAKE_PROBE,
-    write_deadline,
+    write_within,
 };
 use crate::rpc::{Message, RpcError, method};
 use cmux_json::JsonSet as _;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
@@ -26,7 +27,7 @@ mod carried;
 mod carriers;
 #[path = "peer_dual.rs"]
 mod dual;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_dual_tests.rs"]
 mod dual_tests;
 pub(crate) use carriers::paired_install;
@@ -37,11 +38,20 @@ pub use dual::DualStats;
 mod dialer;
 #[path = "peer_features.rs"]
 mod features;
+pub use features::{PEER_FEATURES, PeerFeature, gating as features_gating};
 #[path = "peer_health.rs"]
-mod health;
+pub(crate) mod health;
 #[path = "peer_overlay.rs"]
 pub(crate) mod overlay;
+#[path = "peer_second_route.rs"]
+mod second_route;
+#[path = "peer_tailnet.rs"]
+mod tailnet_path;
+#[path = "peer_wg_learn.rs"]
+pub(crate) mod wg_learn;
 
+#[path = "peer_demand.rs"]
+mod demand;
 #[cfg(feature = "hub-carrier")]
 #[path = "peer_hub.rs"]
 mod hub_path;
@@ -53,6 +63,8 @@ mod ssh_errors;
 mod tokens;
 #[path = "peer_wanted.rs"]
 mod wanted;
+pub use demand::DIAL_AT_START_ENV;
+pub(crate) use demand::{lazily, saved};
 use wanted::BackoffWait;
 pub use wanted::{WAKE_ENV, WakeHook};
 #[path = "peer_controls.rs"]
@@ -63,40 +75,64 @@ mod list_read;
 mod runtime;
 #[path = "peer_runtime_io.rs"]
 mod runtime_io;
+#[path = "peer_runtime_requests.rs"]
+pub(crate) mod runtime_requests;
 pub(crate) use runtime_io::{
-    ATTACH_RETRY_AFTER, lends_over, page_max_seq, refuses_attach, replayable,
+    ATTACH_RETRY_AFTER, attach_failure_class, lends_over, page_max_seq, refuses_attach, replayable,
 };
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_features_tests.rs"]
 mod features_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_state_tests.rs"]
 mod state_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_prompt_tests.rs"]
 mod prompt_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_restart_tests.rs"]
 mod restart_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_handshake_tests.rs"]
 mod handshake_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "peer_hub_behind_tests.rs"]
+mod hub_behind_tests;
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "peer_link_quality_tests.rs"]
+mod link_quality_tests;
+#[path = "peer_liveness.rs"]
+pub mod liveness;
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_liveness_tests.rs"]
 mod liveness_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "peer_abi_range_tests.rs"]
+mod peer_abi_range_tests;
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_pipeline_tests.rs"]
 mod pipeline_tests;
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "peer_quiet_ping_tests.rs"]
+mod quiet_ping_tests;
 
 /// Source of `Peer::generation`.
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
-/// The remote daemon config path read over SSH; this is the peer's intentional machine-wide path.
-const REMOTE_ACPMUX_CONFIG_PATH: &str = "~/.acpmux/config.json";
+/// The remote daemon's state root, as the remote shell spells it; a macro so the paths and
+/// commands below can `concat!` it. This is the peer's intentional machine-wide path.
+macro_rules! remote_root {
+    () => {
+        "~/.acpmux"
+    };
+}
+
+/// The remote daemon config path read over SSH.
+const REMOTE_ACPMUX_CONFIG_PATH: &str = concat!(remote_root!(), "/config.json");
 
 /// Instances created before this point cannot repopulate a signed-out account's snapshots.
 pub(crate) fn generation_boundary() -> u64 {
@@ -119,6 +155,11 @@ pub const CLIENT_NAME: &str = "acpmux-peer";
 /// that chat's local clients they lagged (`hub/peers.rs`), so each reads on from its own last
 /// record (`_acpmux/lagged {sessionIds}`).
 pub const REATTACHED_NOTICE: &str = "_acpmux/peer_reattached";
+
+/// The hub record of a peer's journal of one chat that went back below what this daemon relayed
+/// of it (`_acpmux/rewound`, `replay_chat`): each client reading it here drops its records past
+/// the journal's new end and reads on from there (`server/delivery.rs`).
+pub(crate) const PEER_REWOUND: &str = "peer_rewound";
 
 /// The link's own `_acpmux/attach` of a peer's session `id`: it subscribes and reads no history,
 /// and names its byte limit all the same, as `bound_page` does for a client's attach. A peer on an
@@ -146,17 +187,26 @@ pub fn hidden_attach_after(id: &str, after: u64) -> Value {
 /// generation so notices from a replaced or removed peer can be dropped.
 #[derive(Debug)]
 pub enum PeerNotice {
+    /// Before this link reads any presence snapshots or attach replies.
+    PresenceReset {
+        link: u64,
+    },
     Connected,
     /// The link's whole list (and the changes held while it came) went just before this: a
     /// link sends it before `Connected`, one after a far restart or a path switch after it
     /// (`Peer::lists_after_ready`).
     Listed,
     Disconnected(String),
+    /// The link closed because nothing used it (`LinkEnd::Idle`): its rows are last-known now,
+    /// with no outage; the next use dials again.
+    Idle,
     /// The remote daemon sent WebSocket Close 1012; its rows stay usable while it restarts.
     Restarting,
     /// Full session list from `_acpmux/watch` or a single `session_changed`: each row's compact
     /// JSON, which the hub parses one row at a time.
     Sessions(Vec<Arc<str>>),
+    /// A whole list waiting in this peer instance’s outbox slot.
+    WaitingList(u64),
     /// What changed in the peer's list since the link's cursor (`hub/row_log.rs`): the rows
     /// changed, each as its text, and the peer's own ids of the rows that went. The rest stand as
     /// the peer last listed them.
@@ -213,6 +263,55 @@ pub(crate) fn parse_rows(rows: &[Arc<str>]) -> Vec<Value> {
     rows.iter().map(|row| serde_json::from_str(row).unwrap_or(Value::Null)).collect()
 }
 
+#[cfg(test)]
+impl Peer {
+    /// A test that stands in for a listener from before the early request: no first request goes
+    /// out with the upgrade, as after the real refusal (`early_refused`).
+    #[cfg(test)]
+    pub(crate) fn refuse_early(&self) {
+        self.early_refused.store(true, Ordering::SeqCst);
+    }
+
+    /// Test stand-in for the far daemon: answers every request this peer's link would write with
+    /// `result` until one is `m`, and gives that one's line. No `serve` runs: the frames are read
+    /// off the link's queue as `serve` would read them.
+    pub(crate) async fn answer_until_for_tests(&self, m: &str, result: Value) -> Value {
+        let mut out = self.out_rx.lock().await;
+        let Some(out) = out.as_mut() else { return Value::Null };
+        // A queue that closed gives Null, which no test takes for the request it waits on.
+        while let Some(frame) = out.recv().await {
+            let line: Value = serde_json::from_str(&frame.line).unwrap_or(Value::Null);
+            if let Some(key) = frame.key
+                && let Some(reply) = self.pending.lock().await.remove(&key)
+            {
+                let _ = reply.send(Ok(result.clone()));
+            }
+            if line.get("method").and_then(Value::as_str) == Some(m) {
+                return line;
+            }
+        }
+        Value::Null
+    }
+
+    /// The link's socket open, as `run` leaves it once a handshake begins: requests on it are
+    /// queued for the far daemon (the test reads them with `answer_until_for_tests`).
+    pub(crate) fn open_link_for_tests(&self) {
+        self.open.store(true, Ordering::SeqCst);
+    }
+
+    /// How many of the frames queued on the link now and not read yet are requests `m`.
+    pub(crate) async fn queued_for_tests(&self, m: &str) -> usize {
+        let mut out = self.out_rx.lock().await;
+        let Some(out) = out.as_mut() else { return 0 };
+        let mut count = 0;
+        while let Ok(frame) = out.try_recv() {
+            let line: Value = serde_json::from_str(&frame.line).unwrap_or(Value::Null);
+            count += usize::from(line.get("method").and_then(Value::as_str) == Some(m));
+        }
+        count
+    }
+}
+
 /// A row as a list carries it: its compact JSON.
 fn row_text(row: &Value) -> Arc<str> {
     Arc::from(serde_json::to_string(row).unwrap_or_default())
@@ -243,6 +342,9 @@ enum LinkEnd {
     /// The link ended to move to another path of this peer (`peer_carriers.rs`): no outage,
     /// the next connect runs at once and its chats resume from their cursors.
     Switching,
+    /// Nothing used the link for `peer_demand::IDLE_CLOSE_AFTER`: it closes, and the next use
+    /// dials again. No outage, no failed attempt.
+    Idle,
 }
 
 pub struct Peer {
@@ -253,13 +355,18 @@ pub struct Peer {
     /// Unique per `Peer` instance; a replacement under the same name gets a
     /// new one.
     pub generation: u64,
+    /// Fixed before registry publication; leased instances must never persist session rows.
+    pub(crate) leased: bool,
     pub url: String,
     token: Option<String>,
     /// The peer's peer token (`server/peer_auth.rs`), sent with `token`.
     peer_token: Option<String>,
-    /// The `ssh -W` process carrying an `ssh://` peer's current connection.
-    tunnel: Mutex<Option<tokio::process::Child>>,
-    wireguard: std::sync::OnceLock<(Arc<crate::wireguard::Transport>, std::net::SocketAddr)>,
+    /// What carries an `ssh://` peer's connection: a master channel or `ssh -W` (`peer_ssh_channel.rs`).
+    tunnel: Mutex<Option<wanted::Tunnel>>,
+    /// Test transport belongs to this instance, even when another peer has the same name.
+    #[cfg(test)]
+    ssh_mux_override: std::sync::OnceLock<wanted::SshMux>,
+    wireguard: StdMutex<Option<(Arc<crate::wireguard::Transport>, std::net::SocketAddr)>>,
     /// The daemon's hub carrier and the hub `daemonId` this peer's config names (its WireGuard
     /// key), if any (`peer_hub.rs`).
     #[cfg(feature = "hub-carrier")]
@@ -269,6 +376,12 @@ pub struct Peer {
     /// The peer's config names its own route (`wireguard` or `linkHost`): no overlay path is
     /// found or recalled for it (`peer_overlay.rs`).
     explicit_route: AtomicBool,
+    /// The daemon's WireGuard transport, for a plain `ssh://` peer that may get a route found
+    /// for it at runtime (`peer_wg_learn.rs`), and whether a find is running.
+    wg_learner: std::sync::OnceLock<Arc<crate::wireguard::Transport>>,
+    wg_learning: AtomicBool,
+    /// The opt-in tailnet path (`peer_tailnet.rs`).
+    tailnet: StdMutex<tailnet_path::State>,
     /// The cmux link's socket when known ahead of its registration (tests); else read per dial.
     link_socket: std::sync::OnceLock<std::path::PathBuf>,
     /// The peer's paths and which one carries the link (`peer_paths.rs`), made on first use.
@@ -331,6 +444,9 @@ pub struct Peer {
     /// no-session answer for it is not final (`Hub::no_session_is_final`). False from the
     /// hub's `Disconnected`, and from its `Connected` until this link's list is in.
     pub rows_ready: AtomicBool,
+    /// The shard skipped a superseded whole list. Relative patches and their completions
+    /// cannot establish a baseline before the replacement list reaches its turn.
+    pub(crate) list_baseline_missing: AtomicBool,
     /// One more than the link epoch whose session list the hub applied last (its `Listed`
     /// notice), 0 before any: the rows are that link's ([`Self::rows_current`]).
     rows_link: AtomicU64,
@@ -362,6 +478,8 @@ pub struct Peer {
     /// `vmBoundary`, `hub/vm_boundary.rs`): each `session/new` it forwards
     /// says `vmBoundary: true`.
     vm_boundary: AtomicBool,
+    /// `PeerConfig` `group`: the person's own placing of this machine (`own` or `agent`).
+    group_override: StdMutex<Option<String>>,
     /// The daemon's `peerWake` command, shared by every peer and swapped on a config reload
     /// (`Peer::wake` runs it once per wake window).
     wake_hook: std::sync::OnceLock<WakeHook>,
@@ -369,7 +487,7 @@ pub struct Peer {
     /// `github_broker.rs`), and how many of its actions may run at once: the slots of its name
     /// (`owner_slots`), which a reconnect's new peer shares with the old one.
     github_broker: AtomicBool,
-    github_slots: Arc<tokio::sync::Semaphore>,
+    github_slots: Arc<crate::github_broker::OwnerSlots>,
     /// The link (`link_epoch` + 1; 0 for none) whose handshake's watch was answered by the peer
     /// serving this daemon as a peer: the only link a GitHub action is taken on.
     github_link: AtomicU64,
@@ -407,6 +525,8 @@ pub struct Peer {
     session_resume_link: AtomicU64,
     /// The peer lists `session-messages-v1`: its prompt acceptances name the message they kept.
     session_messages: AtomicBool,
+    /// The peer serves agent byte channels (`server/channels.rs`, `agent-channels-v1`).
+    agent_channels: AtomicBool,
     /// The peer lists `personStop` (`server/requests/person_stop.rs`).
     pub(crate) person_stop: AtomicBool,
     /// The peer token was held back: the transport is plain `ws://` to a
@@ -428,6 +548,21 @@ pub struct Peer {
     /// (a key or password it does not take, a host key that does not match): the next attempts
     /// wait minutes (`Backoff::login_refused`), and no ask or open chat cuts the wait.
     login_refused: AtomicBool,
+    /// The last connect attempt failed because ssh refused the machine's host key: the next
+    /// attempts wait a short bounded backoff (`Backoff::host_key_refused`), as no login was tried.
+    host_key_refused: AtomicBool,
+    /// The address the machine's daemon recorded as its listener (`listener.json`) at the last
+    /// read: an `ssh://` peer without its own port forwards there (`tunnel_target`). None: no
+    /// record, or none read yet; the tunnel forwards to [`SSH_PEER_PORT`].
+    remote_listen: StdMutex<Option<SocketAddr>>,
+    /// The last connect attempt ran past a `LinkTimings` deadline: every path's dial past
+    /// `connect` (`DIAL_TIMED_OUT`), or the handshake past `handshake`. Typed, so the link's
+    /// end is classified by what it means, not by its error text (`Peer::link_end_class`).
+    link_timed_out: AtomicBool,
+    /// The last link ended because its silence budget ran out: it was answering, then the
+    /// network went away. A new outage of a live peer, not a link that crash-loops after its
+    /// handshake, however soon after it opened (`Peer::link_ending`).
+    silence_ended: AtomicBool,
     /// From the WebSocket opening until `stale_token` cleared it: callers'
     /// requests and notifications are refused, so none goes out on a link
     /// that is dropped to reconnect as a peer, or waits to go out on the next.
@@ -458,7 +593,7 @@ pub struct Peer {
     /// repeat and dropped. It lasts only until the chat's first newer live frame, or the next
     /// request about the chat (a `session/load` sends its history again, which is no repeat).
     replay_tail: StdMutex<HashMap<String, u64>>,
-    notices: mpsc::Sender<(String, u64, PeerNotice)>,
+    notices: crate::peer_notice_outbox::NoticeOutbox,
     stop: AtomicBool,
     /// A replacement requested now attempts immediately, even if its cache is parked.
     retry_immediately: AtomicBool,
@@ -483,6 +618,12 @@ pub struct Peer {
     /// How long this peer's links may stay silent: longer for one that answers late. Made from
     /// `timings` at the first link, so a test can set them first.
     silence: StdMutex<Option<SilenceBudget>>,
+    /// How good the link is, from its pings' round trips and late ticks (`peer_link_quality.rs`):
+    /// `quality` in `_acpmux/peers`. Kept across links, like `silence`.
+    quality: StdMutex<crate::peer_link_quality::LinkQuality>,
+    /// A link dialed while the last one sat silent past its budget, and opened first
+    /// (`Peer::serve_heard`): the next connect serves it instead of dialing.
+    replacement: StdMutex<Option<(crate::peer_paths::Via, carriers::Opened)>>,
     /// When the hub last saved this peer's sessions (`hub/peer_cache.rs`).
     pub(crate) cache_saved_at: AtomicU64,
     /// The last successful cache write still records an outage that Connected must clear.
@@ -517,6 +658,11 @@ pub struct Peer {
     /// watch's reply, and the changes after it, until then, and drops them when the
     /// initialize reply says the watch was not the one to ask.
     pipelined_key: StdMutex<Option<String>>,
+    /// The `initialize` that went out with the upgrade request: its id and its answer
+    /// (`early_initialize`); the handshake takes it instead of asking again.
+    /// A listener refused the upgrade with a request behind it: none is sent early again.
+    early_refused: AtomicBool,
+    early_init: StdMutex<Option<(i64, oneshot::Receiver<Result<Value, RpcError>>)>>,
     /// Whether the last handshake's peer listed [`HANDSHAKE_PIPELINE_FEATURE`]; kept past the
     /// link's end, unlike `features`, for the next link's handshake.
     pipelines: AtomicBool,
@@ -531,6 +677,9 @@ pub struct Peer {
     /// This link's messages from the peer so far: the bytes of their frames, and of their JSON
     /// text (more when the peer compresses them, `frame_compress.rs`).
     received: ReceivedBytes,
+    /// The current link's transport read progress (`Heard::read`), from its open: a read
+    /// forwarded on it waits while bytes keep arriving (`Peer::link_read`).
+    link_read: StdMutex<cmux_deadline::Progress>,
 }
 
 /// What a link received: frame bytes and JSON text bytes, from its open.
@@ -538,12 +687,79 @@ pub struct Peer {
 pub struct ReceivedBytes {
     frames: AtomicU64,
     text: AtomicU64,
+    /// Of `text`: replay pages' records (`replay_chat`), and their count.
+    replay: AtomicU64,
+    replay_events: AtomicU64,
+    /// Of `text`: live records of a chat still replaying, carried and dropped (the replay
+    /// carries them again), and their count.
+    gated: AtomicU64,
+    gated_events: AtomicU64,
+    /// Of `text`: (bytes, messages) by what they were: a notification's method, `reply`, or
+    /// `list` (the v2 list stream's frames). Names which source a slow resume carried.
+    kinds: StdMutex<std::collections::BTreeMap<String, (u64, u64)>>,
 }
 
 impl ReceivedBytes {
     fn reset(&self) {
-        self.frames.store(0, Ordering::SeqCst);
-        self.text.store(0, Ordering::SeqCst);
+        for n in [
+            &self.frames,
+            &self.text,
+            &self.replay,
+            &self.replay_events,
+            &self.gated,
+            &self.gated_events,
+        ] {
+            n.store(0, Ordering::SeqCst);
+        }
+        self.kinds.lock_or_recover().clear();
+    }
+
+    pub(crate) fn add_kind(&self, kind: &str, text: usize) {
+        let mut kinds = self.kinds.lock_or_recover();
+        let row = match kinds.get_mut(kind) {
+            Some(row) => row,
+            None => kinds.entry(kind.to_owned()).or_default(),
+        };
+        row.0 = row.0.saturating_add(u64::try_from(text).unwrap_or(u64::MAX));
+        row.1 += 1;
+    }
+
+    /// `patch`'s bytes by field path, three levels deep, as kinds `patch:a.b.c`.
+    pub(crate) fn add_patch_fields(&self, patch: &serde_json::Value) {
+        fn walk(r: &ReceivedBytes, v: &serde_json::Value, path: &str, depth: usize) {
+            let serde_json::Value::Object(o) = v else { return };
+            for (k, child) in o {
+                let at = if path.is_empty() { format!("patch:{k}") } else { format!("{path}.{k}") };
+                r.add_kind(&at, serde_json::to_string(child).map_or(0, |s| s.len()));
+                if depth < 3 {
+                    walk(r, child, &at, depth + 1);
+                }
+            }
+        }
+        walk(self, patch, "", 1);
+    }
+
+    pub(crate) fn add_replay(&self, text: usize) {
+        self.replay.fetch_add(u64::try_from(text).unwrap_or(u64::MAX), Ordering::SeqCst);
+        self.replay_events.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn add_gated(&self, text: usize) {
+        self.gated.fetch_add(u64::try_from(text).unwrap_or(u64::MAX), Ordering::SeqCst);
+        self.gated_events.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Where this link's received bytes went, for the peer's summary.
+    pub fn split(&self) -> serde_json::Value {
+        let r = |n: &AtomicU64| n.load(Ordering::SeqCst);
+        serde_json::json!({
+            "frames": r(&self.frames), "text": r(&self.text),
+            "replay": r(&self.replay), "replayEvents": r(&self.replay_events),
+            "gatedLive": r(&self.gated), "gatedLiveEvents": r(&self.gated_events),
+            "kinds": self.kinds.lock_or_recover().iter()
+                .map(|(k, (b, n))| (k.clone(), serde_json::json!({"bytes": b, "count": n})))
+                .collect::<serde_json::Map<_, _>>(),
+        })
     }
 
     fn add(&self, frame: usize, text: usize) {
@@ -696,10 +912,6 @@ impl Peer {
     }
 }
 
-/// The longest a handshake reading its watch list in pages may take in all: each page moves its
-/// deadline on by the handshake's own (`LinkTimings::handshake`), never past this.
-const HANDSHAKE_MOST: Duration = Duration::from_secs(300);
-
 /// The rows of the first watch page read by count (`Peer::watch_row_pages`): about 5 MB
 /// without tools at the incident's row sizes (2.3 KB).
 const WATCH_FIRST_ROWS: u64 = 2048;
@@ -756,6 +968,11 @@ fn too_large(e: &RpcError) -> bool {
 const SSH_CONNECT_SECS: u64 = 3;
 const SSH_CONNECT_SLOW_SECS: u64 = 20;
 
+/// ssh's own keepalive on the tunnel (`tunnel_argv`): a probe each interval, the tunnel ends after
+/// this many unanswered. A backstop under the link's 2 s ping (`peer::liveness`).
+const SSH_ALIVE_INTERVAL_SECS: u64 = 15;
+const SSH_ALIVE_COUNT_MAX: u64 = 3;
+
 /// An attempt still connecting this long after it began is begun again when a client asks for
 /// the peer (`Peer::connect_once`): one sent into a network that was down waits out TCP's
 /// retransmit backoff, while a new one connects at once.
@@ -781,7 +998,7 @@ struct Outbound {
 /// is stalled. It was not sent, so retrying it never runs it twice.
 fn queue_timed_out(name: &str, waited: Duration) -> RpcError {
     RpcError::internal(format!(
-        "peer_unreachable: the link to {name} took no new request for {}s; the request was not sent; run `acpmux machine ls` and retry",
+        "peer_unreachable: the link to {name} took no new request for {}s, so the request was not sent; `acpmux machine ls` shows the link's state",
         waited.as_secs()
     ))
     .with_data(json!({
@@ -799,20 +1016,27 @@ pub(crate) fn waits_on_turn(m: &str) -> bool {
     matches!(m, method::SESSION_PROMPT | method::MUX_WAIT)
 }
 
+tokio::task_local! {
+    /// Set when a dial of the link's connect (`Peer::open_first`) runs past its deadline
+    /// ([`connect_timed_out`]). A probe's dial runs outside its scope and is never counted.
+    static DIAL_TIMED_OUT: Arc<AtomicBool>;
+}
+
 fn connect_timed_out(after: Duration) -> String {
+    let _ = DIAL_TIMED_OUT.try_with(|timed_out| timed_out.store(true, Ordering::SeqCst));
     format!("connect timed out after {}s", after.as_secs())
 }
 
 fn stopped_reading(budget: Duration) -> String {
-    format!("peer stopped reading (a send waited {}s)", budget.as_secs())
+    format!("peer stopped reading (a send moved no byte for {}s)", budget.as_secs())
 }
 
-/// Why a write that timed out (`write_deadline`) dropped the link: a wake probe whose deadline
+/// Why a write that timed out (`write_within`) dropped the link: a wake probe whose deadline
 /// passed, else the send budget.
 fn write_late(budget: Duration, wake_probe: Option<tokio::time::Instant>) -> String {
     match wake_probe {
         Some(probe) if probe <= tokio::time::Instant::now() => {
-            format!("no answer {}s after this computer woke", WAKE_PROBE.as_secs())
+            "no answer to the wake probe after this computer woke".to_owned()
         }
         _ => stopped_reading(budget),
     }
@@ -912,21 +1136,23 @@ fn check_ssh_part(part: &str, what: &'static str) -> Result<(), &'static str> {
 /// so the destination is never read as one.
 /// `connect_secs` is ssh's ConnectTimeout (`Peer::ssh_connect_secs`).
 pub fn tunnel_argv(destination: &str, port: u16, connect_secs: u64) -> Vec<String> {
-    let mut argv: Vec<String> = [
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ServerAliveInterval=15",
-        "-o",
-        "ServerAliveCountMax=3",
-        "-o",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect();
+    tunnel_argv_to(destination, SocketAddr::from(([127, 0, 0, 1], port)), connect_secs)
+}
+
+/// `tunnel_argv` to a loopback address on the machine (`[::1]:P` for IPv6).
+pub fn tunnel_argv_to(destination: &str, to: SocketAddr, connect_secs: u64) -> Vec<String> {
+    let mut argv: Vec<String> = vec![
+        "-o".into(),
+        "BatchMode=yes".into(),
+        "-o".into(),
+        format!("ServerAliveInterval={SSH_ALIVE_INTERVAL_SECS}"),
+        "-o".into(),
+        format!("ServerAliveCountMax={SSH_ALIVE_COUNT_MAX}"),
+        "-o".into(),
+    ];
     argv.push(format!("ConnectTimeout={connect_secs}"));
     argv.push("-W".into());
-    argv.push(format!("127.0.0.1:{port}"));
+    argv.push(to.to_string());
     argv.push("--".into());
     argv.push(destination.to_owned());
     argv
@@ -936,28 +1162,87 @@ pub fn tunnel_argv(destination: &str, port: u16, connect_secs: u64) -> Vec<Strin
 /// then the remote daemon's peer token of this launch, if it has one.
 pub fn read_config_argv(destination: &str, connect_secs: u64) -> Vec<String> {
     let connect = format!("ConnectTimeout={connect_secs}");
-    [
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        connect.as_str(),
-        "--",
-        destination,
-        "cat ~/.acpmux/config.json; printf '\\0'; cat ~/.acpmux/run/peer.token 2>/dev/null",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect()
+    ["-o", "BatchMode=yes", "-o", connect.as_str(), "--", destination, READ_CONFIG_COMMAND]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
 }
 
 pub use crate::ws_auth::carries_peer_token;
+
+/// `LISTENER_COMMAND`'s text, a macro so `READ_CONFIG_COMMAND` can `concat!` it.
+macro_rules! listener_command {
+    () => {
+        concat!(
+            r#"sed -n 's/.*"listen":"\([^"]*\)".*/\1/p' "#,
+            remote_root!(),
+            "/listener.json 2>/dev/null"
+        )
+    };
+}
+
+/// The remote side of `read_config_argv`: the config, a NUL, the peer token, a NUL, then the
+/// address the machine's daemon listens on now (`listener_record.rs`), which is not
+/// [`SSH_PEER_PORT`] when that port was taken as it started. Only the address leaves the
+/// machine: the record's key stays there.
+const READ_CONFIG_COMMAND: &str = concat!(
+    "cat ",
+    remote_root!(),
+    "/config.json; printf '\\0'; cat ",
+    remote_root!(),
+    "/run/peer.token 2>/dev/null; ",
+    "printf '\\0'; ",
+    listener_command!(),
+);
+
+/// Prints the `listen` address of the machine's `~/.acpmux/listener.json`, and nothing when
+/// there is no record. The record is compact JSON (`serde_json::to_vec`).
+const LISTENER_COMMAND: &str = listener_command!();
+
+/// `ssh ... -- DESTINATION '<fixed command>'`: only the address the machine's daemon listens
+/// on now (`LISTENER_COMMAND`), read again when the forward to the port the peer dialed was
+/// refused.
+pub fn read_listener_argv(destination: &str, connect_secs: u64) -> Vec<String> {
+    let connect = format!("ConnectTimeout={connect_secs}");
+    ["-o", "BatchMode=yes", "-o", connect.as_str(), "--", destination, LISTENER_COMMAND]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
 
 /// The output of `read_config_argv`: the config bytes and the peer token
 /// (None when absent or not a 64-digit hex token).
 pub fn split_remote_read(out: &[u8]) -> (&[u8], Option<String>) {
     let Some(at) = out.iter().position(|b| *b == 0) else { return (out, None) };
     let (config, rest) = out.split_at_checked(at).unwrap_or((out, &[]));
-    (config, peer_token_text(rest.get(1..).unwrap_or_default()))
+    let rest = rest.get(1..).unwrap_or_default();
+    let token = rest.split(|b| *b == 0).next().unwrap_or(rest);
+    (config, peer_token_text(token))
+}
+
+/// The output of `read_config_argv`: the address the machine's daemon recorded, when the
+/// remote printed one (an older peer's read has no third part).
+pub fn remote_read_listener(out: &[u8]) -> Option<SocketAddr> {
+    let mut parts = out.splitn(3, |b| *b == 0);
+    remote_listener_text(parts.nth(2)?)
+}
+
+/// A recorded listener address (`LISTENER_COMMAND`'s output) the tunnel may forward to: a
+/// loopback address with a port. Anything else (a wildcard is recorded as loopback already, a
+/// LAN address is reached another way) is none, and the peer dials [`SSH_PEER_PORT`].
+pub fn remote_listener_text(bytes: &[u8]) -> Option<SocketAddr> {
+    let text = std::str::from_utf8(bytes).ok()?.trim();
+    let addr: SocketAddr = text.parse().ok()?;
+    (addr.ip().is_loopback() && addr.port() != 0).then_some(addr)
+}
+
+/// Where an `ssh://` peer's tunnel forwards to: the URL's own port when it names one, else the
+/// address the machine's daemon recorded when the peer read it, else [`SSH_PEER_PORT`].
+pub fn tunnel_target(url_port: u16, recorded: Option<SocketAddr>) -> SocketAddr {
+    match recorded {
+        Some(recorded) if url_port == SSH_PEER_PORT => recorded,
+        _ => SocketAddr::from(([127, 0, 0, 1], url_port)),
+    }
 }
 
 /// A daemon's `run/peer.token` file: the token, trimmed, when it is 64 hex
@@ -1084,521 +1369,32 @@ pub fn lift_query_token(url: &str) -> (String, Option<String>) {
     (out, token)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_attach_tests.rs"]
 mod attach_tests;
 
-#[cfg(test)]
-mod remote_config_tests {
-    use super::*;
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "peer_remote_config_tests.rs"]
+mod remote_config_tests;
 
-    #[test]
-    fn a_query_token_moves_out_of_a_peer_url() {
-        assert_eq!(
-            lift_query_token("ws://h:1/?token=abc"),
-            ("ws://h:1/".to_owned(), Some("abc".to_owned()))
-        );
-        assert_eq!(
-            lift_query_token("ws://h:1/acp?x=1&token=abc&y=2"),
-            ("ws://h:1/acp?x=1&y=2".to_owned(), Some("abc".to_owned()))
-        );
-        assert_eq!(lift_query_token("ws://h:1/"), ("ws://h:1/".to_owned(), None));
-        assert_eq!(
-            lift_query_token("ws://h:1/?mytoken=a"),
-            ("ws://h:1/?mytoken=a".to_owned(), None)
-        );
-    }
-
-    #[test]
-    fn the_links_own_attach_names_its_byte_limit() {
-        let attach = hidden_attach("s");
-        assert_eq!(attach["sessionId"], "s");
-        assert_eq!(attach["limit"], 0);
-        assert_eq!(attach["visible"], false);
-        assert_eq!(attach["maxBytes"], crate::hub::page_bytes(&json!({})));
-    }
-
-    #[test]
-    fn a_remote_config_gives_its_token_and_listen_address() {
-        let cfg = br#"{"websocket": {"listen": "127.0.0.1:47811", "token": "abc"}}"#;
-        let parsed = remote_daemon_config(cfg).unwrap();
-        assert_eq!(parsed.token, "abc");
-        assert_eq!(parsed.listen.as_deref(), Some("127.0.0.1:47811"));
-        let no_listen = remote_daemon_config(br#"{"websocket": {"token": "abc"}}"#).unwrap();
-        assert_eq!(no_listen.listen, None);
-    }
-
-    #[test]
-    fn a_remote_config_without_a_token_is_refused_without_quoting_it() {
-        assert_eq!(remote_daemon_config(b"not json"), Err(RemoteConfigError::Unreadable));
-        for cfg in [
-            &br#"{}"#[..],
-            br#"{"websocket": {"listen": "x"}}"#,
-            br#"{"websocket": {"token": ""}}"#,
-        ] {
-            assert_eq!(remote_daemon_config(cfg), Err(RemoteConfigError::NoToken));
-        }
-    }
-
-    #[test]
-    fn a_peer_token_is_64_hex_digits() {
-        let good = "a".repeat(64);
-        assert_eq!(peer_token_text(format!("{good}\n").as_bytes()), Some(good.clone()));
-        assert_eq!(peer_token_text(b""), None);
-        assert_eq!(peer_token_text("g".repeat(64).as_bytes()), None);
-        assert_eq!(peer_token_text("a".repeat(63).as_bytes()), None);
-        let read = [br#"{"websocket":{"token":"t"}}"#.as_slice(), b"\0", good.as_bytes()].concat();
-        assert_eq!(split_remote_read(&read).1, Some(good));
-    }
-}
-
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_briefs_tests.rs"]
 mod briefs_tests;
 
-#[cfg(test)]
-mod link_epoch_tests {
-    use super::*;
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "peer_link_epoch_tests.rs"]
+mod link_epoch_tests;
 
-    /// A prompt admitted on a link that went down before it was registered fails at once: the
-    /// next link drops its frame, and a prompt has no deadline, so it would wait for good.
-    #[tokio::test]
-    async fn a_prompt_admitted_on_a_link_that_went_down_fails_instead_of_waiting() {
-        let (tx, _rx) = mpsc::channel(8);
-        let peer = Peer::new("p", "ws://127.0.0.1:9", None, None, tx);
-        peer.connected.store(true, Ordering::SeqCst);
-        let admitted_on = peer.link_epoch();
-        // The link drops and the next one is up again before the request registers.
-        peer.link_ended();
-        let answer = tokio::time::timeout(
-            Duration::from_secs(5),
-            peer.link_request_on(method::SESSION_PROMPT, json!({}), Some(admitted_on)),
-        )
-        .await
-        .expect("a prompt on a dead link must not wait");
-        assert!(answer.is_err());
-        assert_eq!(peer.pending_requests().await, 0, "no entry left behind");
-    }
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "peer_frame_epoch_tests.rs"]
+mod frame_epoch_tests;
 
-    /// A forwarded request its client cancels (`request_cancel.rs`): the peer hears
-    /// `$/cancel_request` for its id on the link it went out on, nothing waits on it any more,
-    /// and its id is kept so the late answer is dropped on purpose.
-    #[tokio::test]
-    async fn a_cancelled_request_tells_the_peer_and_waits_for_nothing() {
-        let (tx, _rx) = mpsc::channel(8);
-        let peer = Peer::new("p", "ws://127.0.0.1:9", None, None, tx);
-        peer.connected.store(true, Ordering::SeqCst);
-        peer.open.store(true, Ordering::SeqCst);
-        peer.features.lock_or_recover().push(crate::request_cancel::FEATURE.to_owned());
-        let mut out = peer.out_rx.lock().await.take().unwrap();
-        let (cancel, cancelled) = oneshot::channel();
-        let asking = peer.clone();
-        let task = tokio::spawn(async move {
-            crate::request_cancel::until_cancelled(
-                cancelled,
-                asking.request(method::MUX_INFO, json!({"sessionId": "s"})),
-            )
-            .await
-        });
-        let sent = tokio::time::timeout(Duration::from_secs(5), out.recv()).await.unwrap().unwrap();
-        let request: Value = serde_json::from_str(&sent.line).unwrap();
-        assert_eq!(peer.pending_requests().await, 1);
-        cancel.send(()).unwrap();
-        assert!(task.await.unwrap().is_none(), "the request gave up");
-        let note = tokio::time::timeout(Duration::from_secs(5), out.recv()).await.unwrap().unwrap();
-        let note: Value = serde_json::from_str(&note.line).unwrap();
-        assert_eq!(note["method"], method::CANCEL_REQUEST);
-        assert_eq!(note["params"]["requestId"], request["id"]);
-        assert_eq!(peer.pending_requests().await, 0, "no entry left behind");
-        let key = request["id"].to_string();
-        assert!(peer.cancelled.lock_or_recover().take_late(&key, "peer"), "its answer is dropped");
-    }
-
-    /// Review F1 of #41285: the peer's answer comes between the cancel and the cleanup of its
-    /// entry (the pending map was busy as the request was dropped). It reaches a waiter that is
-    /// gone, so it is dropped and logged as late, never lost unlogged, and a peer that already
-    /// answered hears no cancel.
-    #[tokio::test]
-    async fn an_answer_between_the_cancel_and_the_cleanup_is_dropped_as_late() {
-        let (tx, _rx) = mpsc::channel(8);
-        let peer = Peer::new("p", "ws://127.0.0.1:9", None, None, tx);
-        peer.connected.store(true, Ordering::SeqCst);
-        peer.open.store(true, Ordering::SeqCst);
-        peer.features.lock_or_recover().push(crate::request_cancel::FEATURE.to_owned());
-        let mut out = peer.out_rx.lock().await.take().unwrap();
-        let (cancel, cancelled) = oneshot::channel();
-        let asking = peer.clone();
-        let task = tokio::spawn(async move {
-            crate::request_cancel::until_cancelled(
-                cancelled,
-                asking.request(method::MUX_INFO, json!({"sessionId": "s"})),
-            )
-            .await
-        });
-        let sent = tokio::time::timeout(Duration::from_secs(5), out.recv()).await.unwrap().unwrap();
-        let request: Value = serde_json::from_str(&sent.line).unwrap();
-        let key = request["id"].to_string();
-        let mut busy = peer.pending.lock().await;
-        cancel.send(()).unwrap();
-        assert!(task.await.unwrap().is_none(), "the request gave up");
-        // The link's reader takes the answer's entry while the cleanup waits for the map.
-        let waiter = busy.remove(&key).expect("the entry is still there");
-        assert!(waiter.send(Ok(json!({}))).is_err(), "its waiter is gone");
-        drop(busy);
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while peer.cancelled.lock_or_recover().dropped == 0
-            && tokio::time::Instant::now() < deadline
-        {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert_eq!(peer.cancelled.lock_or_recover().dropped, 1, "dropped as late, and logged");
-        assert!(peer.cancelled.lock_or_recover().is_empty(), "no id kept for an answer that came");
-        assert_eq!(peer.pending_requests().await, 0);
-        assert!(out.try_recv().is_err(), "a peer that answered hears no cancel");
-    }
-
-    /// Review F2 of #41285: a cancel to a peer whose outbound queue is full is never dropped:
-    /// it goes out once there is room (an awaited send).
-    #[tokio::test]
-    async fn a_cancel_to_a_peer_with_a_full_queue_still_goes_out() {
-        let (tx, _rx) = mpsc::channel(8);
-        let peer = Peer::new("p", "ws://127.0.0.1:9", None, None, tx);
-        peer.connected.store(true, Ordering::SeqCst);
-        peer.open.store(true, Ordering::SeqCst);
-        peer.features.lock_or_recover().push(crate::request_cancel::FEATURE.to_owned());
-        let mut out = peer.out_rx.lock().await.take().unwrap();
-        let (cancel, cancelled) = oneshot::channel();
-        let asking = peer.clone();
-        let task = tokio::spawn(async move {
-            crate::request_cancel::until_cancelled(
-                cancelled,
-                asking.request(method::MUX_INFO, json!({"sessionId": "s"})),
-            )
-            .await
-        });
-        let sent = tokio::time::timeout(Duration::from_secs(5), out.recv()).await.unwrap().unwrap();
-        let request: Value = serde_json::from_str(&sent.line).unwrap();
-        let mut filler = 0;
-        while peer
-            .out
-            .try_send(Outbound { epoch: sent.epoch, key: None, line: "{}".into() })
-            .is_ok()
-        {
-            filler += 1;
-        }
-        assert!(filler > 0, "the queue was filled");
-        cancel.send(()).unwrap();
-        assert!(task.await.unwrap().is_none(), "the request gave up");
-        for _ in 0..filler {
-            let frame = out.recv().await.unwrap();
-            assert_eq!(frame.line, "{}");
-        }
-        let note = tokio::time::timeout(Duration::from_secs(5), out.recv())
-            .await
-            .expect("the cancel went out once there was room")
-            .unwrap();
-        let note: Value = serde_json::from_str(&note.line).unwrap();
-        assert_eq!(note["method"], method::CANCEL_REQUEST);
-        assert_eq!(note["params"]["requestId"], request["id"]);
-        assert_eq!(peer.pending_requests().await, 0);
-    }
-
-    /// A peer that does not list the feature hears nothing more: an older daemon.
-    #[tokio::test]
-    async fn an_older_peer_gets_no_cancel_frame() {
-        let (tx, _rx) = mpsc::channel(8);
-        let peer = Peer::new("p", "ws://127.0.0.1:9", None, None, tx);
-        peer.connected.store(true, Ordering::SeqCst);
-        peer.open.store(true, Ordering::SeqCst);
-        let mut out = peer.out_rx.lock().await.take().unwrap();
-        let (cancel, cancelled) = oneshot::channel();
-        let asking = peer.clone();
-        let task = tokio::spawn(async move {
-            crate::request_cancel::until_cancelled(
-                cancelled,
-                asking.request(method::MUX_INFO, json!({"sessionId": "s"})),
-            )
-            .await
-        });
-        tokio::time::timeout(Duration::from_secs(5), out.recv()).await.unwrap().unwrap();
-        cancel.send(()).unwrap();
-        assert!(task.await.unwrap().is_none());
-        assert!(tokio::time::timeout(Duration::from_millis(200), out.recv()).await.is_err());
-        assert_eq!(peer.pending_requests().await, 0);
-    }
-
-    /// Review of #24797 at 45ab6b1: lending was on for a plain `ws://` peer on another host, so
-    /// anything on the path could answer the handshake as that peer and ask as it.
-    #[test]
-    fn github_is_lent_only_over_ssh_tls_or_loopback() {
-        let (tx, _rx) = mpsc::channel(8);
-        for (url, lends) in [
-            ("ws://10.0.0.5:7777", false),
-            ("ws://box.example:7777", false),
-            ("ws://127.0.0.1:7777", true),
-            ("ws://localhost:7777", true),
-            ("ws://[::1]:7777", true),
-            ("ws://127.0.0.2:7777", true),
-            ("ws://[::2]:7777", false),
-            ("wss://box.example", true),
-            ("ssh://leo@box.example", true),
-        ] {
-            let peer = Peer::new("p", url, None, None, tx.clone());
-            peer.set_github_broker(true);
-            assert_eq!(peer.github_broker(), lends, "{url}");
-        }
-    }
-
-    /// Review of #24797 at ee07ea5: an action admitted just before the peer stopped took the
-    /// epoch after the stop as its own, so it still ran.
-    #[tokio::test]
-    async fn an_action_admitted_before_a_stop_never_runs() {
-        let (tx, _rx) = mpsc::channel(8);
-        let peer = Peer::new("stopped-mid-admit", "ws://127.0.0.1:9", None, None, tx);
-        peer.set_github_broker(true);
-        let link = peer.link_epoch();
-        peer.github_link.store(link + 1, Ordering::SeqCst);
-        let slot = crate::github_broker::admit_owner(
-            &peer.name,
-            peer.github_ready(link),
-            &peer.github_slots,
-        )
-        .unwrap();
-        peer.stop();
-        let mut out = peer.out_rx.lock().await.take().unwrap();
-        peer.serve_github_action(json!(1), json!({"action": "read", "repo": "o/r"}), slot, link);
-        let sent = tokio::time::timeout(Duration::from_secs(1), out.recv()).await;
-        assert!(
-            sent.is_err(),
-            "nothing ran or answered: {:?}",
-            sent.ok().flatten().map(|f| f.line)
-        );
-        assert_eq!(peer.github_slots.available_permits(), crate::github_broker::OWNER_SLOTS);
-    }
-
-    /// Review of #24797 at 30e24d1: each reconnect's new peer had slots of its own while the
-    /// old one's GitHub actions still ran, so reconnects started more than `OWNER_SLOTS` `gh`s.
-    #[tokio::test]
-    async fn a_reconnect_shares_its_github_slots_with_the_actions_still_running() {
-        let (tx, _rx) = mpsc::channel(8);
-        let old = Peer::new("slots-across-reconnects", "ws://127.0.0.1:9", None, None, tx.clone());
-        let running: Vec<_> = (0..crate::github_broker::OWNER_SLOTS)
-            .map(|_| crate::github_broker::admit_owner(&old.name, true, &old.github_slots).unwrap())
-            .collect();
-        old.stop();
-        let new = Peer::new("slots-across-reconnects", "ws://127.0.0.1:9", None, None, tx);
-        let e = crate::github_broker::admit_owner(&new.name, true, &new.github_slots).unwrap_err();
-        assert_eq!(e.data.unwrap()["reason"], "github.busy");
-        drop(running);
-        assert!(crate::github_broker::admit_owner(&new.name, true, &new.github_slots).is_ok());
-    }
-}
-
-#[cfg(test)]
-mod frame_epoch_tests {
-    use super::*;
-    use tokio_tungstenite::WebSocketStream;
-    use tokio_tungstenite::tungstenite::{Message as Frame, protocol::Role};
-
-    /// A frame admitted on a link that went down is dropped when `serve` dequeues it, even
-    /// when its sender woke only after the next link opened; one admitted on the live link
-    /// goes out.
-    #[tokio::test]
-    async fn a_frame_tagged_with_an_ended_link_never_goes_out_on_the_next() {
-        let (tx, _rx) = mpsc::channel(8);
-        let peer = Peer::new("p", "ws://127.0.0.1:9", None, None, tx);
-        let stale = peer.link_epoch();
-        peer.link_ended();
-        let frame = |epoch, line: &str| Outbound { epoch, key: None, line: line.to_owned() };
-        peer.out.send(frame(stale, r#"{"jsonrpc":"2.0","method":"stale"}"#)).await.unwrap();
-        let live = peer.link_epoch();
-        peer.out.send(frame(live, r#"{"jsonrpc":"2.0","method":"live"}"#)).await.unwrap();
-
-        let (ours, theirs) = tokio::io::duplex(1 << 16);
-        let client = WebSocketStream::from_raw_socket(ours, Role::Client, None).await;
-        let mut server = WebSocketStream::from_raw_socket(theirs, Role::Server, None).await;
-        let mut out_rx = peer.out_rx.lock().await.take().unwrap();
-        let link = peer.clone();
-        let serving = tokio::spawn(async move { link.serve(client, &mut out_rx).await });
-
-        let mut seen = Vec::new();
-        while !seen.iter().any(|t: &String| t.contains("\"live\"")) {
-            let frame = tokio::time::timeout(Duration::from_secs(5), server.next())
-                .await
-                .expect("the live frame goes out")
-                .expect("the link stays open")
-                .unwrap();
-            if let Frame::Text(text) = frame {
-                seen.push(text.to_string());
-            }
-        }
-        assert!(!seen.iter().any(|t| t.contains("\"stale\"")), "a stale frame went out: {seen:?}");
-        serving.abort();
-    }
-
-    /// Review of #24797 at f2e68a4: a peer's request was refused with a send that had no time
-    /// limit, so a peer that asks and never reads held the link's loop, pings and all, for good.
-    #[tokio::test]
-    async fn a_peer_that_asks_and_never_reads_loses_the_link() {
-        let (tx, _rx) = mpsc::channel(8);
-        let mut peer = Peer::new("p", "ws://127.0.0.1:9", None, None, tx);
-        let timings = &mut Arc::get_mut(&mut peer).expect("only this test holds it").timings;
-        timings.ping_every = Duration::from_millis(200);
-        timings.ping_misses = 2;
-        timings.send = Duration::from_millis(400);
-        let (ours, theirs) = tokio::io::duplex(1024);
-        let client = WebSocketStream::from_raw_socket(ours, Role::Client, None).await;
-        let mut server = WebSocketStream::from_raw_socket(theirs, Role::Server, None).await;
-        let mut out_rx = peer.out_rx.lock().await.take().unwrap();
-        let link = peer.clone();
-        let serving = tokio::spawn(async move { link.serve(client, &mut out_rx).await });
-        let asking = tokio::spawn(async move {
-            for i in 0u64.. {
-                let ask =
-                    Message::request(json!(i), method::MUX_GITHUB_ACTION, json!({})).to_line();
-                if server.send(Frame::Text(ask.trim_end().to_owned().into())).await.is_err() {
-                    break;
-                }
-            }
-        });
-        let ended = tokio::time::timeout(Duration::from_secs(10), serving)
-            .await
-            .expect("the link ends instead of hanging");
-        assert!(ended.unwrap().is_err());
-        asking.abort();
-    }
-}
-
-#[cfg(test)]
-mod watch_order_tests {
-    use super::*;
-    use tokio_tungstenite::WebSocketStream;
-    use tokio_tungstenite::tungstenite::{Message as Frame, protocol::Role};
-
-    /// A `session_changed` the peer sends right after its `_acpmux/watch` reply is newer than
-    /// the reply's list, so it reaches the hub after the list: a purge of a listed session
-    /// leaves no row behind, where a list that came second put the purged row back.
-    #[tokio::test]
-    async fn a_purge_sent_right_after_the_watch_reply_lands_after_its_list() {
-        let dir = cmux_unix_socket::short_test_dir("acpmux-po");
-        let mut cfg = crate::config::Config::default();
-        cfg.store.mode = crate::config::StoreMode::Local;
-        let store = crate::store::open(&cfg.store, dir.path()).unwrap();
-        let hub = crate::hub::Hub::new(cfg, store);
-        let (tx, mut rx) = mpsc::channel(64);
-        let peer = Peer::new("box", "ws://127.0.0.1:9", None, None, tx);
-        hub.peers.lock().unwrap().insert("box".to_owned(), peer.clone());
-
-        let (ours, theirs) = tokio::io::duplex(1 << 16);
-        let client = WebSocketStream::from_raw_socket(ours, Role::Client, None).await;
-        let mut server = WebSocketStream::from_raw_socket(theirs, Role::Server, None).await;
-        let mut out_rx = peer.out_rx.lock().await.take().unwrap();
-        let link = peer.clone();
-        let serving = tokio::spawn(async move { link.serve(client, &mut out_rx).await });
-        // The peer answers every request; its watch reply lists m1, and the purge of m1
-        // follows it in the same write.
-        let fake = tokio::spawn(async move {
-            let row = json!({"sessionId": "m1", "name": "lane", "status": "idle", "updatedAt": 5});
-            while let Some(Ok(frame)) = server.next().await {
-                let Frame::Text(text) = frame else { continue };
-                let msg: Value = serde_json::from_str(&text).unwrap();
-                let Some(id) = msg.get("id").cloned() else { continue };
-                let watch = msg["method"] == method::MUX_WATCH;
-                let result = if watch { json!({"sessions": [row]}) } else { json!({}) };
-                let reply = json!({"jsonrpc": "2.0", "id": id, "result": result});
-                if !watch {
-                    server.send(Frame::Text(reply.to_string().into())).await.unwrap();
-                    continue;
-                }
-                let purge = json!({"jsonrpc": "2.0", "method": method::MUX_SESSION_CHANGED,
-                    "params": {"kind": "purged", "seq": 2, "session": {"sessionId": "m1"}}});
-                server.feed(Frame::Text(reply.to_string().into())).await.unwrap();
-                server.send(Frame::Text(purge.to_string().into())).await.unwrap();
-            }
-        });
-
-        let mut seen = Vec::new();
-        let (mut connected, mut purged) = (false, false);
-        while !(connected && purged) {
-            let (_, _, notice) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
-                .await
-                .expect("the handshake settles and the purge comes")
-                .expect("the link stays open");
-            connected |= matches!(notice, PeerNotice::Connected);
-            purged |=
-                matches!(&notice, PeerNotice::SessionChanged { kind, .. } if kind == "purged");
-            seen.push(notice);
-        }
-        let at = |want: fn(&PeerNotice) -> bool| seen.iter().position(want).unwrap();
-        let list = at(|n| matches!(n, PeerNotice::Sessions(_)));
-        let purge = at(|n| matches!(n, PeerNotice::SessionChanged { .. }));
-        let ready = at(|n| matches!(n, PeerNotice::Connected));
-        assert!(list < purge, "the list came after a newer purge: {seen:?}");
-        assert!(list < ready, "connected before the list: {seen:?}");
-
-        // The hub applies them in the order the link gave them; a second Connected is a
-        // barrier: once it settled, every notice before it was applied.
-        let mut settled = peer.settled();
-        for notice in seen.into_iter().chain([PeerNotice::Connected]) {
-            hub.peer_notices.send(("box".to_owned(), peer.generation, notice)).await.unwrap();
-        }
-        tokio::time::timeout(Duration::from_secs(5), settled.wait_for(|n| *n >= 2))
-            .await
-            .expect("the hub applies the notices")
-            .unwrap();
-        let rows = hub.remote_sessions();
-        assert!(rows.is_empty(), "the purged row came back: {rows:?}");
-        serving.abort();
-        fake.abort();
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "peer_watch_order_tests.rs"]
+mod watch_order_tests;
 
 /// Every dial on this thread fails at once, with no socket, and is recorded, so a test drives
 /// the whole run loop (`Peer::run`) under paused time and reads when each attempt went.
 #[cfg(test)]
-pub(crate) mod test_dial {
-    use std::cell::RefCell;
-
-    /// One dial: its monotonic instant and its wall-clock millisecond.
-    pub(crate) type Attempt = (tokio::time::Instant, u64);
-
-    thread_local!(static ATTEMPTS: RefCell<Option<Vec<Attempt>>> = const { RefCell::new(None) });
-    thread_local!(static AUTH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-
-    pub(crate) fn refuse_all() {
-        ATTEMPTS.with(|a| *a.borrow_mut() = Some(Vec::new()));
-        AUTH.with(|a| a.set(false));
-    }
-
-    /// Every dial fails as ssh does when the remote refuses this computer's key or password
-    /// (`Permission denied`), and is recorded.
-    pub(crate) fn refuse_login_all() {
-        refuse_all();
-        AUTH.with(|a| a.set(true));
-    }
-
-    /// Whether the dials fail as a refused login.
-    pub(super) fn login_refused() -> bool {
-        AUTH.with(|a| a.get())
-    }
-
-    /// The dials so far; dials keep failing.
-    pub(crate) fn attempts() -> Vec<Attempt> {
-        ATTEMPTS.with(|a| a.borrow().clone().unwrap_or_default())
-    }
-
-    /// Dials go out for real again.
-    pub(crate) fn clear() {
-        ATTEMPTS.with(|a| *a.borrow_mut() = None);
-        AUTH.with(|a| a.set(false));
-    }
-
-    pub(super) fn refused() -> bool {
-        ATTEMPTS.with(|a| {
-            let mut a = a.borrow_mut();
-            let Some(list) = a.as_mut() else { return false };
-            list.push((tokio::time::Instant::now(), crate::store::now_ms()));
-            true
-        })
-    }
-}
+#[path = "peer_test_dial_tests.rs"]
+pub(crate) mod test_dial;

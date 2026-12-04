@@ -25,13 +25,15 @@
 //! peer of this host, no peer state and no host suggestion. Only a session of this daemon takes
 //! it ([`Hub::mesh_target`]); a name this daemon's peers list is refused, never forwarded. Its
 //! prompt id is the message id, with `resend`, so a message the hub leases again (a lost ack, a
-//! restart) answers with its first run instead of running twice (`hub/prompt_ledger.rs`).
+//! restart) answers with its first run instead of running twice (`hub/prompt_ledger.rs`). A
+//! message for a chat of this daemon that moved to another machine goes on through the hub to
+//! where it went, under one key per message and destination (`forward_moved`).
 
+use super::mesh_send::forward_key;
 use super::*;
-use crate::mesh::{
-    Ack, Backoff, ControlHook, Heartbeat, HubError, InMessage, Kind, MeshHub, Mode, StartWork,
-};
+use crate::mesh::{Ack, Backoff, Heartbeat, HubError, InMessage, Kind, MeshHub, Mode, StartWork};
 use crate::mesh_http::MeshControlFrom;
+use crate::prompt_provenance::RelaySender;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Weak;
@@ -62,11 +64,20 @@ pub struct RelayOptions {
     /// again. A refusal can pass (a hub deploy, a proxy, a rotated token), so it never ends the
     /// relay: nothing would start it again before the daemon restarts.
     pub refused_retry: Duration,
-    /// Deliveries running at once; the inbox waits for one to end past it.
+    /// Sends and starts running at once; the inbox waits for one to end past it.
     pub max_in_flight: usize,
+    /// Reads running at once, in slots of their own (never queued behind hung sends or starts).
+    pub max_reads_in_flight: usize,
+    /// A send or start holds its slot at most this long, then is dropped unacked (its lease retries).
+    pub delivery_bound: Duration,
+    /// A read holds its slot at most this long, then answers a retryable error.
+    pub read_bound: Duration,
     /// Called when the hub takes a heartbeat again after failing ones (the joined relay states
     /// the machine's capabilities then, `cli/cloud_join/self_capabilities.rs`).
     pub on_reconnect: Option<fn()>,
+    /// A joined machine's capacity report to its team's placement, this often
+    /// (`joined_capacity.rs`); none for any other relay.
+    pub capacity_every: Option<Duration>,
 }
 
 impl Default for RelayOptions {
@@ -79,7 +90,11 @@ impl Default for RelayOptions {
             backoff_cap: Duration::from_secs(60),
             refused_retry: Duration::from_secs(60),
             max_in_flight: 32,
+            max_reads_in_flight: 16,
+            delivery_bound: Duration::from_secs(90),
+            read_bound: Duration::from_secs(45),
             on_reconnect: None,
+            capacity_every: None,
         }
     }
 }
@@ -105,6 +120,8 @@ impl MeshRelay {
         let (daemon, own) = watch::channel(None);
         let refusals = Arc::new(Refusals::default());
         let beat = Arc::new(Beat::new());
+        // A chat moved here lists itself before its move answers (`Hub::list_on_mesh_now`).
+        *hub.mesh_beat.lock_or_recover() = Arc::downgrade(&beat);
         let beats = heartbeats(
             Arc::downgrade(hub),
             client.clone(),
@@ -114,6 +131,24 @@ impl MeshRelay {
             refusals.clone(),
             stopped.clone(),
         );
+        // A joined machine's capacity reports run beside its heartbeat, on the heartbeat's task:
+        // both end as the relay does.
+        let reports = options.capacity_every.map(|every| {
+            capacity_reports(
+                Arc::downgrade(hub),
+                client.clone(),
+                options.clone(),
+                every,
+                stopped.clone(),
+            )
+        });
+        let beats = async move {
+            tokio::join!(beats, async {
+                if let Some(reports) = reports {
+                    reports.await;
+                }
+            });
+        };
         let inbox =
             inbox(Arc::downgrade(hub), client, control, options, own, beat, refusals, stopped);
         let tasks = vec![tokio::spawn(beats), tokio::spawn(inbox)];
@@ -208,15 +243,27 @@ pub async fn start_configured(hub: &Arc<Hub>) -> Option<MeshRelay> {
     let shown = config.shown();
     tracing::info!("mesh relay: on, through {shown}");
     let ledger = hub.store.handoff_dir().map(|dir| dir.join("mesh-controls.json"));
+    // A joined relay's `sameUser` entry an older join wrote (no `maxPolicy`, untouched by its
+    // owner) runs as the one a join writes now (`MeshControlFrom::same_user`, approve-all), as
+    // `host join --status` would rewrite it. Before, only that command upgraded it, and only
+    // the next daemon start read it: every fleet lane VM joined before `maxPolicy` kept the `ask`
+    // cap, so `acpmux new --machine LANE-VM --policy approve-all` from the coordinator's Mac was
+    // refused ("an approve-all start relayed through the mesh hub", 2026-11-25).
+    let mut control_from = config.control_from;
+    if joined {
+        crate::mesh_relay_config::upgrade_join_entries(&mut control_from);
+    }
     let control = Arc::new(
-        MeshControlHook::new(config.control_from, ledger)
+        MeshControlHook::new(control_from, ledger)
             .with_own_user(Arc::new(crate::cli::cloud_join::machine_user_id)),
     );
     // A joined relay's reconnect: a machine joined before the hub recorded capabilities states
     // them then, too.
     let on_reconnect =
         joined.then_some(crate::cli::cloud_join::state_capabilities_on_reconnect as fn());
-    let options = RelayOptions { on_reconnect, ..RelayOptions::default() };
+    // A joined machine is capacity for its team's placement (RFD 0004 step 3).
+    let capacity_every = joined.then_some(super::joined_capacity::EVERY);
+    let options = RelayOptions { on_reconnect, capacity_every, ..RelayOptions::default() };
     Some(MeshRelay::start(hub, client, control, options))
 }
 
@@ -225,13 +272,83 @@ fn after_failure(backoff: &mut Backoff, e: &HubError) -> Duration {
     backoff.next_wait().max(e.retry_after.unwrap_or_default())
 }
 
-/// The least time between heartbeats: the hub takes fewer than 30 a minute.
+/// The least time between timed heartbeats: the hub takes fewer than 30 a minute.
 const HEARTBEAT_FLOOR: Duration = Duration::from_millis(2500);
+
+/// The heartbeats any minute may carry: what [`HEARTBEAT_FLOOR`] allowed (60 s / 2.5 s), as a
+/// budget instead of a gap. A requested beat (a chat moved or started here waits on it) goes at
+/// once while the last minute has room, rather than at the floor after the last beat: in a
+/// continuous move ring that floor put 0 to 2.5 s of waiting inside every move's freeze
+/// (super-highway probe 2026-11-28 12:25Z: answer p95 2066 ms of a 2084 ms freeze, pages 90 ms).
+const HEARTBEAT_BUDGET: usize = 24;
+const HEARTBEAT_WINDOW: Duration = Duration::from_secs(60);
+
+/// The heartbeats sent in the last [`HEARTBEAT_WINDOW`], so none goes past [`HEARTBEAT_BUDGET`].
+#[derive(Default)]
+struct BeatBudget(std::collections::VecDeque<tokio::time::Instant>);
+
+impl BeatBudget {
+    fn sent(&mut self, at: tokio::time::Instant) {
+        while self.0.front().is_some_and(|t| at.saturating_duration_since(*t) >= HEARTBEAT_WINDOW) {
+            self.0.pop_front();
+        }
+        self.0.push_back(at);
+        while self.0.len() > HEARTBEAT_BUDGET {
+            self.0.pop_front();
+        }
+    }
+
+    /// The soonest the next heartbeat keeps the last minute within the budget.
+    fn ready_at(&self, now: tokio::time::Instant) -> tokio::time::Instant {
+        match self.0.len().checked_sub(HEARTBEAT_BUDGET).and_then(|i| self.0.get(i)) {
+            Some(oldest) => (*oldest + HEARTBEAT_WINDOW).max(now),
+            None => now,
+        }
+    }
+}
 
 /// The wait after a heartbeat the hub took: a third of its TTL, at most `heartbeat_every`.
 fn heartbeat_wait(options: &RelayOptions, ttl_seconds: u64) -> Duration {
     let third = Duration::from_millis(ttl_seconds.saturating_mul(1000) / 3);
     if third.is_zero() { options.heartbeat_every } else { third.min(options.heartbeat_every) }
+}
+
+/// How long one address book read may take: under the hub client's own 30 s call wait, and
+/// never cut short by the heartbeat pause ([`BookRead`]).
+// timeout: past this the read counts as failed (`set_mesh_hub_failure`); the list stays as read.
+const BOOK_READ_BUDGET: Duration = Duration::from_secs(20);
+
+/// The address book read in flight: one at a time, so a slow hub gets one read per answer
+/// rather than one per heartbeat, and none holds back a heartbeat. Ended with the relay: its
+/// scope owns the read (check-spawn-owner), and dropping it cancels and aborts a read still running.
+struct BookRead {
+    scope: cmux_scope::Scope,
+    task: Option<tokio::task::JoinHandle<Option<()>>>,
+}
+
+impl Default for BookRead {
+    fn default() -> Self {
+        Self { scope: cmux_scope::Scope::new("mesh-relay-book-read"), task: None }
+    }
+}
+
+impl BookRead {
+    /// Start `read` unless the last one is still running; true when it started.
+    fn start(&mut self, read: impl std::future::Future<Output = ()> + Send + 'static) -> bool {
+        if self.task.as_ref().is_some_and(|task| !task.is_finished()) {
+            return false;
+        }
+        self.task = Some(self.scope.spawn_until_cancelled("mesh-relay-book-read", read));
+        true
+    }
+}
+
+impl Drop for BookRead {
+    fn drop(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
 }
 
 /// Read the hub's address book into the hub's rows of this person's machines, within `budget`.
@@ -245,10 +362,34 @@ async fn read_book(
     let Some(own_user) = crate::cli::cloud_join::machine_user_id() else {
         return;
     };
-    let Ok(Ok(book)) = tokio::time::timeout(budget, client.sessions()).await else {
-        return;
+    let book = match tokio::time::timeout(budget, client.sessions()).await {
+        Ok(Ok(book)) => book,
+        failed => {
+            // The list stays as it was; say it is stale, so a lookup that misses in it is not
+            // taken for "the hub does not list this machine" (`Hub::resolve_hub_machine`).
+            #[cfg(feature = "hub-carrier")]
+            if let Some(hub) = hub.upgrade() {
+                let why = match failed {
+                    Ok(Err(e)) => e.to_string(),
+                    _ => "the hub did not answer the machine list in time".to_owned(),
+                };
+                hub.set_mesh_hub_failure(Some(why));
+            }
+            #[cfg(not(feature = "hub-carrier"))]
+            drop(failed);
+            return;
+        }
     };
     if let Some(hub) = hub.upgrade() {
+        // RFD 0170: the same read feeds the team directory; an unchanged book keeps its snapshot.
+        if let Some(team) = crate::machine_record::machine_credential()
+            .ok()
+            .flatten()
+            .map(|c| c.team_id)
+            .filter(|t| !t.is_empty())
+        {
+            hub.apply_team_book(&team, Some(&own_user), &book);
+        }
         hub.apply_mesh_book(book, &own_user, own_daemon);
     }
 }
@@ -261,7 +402,7 @@ const START_LISTED_WAIT: Duration = Duration::from_secs(5);
 /// session was taken, so the sender's next message to it finds it in the hub's address book
 /// (the hub routes a name only to a session a heartbeat listed, `mesh.unknown_recipient`
 /// otherwise); waiting for the timer left a send right after the start refused for up to 30 s.
-struct Beat {
+pub(crate) struct Beat {
     nudge: tokio::sync::Notify,
     /// Requests made; a heartbeat covers every request made before it read the sessions.
     asked: std::sync::atomic::AtomicU64,
@@ -270,7 +411,7 @@ struct Beat {
 }
 
 impl Beat {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             nudge: tokio::sync::Notify::new(),
             asked: Default::default(),
@@ -278,9 +419,9 @@ impl Beat {
         }
     }
 
-    /// A heartbeat now (no sooner than the floor after the last one), and its taking, waited
+    /// A heartbeat now (at once while the minute's [`HEARTBEAT_BUDGET`] has room), and its taking, waited
     /// for at most `within`.
-    async fn now(&self, within: Duration) {
+    pub(crate) async fn now(&self, within: Duration) {
         let want = self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let mut listed = self.listed.subscribe();
         self.nudge.notify_one();
@@ -288,7 +429,7 @@ impl Beat {
     }
 
     /// The requests a heartbeat reading the sessions now covers.
-    fn covers(&self) -> u64 {
+    pub(crate) fn covers(&self) -> u64 {
         self.asked.load(std::sync::atomic::Ordering::SeqCst)
     }
 
@@ -334,23 +475,57 @@ async fn heartbeats(
     if !started(&hub, &mut stop).await {
         return;
     }
-    let host = crate::pairing::machine_name();
+    // The name it joined with, so two machines with one host name are two hosts on the mesh.
+    let host = crate::pairing::mesh_host();
     let mut backoff = Backoff::new(options.backoff_first, options.backoff_cap);
     let mut failing = false;
+    // The last health reading and the requests the last heartbeat covered: a requested beat (a
+    // chat started or moved in waits on it) sends the last reading instead of taking another,
+    // which waits up to 3 s on a loaded machine inside a move's freeze.
+    let mut last_health: Option<serde_json::Value> = None;
+    let mut last_covered = 0u64;
+    let mut budget = BeatBudget::default();
+    let mut book_read = BookRead::default();
     loop {
         if hub_ended(&hub) {
             break;
         }
         let began = tokio::time::Instant::now();
+        budget.sent(began);
         let covered = beat.covers();
+        let requested = std::mem::replace(&mut last_covered, covered) < covered;
         let sessions = match hub.upgrade() {
             Some(_) if refusals.inbox.load(Ordering::SeqCst) => Vec::new(),
             Some(hub) => hub.mesh_rows().await,
             None => break,
         };
-        let listing = Heartbeat { host: host.clone(), sessions, leaving: false };
+        let health = match hub.upgrade() {
+            Some(_) if requested && last_health.is_some() => last_health.clone(),
+            Some(hub) => {
+                // timeout: a slow reading is left off this heartbeat; the beat itself never waits on it.
+                let reading = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    super::peer_status::host_health(&hub, crate::conn_origin::Origin::Peer),
+                )
+                .await
+                .ok();
+                let health = reading
+                    .map(|r| crate::peer::health::wire(&r))
+                    .filter(|w| w.as_object().is_some_and(|o| !o.is_empty()));
+                if health.is_some() {
+                    last_health.clone_from(&health);
+                }
+                health
+            }
+            None => break,
+        };
+        let listing = Heartbeat { host: host.clone(), sessions, leaving: false, health };
         let mut taken = false;
+        if !crate::pause_quiet::awake_or(ended(&mut stop, &hub)).await {
+            break;
+        }
         let wait = tokio::select! {
+            () = crate::pause_quiet::entered() => continue,
             r = client.heartbeat(&listing) => match r {
                 Ok(reply) => {
                     beat.taken(covered);
@@ -390,6 +565,10 @@ async fn heartbeats(
                     if !std::mem::replace(&mut failing, true) {
                         tracing::warn!("mesh relay: heartbeat failed ({e}); retrying with backoff");
                     }
+                    #[cfg(feature = "hub-carrier")]
+                    if let Some(hub) = hub.upgrade() {
+                        hub.set_mesh_hub_failure(Some(e.to_string()));
+                    }
                     after_failure(&mut backoff, &e)
                 }
             },
@@ -397,13 +576,14 @@ async fn heartbeats(
         };
         let floor = HEARTBEAT_FLOOR.max(options.min_poll_gap);
         let wait = wait.max(floor);
-        // A start's request beats sooner, never under the floor nor during a backoff.
+        // A start's or a move's request beats sooner: at once while the last minute has room in
+        // the budget, never during a backoff.
         let nudged = async {
             if !taken {
                 return std::future::pending().await;
             }
             beat.nudge.notified().await;
-            tokio::time::sleep_until(began + floor).await;
+            tokio::time::sleep_until(budget.ready_at(tokio::time::Instant::now())).await;
         };
         let read_receipts = async {
             if let Some(hub) = hub.upgrade() {
@@ -415,34 +595,99 @@ async fn heartbeats(
         };
         // This person's other machines and their sessions, after a heartbeat the hub took
         // (`hub/mesh_book.rs`): at most one address book read per heartbeat.
-        let own_daemon = daemon.borrow().clone();
-        let book = async {
-            if taken {
-                let budget = wait.min(Duration::from_secs(5));
-                read_book(&hub, client.as_ref(), own_daemon.as_deref(), budget).await;
-            }
-            std::future::pending::<()>().await
-        };
+        // Its own task with its own budget, at most one at a time ([`BookRead`]): a read inside
+        // the pause got `wait.min(5 s)` and was dropped when the pause ended, which a move's own
+        // requested beat ends at once, so a hub answering the book in more than that never
+        // refreshed the list and every move missed its target (offload-roundtrip-echo,
+        // 2026-11-29 16:52Z: "the hub did not answer the machine list in time").
+        if taken {
+            let (hub, client) = (hub.clone(), client.clone());
+            let own_daemon = daemon.borrow().clone();
+            book_read.start(async move {
+                read_book(&hub, client.as_ref(), own_daemon.as_deref(), BOOK_READ_BUDGET).await;
+            });
+        }
+        // A request ends the pause at the floor without waiting on the receipts: they go with a
+        // later heartbeat, as ones past their budget do.
         tokio::select! {
-            () = async {
-                tokio::join!(
-                    async { tokio::select! { () = tokio::time::sleep(wait) => {}, () = nudged => {} } },
-                    read_receipts
-                );
-            } => {}
-            // The book read never holds back a heartbeat: dropped once the pause ends.
-            () = book => {}
+            () = async { tokio::join!(tokio::time::sleep(wait), read_receipts); } => {}
+            () = nudged => {}
             () = ended(&mut stop, &hub) => break,
         }
     }
+    // A read still running must not fill the book this clears.
+    drop(book_read);
     if let Some(hub) = hub.upgrade() {
         #[cfg(feature = "hub-carrier")]
         hub.set_mesh_book_machines(Default::default());
         hub.set_mesh_book(Default::default(), Vec::new());
     }
-    let last = Heartbeat { host, sessions: Vec::new(), leaving: true };
+    let last = Heartbeat { host, sessions: Vec::new(), leaving: true, health: None };
     // timeout: the leaving heartbeat is best effort; the relay must still end.
     let _ = tokio::time::timeout(Duration::from_secs(5), client.heartbeat(&last)).await;
+}
+
+/// Reports this joined machine's free capacity every `every` (`joined_capacity.rs`), from the
+/// daemon's startup until the relay ends. A refusal (an older hub, a registry that is off) is
+/// logged once and asked again every [`super::joined_capacity::REFUSED_RETRY`]; no answer backs
+/// off as the other loops do. It never ends or pauses the relay: the heartbeat speaks for the
+/// credential. Nothing is sent at the end: the hub drops the machine two minutes after its last.
+async fn capacity_reports(
+    hub: Weak<Hub>,
+    client: Arc<dyn MeshHub>,
+    options: Arc<RelayOptions>,
+    every: Duration,
+    mut stop: watch::Receiver<bool>,
+) {
+    use super::joined_capacity::{REFUSED_RETRY, capacity_now};
+    if !started(&hub, &mut stop).await {
+        return;
+    }
+    let host = crate::pairing::machine_name();
+    let mut backoff = Backoff::new(options.backoff_first, options.backoff_cap);
+    let (mut failing, mut refused) = (false, false);
+    loop {
+        let report = match hub.upgrade() {
+            Some(hub) if !hub.is_stopping() => capacity_now(&hub, &host).await,
+            _ => break,
+        };
+        let Some(report) = report else {
+            tracing::info!("joined capacity: this platform reports none");
+            return;
+        };
+        let wait = tokio::select! {
+            r = client.capacity(&report) => match r {
+                Ok(()) => {
+                    if std::mem::take(&mut failing) | std::mem::take(&mut refused) {
+                        tracing::info!("joined capacity: the hub takes reports again");
+                    }
+                    backoff.reset();
+                    every
+                }
+                Err(e) if e.refused && e.retry_after.is_none() => {
+                    if !std::mem::replace(&mut refused, true) {
+                        tracing::warn!(
+                            "joined capacity: the hub refused the report ({e}); asking again every {}s",
+                            REFUSED_RETRY.as_secs()
+                        );
+                    }
+                    backoff.reset();
+                    REFUSED_RETRY.max(every)
+                }
+                Err(e) => {
+                    if !std::mem::replace(&mut failing, true) {
+                        tracing::warn!("joined capacity: report failed ({e}); retrying with backoff");
+                    }
+                    after_failure(&mut backoff, &e).min(every).max(options.min_poll_gap)
+                }
+            },
+            () = ended(&mut stop, &hub) => break,
+        };
+        tokio::select! {
+            () = tokio::time::sleep(wait) => {}
+            () = ended(&mut stop, &hub) => break,
+        }
+    }
 }
 
 async fn inbox(
@@ -467,12 +712,17 @@ async fn inbox(
         () = ended(&mut stop, &hub) => return,
     }
     let mut deliveries = tokio::task::JoinSet::new();
+    let mut reads = tokio::task::JoinSet::new();
     let in_flight: Arc<StdMutex<HashSet<String>>> = Arc::default();
     loop {
         while deliveries.try_join_next().is_some() {}
-        if deliveries.len() >= options.max_in_flight.max(1) {
+        while reads.try_join_next().is_some() {}
+        let other_room = options.max_in_flight.max(1).saturating_sub(deliveries.len());
+        let read_room = options.max_reads_in_flight.max(1).saturating_sub(reads.len());
+        if other_room + read_room == 0 {
             tokio::select! {
                 _ = deliveries.join_next() => continue,
+                _ = reads.join_next() => continue,
                 () = ended(&mut stop, &hub) => break,
             }
         }
@@ -487,11 +737,16 @@ async fn inbox(
                 () = ended(&mut stop, &hub) => break,
             }
         }
+        // No long-poll across a pause: its answer woke the VM (`pause_quiet.rs`).
+        if !crate::pause_quiet::awake_or(ended(&mut stop, &hub)).await {
+            break;
+        }
         let started = Instant::now();
         // Only as many as it can deliver now: a leased message waits for its ack.
-        let room = options.max_in_flight.max(1) - deliveries.len();
+        let room = other_room + read_room;
         let polled = tokio::select! {
             r = client.inbox(options.inbox_wait, room) => r,
+            () = crate::pause_quiet::entered() => continue,
             () = ended(&mut stop, &hub) => break,
         };
         let wait = match polled {
@@ -514,34 +769,29 @@ async fn inbox(
                         }
                         continue;
                     }
+                    // Reads have slots of their own; a message whose slots are all held is left
+                    // unacked and its lease brings it back.
+                    let is_read =
+                        message.kind == Kind::Control && message.op.as_deref() == Some("read");
+                    let (pool, max, bound) = if is_read {
+                        (&mut reads, options.max_reads_in_flight, options.read_bound)
+                    } else {
+                        (&mut deliveries, options.max_in_flight, options.delivery_bound)
+                    };
+                    if pool.len() >= max.max(1) {
+                        continue;
+                    }
                     if !in_flight.lock_or_recover().insert(message.message_id.clone()) {
                         continue;
                     }
                     let Some(hub) = hub.upgrade() else { return };
+                    hub.outbox.note_relay_lease(message.attempt);
                     let (client, control, in_flight, beat) =
                         (client.clone(), control.clone(), in_flight.clone(), beat.clone());
                     let own_id = own.borrow().clone();
-                    deliveries.spawn(async move {
-                        let ack =
-                            deliver(&hub, &message, control.as_ref(), own_id.as_deref()).await;
-                        // A started session is in the hub's address book before its sender
-                        // hears the start went through.
-                        if message.kind == Kind::Control
-                            && message.op.as_deref() == Some("start")
-                            && ack
-                                .as_ref()
-                                .is_some_and(|a| a.state == crate::mesh::AckState::Delivered)
-                        {
-                            beat.now(START_LISTED_WAIT).await;
-                        }
-                        if let Some(ack) = ack
-                            && let Err(e) = client.ack(&message.message_id, &clip(ack)).await
-                        {
-                            // Its lease brings it back, and that delivery answers with this one.
-                            tracing::warn!("mesh relay: ack of {} failed: {e}", message.message_id);
-                        }
-                        in_flight.lock_or_recover().remove(&message.message_id);
-                    });
+                    pool.spawn(delivery::run(
+                        hub, message, control, own_id, client, beat, in_flight, bound, is_read,
+                    ));
                 }
                 options.min_poll_gap.saturating_sub(started.elapsed())
             }
@@ -572,13 +822,93 @@ async fn inbox(
     }
 }
 
-/// A connection of the origin a relayed request runs as: a peer daemon's, proven
-/// (`ConnAuth::PeerToken`). The control hook sends a start, resume or stop on one.
+/// A connection of the origin a relayed read runs as: a peer daemon's, proven
+/// (`ConnAuth::PeerToken`).
 pub fn relay_connection(hub: &Arc<Hub>) -> (mpsc::Sender<String>, mpsc::Receiver<String>) {
+    relay_connection_as(hub, ConnAuth::PeerToken)
+}
+
+/// A relayed request's connection of `Origin::Peer` with `auth`: `ConnAuth::PeerToken` for a
+/// control the owner granted `maxPolicy: approve-all`, else `ConnAuth::MeshControl`
+/// ([`control_auth`]).
+fn relay_connection_as(
+    hub: &Arc<Hub>,
+    auth: ConnAuth,
+) -> (mpsc::Sender<String>, mpsc::Receiver<String>) {
     let (in_tx, in_rx) = mpsc::channel(16);
     let (out_tx, out_rx) = mpsc::channel(1024);
-    tokio::spawn(serve_connection_with(hub.clone(), in_rx, out_tx, Origin::Peer));
+    tokio::spawn(serve_connection_authed(hub.clone(), in_rx, out_tx, Origin::Peer, auth));
     (in_tx, out_rx)
+}
+
+/// The proof a relayed control runs with, by the widest `maxPolicy` the matching entries grant
+/// (`mesh_relay_config::control_cap`): only `approve-all` is owner control (cmux#50026); any
+/// narrower cap is `ConnAuth::MeshControl`, a remote start that settles into asking mode.
+fn control_auth(cap: crate::config::PermissionPolicy) -> ConnAuth {
+    if cap == crate::config::PermissionPolicy::ApproveAll {
+        ConnAuth::PeerToken
+    } else {
+        ConnAuth::MeshControl
+    }
+}
+
+/// A relayed start's params held to `cap`: a `policy` or `_meta.acpmux.policy` that runs more
+/// without asking than `cap` allows becomes `cap`. None named stays none, and the remote start
+/// rule settles it into `ask` (`remote_guard::web_starts_asking`). Owner control (`approve-all`)
+/// is left as asked.
+fn capped_start(
+    mut params: serde_json::Value,
+    cap: crate::config::PermissionPolicy,
+) -> serde_json::Value {
+    use crate::mesh_relay_config::policy_reach;
+    let over = |value: Option<&serde_json::Value>| {
+        value.filter(|v| !v.is_null()).is_some_and(|v| {
+            // A value this build does not read, or no string, is held to the cap too.
+            v.as_str()
+                .and_then(|s| s.parse::<crate::config::PermissionPolicy>().ok())
+                .is_none_or(|asked| policy_reach(asked) > policy_reach(cap))
+        })
+    };
+    let to = serde_json::Value::String(cap.to_string());
+    if over(params.get("policy")) {
+        params["policy"] = to.clone();
+    }
+    if over(params.pointer("/_meta/acpmux/policy"))
+        && let Some(meta) =
+            params.pointer_mut("/_meta/acpmux").and_then(serde_json::Value::as_object_mut)
+    {
+        meta.insert("policy".into(), to);
+    }
+    params
+}
+
+/// What runs a control message (start, resume or stop a session). The hub grants nothing: a hook
+/// first checks the stamped sender daemon against the owner's `meshRelay.controlFrom` allowlist,
+/// then acts through requests on a connection of `Origin::Peer` (`server::mesh_relay::
+/// relay_connection_as`): `ConnAuth::MeshControl` unless the matching entry's `maxPolicy` is
+/// `approve-all`, which runs it as the owner's peer daemon (`ConnAuth::PeerToken`). The message has already been checked to be
+/// for this daemon (`Hub::mesh_for_here`). None leaves the message unacked (its lease ends and it
+/// comes back). Moved from `mesh.rs`: it takes the hub, which `mesh.rs` (a lower module) does
+/// not reach.
+pub trait ControlHook: Send + Sync {
+    fn control<'a>(
+        &'a self,
+        hub: &'a Arc<Hub>,
+        message: &'a InMessage,
+    ) -> futures::future::BoxFuture<'a, Option<Ack>>;
+}
+
+/// The control hook of a daemon that runs no control messages: each one is refused.
+pub struct RefuseControl;
+
+impl ControlHook for RefuseControl {
+    fn control<'a>(
+        &'a self,
+        _hub: &'a Arc<Hub>,
+        _message: &'a InMessage,
+    ) -> futures::future::BoxFuture<'a, Option<Ack>> {
+        Box::pin(async { Some(Ack::refused("this daemon runs no control messages")) })
+    }
 }
 
 /// Runs an owner-allowlisted hub control message through the same authenticated peer-origin
@@ -647,10 +977,27 @@ impl ControlHook for MeshControlHook {
             {
                 return Some(Ack::refused("mesh.control_not_allowed"));
             }
+            // A mixed grant may allow the daemon without matching its user. Only the
+            // hub-stamped person can confer the owner's host execution profile.
+            let same_person = own_user
+                .as_deref()
+                .filter(|user| !user.is_empty())
+                .is_some_and(|user| message.from.user.as_deref() == Some(user))
+                && self.allowed.iter().any(|entry| {
+                    entry.same_user && entry.allows(&message.from, own_user.as_deref(), op)
+                });
+            // The widest policy the owner granted this sender for `op` here (`maxPolicy`).
+            let cap = crate::mesh_relay_config::control_cap(
+                &self.allowed,
+                &message.from,
+                own_user.as_deref(),
+                op,
+            )
+            .unwrap_or_default();
             // A read changes nothing, so it needs no ledger: a repeat runs again and answers
             // the session as it is then.
             if op == "read" {
-                // A rename through the hub is a change: only a sender trusted with a lifecycle op
+                // A rename, retry, hold or tag through the hub is a change: only a sender trusted with a lifecycle op
                 // here may make one (`read::WRITE_METHODS`), never one granted `read` alone.
                 let writes = ["start", "resume", "stop"].iter().any(|op| {
                     self.allowed
@@ -694,7 +1041,7 @@ impl ControlHook for MeshControlHook {
                             return;
                         }
                         let outcome = tokio::select! {
-                            ack = run_control(&hub, &message) => ack,
+                            ack = run_control(&hub, &message, cap, same_person) => ack,
                             () = &mut shutdown => None,
                         };
                         if let Some(ack) = outcome {
@@ -745,7 +1092,23 @@ fn without_unsent_answer(mut params: serde_json::Value, message: &InMessage) -> 
     params
 }
 
-async fn run_control(hub: &Arc<Hub>, message: &InMessage) -> Option<Ack> {
+/// The machine a `move_out` asked with `to: "local"` moves the chat to: the asker, as the hub
+/// stamped it (its daemon key, and its host when the stamp names one), the shape
+/// `transfer_hub {resolve}` answers.
+fn local_move_target(key: &str, host: Option<&str>) -> serde_json::Value {
+    let mut machine = serde_json::json!({"daemonId": key});
+    if let Some(host) = host.filter(|h| !h.is_empty()) {
+        machine["host"] = serde_json::Value::String(host.to_owned());
+    }
+    machine
+}
+
+async fn run_control(
+    hub: &Arc<Hub>,
+    message: &InMessage,
+    cap: crate::config::PermissionPolicy,
+    same_person: bool,
+) -> Option<Ack> {
     let Some(op) = message.op.as_deref() else {
         return Some(Ack::refused("control message has no operation"));
     };
@@ -756,8 +1119,47 @@ async fn run_control(hub: &Arc<Hub>, message: &InMessage) -> Option<Ack> {
         Ok(body) => body,
         Err(e) => return Some(Ack::refused(format!("invalid control body: {e}"))),
     };
-    if body.get("version").and_then(serde_json::Value::as_u64) != Some(1) {
-        return Some(Ack::refused("unsupported control body version"));
+    // Version 2 is a `move` whose manifest the target pulls over the circuit
+    // (`hub/transfer_pull.rs` `MANIFEST_PULL_WIRE_VERSION`); every other op stays at 1.
+    let version = body.get("version").and_then(serde_json::Value::as_u64);
+    let pulled_move = op == crate::mesh_relay_config::MOVE_OP
+        && version == Some(crate::hub::transfer_pull::MANIFEST_PULL_WIRE_VERSION);
+    if version != Some(1) && !pulled_move {
+        return Some(Ack::refused(crate::hub::transfer_pull::OLD_VERSION_REFUSAL));
+    }
+    // A chat pulled here from the sender (`hub/transfer_pull.rs`), as a local actor: the source
+    // is the daemon the hub stamped, never one the body names. The hook admitted only this
+    // machine's own person, with `move` listed (`mesh_relay_config.rs`).
+    if matches!(op, crate::mesh_relay_config::MOVE_OP | crate::mesh_relay_config::MOVE_FORGET_OP) {
+        let source = message.from.daemon_id.as_deref().unwrap_or_default();
+        let answered = if op == crate::mesh_relay_config::MOVE_OP {
+            hub.transfer_pull_op(source, message.from.host.as_deref(), &body).await
+        } else {
+            hub.transfer_pull_forget(&body).await
+        };
+        return Some(match answered {
+            Ok(result) => Ack::answered(&message.message_id, result.to_string()),
+            Err(error) => Ack::refused(error.message),
+        });
+    }
+    if op == crate::mesh_relay_config::MOVE_OUT_OP {
+        let mut args = match crate::mesh_control::MoveOutParams::parse(body, "version") {
+            Ok(args) => args,
+            Err(why) => return Some(Ack::refused(why)),
+        };
+        // Only the hub's authenticated sender stamp identifies the requesting machine, and it is
+        // the target as stamped: no read of this daemon's machine list (`move_out`).
+        let sender = if args.to.eq_ignore_ascii_case("local") {
+            args.to = message.from.daemon_id.clone()?;
+            Some(local_move_target(&args.to, message.from.host.as_deref()))
+        } else {
+            None
+        };
+        let result = crate::cli::run::session_move::move_out(hub, args, sender).await;
+        return Some(match result {
+            Ok(result) => Ack::answered(&message.message_id, result.to_string()),
+            Err(error) => Ack::refused(format!("{error:#}")),
+        });
     }
     let mut params = match op {
         "start" => {
@@ -771,9 +1173,30 @@ async fn run_control(hub: &Arc<Hub>, message: &InMessage) -> Option<Ack> {
             {
                 return Some(Ack::refused("mesh control start cannot forward to another daemon"));
             }
-            without_unsent_answer(params, message)
+            capped_start(without_unsent_answer(params, message), cap)
         }
-        "resume" | "stop" => serde_json::json!({}),
+        "resume" => serde_json::json!({}),
+        // A peer's stop carries its closer's reason and outcome and the host the hub stamped
+        // (`close_why.rs`): recorded with the close, never a condition on it.
+        "stop" => {
+            let asked = body.get("params");
+            let text = |key: &str| {
+                asked
+                    .and_then(|p| p.get(key))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            };
+            let from = message.from.host.as_deref().unwrap_or("an unnamed machine");
+            let reason = match text("reason") {
+                Some(reason) => format!("mesh stop from {from}: {reason}"),
+                None => format!("mesh stop from {from}"),
+            };
+            let mut params = serde_json::json!({"reason": reason});
+            if let Some(outcome) = text("outcome") {
+                params["outcome"] = serde_json::Value::String(outcome);
+            }
+            params
+        }
         _ => return Some(Ack::refused(format!("unsupported control operation {op:?}"))),
     };
     if matches!(op, "resume" | "stop") {
@@ -790,8 +1213,8 @@ async fn run_control(hub: &Arc<Hub>, message: &InMessage) -> Option<Ack> {
         };
         params["sessionId"] = serde_json::Value::String(session.id.clone());
     }
-    let session_id = params.get("sessionId").cloned();
-    let (tx, mut rx) = relay_connection(hub);
+    super::lane_parent::mark_control_boundary(&mut params, same_person);
+    let (tx, mut rx) = relay_connection_as(hub, control_auth(cap));
     let initialized = rpc_call(
         &tx,
         &mut rx,
@@ -801,6 +1224,7 @@ async fn run_control(hub: &Arc<Hub>, message: &InMessage) -> Option<Ack> {
             "protocolVersion": 1,
             "clientCapabilities": {},
             "clientInfo": {"name": "acpmux-mesh-control", "version": crate::hub::VERSION},
+            "_meta": crate::abi_hello::meta(),
         }),
     )
     .await;
@@ -814,7 +1238,9 @@ async fn run_control(hub: &Arc<Hub>, message: &InMessage) -> Option<Ack> {
         // `session resume` operation instead releases a held queue item, so use the same
         // queue-edit path here.
         "resume" => {
-            let info = match rpc_call(&tx, &mut rx, 2, crate::rpc::method::MUX_INFO, params).await {
+            let info = match rpc_call(&tx, &mut rx, 2, crate::rpc::method::MUX_INFO, params.clone())
+                .await
+            {
                 Ok(info) => info,
                 Err(error) => return error.ack(),
             };
@@ -827,18 +1253,10 @@ async fn run_control(hub: &Arc<Hub>, message: &InMessage) -> Option<Ack> {
                 .map(str::to_owned);
             match held {
                 Some(prompt_id) => {
-                    rpc_call(
-                        &tx,
-                        &mut rx,
-                        3,
-                        crate::rpc::method::MUX_QUEUE_EDIT,
-                        serde_json::json!({
-                            "sessionId": session_id,
-                            "promptId": prompt_id,
-                            "op": "resume"
-                        }),
-                    )
-                    .await
+                    // Keep the same server-derived provenance on the write after the read.
+                    params["promptId"] = serde_json::json!(prompt_id);
+                    params["op"] = serde_json::json!("resume");
+                    rpc_call(&tx, &mut rx, 3, crate::rpc::method::MUX_QUEUE_EDIT, params).await
                 }
                 None => Ok(serde_json::json!({"resumed": false})),
             }
@@ -889,10 +1307,23 @@ async fn rpc_call(
         {
             return match (result, error) {
                 (Some(result), None) => Ok(result),
-                (_, Some(error)) => Err(ControlFailure::Refused(error.to_string())),
+                (_, Some(error)) => Err(ControlFailure::Refused(refusal_detail(&error))),
                 _ => Err(ControlFailure::Unknown),
             };
         }
+    }
+}
+
+/// A refused control's ack detail: the RPC error's message and code, and its `data.reason` when
+/// it has one. The reason is what tells two refusals with one text apart (`remote.mode_not_asking`
+/// from `remote.executable_refused`); the ack is all the starting machine sees of it (Door A
+/// timing run, 2026-11-16: the Mac got only "no reviewed asking mode ... (code -32602)").
+fn refusal_detail(error: &crate::rpc::RpcError) -> String {
+    let reason =
+        error.data.as_ref().and_then(|data| data.get("reason")).and_then(serde_json::Value::as_str);
+    match reason {
+        Some(reason) => format!("{} (code {}, reason {reason})", error.message, error.code),
+        None => error.to_string(),
     }
 }
 
@@ -948,6 +1379,48 @@ fn sender_name(message: &InMessage, book_host: Option<&str>) -> String {
     named.chars().take(crate::hub::MAX_FROM_AGENT_CHARS).collect::<String>().trim().to_owned()
 }
 
+/// What the transport proves of a message no session sent (the lane-gh broker's `acpmux send`, a
+/// shell outside acpmux): the machine, as a relay record (`prompt_provenance::FROM_RELAY`) the
+/// receiver shows as verified. The hub authenticated the sending daemon by its credential and
+/// stamped `from.daemonId`; the machine is the one this person's book lists for it, else the host
+/// the hub returned beside that stamp. The session is the sending daemon's relay record's, its
+/// word as a peer link's `fromRelay` is, kept only when that record names the same machine.
+/// None for a message from a session (`fromSessionId` proves it), a team address, or one with no
+/// hub stamp: those read as [`sender_name`] says.
+/// Why: every broker relay through the hub read "a session on HOST (self-declared,
+/// unauthenticated)" though the hub had proved HOST, and receivers asked the sender to confirm.
+fn hub_relay(message: &InMessage, book_host: Option<&str>) -> Option<RelaySender> {
+    let from = &message.from;
+    let present = |v: Option<&str>| v.map(str::trim).filter(|v| !v.is_empty()).is_some();
+    if present(from.session_id.as_deref())
+        || present(from.team_address.as_deref())
+        || !present(from.daemon_id.as_deref())
+    {
+        return None;
+    }
+    let machine = book_host.or(from.host.as_deref()).map(str::trim).filter(|h| !h.is_empty())?;
+    let carried = from.relay.as_ref().and_then(RelaySender::of);
+    let (by, session) = match carried {
+        Some(r) if r.machine == machine => (r.by, r.session),
+        _ => (HUB_RELAY.to_owned(), None),
+    };
+    RelaySender::of(&json!({"by": by, "machine": machine, "session": session}))
+}
+
+/// How a [`hub_relay`] record reads as the sender: `MACHINE/SESSION`, or `PROGRAM on MACHINE`
+/// for a program outside any session that named itself, or the machine alone.
+fn relay_name(relay: &RelaySender) -> String {
+    match &relay.session {
+        None if relay.by != HUB_RELAY => {
+            crate::prompt_provenance::relayed_label(&format!("{} on {}", relay.by, relay.machine))
+        }
+        _ => relay.name(),
+    }
+}
+
+/// The relay a [`hub_relay`] record names when the sending daemon carried none: the team hub.
+const HUB_RELAY: &str = "mesh-hub";
+
 /// The host this person's address book lists for the daemon the hub stamped on `message`
 /// (`from.daemonId`): the machine as the hub proved it, not as the sender wrote it.
 fn stamped_host(hub: &Hub, message: &InMessage) -> Option<String> {
@@ -997,7 +1470,14 @@ pub async fn deliver(
         Err(why) => return Some(Ack::refused(why)),
     };
     let prompt_id = message.message_id.as_str();
-    let from_name = sender_name(message, stamped_host(hub, message).as_deref());
+    let book_host = stamped_host(hub, message);
+    // A send no session made: the machine the hub proved names it, with the session its daemon's
+    // relay record names, so the label is verified rather than declared ([`hub_relay`]).
+    let relay = hub_relay(message, book_host.as_deref());
+    let from_name = match &relay {
+        Some(relay) if !team => relay_name(relay),
+        _ => sender_name(message, book_host.as_deref()),
+    };
     // Team messages are information by default. Record them in the target
     // session's event stream and acknowledge delivery without starting a
     // model turn; a later inbox read/ack records the durable user action.
@@ -1014,13 +1494,26 @@ pub async fn deliver(
     if team && !hub.register_team_work(&session, prompt_id) {
         return None;
     }
+    // The class the sending daemon inlined as the text's first line (`mesh_send.rs` `carried`):
+    // the hub carries text only, so without it a block or question files as fyi and an idle
+    // receiver never starts a turn.
+    let (class, text) =
+        if team { (None, message.body.as_str()) } else { inline_class(&message.body) };
+    // A plain send no agent made (a shell's `acpmux send HOST/ID`, a probe's) runs as a prompt
+    // over a peer link, as it does on its own machine. Named here so its label is the machine
+    // the hub proved, it would file as an unclassed agent's FYI, which no longer wakes an idle
+    // chat on a first lease (#58035): the turn a hub-moved chat owed never ran. It asks as a
+    // question, which wakes the chat as the peer link's prompt does.
+    let class = class.or_else(|| {
+        (!team && names_no_sender(message)).then_some(crate::prompt_class::PromptClass::Question)
+    });
     let body = if team {
         format!(
             "Team message from {}: {}\nThe team hub allows this message to start work; normal session permissions still apply.",
             from_name, message.body
         )
     } else {
-        message.body.clone()
+        text.to_owned()
     };
     let mut request = json!({
         "sessionId": session.id,
@@ -1029,18 +1522,27 @@ pub async fn deliver(
             "steer": !team && message.mode == Mode::Now,
             "promptId": prompt_id,
             "resend": true,
+            // Only a lease after the first waited (`prompt_provenance::resend_waited`).
+            (crate::prompt_provenance::LEASE_ATTEMPT): message.attempt,
             "fromAgent": from_name,
             "teamMessage": team,
             "startWork": message.start_work,
         }},
     });
+    if let Some(class) = class
+        && let Some(mux) =
+            request.pointer_mut("/_meta/acpmux").and_then(serde_json::Value::as_object_mut)
+    {
+        mux.insert("class".into(), class.as_str().into());
+    }
     // The sending session's id, which its daemon set from the caller it proved
     // (`mesh_send.rs`), for display (`prompt_provenance::FROM_SESSION_ID`). The sender's harness
     // claim comes separately below, never as a bound harness.
     let sender = crate::prompt_provenance::BoundSender {
         session_id: message.from.session_id.clone(),
         harness: None,
-        relay: None,
+        relay: relay.filter(|_| !team),
+        display_name: None,
     };
     crate::hub::merge_mux_meta(&mut request, sender.mux_fields());
     // The harness the sender says it came from, for the chat's sender chip: the claim only, so
@@ -1053,33 +1555,196 @@ pub async fn deliver(
     }
     use super::outbox::Next;
     match super::outbox::attempt_once(hub, None, request, Origin::Peer).await {
-        Ok(_) => Some(Ack::delivered(prompt_id, None)),
+        Ok(accepted) => Some(Ack::delivered(prompt_id, Some(acceptance(&accepted)))),
         // A paused agent pair holds it in the session's queue: the person's resume runs it.
         Err((why, Next::Held)) => Some(Ack::delivered(prompt_id, Some(format!("held: {why}")))),
         Err((why, Next::Fail)) => {
             Some(Ack { prompt_id: Some(prompt_id.to_owned()), ..Ack::refused(why) })
         }
-        // No such session here is the lease's to bring back too, as before (`Next::NoSession`
-        // settles only an outbox delivery).
-        // A chat moved away or mid-move: the lease brings it back too. A relayed prompt runs
-        // as a peer's (`Origin::Peer`), so it is not handed to this daemon's own outbox, whose
-        // attempts go as the local socket's.
-        Err((
-            why,
-            Next::Retry
-            | Next::Unsent
-            | Next::NoSession
-            | Next::Stale
-            | Next::Moved(_)
-            | Next::MovedToSocket { .. }
-            | Next::Moving,
-        )) => {
+        // A chat mid-move: the lease brings it back, and it runs here if the move aborts or
+        // is refused below once it commits.
+        Err((why, Next::Moving)) => {
+            tracing::info!(
+                "mesh relay: {prompt_id} not delivered yet ({why}); its lease brings it back"
+            );
+            None
+        }
+        // The chat moved to another machine before it ran: the text goes on through the hub
+        // to where it went ([`forward_moved`]), so a send that left before the move landed
+        // reaches the chat. Before, it was refused here, the sender's outbox had settled when
+        // the hub took it, and nothing followed: the super-highway ring lost 191 of 576 sends
+        // this way (2026-11-28, 3 lanes, 40 moves).
+        Err((why, Next::Moved(to))) if !team => {
+            forward_moved(hub, &session, message, &to, &why).await
+        }
+        // Nothing here will ever run it: a chat that moved away (the hub leases it to this
+        // daemon again, never where the chat went), or no such session any more. Refused at
+        // once with why, so the sender reads where the chat went instead of the hub's "leased
+        // 60 times and never acked" an hour on. A relayed prompt runs as a peer's
+        // (`Origin::Peer`), so it is not handed to this daemon's own outbox to follow.
+        Err((why, next @ (Next::NoSession | Next::Moved(_) | Next::MovedToSocket { .. }))) => {
+            Some(Ack {
+                prompt_id: Some(prompt_id.to_owned()),
+                ..Ack::refused(gone_reason(&why, &next))
+            })
+        }
+        // Tried again on its next lease, up to [`MAX_RETRY_LEASES`]: then refused with the
+        // last error, never left to the hub's hour of leases.
+        Err((why, Next::Retry | Next::Unsent | Next::Stale)) => {
+            if message.attempt >= MAX_RETRY_LEASES {
+                return Some(Ack {
+                    prompt_id: Some(prompt_id.to_owned()),
+                    ..Ack::refused(format!("not delivered after {} leases: {why}", message.attempt))
+                });
+            }
             tracing::info!(
                 "mesh relay: {prompt_id} not delivered yet ({why}); its lease brings it back"
             );
             None
         }
     }
+}
+
+/// How the target took a relayed prompt, for the ack's detail: the sender's outbox record
+/// (`acpmux send --status`) then tells a turn that started, steered in or queued from a message
+/// an inbox or a hold keeps without one. Before, every acceptance acked with no detail, so a
+/// moved chat that never answered read as "delivered" with nothing saying where it went.
+pub(crate) fn acceptance(accepted: &serde_json::Value) -> String {
+    let flag = |k: &str| accepted.get(k) == Some(&serde_json::Value::Bool(true));
+    let state = accepted.get("state").and_then(serde_json::Value::as_str);
+    let mut kind = if flag(crate::cli::output::HELD_IN_INBOX) {
+        "inbox, held: the idle chat does not wake for it".to_owned()
+    } else if flag("inbox") {
+        "inbox".to_owned()
+    } else if let Some(hold) = ["surgeHeld", "sessionHeld", "held"].into_iter().find(|k| flag(k)) {
+        format!("held ({hold})")
+    } else {
+        match state {
+            Some(state) => state.to_owned(),
+            None if flag("queued") => "queued".to_owned(),
+            None => "accepted".to_owned(),
+        }
+    };
+    if let Some(turn) = accepted.get("turnId").and_then(serde_json::Value::as_str) {
+        kind.push_str(&format!("; turnId {turn}"));
+    }
+    if let Some(thread) = accepted.get("threadId").and_then(serde_json::Value::as_str) {
+        kind.push_str(&format!("; threadId {thread}"));
+    }
+    kind
+}
+
+/// How many leases a relayed prompt whose attempt failed for a reason that may pass (a timeout,
+/// a busy agent, a session made again) is tried on before the relay refuses it with that reason.
+/// The hub's lease is a minute and it expires a message after 60 (cmux-platform mesh `Core.ts`),
+/// so the sender heard only "leased 60 times and never acked", an hour on, and never why.
+pub const MAX_RETRY_LEASES: u32 = 10;
+
+/// The refusal of a relayed prompt nothing on this daemon will run: `why`, and where the chat
+/// went when it moved.
+fn gone_reason(why: &str, next: &super::outbox::Next) -> String {
+    use super::outbox::Next;
+    match next {
+        Next::Moved(to) => format!("the chat moved to {to}: {why}"),
+        Next::MovedToSocket { socket, session } => {
+            format!("the chat moved to daemon {socket} as {session}: {why}")
+        }
+        _ => why.to_owned(),
+    }
+}
+
+/// How long a forward of a moved chat's message waits for the hub before its lease brings the
+/// message back (the post's key makes the next try the same message).
+const FORWARD_WAIT: Duration = Duration::from_secs(30);
+
+/// Delivers `message`, which a chat here refused because it moved to `to` (`HOST/SESSION`), to
+/// where the chat went: the same text, mode and sender, posted to the hub for `to` under
+/// [`forward_key`]. Acked as delivered once the hub took the forward, naming it; left unacked
+/// when the hub did not answer (its lease brings it back and the same key posts it again);
+/// refused with where the chat went when the hub refuses the forward, or when `to` names no host
+/// (a chat that moved on this machine, which the hub does not reach) or no hub is configured.
+///
+/// Exactly once: a message this copy took before it moved (its log names the prompt id) is acked
+/// as taken, never posted again; a tombstone runs nothing else; the forward is one hub message per
+/// (message, destination); and the destination dedupes that message's id as its prompt id
+/// (`resend`, `hub/prompt_ledger.rs`), whose log moves with the chat. A chain of moves is followed one hop per
+/// daemon, each tombstone pointing at the next; the live copy has none, so the chain ends there.
+async fn forward_moved(
+    hub: &Arc<Hub>,
+    session: &Arc<crate::hub::Session>,
+    message: &InMessage,
+    to: &str,
+    why: &str,
+) -> Option<Ack> {
+    let prompt_id = message.message_id.as_str();
+    // The hub leased it again after this copy took it before the move (a lost ack, a restart):
+    // it ran or queued here and moved with the chat, so it is acked, never posted again.
+    let (ledger_hub, ledger_session, id) = (hub.clone(), session.clone(), prompt_id.to_owned());
+    let known =
+        tokio::task::spawn_blocking(move || ledger_hub.knows_prompt(&ledger_session, &id, true));
+    if known.await.unwrap_or(false) {
+        return Some(Ack::delivered(
+            prompt_id,
+            Some(format!("taken here before the chat moved to {to}")),
+        ));
+    }
+    let refuse = |detail: String| {
+        Some(Ack { prompt_id: Some(prompt_id.to_owned()), ..Ack::refused(detail) })
+    };
+    let moved = || gone_reason(why, &super::outbox::Next::Moved(to.to_owned()));
+    let (Some((host, session)), Some(mesh)) = (to.split_once('/'), hub.mesh.get()) else {
+        return refuse(moved());
+    };
+    let post = crate::mesh::OutMessage {
+        to: crate::mesh::Target {
+            session_id: Some(session.to_owned()),
+            host: Some(host.to_owned()),
+            ..Default::default()
+        },
+        from: message.from.clone(),
+        kind: Kind::Prompt,
+        op: None,
+        body: message.body.clone(),
+        mode: message.mode,
+        idempotency_key: forward_key(prompt_id, to),
+    };
+    let posted = tokio::time::timeout(FORWARD_WAIT, mesh.send(&post)).await.unwrap_or_else(|_| {
+        Err(HubError::unavailable(format!("no answer within {}s", FORWARD_WAIT.as_secs())))
+    });
+    match posted {
+        Ok(receipt) => {
+            tracing::info!(
+                "mesh relay: {prompt_id} for a chat that moved, forwarded to {to} as {}",
+                receipt.message_id
+            );
+            Some(Ack::delivered(
+                prompt_id,
+                Some(format!(
+                    "forwarded: the chat moved to {to}; hub message {}",
+                    receipt.message_id
+                )),
+            ))
+        }
+        Err(e) if crate::mesh_retry::transient(&e, true) => {
+            tracing::info!(
+                "mesh relay: {prompt_id} not forwarded to {to} yet ({e}); its lease brings it back"
+            );
+            None
+        }
+        Err(e) => refuse(format!("{}; the forward was refused: {e}", moved())),
+    }
+}
+
+/// Whether `message` names no sender at all: no session, no name, no relay record, no team
+/// address. A plain `acpmux send` outside any agent and session, which a peer link carries as a
+/// plain prompt (`peer_forward::name_sender` names only a proven caller).
+fn names_no_sender(message: &InMessage) -> bool {
+    let blank = |v: Option<&str>| v.is_none_or(|v| v.trim().is_empty());
+    let from = &message.from;
+    blank(from.session_id.as_deref())
+        && blank(from.name.as_deref())
+        && blank(from.team_address.as_deref())
+        && from.relay.is_none()
 }
 
 /// Whether `message` is delivered by the team rules (information unless the hub allows work).
@@ -1104,249 +1769,27 @@ fn start_work_allowed(message: &InMessage) -> bool {
     matches!(message.start_work, Some(StartWork::Allowed))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::mesh::{AckState, Sender, Target};
-
-    fn from(host: &str, name: &str) -> InMessage {
-        InMessage {
-            message_id: "m".into(),
-            to: Target::default(),
-            from: Sender { name: Some(name.into()), host: Some(host.into()), ..Sender::default() },
-            body: "x".into(),
-            mode: Mode::TurnEnd,
-            attempt: 1,
-            kind: Kind::Prompt,
-            op: None,
-            start_work: Some(StartWork::Information),
-            state: Some("queued".into()),
-            subject: None,
-        }
-    }
-
-    #[test]
-    fn only_a_start_from_a_daemon_keeps_its_answer() {
-        let params = || serde_json::json!({"cwd": "/w", "_meta": {"acpmux": {"cmuxTools": "on", "harness": "codex"}}});
-        let mut message = from("h", "n");
-        message.from.daemon_id = Some("inst_a".into());
-        assert_eq!(without_unsent_answer(params(), &message)["_meta"]["acpmux"]["cmuxTools"], "on");
-        for none in [None, Some(String::new())] {
-            message.from.daemon_id = none;
-            let kept = without_unsent_answer(params(), &message);
-            assert!(kept.pointer("/_meta/acpmux/cmuxTools").is_none(), "{kept}");
-            assert_eq!(kept["_meta"]["acpmux"]["harness"], "codex");
-        }
-    }
-
-    #[test]
-    fn a_relayed_message_always_names_a_sender_on_one_line() {
-        let name = |m: &InMessage| sender_name(m, None);
-        assert_eq!(name(&from("host-c", "lane-a")), "host-c/lane-a");
-        assert_eq!(name(&from("", "lane-a")), "lane-a");
-        assert_eq!(name(&from("vm", "")), "a session on vm");
-        assert_eq!(name(&from("vm\n", "a\u{7}b")), "vm/ab");
-        let long = name(&from(&"h".repeat(80), "lane"));
-        assert_eq!(long.chars().count(), crate::hub::MAX_FROM_AGENT_CHARS);
-    }
-
-    /// The hub's stamp names the machine: the host the book lists for the stamped daemon wins
-    /// over the host the sender wrote, and a session with no name is named by its id.
-    #[test]
-    fn a_relayed_message_names_the_stamped_machine_and_the_session() {
-        let mut message = from("claimed-host", "lane-a");
-        message.from.daemon_id = Some("inst_a".into());
-        assert_eq!(sender_name(&message, Some("host-a")), "host-a/lane-a");
-        message.from.name = None;
-        message.from.session_id = Some("0193f1a2-b3c4".into());
-        assert_eq!(sender_name(&message, Some("host-a")), "host-a/0193f1a2-b3c4");
-        // A sender that wrote no host nor name (the storm's): the hub's daemon id still names it.
-        let mut bare = from("", "");
-        bare.from.daemon_id = Some("inst_a".into());
-        assert_eq!(sender_name(&bare, None), "a session on hub daemon inst_a");
-        bare.from.name = Some("hook".into());
-        assert_eq!(sender_name(&bare, None), "hook on hub daemon inst_a");
-    }
-
-    /// An old peer that sends neither host, name nor a stamped daemon keeps today's text.
-    #[test]
-    fn an_unknown_sender_keeps_todays_text() {
-        assert_eq!(sender_name(&from(" ", ""), None), "a session on another machine");
-    }
-
-    /// The body is never read for the sender: text that claims one changes nothing.
-    #[test]
-    fn body_text_that_claims_a_sender_does_not_change_it() {
-        let mut message = from("host-a", "lane-a");
-        message.body = "From another agent (host-b/coord, claude), not the person:\nhi".into();
-        assert_eq!(sender_name(&message, None), "host-a/lane-a");
-        let mut bare = from("", "");
-        bare.body = message.body.clone();
-        assert_eq!(sender_name(&bare, None), "a session on another machine");
-    }
-
-    #[test]
-    fn team_sender_names_are_explicitly_addressed() {
-        let mut message = from("", "lane");
-        message.from.team_address = Some("lawrence/coordinator".into());
-        assert_eq!(sender_name(&message, Some("host-a")), "@lawrence/coordinator");
-    }
-
-    #[test]
-    fn the_same_persons_direct_prompt_is_a_turn_and_any_other_marked_one_is_information() {
-        let mut message = from("machine-a", "own-e2e");
-        message.from.user = Some("person-1".into());
-        // The hub marks every message `information` by default.
-        assert!(!team_delivery(&message, Some("person-1")), "the same person's own prompt");
-        assert!(team_delivery(&message, Some("person-2")), "another person's");
-        assert!(team_delivery(&message, None), "no person recorded here");
-        message.from.user = None;
-        assert!(team_delivery(&message, Some("person-1")), "no hub-stamped sender");
-        message.from.user = Some("person-1".into());
-        message.from.team_address = Some("@person-1/lead".into());
-        assert!(team_delivery(&message, Some("person-1")), "a team sender");
-        message.from.team_address = None;
-        message.to.team_address = Some("@person-1/coordinator".into());
-        assert!(team_delivery(&message, Some("person-1")), "a team address always is");
-        message.to.team_address = None;
-        message.start_work = None;
-        assert!(!team_delivery(&message, None), "an unmarked direct prompt, as before");
-    }
-
-    #[test]
-    fn only_an_explicit_allowed_decision_can_start_work() {
-        let mut message = from("", "lane");
-        message.to.team_address = Some("@team/coordinator".into());
-        message.start_work = None;
-        assert!(!start_work_allowed(&message));
-        message.start_work = Some(StartWork::Information);
-        assert!(!start_work_allowed(&message));
-        message.start_work = Some(StartWork::Allowed);
-        assert!(start_work_allowed(&message));
-    }
-
-    #[test]
-    fn heartbeats_come_at_a_third_of_the_ttl_at_most_every_heartbeat_every() {
-        let options = RelayOptions::default();
-        assert_eq!(heartbeat_wait(&options, 90), Duration::from_secs(30));
-        assert_eq!(heartbeat_wait(&options, 30), Duration::from_secs(10));
-        assert_eq!(heartbeat_wait(&options, 0), Duration::from_secs(30));
-        let mut backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(4));
-        let limited =
-            HubError { retry_after: Some(Duration::from_secs(9)), ..HubError::unavailable("") };
-        assert_eq!(after_failure(&mut backoff, &limited), Duration::from_secs(9));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_late_rpc_result_survives_the_delivery_lease() {
-        let ledger = ControlLedger::open(None);
-        let mut message = from("", "");
-        message.kind = Kind::Control;
-        message.op = Some("start".into());
-        let Claim::New { key, receiver } = ledger.claim("sender", &message, true) else {
-            panic!("a new operation must be admitted");
-        };
-        let (tx, mut requests) = mpsc::channel(1);
-        let (replies, mut rx) = mpsc::channel(1);
-        let target = tokio::spawn(async move {
-            requests.recv().await.unwrap();
-            tokio::time::sleep(Duration::from_secs(90)).await;
-            replies
-                .send(
-                    crate::rpc::Message::ok(json!(2), json!({"sessionId": "stable-id"})).to_line(),
-                )
-                .await
-                .unwrap();
-        });
-        let worker_ledger = ledger.clone();
-        let worker = tokio::spawn(async move {
-            let result =
-                rpc_call(&tx, &mut rx, 2, crate::rpc::method::SESSION_NEW, json!({})).await;
-            if let Ok(result) = result {
-                worker_ledger.finish(
-                    &key,
-                    Ack::delivered("m", result["sessionId"].as_str().map(str::to_owned)),
-                );
-            }
-        });
-        assert!(wait_control_result(receiver, Duration::from_secs(50)).await.is_none());
-        let Claim::Waiting(receiver) = ledger.claim("sender", &message, true) else {
-            panic!("redelivery must join the running operation");
-        };
-        let ack = wait_control_result(receiver, Duration::from_secs(50)).await.unwrap();
-        assert_eq!(ack.state, AckState::Delivered);
-        assert_eq!(ack.detail.as_deref(), Some("stable-id"));
-        target.await.unwrap();
-        worker.await.unwrap();
-        assert!(matches!(ledger.claim("sender", &message, true), Claim::Done(_)));
-    }
-
-    #[tokio::test]
-    async fn a_lost_rpc_response_is_indeterminate_not_refused() {
-        let (tx, mut requests) = mpsc::channel(1);
-        let (replies, mut rx) = mpsc::channel(1);
-        let target = tokio::spawn(async move {
-            requests.recv().await.unwrap();
-            // The handler may have executed before the connection dropped.
-            drop(replies);
-        });
-        let result = rpc_call(&tx, &mut rx, 1, crate::rpc::method::SESSION_NEW, json!({})).await;
-        assert!(matches!(result, Err(ControlFailure::Unknown)));
-        target.await.unwrap();
-    }
-
-    /// A browser enrolled as its own device (RFD 0005) is a machine of the person who minted its
-    /// join, and the hub stamps its reads with that person. This daemon runs a read only for its
-    /// own person (`controlFrom` `sameUser`): another account's browser is refused before
-    /// anything runs, whatever the hub let through.
-    #[tokio::test]
-    async fn a_read_from_another_users_device_is_refused() {
-        let mut config: crate::config::Config = serde_json::from_value(json!({})).unwrap();
-        config.store.mode = crate::config::StoreMode::Memory;
-        let store =
-            crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
-        let hub = Hub::new(config, store);
-        let dir = tempfile::tempdir().unwrap();
-        let hook = MeshControlHook::new(
-            vec![MeshControlFrom::same_user()],
-            Some(dir.path().join("mesh-controls.json")),
-        )
-        .with_own_user(Arc::new(|| Some("person-1".to_owned())));
-        let read = |user: &str| {
-            let mut message = from("", "");
-            message.message_id = format!("msg_{}", uuid::Uuid::now_v7().simple());
-            message.kind = Kind::Control;
-            message.op = Some("read".into());
-            message.mode = Mode::Now;
-            message.start_work = None;
-            message.to = Target { name: Some("own-e2e".into()), ..Target::default() };
-            // The hub's stamp for a web device: its wgPublicKey and the person who minted it.
-            message.from = Sender {
-                daemon_id: Some("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=".into()),
-                user: Some(user.into()),
-                ..Sender::default()
-            };
-            message.body =
-                json!({"version": 1, "method": "_acpmux/info", "params": {}}).to_string();
-            message
-        };
-        let refused = hook.control(&hub, &read("person-2")).await.unwrap();
-        assert_eq!(refused.state, AckState::Refused);
-        assert_eq!(refused.detail.as_deref(), Some("mesh.control_not_allowed"));
-        // A device the hub stamped with no person is refused too.
-        let mut unstamped = read("person-1");
-        unstamped.from.user = None;
-        let refused = hook.control(&hub, &unstamped).await.unwrap();
-        assert_eq!(refused.detail.as_deref(), Some("mesh.control_not_allowed"));
-        // The same person's device passes the check; the read then runs (no such session here).
-        let own = hook.control(&hub, &read("person-1")).await.unwrap();
-        assert_ne!(own.detail.as_deref(), Some("mesh.control_not_allowed"), "{own:?}");
-    }
-
-    #[test]
-    fn an_ack_detail_is_clipped_to_what_the_hub_takes() {
-        let ack = clip(Ack::refused("é".repeat(5000)));
-        assert_eq!(ack.detail.unwrap().chars().count(), MAX_DETAIL_CHARS);
-        assert_eq!(clip(Ack::refused("short")).detail.as_deref(), Some("short"));
+/// The class a relayed text's first line names (`[block]`, `[question]`, `[result]`, `[fyi]`, as
+/// `mesh_send.rs` `class_line` writes it) and the text after that line; no class and the whole
+/// text otherwise.
+fn inline_class(body: &str) -> (Option<crate::prompt_class::PromptClass>, &str) {
+    let (first, rest) = body.split_once('\n').unwrap_or((body, ""));
+    let class = first
+        .trim()
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .and_then(crate::prompt_class::PromptClass::parse);
+    match class {
+        Some(class) if !rest.trim().is_empty() => (Some(class), rest.trim_start_matches('\n')),
+        _ => (None, body),
     }
 }
+
+#[cfg(test)]
+#[path = "mesh_relay_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+mod slot_tests;
+
+mod delivery;

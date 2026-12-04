@@ -6,16 +6,15 @@ import CmuxNextDesign
 /// primary Chief. The switch is on and fixed for the primary one (another Chief is made primary
 /// instead); on another Chief, a click makes it primary through ``HomeChiefSettingsView/onMakePrimary``.
 extension HomeChiefSettingsView {
-    func addPrimaryRow() {
+    func addPrimaryRow(to group: HomeChiefFormGroup) {
         primaryBox.target = self
         primaryBox.action = #selector(primaryClicked)
         primaryBox.controlSize = .small
         primaryBox.setAccessibilityIdentifier("cmux.home.chief.primary")
         primaryBox.setAccessibilityLabel(HomeEngineStrings.primaryRow)
-        primaryNote.preferredMaxLayoutWidth = Self.width - 2 * Self.inset
-        addFullWidth(primaryRowView)
-        addFullWidth(primaryNote)
-        gap(after: primaryNote)
+        // Its row only: what Primary means is the switch's tooltip, not a paragraph under it.
+        primaryBox.toolTip = HomeEngineStrings.primaryNote
+        group.add(primaryRowView)
         setPrimary(nil)
     }
 
@@ -38,14 +37,13 @@ extension HomeChiefSettingsView {
         }
     }
 
-    /// Shows whether this Chief is primary; nil hides the row (a Chief with no account record).
+    /// Shows whether this Chief is primary; nil hides the row (a Chief with no account record). Rust's `chief_settings.primaryRow`.
     public func setPrimary(_ isPrimary: Bool?) {
-        let hidden = isPrimary == nil
-        let changed = primaryRowView.isHidden != hidden || (primaryBox.state == .on) != (isPrimary == true)
-        primaryRowView.isHidden = hidden
-        primaryNote.isHidden = hidden
-        primaryBox.state = isPrimary == true ? .on : .off
-        primaryBox.isEnabled = isPrimary == false
+        let row = HomeChiefCardRules.primaryRow(isPrimary)
+        let changed = primaryRowView.isHidden != row.hidden || (primaryBox.state == .on) != row.on
+        primaryRowView.isHidden = row.hidden
+        primaryBox.state = row.on ? .on : .off
+        primaryBox.isEnabled = row.enabled
         if changed { onResize() }
     }
 

@@ -30,11 +30,18 @@ public final class MacFilterMemo {
         public var connection: [String: MacConnection]
         public var linkStatus: [String: String]
         public var live: Bool
+        /// The last failed try at each Mac and whether this iPhone is offline: with `connection`,
+        /// each row's dot (``MacReachability/resolve(mac:connection:failure:live:phoneOffline:)``).
+        public var failure: [String: MacLinkFailure] = [:]
+        public var phoneOffline = false
         public var minute: Int
 
         public init(macs: [MacDevice], accountMacs: [MacDevice]? = nil, connection: [String: MacConnection],
-                    linkStatus: [String: String], live: Bool, now: Date = Date()) {
+                    linkStatus: [String: String], live: Bool, now: Date = Date(),
+                    failure: [String: MacLinkFailure] = [:], phoneOffline: Bool = false) {
             self.macs = macs
+            self.failure = failure
+            self.phoneOffline = phoneOffline
             self.accountMacs = accountMacs ?? macs
             self.connection = connection
             self.linkStatus = linkStatus
@@ -46,6 +53,7 @@ public final class MacFilterMemo {
         public static func == (lhs: Input, rhs: Input) -> Bool {
             lhs.macs == rhs.macs && lhs.accountMacs == rhs.accountMacs && lhs.connection == rhs.connection
                 && lhs.linkStatus == rhs.linkStatus && lhs.live == rhs.live && lhs.minute == rhs.minute
+                && lhs.failure == rhs.failure && lhs.phoneOffline == rhs.phoneOffline
         }
     }
 

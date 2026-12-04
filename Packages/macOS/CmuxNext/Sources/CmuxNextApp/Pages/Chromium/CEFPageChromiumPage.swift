@@ -19,10 +19,7 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
     private var crashWatch: Task<Void, Never>?
     private var closed = false
 
-    init(tab: CEFTab, pageID: String) {
-        self.tab = tab
-        self.pageID = pageID
-    }
+    init(tab: CEFTab, pageID: String) { self.tab = tab; self.pageID = pageID }
 
     var contentView: NSView { tab.contentView }
 
@@ -34,12 +31,14 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
 
     /// The tab's page window clip (`CEFTab.pageWindowClip`, window coordinates).
     var windowClip: CGPath? { tab.pageWindowClip }
+    /// The tab's page shows in a `CALayerHost` in the window's tree (`CEFTab.pageDrawsInHostLayer`).
+    var drawsInHostLayer: Bool { tab.pageDrawsInHostLayer }
+    /// The tab's frames reach its window where its view is (`CEFTab.pageDrawsInWindow`).
+    var drawsInWindow: Bool { tab.pageDrawsInWindow }
     var dockedDevTools: (page: CGRect, devTools: CGRect)? { tab.dockedDevToolsFrames }
     func devToolsImage() async -> CGImage? { try? await tab.devToolsSnapshot() }
 
-    var onEvent: ((PageChromiumEvent) -> Void)? {
-        didSet { listen() }
-    }
+    var onEvent: ((PageChromiumEvent) -> Void)? { didSet { listen() } }
 
     var resources: (@MainActor (URL, String?) async -> PageChromiumResponse)? {
         didSet {
@@ -66,7 +65,7 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
                            onEnd: { [weak self] in self?.renderEnded() })
         tab.pageFilesDragged = { [weak self] urls in self?.onEvent?(.filesDragged(urls)) }
         tab.pageDragEnded = { [weak self] dropped in self?.onEvent?(.dragEnded(dropped: dropped)) }
-        tab.pageUserInput = { [weak self] uptime in self?.onEvent?(.userInput(uptime)) }
+        tab.pageUserInput = { [weak self] uptime, press in self?.onEvent?(.userInput(uptime, press: press)) }
         tab.pagePasted = { [weak self] in self?.onEvent?(.pasted) }
         guard crashWatch == nil else { return }
         let tab = tab
@@ -155,6 +154,11 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
                 request.target.isEditable, link: request.target.linkURL) { request.complete(nil) }))
         case .notice(let text):
             logger.info("page \(self.pageID, privacy: .public) notice: \(text, privacy: .public)")
+        case .devTools(let command):
+            // A cmux page is no browser tab the palette's actions name: its DevTools divider moves its own tools.
+            if let placement = command.placement { (tab as? any BrowserDevToolsHosting)?.performDevTools(placement) }
+        case .goToHistoryEntry(let offset):
+            (tab as? any BrowserBackForwardListing)?.goToEntry(offset: offset)
         default:
             break
         }

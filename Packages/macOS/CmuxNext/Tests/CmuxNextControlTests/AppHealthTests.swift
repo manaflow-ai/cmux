@@ -43,7 +43,15 @@ struct AppHealthTests {
         health.beat("page:1")
         try await clock.waitForSleeper()
         clock.advance(by: .seconds(10)) // slow at 5 s, stuck at 10 s
-        let first = await repairs.next()
+        var first = await repairs.next()
+        if first?.action == .probePage {
+            // The model asks first; this host "answers" without a beat, so the reload is due once
+            // the probe's 2 s (PAGE_PROBE_MS) end. An answer that beats is the page feed's (no reload).
+            #expect(first?.attempt == 0 && first?.id == "page:1")
+            try await clock.waitForSleeper()
+            clock.advance(by: .seconds(2))
+            first = await repairs.next()
+        }
         #expect(first?.action == .reloadPage && first?.id == "page:1")
         await Self.snapshot(of: health) { Self.state($0, "page:1") == "repairing" }
         try await clock.waitForSleeper()

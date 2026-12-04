@@ -36,25 +36,40 @@ public final class MenuTextSize {
         }
     }
 
-    /// The menu font's point size at `scale` over the system's `base`: half points, as chrome text rounds.
+    /// The menu font's point size at `scale` over the system's `base`: half points, as chrome text rounds
+    /// (cmux-design-core `menu.textSize`).
     public static func size(base: CGFloat, scale: CGFloat) -> CGFloat {
-        (base * scale * 2).rounded() / 2
+        DesignCore.value("menu.textSize", SizeRequest(base: Double(base), scale: Double(scale)), else: base)
     }
 
     private func size(_ menu: NSMenu) {
-        if let main = mainMenu(), Self.root(of: menu) === main { return }
         let base = NSFont.menuFont(ofSize: 0).pointSize
-        let scale = scale()
-        if abs(scale - 1) < 0.001 {
-            guard sized.contains(menu) else { return }
+        let request = ActionRequest(base: Double(base), scale: Double(scale()), current: menu.font.map { Double($0.pointSize) },
+                                    inMenuBar: mainMenu().map { Self.root(of: menu) === $0 } ?? false,
+                                    wasSized: sized.contains(menu))
+        let action = DesignCore.value("menu.textSizeAction", request, else: Action(action: "keep", pointSize: nil))
+        guard let points = action.pointSize else { return }
+        switch action.action {
+        case "set":
+            menu.font = NSFont.menuFont(ofSize: points)
+            sized.add(menu)
+        case "restore":
             sized.remove(menu)
-            menu.font = NSFont.menuFont(ofSize: base)
-            return
+            menu.font = NSFont.menuFont(ofSize: points)
+        default: break
         }
-        let points = Self.size(base: base, scale: scale)
-        guard menu.font?.pointSize != points else { return }
-        menu.font = NSFont.menuFont(ofSize: points)
-        sized.add(menu)
+    }
+
+    private nonisolated struct SizeRequest: Encodable { let base, scale: Double }
+    private nonisolated struct ActionRequest: Encodable {
+        let base, scale: Double
+        let current: Double?
+        let inMenuBar, wasSized: Bool
+    }
+    /// `{"action": "keep" | "set" | "restore", "pointSize"?}`.
+    private nonisolated struct Action: Decodable {
+        let action: String
+        let pointSize: CGFloat?
     }
 
     private static func root(of menu: NSMenu) -> NSMenu {

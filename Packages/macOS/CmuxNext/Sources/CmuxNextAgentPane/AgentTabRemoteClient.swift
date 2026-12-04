@@ -78,6 +78,10 @@ public nonisolated struct AgentTabRemoteClient: AgentSessionRemoteClient {
 
     public func view(_ visible: Bool) async throws { _ = try await mapped { try await client.view(visible); return Data() } }
 
+    public func view(_ visible: Bool, attending: Bool?, seenSeq: UInt64?) async throws {
+        _ = try await mapped { try await client.view(visible, attending: attending, seenSeq: seenSeq); return Data() }
+    }
+
     public func setModel(_ modelId: String) async throws -> Data { try await mapped { try await client.setModel(modelId) } }
 
     public func setMode(_ modeId: String) async throws -> Data { try await mapped { try await client.setMode(modeId) } }
@@ -104,6 +108,21 @@ public nonisolated struct AgentTabRemoteClient: AgentSessionRemoteClient {
 
     public func btw(_ question: String) async throws -> Data { try await mapped { try await client.btw(question) } }
 
+    /// An observation never forks.
+    public func servesFork() async -> Bool {
+        guard mode != .observe else { return false }
+        return await client.servesFork()
+    }
+
+    public func servesLiveFork() async -> Bool {
+        guard mode != .observe else { return false }
+        return await client.servesLiveFork()
+    }
+
+    public func fork(throughSeq: Int?) async throws -> Data {
+        try await mapped { try await client.fork(throughSeq: throughSeq).data }
+    }
+
     /// An observation never opens a side chat.
     public func servesSide() async -> Bool {
         guard mode != .observe else { return false }
@@ -115,6 +134,15 @@ public nonisolated struct AgentTabRemoteClient: AgentSessionRemoteClient {
     }
 
     public func close() async { await client.close() }
+
+    /// An observation hears no call (the daemon sends none to a read-only attachment) and answers none.
+    public func hostReply(callID: UInt64, result: Data?, errorCode: String?, errorMessage: String?) async throws {
+        guard mode != .observe else { return }
+        _ = try await mapped {
+            try await client.hostReply(callID: callID, result: result, errorCode: errorCode, errorMessage: errorMessage)
+            return Data()
+        }
+    }
 
     /// A daemon push as the pane's event: the record or request object, or the close reason.
     static func event(_ name: String, _ line: Data) -> AgentSessionRemoteEvent {
@@ -129,16 +157,28 @@ public nonisolated struct AgentTabRemoteClient: AgentSessionRemoteClient {
         case "agent-session-permission": return .permission(member("request"))
         case "agent-session-changed": return .changed(member("change"))
         case "agent-session-presence": return .presence(member("presence"))
+        case "agent-session-host-call": return .hostCall(member("call"))
         default: return .closed(object["reason"] as? String ?? "closed")
         }
     }
 
     /// The daemon's refusal as the pane's error (its `agent_session.*` code reaches the page).
+    /// Transient link-down and timeout errors map to `native.not_connected` / `native.timed_out` so
+    /// the page keeps its drawn kept/saved tail instead of treating a paused machine as unsupported.
     public func mapped(_ work: () async throws -> Data) async throws -> Data {
         do {
             return try await work()
         } catch let error as AgentSessionAttachError {
             throw AgentSessionRemoteError(code: error.code, message: error.message)
+        } catch let error as DaemonError {
+            switch error {
+            case .notConnected, .connectionClosed, .daemonShutdown, .connectFailed:
+                throw AgentSessionRemoteError(code: "native.not_connected", message: error.description)
+            case .timedOut:
+                throw AgentSessionRemoteError(code: "native.timed_out", message: error.description)
+            default:
+                throw error
+            }
         }
     }
 }

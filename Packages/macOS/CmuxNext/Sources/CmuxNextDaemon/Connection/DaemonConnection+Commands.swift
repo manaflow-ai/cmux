@@ -52,9 +52,9 @@ extension DaemonConnection {
     @discardableResult
     public func setWorkspaceMetadata(_ key: WorkspaceKey, color: FieldUpdate<String> = .unchanged, icon: FieldUpdate<String> = .unchanged,
                                      title: FieldUpdate<String> = .unchanged, pinned: Bool? = nil,
-                                     markedUnread: Bool? = nil) async throws -> WorkspaceMetadataResult {
+                                     markedUnread: Bool? = nil, keepAwake: Bool? = nil) async throws -> WorkspaceMetadataResult {
         try await request(SetWorkspaceMetadataRequest(workspace: .key(key), color: color, icon: icon, title: title, pinned: pinned,
-                                                      markedUnread: markedUnread, mutation: mutation()))
+                                                      markedUnread: markedUnread, keepAwake: keepAwake, mutation: mutation()))
     }
 
     /// Closes a workspace. `endTerminals` also ends, in the same daemon
@@ -426,6 +426,12 @@ extension DaemonConnection {
 
     public func notificationLedger(limit: Int? = nil) async throws -> [ListNotificationsRequest.Entry] {
         try await requestNew(ListNotificationsRequest(limit: limit)).notifications
+    }
+
+    /// Records what the app did with a notice's banner (`shown` or `suppressed`, and why), which
+    /// `list-notifications` returns as the row's `delivery` (`notification-ack-v1`).
+    public func recordNotificationDelivery(_ notification: NotificationID, desktop: String, reason: String?) async throws {
+        _ = try await requestNew(RecordNotificationDeliveryRequest(notification: notification, desktop: desktop, reason: reason))
     }
 
     /// Hands the session off (the daemon exits). With `endTerminals`

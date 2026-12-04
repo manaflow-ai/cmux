@@ -139,11 +139,9 @@ import Testing
 
 /// The key row: classic cmux iOS's keys in its default order.
 @Suite struct TerminalKeyRowTests {
-    @Test func theRowIsClassicsOrderWithTheArrowsBeforeTheAgents() {
-        // Leo, 2026-11-21: arrows "left of the weird claude/codex/ollama ... buttons".
-        #expect(Array(KeyBarKey.row.prefix(17)) == [
+    @Test func theRowIsClassicsOrder() {
+        #expect(Array(KeyBarKey.row.prefix(10)) == [
             .control, .alternate, .command, .shift, .paste, .tab, .escape, .returnKey, .chord("c"), .chord("d"),
-            .up, .down, .left, .right, .launcher(.claude), .launcher(.codex), .launcher(.ollama),
         ])
         #expect(Array(KeyBarKey.row.suffix(3)) == [.zoomOut, .zoomIn, .hideChrome])
         #expect(Set(KeyBarKey.row).count == KeyBarKey.row.count)
@@ -153,20 +151,6 @@ import Testing
         #expect(KeyBarKey.control.label == "⌃")
     }
 
-    @Test func everyLayoutHasEveryKeyOnceAndTheArrowsBeforeTheAgents() {
-        let reference = Set(KeyBarLayout.standard.scroller)
-        for layout in KeyBarLayout.allCases {
-            let row = layout.scroller
-            #expect(Set(row) == reference, "\(layout)")
-            #expect(row.count == reference.count, "\(layout)")
-            #expect(row.last == .hideChrome)
-            let lastArrow = row.lastIndex { KeyBarKey.arrows.contains($0) }
-            let firstAgent = row.firstIndex { if case .launcher = $0 { true } else { false } }
-            #expect(lastArrow! < firstAgent!, "\(layout)")
-        }
-        #expect(KeyBarLayout.standard == .arrowsBeforeAgents)
-    }
-
     @Test func launchersTypeClassicsCommands() {
         #expect(KeyBarLauncher.claude.command == "claude --dangerously-skip-permissions")
         #expect(KeyBarLauncher.claude.pressesReturn)
@@ -174,15 +158,6 @@ import Testing
         // Ollama waits for the model name.
         #expect(KeyBarLauncher.ollama.command == "ollama run ")
         #expect(!KeyBarLauncher.ollama.pressesReturn)
-    }
-
-    @Test func keysFadeAtThePinnedKeysOnlyOnceScrolled() {
-        let fade = KeyRowFade()
-        #expect(fade.leadingEdgeAlpha(scrolled: 0) == 1)
-        #expect(fade.leadingEdgeAlpha(scrolled: 12) == 0.5)
-        #expect(fade.leadingEdgeAlpha(scrolled: 200) == 0)
-        // Rubber-band past the start: still no fade.
-        #expect(fade.leadingEdgeAlpha(scrolled: -30) == 1)
     }
 
     @Test func zoomStepsOnePointWithinTheSettingsRange() {
@@ -245,7 +220,9 @@ import Testing
         let line: CGFloat = 20.29
         // SF body: 20.29 + 2 x (3 + 6) = 38.3 -> the 40 pt circles win.
         #expect(metrics.restingComposerHeight(lineHeight: line) == 40)
+        // The key row shows keyboard up or down (classic), so it is counted either way.
         #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility()) == CGFloat(28 + 8 + 40))
+        #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(softKeyboard: .shown)) == CGFloat(28 + 8 + 40))
         #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(composerPresented: false)) == 28)
         #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(chromeHidden: true)) == 0)
         // Larger text: taller, but still fixed for that size.

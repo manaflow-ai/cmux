@@ -72,6 +72,8 @@ final class HomeProjection: @preconcurrency ChatIntents {
     // morph and the bubbles are MessagesLab's.
     /// The "+" button.
     var onPickAttachments: () -> Void = {}
+    /// The "+" button's menu, shown at the button (`anchor`); nil: the "+" opens the file picker.
+    var onPlusMenu: ((NSView) -> Void)?
     /// A paste or a drop; true when taken.
     var onAttachmentPasteboard: (NSPasteboard) -> Bool = { _ in false }
     /// The words beside the attachments a taken paste carries; nil when none.
@@ -98,6 +100,10 @@ final class HomeProjection: @preconcurrency ChatIntents {
     /// Retry a committed person message in a Chief conversation. The app
     /// forwards this canonical owner message id to `chief.retry`.
     var onChiefRetry: ((MessageID) -> Void)?
+    /// Sign in on a signed-out Chief's failed-turn card: the host runs the agent's own login (a
+    /// terminal tab with `claude auth login` typed and run), given the agent the failure names
+    /// (`turn failed on claude`, else "claude"). Nil: the card offers no Sign in.
+    var onChiefSignIn: ((String) -> Void)? { didSet { refreshTurnFailureStates() } }
     /// My Chief-chat messages deleted here whose retraction the owner has not refused (#36019): shown
     /// as retracted from the click on, so the row leaves at once and no rebuild brings it back.
     var deleting: Set<MessageID> = []
@@ -874,6 +880,9 @@ final class HomeProjection: @preconcurrency ChatIntents {
     }
 
     func pickAttachments() { onPickAttachments() }
+    func plusClicked(anchor: NSView) {
+        if let onPlusMenu { onPlusMenu(anchor) } else { onPickAttachments() }
+    }
     func takeAttachments(from pasteboard: NSPasteboard) -> Bool { onAttachmentPasteboard(pasteboard) }
     func acceptsAttachments(from pasteboard: NSPasteboard) -> Bool { acceptsAttachmentDrag(pasteboard) }
     func attachmentPasteText(from pasteboard: NSPasteboard) -> String? { onAttachmentPasteText(pasteboard) }

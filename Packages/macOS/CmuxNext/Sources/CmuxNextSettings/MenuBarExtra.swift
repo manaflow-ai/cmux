@@ -5,9 +5,11 @@ import CmuxNextDesign
 
 /// The cmux item in the macOS menu bar (`app.showMenuBarIcon`, on by default; user 2026-10-27,
 /// after Raycast's): a template cmux icon, with a dot while an agent acts through Computer Use
-/// (``computerUseActive``), whose menu (``MenuBarMenuSpec``) shows Computer Use, the
-/// Unread and Running chats, opens cmux, shows the account and the agents that work or wait, and
-/// offers help, cmux's community, updates, logs and Quit. Every fixed row runs a registry action.
+/// (``computerUseActive``), whose menu (``MenuBarMenuSpec``) shows the Unread and Running chats,
+/// opens cmux, shows the account and the agents that work or wait, and offers help, cmux's
+/// community, updates, logs and Quit. Active Computer Use controls live exclusively in the
+/// dedicated ``ComputerUseStatusItem`` so Computer Use never appears in two menu bars at once.
+/// Every fixed row runs a registry action.
 ///
 /// The menu is built as it opens (`menuNeedsUpdate`) from ``MenuBarExtraHost``, so nothing is read
 /// or observed while it is closed. The App's services own one; it shows while the setting is on.
@@ -20,17 +22,18 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
     private let badgedIcon: NSImage?
     private weak var host: (any MenuBarExtraHost)?
     private var item: NSStatusItem?
+    /// Dedicated Computer Use status item shown while an agent session is active.
+    private var computerUseItem: ComputerUseStatusItem?
     private var following: Task<Void, Never>?
     /// The chat rows' target (a row holds it weakly).
     private lazy var commands = MenuBarCommandTarget { [weak self] command in self?.run(command) }
-    /// The open menu (its Computer Use row follows the worker's sessions), nil while closed.
-    private weak var openMenu: NSMenu?
     /// An agent acts through Computer Use now (it acted within the last 2 s): the icon shows its dot.
     /// Set by the App from the daemon's `computer-use-activity`; swapping the image is the whole cost.
     public var computerUseActive = false {
         didSet {
             guard computerUseActive != oldValue else { return }
             applyIcon()
+            computerUseItem?.sync(active: computerUseActive)
         }
     }
     /// What keeps the Mac awake now, nil while nothing does: `KeepAwakeService` sets it each time its
@@ -52,6 +55,9 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
         badgedIcon?.isTemplate = true
         badgedIcon?.accessibilityDescription = MenuBarExtraStrings.computerUseActive(NSRunningApplication.current.localizedName ?? "cmux")
         super.init()
+        computerUseItem = ComputerUseStatusItem(registry: registry, icon: MenuBarIcon().computerUseImage(), host: host) { [weak self] in
+            self?.floatingPreview
+        }
     }
 
     /// The image the item shows now: the dot while an agent acts.
@@ -61,12 +67,30 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
         item?.button?.image = currentIcon
     }
 
-    /// The worker's sessions changed: an open menu's Computer Use row shows them in place (no row
-    /// moves); a closed menu reads them when it opens.
+    /// The worker's sessions changed: updates the dedicated Computer Use menu bar item.
     public func computerUseSessionsChanged() {
-        guard let menu = openMenu, let host, host.menuBarComputerUseAvailable else { return }
-        MenuBarMenuBuilder(registry: registry).updateComputerUse(in: menu, MenuBarMenuState.ComputerUse(sessions: host.menuBarComputerUseSessions),
-                                                                 commands: commands)
+        computerUseItem?.sync(active: computerUseActive)
+    }
+
+    /// Whether the dedicated Computer Use menu bar item is currently shown.
+    internal var isComputerUseShown: Bool { computerUseItem?.isShown ?? false }
+
+    /// The floating Computer Use preview's Show/Hide row (`computerUse.floatingPreview`, prototype),
+    /// installed by the panel's owner when it starts following (`ComputerUseFloatingPreview`); nil
+    /// shows no row.
+    public var floatingPreview: FloatingPreview?
+
+    /// What the menu reads and runs for the floating Computer Use preview.
+    public struct FloatingPreview {
+        /// Nil while `computerUse.floatingPreview` is off (no row), else whether the panel shows now.
+        public var shown: @MainActor () -> Bool?
+        /// Shows or hides the panel (the row's Show or Hide Floating Preview).
+        public var setShown: @MainActor (Bool) -> Void
+
+        public init(shown: @escaping @MainActor () -> Bool?, setShown: @escaping @MainActor (Bool) -> Void) {
+            self.shown = shown
+            self.setShown = setShown
+        }
     }
 
     /// The item is in the menu bar.
@@ -121,10 +145,6 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
                                                     extensionRows: host?.menuBarExtensionRows() ?? [])
     }
 
-    public func menuWillOpen(_ menu: NSMenu) { openMenu = menu }
-
-    public func menuDidClose(_ menu: NSMenu) { openMenu = nil }
-
     /// A chat row opens its chat in front.
     private func run(_ command: MenuBarMenuSpec.Command) {
         guard let host else { return }
@@ -136,6 +156,8 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
             host.menuBarResumeComputerUse(session)
         case .computerUseShowCursor(let session):
             host.menuBarShowComputerUseCursor(session)
+        case .computerUseFloatingPreview(let shown):
+            floatingPreview?.setShown(shown)
         }
     }
 
@@ -145,8 +167,8 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
         return MenuBarMenuState(account: host.menuBarAccount, agentsWorking: host.menuBarAgentsWorking,
                                 agentsNeedingInput: host.menuBarAgentsNeedingInput, updateReady: host.menuBarUpdateReady,
                                 showsGlobalKey: host.menuBarShowsGlobalKey,
-                                computerUse: host.menuBarComputerUseAvailable ? .init(sessions: host.menuBarComputerUseSessions) : nil,
+                                computerUse: nil,
                                 unread: .init(host.menuBarUnread), running: .init(host.menuBarRunning),
-                                keepingAwake: keepingAwake)
+                                keepingAwake: keepingAwake, signInBackend: host.menuBarSignInBackend)
     }
 }

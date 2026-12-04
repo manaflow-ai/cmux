@@ -16,7 +16,7 @@ on:
           - focused
           - full
       test_filter:
-        description: "Rust test-name substring; use chatmux_relay for the relay package"
+        description: "Rust test-name substring; use chatmux_relay for the relay package, windows for the Windows job alone"
         required: false
         default: ""
         type: string
@@ -24,6 +24,11 @@ on:
         description: "Unique caller token used to find this run"
         required: true
         type: string
+      fail_fast:
+        description: "Cancel the rest of the run once a job fails, in either mode (false runs every job to its end)"
+        required: false
+        default: true
+        type: boolean
 
 concurrency:
   # Every caller waits for one exact commit. A newer request must not cancel it.
@@ -32,10 +37,12 @@ concurrency:
 
 permissions:
   contents: read
+  # The fail-fast steps cancel their own run (POST .../actions/runs/ID/cancel).
+  actions: write
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # libghostty-vt always builds from the ghostty-next gitlink: an empty
   # value overrides any runner-level CMUX_GHOSTTY_SRC (build.rs treats it
   # as unset).
@@ -49,7 +56,7 @@ env:
 jobs:
   validate-inputs:
     name: validate exact commit request
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04') || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
     steps:
       - name: Validate dispatch inputs
@@ -97,10 +104,10 @@ jobs:
       GHOSTTY_ZIG_SOURCE: ghostty-next
     name: Rust MSRV (1.91)
     needs: validate-inputs
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04') || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
@@ -116,8 +123,13 @@ jobs:
 
       - name: Install Linux build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang libclang-dev pkg-config
+          # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
+          if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
+            echo "clang libclang-dev pkg-config: already installed"
+          else
+            sudo apt-get update
+            sudo apt-get install -y clang libclang-dev pkg-config
+          fi
 
       - name: Install zig
         run: ./scripts/install-zig-ci.sh
@@ -146,24 +158,47 @@ jobs:
       - name: Cache cargo build
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
+          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
+          add-rust-environment-hash-key: false
           cache-bin: false
           # Only feat-cmux-next dispatches save: a dispatch on another branch never restores
           # its own save, so it would only push useful entries out of the cache store.
           save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
           workspaces: cmux-tui -> target
-          key: rust-1.91.0
+          key: rust-1.91.0-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
 
       - name: cargo check with MSRV
         working-directory: cmux-tui
-        run: cargo +1.91.0 check --workspace --locked
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo +1.91.0 check --workspace --locked
+
+      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
 
   web-frontend:
     needs: validate-inputs
     if: inputs.mode == 'full'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04') || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
@@ -173,11 +208,28 @@ jobs:
           EXACT_COMMIT: ${{ inputs.commit }}
         run: test "$(git rev-parse HEAD)" = "$EXACT_COMMIT"
 
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
+          sparse-checkout-cone-mode: false
+      - name: Restore pinned Node from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version)" || true
+
       - name: Set up Node.js
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           # `vp check` and Vitest 5 need Node ^22.18 or ^24.11.
-          node-version: "24.22.1"
+          node-version-file: .build/node-pin/.node-version
           cache: npm
           cache-dependency-path: |
             cmux-tui/bindings/typescript/package-lock.json
@@ -196,6 +248,25 @@ jobs:
           npm run check
           npm run build
 
+      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
+
   go-pane:
     # The Go pane-protocol SDK (cmux-tui/bindings/go-pane) and its generator
     # (cmux-tui/bindings/codegen/pane). The steps run only when the commit
@@ -203,16 +274,13 @@ jobs:
     # the default branch; otherwise the job passes without work.
     name: Go pane SDK
     needs: validate-inputs
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04') || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
-          # Full commit history without blobs, for the merge base below.
-          fetch-depth: 0
-          filter: blob:none
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
           sparse-checkout: |
             /*
@@ -229,6 +297,11 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         shell: bash
         run: |
+          # The merge base needs this commit's and the default branch's history: fetch just
+          # those two, without blobs or tags. fetch-depth: 0 fetched every branch and tag
+          # (44,922 refs), 210 s of a 4-minute job (job 141028508422).
+          git -c protocol.version=2 fetch --quiet --no-tags --no-recurse-submodules --filter=blob:none --unshallow \
+            origin "+refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH" "$(git rev-parse HEAD)"
           base="$(git merge-base HEAD "origin/$DEFAULT_BRANCH")"
           changed="$(git diff --name-only "$base" HEAD -- \
             cmux-tui/bindings/go-pane \
@@ -262,6 +335,25 @@ jobs:
           PYTHONPATH: cmux-tui/bindings
         run: python3 -m unittest discover -s cmux-tui/bindings/codegen/pane/tests -v
 
+      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
+
   lint:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
@@ -278,9 +370,9 @@ jobs:
             # fork path on the public 4-vCPU fallback, while trusted repository
             # runs use the available 32-vCPU Blacksmith lane. Honor a repository
             # override only when it names another 32-vCPU lane.
-            runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04') || 'cmux-linux' }}
+            runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
@@ -304,7 +396,7 @@ jobs:
           base=()
           if merge_base="$(gh api "repos/$GITHUB_REPOSITORY/compare/feat-cmux-next...$EXACT_COMMIT" --jq .merge_base_commit.sha 2>/dev/null)" \
             && [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]] \
-            && git fetch --quiet --no-tags --depth=1 origin "$merge_base"; then
+            && git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "$merge_base"; then
             base=(--base "$merge_base")
           fi
           # Exit 1 is a god file (warn-only while CMUX_NEXT_STYLE_GUARDS is warn); any other code is a broken check.
@@ -336,8 +428,13 @@ jobs:
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang libclang-dev pkg-config
+          # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
+          if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
+            echo "clang libclang-dev pkg-config: already installed"
+          else
+            sudo apt-get update
+            sudo apt-get install -y clang libclang-dev pkg-config
+          fi
 
       - name: Install zig
         run: ./scripts/install-zig-ci.sh
@@ -358,10 +455,13 @@ jobs:
         id: cargo-cache
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
+          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
+          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
+          add-rust-environment-hash-key: false
           cache-bin: false
           workspaces: cmux-tui -> target
           # One Linux key lets lint and test reuse each other's compiled crates.
-          shared-key: cmux-tui-${{ matrix.os }}
+          shared-key: cmux-tui-${{ matrix.os }}-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
 
       - name: Report cargo cache hit rate
         if: always()
@@ -391,6 +491,7 @@ jobs:
           log="$RUNNER_TEMP/empty-vt-src.log"
           # A separate target dir keeps this failing build script run out of the
           # cached workspace fingerprints used by clippy and the tests.
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           if CMUX_GHOSTTY_SRC="$empty" CARGO_TARGET_DIR="$RUNNER_TEMP/vt-src-guard-target" \
             cargo check -p ghostty-vt-sys >"$log" 2>&1; then
             cat "$log"
@@ -408,7 +509,16 @@ jobs:
         id: rustfmt-check
         working-directory: cmux-tui
         run: |
-          if ! cargo fmt --check; then
+          # A crate whose tests/ files are modules of one `it` binary (tests/it/main.rs, #56677) reaches
+          # them through a generated list cargo fmt cannot follow, so they are named to rustfmt. They
+          # go to rustfmt on their own, as edition 2024: appended to `cargo fmt`, they were parsed
+          # with every package's edition, and the 2021 packages refused their let chains.
+          fmt_tests=()
+          for it_main in crates/*/tests/it/main.rs; do [[ -f "$it_main" ]] && fmt_tests+=("${it_main%/it/main.rs}"/*.rs); done
+          formatted=true
+          cargo fmt --check || formatted=false
+          if (( ${#fmt_tests[@]} )); then rustfmt --edition 2024 --check "${fmt_tests[@]}" || formatted=false; fi
+          if [[ "$formatted" != true ]]; then
             echo "unformatted=true" >> "$GITHUB_OUTPUT"
             echo "::warning title=cmux-tui rustfmt::cmux-tui is not rustfmt-clean; run cargo fmt in cmux-tui"
             [[ "$CMUX_NEXT_STYLE_GUARDS" == warn ]] || exit 1
@@ -418,7 +528,10 @@ jobs:
         if: ${{ !cancelled() && steps.rustfmt-check.outputs.unformatted == 'true' }}
         working-directory: cmux-tui
         run: |
+          fmt_tests=()
+          for it_main in crates/*/tests/it/main.rs; do [[ -f "$it_main" ]] && fmt_tests+=("${it_main%/it/main.rs}"/*.rs); done
           cargo fmt
+          if (( ${#fmt_tests[@]} )); then rustfmt --edition 2024 "${fmt_tests[@]}"; fi
           git diff --binary -- . > "$RUNNER_TEMP/rustfmt.patch"
           # The later lint and test steps check the commit as pushed, not the reformatted tree.
           git checkout -- .
@@ -431,12 +544,14 @@ jobs:
           name: rustfmt-${{ matrix.os }}-${{ github.sha }}
           path: ${{ runner.temp }}/rustfmt.patch
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
       - name: cargo clippy
         working-directory: cmux-tui
         # cmux-holder-v3 is the frozen fixture of an old shipped holder: never edited, never linted.
-        run: cargo clippy --workspace --exclude cmux-holder-v3 --all-targets --locked --keep-going -- -D warnings
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo clippy --workspace --exclude cmux-holder-v3 --all-targets --locked --keep-going -- -D warnings
 
       # Panic ratchet (plans/cmux-next/rust-panic-free.md): production targets
       # only (--lib --bins), so tests, benches and build scripts stay free.
@@ -448,6 +563,7 @@ jobs:
         working-directory: cmux-tui
         run: |
           read -r -a panic_flags <<<"$(python3 ../scripts/cmux-next/rust_panic_ratchet.py --flags)"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo clippy --workspace --lib --bins --locked --message-format=json -- "${panic_flags[@]}" > "$RUNNER_TEMP/panic-clippy.jsonl"
           python3 ../scripts/cmux-next/rust_panic_ratchet.py --clippy-json "$RUNNER_TEMP/panic-clippy.jsonl"
 
@@ -460,7 +576,7 @@ jobs:
           name: panic-clippy-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/panic-clippy.jsonl
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # cmux-rd-ffi is in the app FFI workspace (cmux-app-ffi, outside
       # cmux-tui's --workspace), so the cmux-tui lint/test steps never build it. Its tests pin the C header
@@ -469,6 +585,7 @@ jobs:
         working-directory: cmux-tui/crates/cmux-rd-ffi
         run: |
           cargo fmt --check || { echo "::warning title=cmux-rd-ffi rustfmt::not rustfmt-clean"; [[ "$CMUX_NEXT_STYLE_GUARDS" == warn ]] || exit 1; }
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --locked
 
@@ -480,11 +597,31 @@ jobs:
         working-directory: cmux-tui/crates/cmux-layout-reducer-ffi
         run: |
           cargo fmt --check || { echo "::warning title=cmux-layout-reducer-ffi rustfmt::not rustfmt-clean"; [[ "$CMUX_NEXT_STYLE_GUARDS" == warn ]] || exit 1; }
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo clippy --all-targets -- -D warnings
           cargo test
           cd ../cmux-app-ffi
           cargo metadata --format-version 1 > /dev/null
           git diff --exit-code -- Cargo.lock
+
+      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
 
   valgrind-leak-check-shard:
     env:
@@ -492,12 +629,12 @@ jobs:
     name: valgrind-leak-check (startup)
     needs: validate-inputs
     if: inputs.mode == 'full'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04') || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # Full behavior stays in the normal macOS and Linux suites. Valgrind owns
     # the bounded startup parsers and terminal replay state only.
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
@@ -513,8 +650,13 @@ jobs:
 
       - name: Install valgrind
         run: |
-          sudo apt-get update
-          sudo apt-get install -y valgrind
+          # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
+          if dpkg -s valgrind >/dev/null 2>&1; then
+            echo "valgrind: already installed"
+          else
+            sudo apt-get update
+            sudo apt-get install -y valgrind
+          fi
 
       - name: Install zig
         run: ./scripts/install-zig-ci.sh
@@ -534,6 +676,12 @@ jobs:
       - name: Cache cargo build
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
+          # The lockfile and toolchain name the entry: with the environment hash off, a bare key never changed, so the first save
+          # was restored forever and its stale third-party crates rebuilt on every run (ci-min-per-pr-1500, 2026-11-25).
+          key: ${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
+          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
+          add-rust-environment-hash-key: false
           cache-bin: false
           workspaces: cmux-tui -> target
 
@@ -550,11 +698,12 @@ jobs:
           # Cargo target selectors keep this startup shard from compiling the
           # unrelated workspace test harnesses. The selected targets map to
           # the cmux_tui-* and terminal-* binaries checked below. The startup
-          # tests live in the cmux_tui library (src/main.rs); the cmux-tui
+          # tests live in the cmux_tui library (cmux-tui-lib, src/main.rs); the cmux-tui
           # bin's test binary has the same cmux_tui-<hash> name and none of
           # them, so it is not built here.
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test \
-            -p cmux-tui --lib \
+            -p cmux-tui-lib --lib \
             -p ghostty-vt --test terminal \
             --locked --no-run --message-format=json \
             > target/cargo-test-binaries.jsonl
@@ -699,11 +848,30 @@ jobs:
               --test-threads=1
           done
 
+      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
+
   valgrind-leak-check:
     name: valgrind-leak-check
     if: ${{ !cancelled() && inputs.mode == 'full' }}
     needs: valgrind-leak-check-shard
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04') || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 2
     steps:
       - name: Require every Valgrind shard
@@ -729,18 +897,44 @@ jobs:
           }
           needs_verdict valgrind-leak-check "valgrind-leak-check-shard=$SHARD_RESULT"
 
+      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
+
   macos:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
     name: macOS lint and tests
     needs: validate-inputs
+    # test_filter windows runs the Windows job alone: no Mac runner for it.
+    if: inputs.mode == 'full' || inputs.test_filter != 'windows'
     outputs:
       # Runnable tests the focused filter selected here; hosted-verification reads it.
       focused_selected: ${{ steps.focused.outputs.selected }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_PR_POOL_OWNED == '1' && contains(fromJSON('["pull_request","push","schedule","workflow_dispatch"]'), github.event_name) && github.run_attempt == 1 && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || fromJSON(vars.RUNNER_POOLS).macos_15 }}
-    timeout-minutes: 40
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
+    # 60, not 40: a full run whose runner slot holds no warm target builds clippy's check tree and then each
+    # test group's test tree cold (each `-p` selection resolves its own features, so about 250 crates
+    # build twice). 2026-11-29: jobs 141259961421 and 141263730573 spent 10 min in clippy, 16 in the browser
+    # host group's build and were still building the upgrade-adoption test when 40 min cancelled them with no
+    # verdict; 5 of 20 runs that day ended that way, and two were re-run whole.
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
@@ -763,7 +957,15 @@ jobs:
       # A verified Zig tarball survives a mirror outage (FLAKE-ZIG-MIRRORS-502):
       # install-zig-ci.sh uses it only when it matches the pinned SHA-256.
       - name: Cache the verified Zig tarball
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/cmux-zig-tarballs
+          key: cmux-zig-tarball-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/zig-tarballs.sha256') }}
+
+      - name: Cache the verified Zig tarball (restore only off base branches)
+        if: ${{ !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/cmux-zig-tarballs
           key: cmux-zig-tarball-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/zig-tarballs.sha256') }}
@@ -803,10 +1005,29 @@ jobs:
       # (tests/support/daemon_env.rs `host_tool`). The macOS runners have no
       # Node, so the focused filter panicked with "node on the test's PATH".
       # Linux runner images carry Node. No package cache: no npm install here.
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
+          sparse-checkout-cone-mode: false
+      - name: Restore pinned Node from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version)" || true
+
       - name: Set up Node.js (acpmux web tests)
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version-file: .build/node-pin/.node-version
 
       # On an owned mini, only feat-cmux-next saves. The cache key carries a hash
       # of each mini's Rust environment, and a dispatch on a branch can read only
@@ -819,9 +1040,11 @@ jobs:
         id: cargo-cache
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
+          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
+          add-rust-environment-hash-key: false
           cache-bin: false
           workspaces: cmux-tui -> target
-          shared-key: cmux-tui-macos
+          shared-key: cmux-tui-macos-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: ${{ !contains(runner.name, '-glaeda') || github.ref == 'refs/heads/feat-cmux-next' }}
 
       - name: Report cargo cache hit rate
@@ -927,7 +1150,7 @@ jobs:
           ../scripts/cmux-next/pin-cmux-tui.sh fetch --pin
           pin_commit="$(sed -n 's/^commit=//p' ../scripts/cmux-next/cmux-tui.pin)"
           CMUX_TUI_PREVIOUS_BIN="$PWD/target/hosted/$pin_commit/cmux-tui" \
-            ../scripts/ci/cargo-test-selected.sh -p cmux-tui --test terminal_host_recovery \
+            ../scripts/ci/cargo-test-selected.sh -p cmux-tui --test it \
             hosts_of_a_previous_build_survive_an_upgrade_restart_and_are_adopted -- --ignored
 
       # The macOS arm64 host snapshot digests that the GhosttyNextKit cross
@@ -942,16 +1165,35 @@ jobs:
   # (`#[ignore]`d in a plain `cargo test`; run here with CMUX_TUI_BIN): the Chief's
   # live Home workspace block (cx-ebm.59.2). Full mode, or focused with
   # test_filter optchat_chief.
+
+      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
   optchat-chief:
     name: optchat-chief tests (real daemon)
     needs: validate-inputs
     if: inputs.mode == 'full' || inputs.test_filter == 'optchat_chief'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04') || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 60
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
@@ -977,6 +1219,11 @@ jobs:
       - name: Cache cargo build
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
+          # The lockfile and toolchain name the entry: with the environment hash off, a bare key never changed, so the first save
+          # was restored forever and its stale third-party crates rebuilt on every run (ci-min-per-pr-1500, 2026-11-25).
+          key: ${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', 'Native/OptChat/chief-turn/Cargo.lock', 'Native/OptChat/optchat-chief/Cargo.lock', '.cargo/config.toml') }}
+          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
+          add-rust-environment-hash-key: false
           cache-bin: false
           # Only feat-cmux-next dispatches save: a dispatch on another branch never restores
           # its own save, so it would only push useful entries out of the cache store.
@@ -1001,7 +1248,7 @@ jobs:
           name: optchat-chief-lock-${{ inputs.commit }}
           path: Native/OptChat/optchat-chief/Cargo.lock
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Require committed Chief lockfile
         run: git diff --exit-code -- Native/OptChat/optchat-chief/Cargo.lock
@@ -1011,8 +1258,13 @@ jobs:
 
       - name: Install Linux build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang libclang-dev pkg-config
+          # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
+          if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
+            echo "clang libclang-dev pkg-config: already installed"
+          else
+            sudo apt-get update
+            sudo apt-get install -y clang libclang-dev pkg-config
+          fi
 
       - name: Install zig
         run: ./scripts/install-zig-ci.sh
@@ -1024,22 +1276,29 @@ jobs:
 
       - name: Build the cmux-tui daemon and CLI
         working-directory: cmux-tui
-        run: cargo build --locked -p cmux-tui --bin cmux-tui
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo build --locked -p cmux-tui --bin cmux-tui
 
       # The shared Claude Code turn crate and the Cloud Chief's Rust turn runner
       # (its own workspace; the runner's tests drive the real binary on Linux).
       - name: chief-turn test suite
         working-directory: Native/OptChat/chief-turn
-        run: cargo test --locked
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --locked
 
       - name: optchat-chief test suite
         working-directory: Native/OptChat/optchat-chief
-        run: cargo test --locked
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --locked
 
       - name: Home view behavior test against a real daemon
         working-directory: Native/OptChat/optchat-chief
         run: |
           export CMUX_TUI_BIN="$GITHUB_WORKSPACE/cmux-tui/target/debug/cmux-tui"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --locked --test home_view_daemon -- --ignored
 
       # The DM link of a non-default Chief (person-only selection, conflict
@@ -1049,13 +1308,35 @@ jobs:
         working-directory: Native/OptChat/optchat-chief
         run: |
           export CMUX_TUI_BIN="$GITHUB_WORKSPACE/cmux-tui/target/debug/cmux-tui"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --locked --test dm_daemon -- --ignored
+
+      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
 
   test:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
     name: test (${{ matrix.os }})
     needs: validate-inputs
+    # test_filter windows runs the Windows job alone (every Windows test is cfg(windows)).
+    if: inputs.mode == 'full' || inputs.test_filter != 'windows'
     runs-on: ${{ matrix.runner }}
     outputs:
       # Runnable tests the focused filter selected on Linux (one matrix row, so
@@ -1077,9 +1358,9 @@ jobs:
       matrix:
         include:
           - os: linux
-            runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04') || 'cmux-linux' }}
+            runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
@@ -1100,8 +1381,15 @@ jobs:
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang libclang-dev pkg-config bubblewrap
+          # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
+          if dpkg -s clang libclang-dev pkg-config bubblewrap >/dev/null 2>&1; then
+            echo "clang libclang-dev pkg-config bubblewrap: already installed"
+          else
+            sudo apt-get update
+            sudo apt-get install -y clang libclang-dev pkg-config bubblewrap
+          fi
+          # The runner image grants bwrap userns via its scoped AppArmor profile.
+          bwrap --unshare-all --ro-bind / / true
           echo "ACPMUX_REQUIRE_BWRAP=1" >> "$GITHUB_ENV"
 
       - name: Install zig
@@ -1133,9 +1421,12 @@ jobs:
         id: cargo-cache
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
+          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
+          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
+          add-rust-environment-hash-key: false
           cache-bin: false
           workspaces: cmux-tui -> target
-          shared-key: cmux-tui-${{ matrix.os }}
+          shared-key: cmux-tui-${{ matrix.os }}-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
 
       - name: Report cargo cache hit rate
         if: always()
@@ -1165,7 +1456,9 @@ jobs:
         # The reference plugin is an independent Cargo workspace, so the
         # daemon workspace test does not compile it. Keep this explicit check
         # in both hosted OS lanes.
-        run: cargo test --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml --locked
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml --locked
 
 
       - name: focused Linux journal process-fence test
@@ -1215,6 +1508,7 @@ jobs:
           CMUX_TUI_FOCUSED_ALLOW_NONE_ON_HOST: "1"
         shell: bash
         run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           if [[ "$MODE" == "full" ]]; then
             # Process-heavy CLI tests can exceed the runner's child-process
             # limit on the smaller macOS and Windows matrix runners, and
@@ -1253,22 +1547,25 @@ jobs:
           ../scripts/ci/cmux-tui-focused-test.sh "$TEST_FILTER"
 
       - name: Optional Iroh route and auth tests
+        timeout-minutes: 15
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
         working-directory: cmux-tui
         shell: bash
         run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           for test_name in \
             remote_cli::tests::iroh_route_candidates_keep_query_hints_isolated \
             remote_runtime::tests::route_auth_capability_is_derived_from_the_local_provider_registry
           do
-            cargo test --locked -p cmux-tui --lib --features iroh-transport \
+            cargo test --locked -p cmux-tui-lib --lib --features iroh-transport \
               "$test_name" -- --exact --color never | tee "$RUNNER_TEMP/iroh-feature-test.log"
             grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/iroh-feature-test.log"
           done
 
       - name: crossterm parser tests
+        timeout-minutes: 10
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -1276,43 +1573,76 @@ jobs:
         # Single-threaded: crossterm's colored tests mutate process env vars
         # (COLORTERM/NO_COLOR) and race each other under parallel test
         # threads, flaking test_parse_ansi_fg/bg intermittently.
-        run: cargo test --manifest-path vendor/crossterm/Cargo.toml --lib -- --test-threads=1
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --manifest-path vendor/crossterm/Cargo.toml --lib -- --test-threads=1
 
       - name: smoltcp patch tests
+        timeout-minutes: 10
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
         working-directory: cmux-tui
-        # vendor/smoltcp/CMUX_PATCH.md: the initial window is CUBIC's, so its tests run with it.
-        run: cargo test --manifest-path vendor/smoltcp/Cargo.toml --lib --features socket-tcp-cubic
+        # vendor/smoltcp/CMUX_PATCH.md: the initial window is CUBIC's, so its tests run with it;
+        # socket-tcp-bbr builds the BBR controller cmux-wg defaults to, and its tests.
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --manifest-path vendor/smoltcp/Cargo.toml --lib --features socket-tcp-cubic,socket-tcp-bbr
 
       - name: TUI smoke test (scripted pty)
+        # Bounded: after a red `cargo test` it ran on to the 90 min job timeout (run 46346178470, test (linux)
+        # cancelled at 90 min against a 9.3 min mean). A hang ends at this step, and the job reports the red.
+        timeout-minutes: 20
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
         working-directory: cmux-tui
         run: |
+          # scripts/ci/cargo-mem-env.sh: one job per 6 GiB of a memory-capped slot, and the acpmux/cmux_tui rustc one at a time (-j2 alone still SIGKILLed both in 14 GiB).
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build -p cmux-tui
           python3 scripts/smoke-tui.py
 
       - name: Detach/reattach smoke test
+        timeout-minutes: 10
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
         working-directory: cmux-tui
         run: python3 scripts/smoke-attach.py
 
+      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
+
   test-windows:
     name: test (windows)
     needs: validate-inputs
-    if: inputs.mode == 'full'
+    # Full mode, or focused with test_filter windows: this job alone, on demand,
+    # with no Mac runner (a Windows change's tests before it merges).
+    if: inputs.mode == 'full' || inputs.test_filter == 'windows'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || vars.WINDOWS_RUNNER || fromJSON(vars.RUNNER_POOLS).windows }}
     timeout-minutes: 40
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
       CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
@@ -1357,6 +1687,11 @@ jobs:
       - name: Cache cargo build
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
+          # The lockfile and toolchain name the entry: with the environment hash off, a bare key never changed, so the first save
+          # was restored forever and its stale third-party crates rebuilt on every run (ci-min-per-pr-1500, 2026-11-25).
+          key: ${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
+          add-rust-environment-hash-key: false
           cache-bin: false
           # Only feat-cmux-next dispatches save: a dispatch on another branch never restores
           # its own save, so it would only push useful entries out of the cache store.
@@ -1388,6 +1723,17 @@ jobs:
           # acpmux builds for Windows (the port lands in steps): every
           # target, tests included, so no Unix-only code comes back ungated.
           cargo check --locked --target x86_64-pc-windows-gnu -p acpmux --all-targets
+          # cmux-cas (acpmux's content store) on its own, tests included:
+          # its Unix inode/block reads stay behind cfg(unix).
+          cargo check --locked --target x86_64-pc-windows-gnu -p cmux-cas --all-targets
+          # Screen Sharing's Open Terminal and Run Command on a Windows PC (Leo, 2026-11-29: "mac
+          # or linux or windows"): the hub carrier's session circuit reaches only this user's own
+          # daemon socket, its gate refuses without the person's consent, and an admitted circuit
+          # opens a workspace whose PowerShell runs the command (ConPTY) and prints its output.
+          cargo test --locked --target x86_64-pc-windows-gnu -p acpmux --features hub-carrier \
+            --lib -- --test-threads=1 session_service::tests:: hub_carrier_session_windows::
+          cargo test --locked --target x86_64-pc-windows-gnu -p acpmux --features hub-carrier \
+            --test windows_session_circuit -- --test-threads=1 --nocapture
           # acpmux on Windows through its CLI and socket: daemon run, status,
           # the start lock, the saved token, shutdown.
           cargo test --locked --target x86_64-pc-windows-gnu -p acpmux \
@@ -1407,6 +1753,11 @@ jobs:
           # breakaway marks its terminal (behavior tests through the daemon).
           cargo test --locked --target x86_64-pc-windows-gnu -p cmux-tui \
             --test windows_terminal_hosts -- --test-threads=1
+          # A child that leads its group runs in a job with what it starts:
+          # a drop or kill ends the tree, a detached one's tree outlives it;
+          # an owned child's tree (spawn_owned) ends with the process owning it.
+          cargo test --locked --target x86_64-pc-windows-gnu -p cmux-process \
+            --test windows_tree
 
       # A peer of another user is refused by cmux::local_socket's accept.
       # The peer runs as LocalService (another SID, no new account) through
@@ -1500,6 +1851,25 @@ jobs:
           Remove-Item -Recurse -Force 'C:\amx-peer' -ErrorAction SilentlyContinue
           Remove-Item -Recurse -Force 'C:\amx-peer-home' -ErrorAction SilentlyContinue
 
+      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
+
   cdp-browser-smoke:
     name: CDP browser smoke (${{ matrix.os }})
     needs: validate-inputs
@@ -1511,9 +1881,9 @@ jobs:
       matrix:
         include:
           - os: linux
-            runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04') || 'cmux-linux' }}
+            runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
@@ -1522,6 +1892,11 @@ jobs:
         env:
           EXACT_COMMIT: ${{ inputs.commit }}
         run: test "$(git rev-parse HEAD)" = "$EXACT_COMMIT"
+
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Set up pinned Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -1568,6 +1943,11 @@ jobs:
       - name: Cache cargo build
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
+          # The lockfile and toolchain name the entry: with the environment hash off, a bare key never changed, so the first save
+          # was restored forever and its stale third-party crates rebuilt on every run (ci-min-per-pr-1500, 2026-11-25).
+          key: ${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
+          add-rust-environment-hash-key: false
           cache-bin: false
           # Only feat-cmux-next dispatches save: a dispatch on another branch never restores
           # its own save, so it would only push useful entries out of the cache store.
@@ -1582,6 +1962,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test -p cmux-tui-cdp --test chrome_smoke --locked -- \
             --ignored --exact chrome_smoke_requires_configured_browser --list \
             | tee "$RUNNER_TEMP/cdp-smoke-tests.txt"
@@ -1601,6 +1982,7 @@ jobs:
         run: |
           set -euo pipefail
           test_name=browser_host_drives_headless_chromium_over_the_pipe
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test -p cmux-browser-host --test chromium --locked -- \
             --ignored --exact "$test_name" --list \
             | tee "$RUNNER_TEMP/browser-host-tests.txt"
@@ -1611,15 +1993,34 @@ jobs:
           cargo test -p cmux-browser-host --test chromium --locked -- \
             --ignored --exact "$test_name" --nocapture
 
+      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
+
   bindings-e2e:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
     needs: validate-inputs
     if: inputs.mode == 'full'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04') || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
@@ -1629,10 +2030,27 @@ jobs:
           EXACT_COMMIT: ${{ inputs.commit }}
         run: test "$(git rev-parse HEAD)" = "$EXACT_COMMIT"
 
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
+          sparse-checkout-cone-mode: false
+      - name: Restore pinned Node from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version-22)" || true
+
       - name: Set up Node.js
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "22.23.4"
+          node-version-file: .build/node-pin/.node-version-22
           cache: npm
           cache-dependency-path: cmux-tui/bindings/typescript/package-lock.json
 
@@ -1646,8 +2064,13 @@ jobs:
 
       - name: Install Linux build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang libclang-dev pkg-config
+          # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
+          if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
+            echo "clang libclang-dev pkg-config: already installed"
+          else
+            sudo apt-get update
+            sudo apt-get install -y clang libclang-dev pkg-config
+          fi
 
       - name: Install zig
         run: ./scripts/install-zig-ci.sh
@@ -1675,7 +2098,15 @@ jobs:
 
       - name: Build cmux-tui server
         working-directory: cmux-tui
-        run: cargo build -p cmux-tui --locked
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo build -p cmux-tui --locked
+
+      # The web frontend's ghostty-web terminal (?terminal=ghostty) against this
+      # daemon in system Chrome: it renders the shell and a typed command echoes.
+      - name: Web ghostty terminal e2e (Playwright)
+        working-directory: cmux-tui/frontends/web
+        run: bash scripts/ghostty-e2e.sh --bin "$GITHUB_WORKSPACE/cmux-tui/target/debug/cmux-tui"
 
       - name: Resolve Zig SDK version
         id: zig-sdk-version
@@ -1707,6 +2138,25 @@ jobs:
           test "$("$CMUX_ZIG" version)" = "${{ steps.zig-sdk-version.outputs.version }}"
           bash cmux-tui/bindings/conformance/e2e.sh --require python,typescript,rust,go,java
 
+      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
+
   build-artifacts:
     name: release-path dogfood artifacts
     needs: validate-inputs
@@ -1724,22 +2174,29 @@ jobs:
       # whose CLI intentionally reports the workspace version instead.
       version: 0.0.1-nightly.19700101.0
       pypi_version: 0.0.1.dev197001010
-      package_npm: ${{ inputs.mode == 'full' }}
-      package_pypi: ${{ inputs.mode == 'full' }}
+      # npm and PyPI packaging need every target, Intel Mac included, so they
+      # run only in the release workflows. This gate builds no Intel Mac slice:
+      # arm64 only on PR, merge, nightly and dogfood paths.
+      package_npm: false
+      package_pypi: false
       include_windows: ${{ inputs.mode == 'full' }}
-      target_set: ${{ inputs.mode == 'full' && 'all' || 'macos-arm64' }}
+      target_set: ${{ inputs.mode == 'full' && 'linux-macos-arm64' || 'macos-arm64' }}
       # Focused runs build the macOS target on a Linux runner
       # (scripts/ci/macos-cross.sh, the same path cmux-tui-artifacts
       # publishes from), so they never wait in the macOS runner queue: the
       # Mac leg queued 23-84 min and ran 17-20 min on 2026-10-20, and was the
-      # critical path. Full runs keep the Mac build, which also packages npm
-      # and PyPI. The Linux path stages the reference plugin inside the
+      # critical path. Full runs keep the arm64 Mac build. The Linux path stages the reference plugin inside the
       # cmux-tui-<target> artifact (cmux-tui-agent-screen-detection-<target>,
       # optional: left out with a warning when it does not build), so only
       # full runs build it as a separate artifact.
       # scripts/verify-cmux-tui-hosted.sh reads it from there in focused mode.
-      darwin_builder: ${{ inputs.mode == 'full' && 'mac' || 'linux' }}
+      # Full runs build x86_64-apple-darwin on Linux too (mac-arm64): its cold hosted-Mac compile
+      # was ~184 Intel-Mac min/day, every full run a new tree (cmux-tui-build-package.yml planner).
+      darwin_builder: ${{ inputs.mode == 'full' && 'mac-arm64' || 'linux' }}
       build_agent_plugin: ${{ inputs.mode == 'full' }}
+      # Focused: LTO off, 16 codegen units on the Linux macOS leg (cmux-tui-build-package.yml dev_profile):
+      # the lane's dogfood download, never shipped; full runs keep the release profile.
+      dev_profile: ${{ inputs.mode == 'focused' }}
       verify_linux_arm64: ${{ inputs.mode == 'full' }}
       # The macOS builds go straight to Blacksmith macOS 15 on every attempt.
       # Never the minis' side label: there they queued behind the side lane
@@ -1749,7 +2206,7 @@ jobs:
       # macOS capacity is shared. tests/test_ci_tui_routes_avoid_nightly_label.py
       macos_runner: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_15 }}
       macos_retry_runner: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_15 }}
-      linux_runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04') || 'cmux-linux' }}
+      linux_runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
       windows_runner: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || vars.WINDOWS_RUNNER || fromJSON(vars.RUNNER_POOLS).windows }}
       checkout_ref: ${{ inputs.commit }}
 
@@ -1770,7 +2227,7 @@ jobs:
       - cdp-browser-smoke
       - bindings-e2e
       - build-artifacts
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04') || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
     env:
       MODE: ${{ inputs.mode }}
@@ -1810,14 +2267,23 @@ jobs:
 
           require_success "input validation" "$VALIDATE_RESULT"
           require_success "lint" "$LINT_RESULT"
-          require_success "macOS lint and tests" "$MACOS_RESULT"
+          # test_filter windows runs the Windows job in place of the Mac and Linux tests.
+          windows_only=0
+          if [[ "$MODE" == "focused" && "$TEST_FILTER" == "windows" ]]; then
+            windows_only=1
+          fi
+          if [[ "$windows_only" == 0 ]]; then
+            require_success "macOS lint and tests" "$MACOS_RESULT"
+          fi
           if [[ "$MODE" == "full" || "$TEST_FILTER" == "optchat_chief" ]]; then
             require_success "optchat-chief tests" "$OPTCHAT_CHIEF_RESULT"
           fi
           require_success "Rust MSRV check" "$MSRV_RESULT"
-          require_success "Rust tests" "$TEST_RESULT"
+          if [[ "$windows_only" == 0 ]]; then
+            require_success "Rust tests" "$TEST_RESULT"
+          fi
           require_success "Go pane SDK" "$GO_PANE_RESULT"
-          if [[ "$MODE" == "full" ]]; then
+          if [[ "$MODE" == "full" || "$windows_only" == 1 ]]; then
             require_success "Windows Rust tests" "$WINDOWS_TEST_RESULT"
           fi
           require_success "dogfood artifact build" "$ARTIFACT_RESULT"

@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! The requests in flight at the daemon's stop (`shutdown_drain.rs`, cmuxterm-hq #19255 section
 //! 2): held requests on a served connection, then the stop's close, with and without the drain
 //! before it. Without it every one is aborted unanswered (the base's 479 cut requests); with it

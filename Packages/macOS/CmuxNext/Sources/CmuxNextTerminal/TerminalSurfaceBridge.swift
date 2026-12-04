@@ -49,6 +49,8 @@ nonisolated final class SurfaceBridge: @unchecked Sendable {
 nonisolated enum TerminalOutgoing: Sendable {
     case bytes(Data)
     case filePaste(TerminalFilePaste)
+    /// A pasted image that needs a PNG encode (a TIFF): encoded on the writer task, then handed over as a file paste.
+    case filePasteEncoding(TerminalPasteboardContents)
     case resize(TerminalGridSize, pixelWidth: Int, pixelHeight: Int)
     case focusGained
     /// Take over from the "Sized for" chip.
@@ -64,17 +66,27 @@ nonisolated enum TerminalOutgoing: Sendable {
 /// in, so input order survives a surface swap.
 nonisolated struct TerminalInputSink: Sendable {
     private let continuation: AsyncStream<TerminalOutgoing>.Continuation
+    /// Every byte sent, the newest kept: Toggle Terminal and Chat's draft carry reads it.
+    let typed: TerminalTypedTail
 
-    init(continuation: AsyncStream<TerminalOutgoing>.Continuation) {
+    init(continuation: AsyncStream<TerminalOutgoing>.Continuation, typed: TerminalTypedTail = TerminalTypedTail()) {
         self.continuation = continuation
+        self.typed = typed
     }
 
     func send(_ data: Data) {
+        typed.record(data)
         continuation.yield(.bytes(data))
     }
 
     func pasteFiles(_ pasteboard: TerminalFilePaste) {
+        typed.forget() // the daemon types the paths: the bytes no longer show the input
         continuation.yield(.filePaste(pasteboard))
+    }
+
+    func pasteImageEncoding(_ contents: TerminalPasteboardContents) {
+        typed.forget()
+        continuation.yield(.filePasteEncoding(contents))
     }
 
     func resize(_ grid: TerminalGridSize, pixelWidth: Int, pixelHeight: Int) {

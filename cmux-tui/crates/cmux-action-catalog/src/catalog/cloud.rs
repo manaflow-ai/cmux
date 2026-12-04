@@ -7,6 +7,10 @@ use crate::text::t;
 
 const GROUP: &str = "CloudActionCatalog";
 
+/// Explicit machine placement; omitted keeps the server's default.
+#[rustfmt::skip]
+const CLOUD_PROVIDER: Argument = Argument { name: "provider", title: t("AccountsActions", "argument.provider", "Provider"), kind: ArgKind::String, required: false, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+
 /// A stored Cloud secret, by its Keychain account (`*/NAME`, or `owner/repo/NAME` for one repo);
 /// the App lists the accounts of `~/.config/cmux/cloud-secrets.json`, which holds no value.
 #[rustfmt::skip]
@@ -24,7 +28,7 @@ pub static ACTIONS: &[Action] = &[
         category: "cloud",
         symbol: "cloud",
         surfaces: KEYBOARD | MENU | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "create", 200).folder("new")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarNew", "create", 1)], ..SurfacePlan::DEFAULT },
         targets: &["machine"],
         cli_name: "cloud new-workspace",
         main_menu: Some("file"),
@@ -35,13 +39,13 @@ pub static ACTIONS: &[Action] = &[
         id: "newCloudMachine",
         group: GROUP,
         title: t("ActionCatalog", "action.newCloudMachine", "New Cloud Machine…"),
-        description: Some("Creates a Cloud machine; returns machine_id, title, status and target once the server has it. After 30 s it answers pending: true and the create goes on: check `cmux cloud list-machines` before another. Options: --size small|medium|large|xlarge, --name, --persistent (no idle pause), --bootstrap-script FILE (--bootstrap lane for a lane host), --machine-config FILE (a .cmux/machine.toml), --environment ID|NAME (boot in that Cloud environment), answering bootstrap, machine_config and enrollment. An agent's create may ask the person first."),
+        description: Some("Creates a Cloud machine; returns machine_id, title, status, target, bootstrap, machine_config and enrollment once the server has it. After 30 s, pending: true while it goes on; check `cmux cloud list-machines` before another. Options: --provider gcp|own-host|freestyle (else the server's), --size small|medium|large|xlarge or VCPUxGIB (6x12: vCPUs x GiB in plan; 2 vCPU floor), --name, --persistent (no idle pause), --bootstrap-script FILE (--bootstrap lane: a lane host), --machine-config FILE (a .cmux/machine.toml), --environment ID|NAME (boot in it). An agent's create may ask the person first."),
         keywords: &["vm", "remote", "create"],
         category: "cloud",
         symbol: "server.rack",
         surfaces: PALETTE | KEYBOARD | MENU | CONTEXT_MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        arguments: &[args::NAME.optional(), args::SIZE.optional(), args::PERSISTENT.optional(), args::BOOTSTRAP.optional(), args::BOOTSTRAP_SCRIPT.optional(), args::MACHINE_CONFIG.optional(), args::REPO.optional(), args::ENVIRONMENT],
+        arguments: &[CLOUD_PROVIDER, args::NAME.optional(), args::SIZE.optional(), args::PERSISTENT.optional(), args::BOOTSTRAP.optional(), args::BOOTSTRAP_SCRIPT.optional(), args::MACHINE_CONFIG.optional(), args::REPO.optional(), args::ENVIRONMENT],
         cli_name: "cloud new-machine",
         main_menu: Some("file"),
         waits_for_result: true,
@@ -68,7 +72,7 @@ pub static ACTIONS: &[Action] = &[
         id: "palette.cloud.snapshot",
         group: GROUP,
         title: t("ActionCatalog", "action.palette.cloud.snapshot", "Snapshot Cloud Machine"),
-        description: Some("Takes a snapshot of the machine (--target machine:<id>) and returns machine_id and snapshot_id. From an agent or a script it first asks the person in the cmux window (Allow or Don't Allow): the CLI says so at once with the dialog_id, waits, and exits non-zero if they chose Don't Allow or nobody answered in 10 minutes."),
+        description: Some("Takes a snapshot of the machine (--target machine:<id>) and returns machine_id and snapshot_id. From an agent or a script it runs at once with no Allow (it only changes the person's own machine) and shows no toast; the app log records it."),
         keywords: &["vm", "backup"],
         category: "cloud",
         symbol: "camera.aperture",
@@ -103,7 +107,7 @@ pub static ACTIONS: &[Action] = &[
         id: "palette.cloud.promoteTemplate",
         group: GROUP,
         title: t("ActionCatalog", "action.palette.cloud.promoteTemplate", "Promote Machine to Template"),
-        description: Some("Saves the machine (--target machine:<id>) as a template: a snapshot named template-<first 12 characters of the machine id>-<Unix seconds>, which `cmux cloud restore-machine --target machine:<id> --snapshot <snapshot id>` starts new machines from. Returns machine_id and snapshot_id. From an agent or a script it first asks the person in the cmux window (Allow or Don't Allow): the CLI says so at once with the dialog_id, waits, and exits non-zero if they chose Don't Allow or nobody answered in 10 minutes."),
+        description: Some("Saves the machine (--target machine:<id>) as a template: a snapshot named template-<first 12 characters of the machine id>-<Unix seconds>, which `cmux cloud restore-machine --target machine:<id> --snapshot <snapshot id>` starts new machines from. Returns machine_id and snapshot_id. From an agent or a script it runs at once with no Allow (it only changes the person's own machine) and shows no toast; the app log records it."),
         keywords: &["vm", "template"],
         category: "cloud",
         symbol: "star.square",
@@ -197,6 +201,7 @@ pub static ACTIONS: &[Action] = &[
         arguments: &[args::PATH.optional(), args::MACHINE.optional()],
         targets: &["tab"],
         cli_name: "cloud move",
+        waits_for_result: true,
         ..Action::DEFAULT
     },
     Action {
@@ -211,6 +216,115 @@ pub static ACTIONS: &[Action] = &[
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("agentChat", "move", 1).folder("move")], ..SurfacePlan::DEFAULT },
         targets: &["tab"],
         cli_name: "cloud bring-back",
+        waits_for_result: true,
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "cloudEvacuate",
+        group: GROUP,
+        title: t("ActionCatalog", "action.cloudEvacuate", "Evacuate to Cloud"),
+        description: Some("Moves every local chat of this Mac (or the named sessions, comma separated) to its own Cloud machine, a few at a time: the plan (which chats, how many at once) is Rust's. Only a person runs it: an agent's run is refused."),
+        keywords: &["vm", "cloud", "move", "teleport", "evacuate", "all", "chat", "agent"],
+        category: "cloud",
+        symbol: "icloud.and.arrow.up",
+        surfaces: PALETTE,
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("guiOnly"), ..SurfacePlan::DEFAULT },
+        arguments: &[args::SESSION_2.optional()],
+        targets: &[],
+        cli_name: "cloud evacuate",
+        is_person_only: true,
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "cloudEvacuate.cancel",
+        group: GROUP,
+        title: t("ActionCatalog", "action.cloudEvacuate.cancel", "Cancel Evacuation"),
+        description: Some("Stops an Evacuate or Bring Back All that is running: each running move that can still be cancelled is cancelled (the chat stays where it was), and the chats still waiting never start."),
+        keywords: &["vm", "cloud", "move", "evacuate", "cancel", "stop", "chat", "agent"],
+        category: "cloud",
+        symbol: "icloud.slash",
+        surfaces: PALETTE,
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("guiOnly"), ..SurfacePlan::DEFAULT },
+        arguments: &[],
+        targets: &[],
+        cli_name: "cloud evacuate-cancel",
+        is_person_only: true,
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "cloudBringBackAll",
+        group: GROUP,
+        title: t("ActionCatalog", "action.cloudBringBackAll", "Bring Back All Chats"),
+        description: Some("Brings the chats that Evacuate or Auto put on Cloud machines (or the named sessions, comma separated) back to this Mac, a few at a time, as Bring Back Local does each. Only a person runs it: an agent's run is refused."),
+        keywords: &["vm", "cloud", "move", "back", "local", "all", "chat", "agent"],
+        category: "cloud",
+        symbol: "icloud.and.arrow.down",
+        surfaces: PALETTE,
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("guiOnly"), ..SurfacePlan::DEFAULT },
+        arguments: &[Argument { name: "sessions", title: t("Localizable", "argument.cloudBringBackAllSessions", "Sessions"), kind: ArgKind::String, required: false, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false }],
+        targets: &[],
+        cli_name: "cloud bring-back-all",
+        is_person_only: true,
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "chatPlace.set",
+        group: GROUP,
+        title: t("ActionCatalog", "action.chatPlace.set", "Set Chat Place"),
+        description: Some("Sets where the chat of the tab runs: mode local, cloud or auto, of the modes Settings offers (Experiments' Cloud Toggle: all three; else AutoCloud: local or auto). Cloud moves a chat of this Mac to its own Cloud machine now, local brings one on Cloud back, auto lets Auto decide. A chat mid-move keeps its mode (Cancel Chat Move stops the move); a move refused at once fails with why and offers Retry. Its queued and hasDraft tell the move what the chat holds. Only a person runs it: an agent's or a socket run is refused."),
+        keywords: &["vm", "cloud", "move", "chat", "agent"],
+        category: "cloud",
+        symbol: "icloud",
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("guiOnly"), ..SurfacePlan::DEFAULT },
+        arguments: &[Argument { name: "mode", title: t("Localizable", "argument.chatPlaceMode", "Place"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false }, Argument { name: "queued", title: t("Localizable", "argument.chatPlaceQueued", "Queued Prompts"), kind: ArgKind::String, required: false, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false }, Argument { name: "hasDraft", title: t("Localizable", "argument.chatPlaceHasDraft", "Has an Unsent Draft"), kind: ArgKind::String, required: false, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false }],
+        targets: &["tab"],
+        cli_name: "action chat-place-set",
+        is_person_only: true,
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "chatPriority.set",
+        group: GROUP,
+        title: t("ActionCatalog", "action.chatPriority.set", "Set Keep Running"),
+        description: Some("Turns Keep Running on (priority high) or off (priority normal) for the chat; any other value is refused. Whether the chat holds a slot, waits for one or moves first when this Mac goes away follows from it on the next read. Only a person runs it: an agent's or a socket run is refused."),
+        keywords: &["vm", "cloud", "priority", "keep", "running", "hybrid", "chat", "agent"],
+        category: "cloud",
+        symbol: "icloud",
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("guiOnly"), ..SurfacePlan::DEFAULT },
+        arguments: &[Argument { name: "priority", title: t("Localizable", "argument.chatPriority", "Priority"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false }],
+        targets: &["tab"],
+        cli_name: "action chat-priority-set",
+        is_person_only: true,
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "chatMove.cancel",
+        group: GROUP,
+        title: t("ActionCatalog", "action.chatMove.cancel", "Cancel Chat Move"),
+        description: Some("Asks to stop the chat's running move to or from Cloud: the move stops and the chat stays where it was, unless it is too far along, when it finishes. Never refused for an unavailable Cloud; an agent's or a socket run is refused."),
+        keywords: &["vm", "cloud", "move", "chat", "agent"],
+        category: "cloud",
+        symbol: "icloud",
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("guiOnly"), ..SurfacePlan::DEFAULT },
+        arguments: &[],
+        targets: &["tab"],
+        cli_name: "action chat-move-cancel",
+        is_person_only: true,
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "chatMove.retry",
+        group: GROUP,
+        title: t("ActionCatalog", "action.chatMove.retry", "Retry Chat Move"),
+        description: Some("Runs the chat's failed move again, as the person's: a chat of this Mac to the Cloud machine its first try was for, a chat on Cloud back to this Mac. Fails with why when the move does not start. Its queued and hasDraft tell the move what the chat holds. Only a person runs it: an agent's or a socket run is refused."),
+        keywords: &["vm", "cloud", "move", "chat", "agent"],
+        category: "cloud",
+        symbol: "icloud",
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("guiOnly"), ..SurfacePlan::DEFAULT },
+        arguments: &[Argument { name: "queued", title: t("Localizable", "argument.chatPlaceQueued", "Queued Prompts"), kind: ArgKind::String, required: false, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false }, Argument { name: "hasDraft", title: t("Localizable", "argument.chatPlaceHasDraft", "Has an Unsent Draft"), kind: ArgKind::String, required: false, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false }],
+        targets: &["tab"],
+        cli_name: "action chat-move-retry",
+        is_person_only: true,
         ..Action::DEFAULT
     },
     Action {
@@ -226,6 +340,7 @@ pub static ACTIONS: &[Action] = &[
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("agentChat", "move", 2).folder("move")], ..SurfacePlan::DEFAULT },
         targets: &["tab"],
         cli_name: "cloud transfer-local",
+        waits_for_result: true,
         ..Action::DEFAULT
     },
     Action {
@@ -241,6 +356,7 @@ pub static ACTIONS: &[Action] = &[
         arguments: &[args::MACHINE.optional()],
         targets: &["tab"],
         cli_name: "cloud move-to-machine",
+        waits_for_result: true,
         ..Action::DEFAULT
     },
     Action {
@@ -692,6 +808,7 @@ pub static ACTIONS: &[Action] = &[
         palette_target: Some("machine"),
         palette_target_source: Some("cloud"),
         cli_name: "cloud open-desktop",
+        focuses: true,
         ..Action::DEFAULT
     },
     Action {
@@ -709,6 +826,7 @@ pub static ACTIONS: &[Action] = &[
         palette_target_source: Some("cloud"),
         cli_name: "cloud setup-desktop",
         waits_for_result: true,
+        focuses: true,
         ..Action::DEFAULT
     },
     Action {
@@ -752,7 +870,7 @@ pub static ACTIONS: &[Action] = &[
         id: "cloudPauseMachine",
         group: GROUP,
         title: Text::raw("Pause Machine"),
-        description: Some("Pauses the machine (--target machine:<id>); the run answers machine_id, target and status once the server has paused it, or pending: true past 30 s while the pause goes on. `cmux cloud resume-machine --target machine:<id>` starts it again."),
+        description: Some("Pauses the machine (--target machine:<id>); the run ends when the server has paused it, answering machine_id, target and status `paused`. A pause that takes longer than 30 s answers `pending: true` with status `pausing` and goes on; `cmux vm status` shows when it lands. `cmux cloud resume-machine --target machine:<id>` starts it again."),
         keywords: &["vm", "cloud tree", "pause", "sleep"],
         category: "cloud",
         symbol: "pause.circle",
@@ -763,6 +881,8 @@ pub static ACTIONS: &[Action] = &[
         palette_target: Some("machine"),
         palette_target_source: Some("cloud"),
         cli_name: "cloud pause-machine",
+        // A server round trip the caller awaits: the 40 s result deadline, never the 2 s
+        // control-plane one that answered `timeout` while the pause was still in flight.
         waits_for_result: true,
         ..Action::DEFAULT
     },
@@ -770,7 +890,7 @@ pub static ACTIONS: &[Action] = &[
         id: "cloudResumeMachine",
         group: GROUP,
         title: Text::raw("Resume Machine"),
-        description: Some("Resumes a paused machine (--target machine:<id>); the run answers machine_id, target and status once the server has resumed it, or pending: true past 30 s while the resume goes on."),
+        description: Some("Resumes a paused machine (--target machine:<id>); the run ends when the server has resumed it, answering machine_id, target and status `running`. A resume that takes longer than 30 s answers `pending: true` with status `starting` and goes on; `cmux vm status` shows when it lands."),
         keywords: &["vm", "cloud tree", "resume", "wake", "start"],
         category: "cloud",
         symbol: "play.circle",
@@ -838,7 +958,7 @@ pub static ACTIONS: &[Action] = &[
         id: "cloudResizeMachine",
         group: GROUP,
         title: t("ActionCatalog", "action.cloudResizeMachine", "Resize Machine…"),
-        description: Some("Resizes the machine (--target machine:<id>): --size small, medium, large or xlarge (2 vCPU and 4 GB, 4 and 8, 8 and 16, or 16 and 24), --disk GIB (the disk's new size in whole GiB: 4 GiB steps, up to 256, grow-only), or both in one call; at least one. Returns machine_id, target, and size and disk_gib as given once Cloud has resized it. From an agent or a script it first asks the person in the cmux window (Allow or Don't Allow): the CLI says so at once with the dialog_id, waits, and exits non-zero if they chose Don't Allow or nobody answered in 10 minutes."),
+        description: Some("Resizes the machine (--target machine:<id>): --size small, medium, large or xlarge (2 vCPU and 4 GB, 4 and 8, 8 and 16, or 16 and 24), --disk GIB (the disk's new size in whole GiB: 4 GiB steps, up to 256, grow-only), or both in one call; at least one. Returns machine_id, target, and size and disk_gib as given once Cloud has resized it. From an agent or a script it runs at once with no Allow (it only changes the person's own machine) and shows no toast; the app log records it."),
         keywords: &["vm", "cloud tree", "cpu", "memory", "disk", "storage"],
         category: "cloud",
         symbol: "arrow.up.left.and.arrow.down.right",
@@ -897,6 +1017,7 @@ pub static ACTIONS: &[Action] = &[
         id: "cloud.secret.remove",
         group: GROUP,
         title: t("CloudSessionActions", "action.cloud.secret.remove", "Remove Cloud Secret…"),
+        description: Some("Removes one stored Cloud secret (secret */NAME, or owner/repo/NAME for one repo, picked from the names its index lists): deletes its value from this Mac's Keychain and its index entry, as cmux cloud secret rm does. Destructive: the app asks first. Returns the CLI's answer; no value is typed or shown. Only a person runs it."),
         keywords: &["vm", "cloud", "secret", "secrets", "keychain", "env", "remove", "delete", "forget", "rm"],
         category: "cloud",
         symbol: "key.slash",
@@ -922,6 +1043,7 @@ pub static ACTIONS: &[Action] = &[
         palette_target_source: Some("cloud"),
         targets: &["machine"],
         cli_name: "cloud set-idle-pause",
+        waits_for_result: true,
         ..Action::DEFAULT
     },
     Action {
@@ -958,6 +1080,7 @@ pub static ACTIONS: &[Action] = &[
         palette_target_source: Some("cloud"),
         cli_name: "cloud delete-snapshot",
         is_destructive: true,
+        waits_for_result: true,
         ..Action::DEFAULT
     },
     Action {
@@ -972,6 +1095,7 @@ pub static ACTIONS: &[Action] = &[
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
         cli_name: "cloud diagnostics",
         main_menu: Some("help"),
+        waits_for_result: true,
         ..Action::DEFAULT
     },
     Action {
@@ -1000,6 +1124,7 @@ pub static ACTIONS: &[Action] = &[
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), mcp_exemption: Some("credentials"), ..SurfacePlan::DEFAULT },
         requires: &["signedOut"],
         cli_name: "cloud sign-in",
+        waits_for_result: true,
         ..Action::DEFAULT
     },
     Action {
@@ -1013,6 +1138,7 @@ pub static ACTIONS: &[Action] = &[
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), mcp_exemption: Some("credentials"), ..SurfacePlan::DEFAULT },
         requires: &["signedIn"],
         cli_name: "cloud sign-out",
+        waits_for_result: true,
         ..Action::DEFAULT
     },
     Action {

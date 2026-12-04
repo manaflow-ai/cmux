@@ -192,6 +192,24 @@ import Testing
         #expect(updater.lastProbe == nil, "the check read the feed")
     }
 
+    /// An install that a command asks for (CLI, MCP, a script, another client) never starts a download whose
+    /// install needs an administrator's password. Sparkle asks for the password on the main thread, and on a Mac
+    /// nobody is at the app then answers nothing, a logout's quit included (cmux25, 2026-11-28: loginwindow
+    /// stopped the logout with "Unresponsive Application"). The command answers why; a person's click installs it.
+    @Test func aCommandsInstallThatNeedsAPasswordIsRefused() throws {
+        let updater = Self.updater(Self.newer)
+        updater.installNeedsPassword = { true }
+        #expect(throws: UpdaterUnavailable(text: UpdaterStrings.installNeedsPasswordForCommand)) {
+            try updater.installAvailableUpdate(byPerson: false)
+        }
+        // A person's click goes on (this DEV build then answers that it installs nothing), and so does a command
+        // when no password is needed.
+        let devBuild = UpdaterUnavailable(reason: updater.disabledReason)
+        #expect(throws: devBuild) { try updater.installAvailableUpdate(byPerson: true) }
+        updater.installNeedsPassword = { false }
+        #expect(throws: devBuild) { try updater.installAvailableUpdate(byPerson: false) }
+    }
+
     @Test func aDownloadingStateCarriesItsProgress() {
         let fields = UpdaterService.state(.downloading(UpdateTransfer(stage: .downloading, fraction: 0.25)), pending: true)
         #expect(fields["state"] == .string("downloading"))

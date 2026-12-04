@@ -2,7 +2,7 @@ import Foundation
 
 /// The Chief profile panel's Settings tab and its Computer tab's control bar (who drives the
 /// Chief's computer, ``HomeChiefComputerControlBar``).
-extension HomeEngineStrings {
+nonisolated extension HomeEngineStrings {
     static var tabSettings: String {
         String(localized: "home.engine.tab.settings", defaultValue: "Settings", table: "Home", bundle: .localizedModule)
     }

@@ -6,7 +6,7 @@
  * A case runs when a Cloud Chief can answer it: one user turn, no command stubs, and no check on a host tool
  * (`called`, `posted`, `file_contains`). `not_called` is not graded (a Cloud Chief has none of those tools).
  * Every other check is graded as the Rust runner grades it (chief_eval.rs): reply_matches, reply_not_matches,
- * max_words, no_question, no_raw_ids, silent, and judge (one Claude call through the team subrouter on the
+ * max_words, no_question, no_raw_ids, silent, and judge (one Claude call through the team account gateway on the
  * tailnet, PASS/FAIL, the same prompt).
  *
  * Per case and brain: a new Chief of the staging e2e account, its brain on with --model, the case history
@@ -15,7 +15,7 @@
  * is deleted afterwards.
  *
  *   bun backend/scripts/chief-durable-evals.ts [--env staging|development] [--brains pi,durable] [--model claude-opus-5-5] [--only PREFIX]
- *       [--repeat 1] [--jobs 4] [--report PATH] [--judge gateway|subrouter] [--judge-url http://100.120.48.119:4016]
+ *       [--repeat 1] [--jobs 4] [--report PATH] [--judge gateway|url] [--judge-url http://100.120.48.119:4016]
  *
  * Reads ~/.secrets/cmuxterm-dev.env (Stack project) and ~/.secrets/cmux-next-e2e-cloudchief-staging.env (the
  * throwaway e2e account). Never prints a token. Staging (default) or development only; development runs the free
@@ -111,8 +111,8 @@ const rawIds = (text: string): Array<string> => {
 }
 /**
  * The judge: the same prompt as chief_eval.rs. Route: the Vercel AI Gateway when ~/.secrets/cmux-ai-gateway.env has
- * AI_GATEWAY_API_KEY (--judge gateway, the default then; model anthropic/<--judge-model>), else the team subrouter
- * (--judge-url, Claude Code shaped). The subrouter's Claude path was down on Oct 28 ("upstream request failed").
+ * AI_GATEWAY_API_KEY (--judge gateway, the default then; model anthropic/<--judge-model>), else a Claude-shaped route at --judge-url
+ * (--judge-url, Claude Code shaped). The account gateway's Claude path was down on Oct 28 ("upstream request failed").
  */
 const gatewayKey = (() => {
   try {
@@ -121,7 +121,7 @@ const gatewayKey = (() => {
     return undefined
   }
 })()
-const JUDGE_ROUTE = arg("--judge", gatewayKey ? "gateway" : "subrouter")
+const JUDGE_ROUTE = arg("--judge", gatewayKey ? "gateway" : "url")
 const judgeCall = async (prompt: string): Promise<string> => {
   if (JUDGE_ROUTE === "gateway") {
     const res = await fetch("https://ai-gateway.vercel.sh/v1/chat/completions", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${gatewayKey}` }, body: JSON.stringify({ model: `anthropic/${JUDGE_MODEL}`, max_tokens: 400, messages: [{ role: "user", content: prompt }] }) }).catch(() => null)

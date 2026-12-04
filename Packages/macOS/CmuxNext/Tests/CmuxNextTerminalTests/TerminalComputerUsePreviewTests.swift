@@ -81,4 +81,139 @@ struct TerminalComputerUsePreviewTests {
         card.mouseDown(with: press)
         #expect(!card.expanded)
     }
+
+    /// Leo, 2026-11-22, asking for "the ability to drag it around and" hide it. The card sits at its
+    /// place in the room the pane leaves around it, a drag's place is the inverse, and a move goes
+    /// to the App with the session.
+    @Test func aMovedCardSitsAtItsPlaceInsideThePane() throws {
+        let card = TerminalComputerUsePreview()
+        card.area = CGRect(x: 12, y: 12, width: 776, height: 576)
+        card.movable = true
+        var moves: [TerminalComputerUsePreview.Move] = []
+        card.onMove = { session, move in
+            #expect(session == "terminal:t1:42")
+            moves.append(move)
+        }
+        card.show(Self.card())
+        let size = CGSize(width: 180, height: 112)
+        #expect(card.origin(for: size) == CGPoint(x: 608, y: 476), "a new card at the top-trailing corner")
+        card.move(.init(x: 0, y: 1))
+        #expect(card.origin(for: size) == CGPoint(x: 12, y: 12), "the bottom-leading corner, still inside")
+        #expect(moves == [.init(x: 0, y: 1)])
+        let middle = card.fractions(of: CGPoint(x: 12 + 298, y: 12 + 232), size: size)
+        #expect(abs(middle.x - 0.5) < 0.001 && abs(middle.y - 0.5) < 0.001)
+        let outside = card.fractions(of: CGPoint(x: -500, y: 5000), size: size)
+        #expect(outside.x == 0 && outside.y == 0, "a drag past the edge stays inside")
+    }
+
+    /// The daemon keeps the place: a frame sent before it had the person's move keeps the move, the
+    /// echo takes over, and a later place is the daemon's.
+    @Test func theDaemonsPlaceTakesOverOnceItEchoesTheMove() {
+        let card = TerminalComputerUsePreview()
+        var shown = Self.card()
+        shown.place = .init()
+        card.show(shown)
+        card.move(.init(x: 0.25))
+        card.show(shown)
+        #expect(card.place.x == 0.25, "the frame before the echo keeps the move")
+        shown.place = .init(x: 0.25)
+        card.show(shown)
+        shown.place = .init(x: 0.75, y: 0.5)
+        card.show(shown)
+        #expect(card.place == .init(x: 0.75, y: 0.5))
+        // A daemon that keeps none: the person's own move stays.
+        card.move(.init(y: 1))
+        var plain = Self.card()
+        plain.place = nil
+        card.show(plain)
+        #expect(card.place.y == 1)
+    }
+
+    @Test func closeDismissesTheCardPermanentlyWithNoShowPreviewChip() throws {
+        let card = TerminalComputerUsePreview()
+        card.movable = true
+        var closed: [String] = []
+        card.onClose = { closed.append($0) }
+        card.show(Self.card())
+        card.perform(NSSelectorFromString("close"))
+        #expect(card.isHidden && closed == ["terminal:t1:42"])
+        // The daemon's hidden card stays completely dismissed with nothing in its place.
+        var hidden = Self.card()
+        hidden.hidden = true
+        card.show(hidden)
+        #expect(card.isHidden)
+        #expect(TerminalComputerUsePreview.Card(json: ["session": "s", "frame": Self.frame, "hidden": true,
+                                                       "place": ["x": 0, "y": 0.5, "size": "large"]])?.place == .init(x: 0, y: 0.5, size: .large))
+    }
+
+    @Test func expandButtonTogglesFloatingSizeAndNeverTakesOverThePane() {
+        let card = TerminalComputerUsePreview()
+        card.area = CGRect(x: 12, y: 12, width: 976, height: 500)
+        card.movable = true
+        var sizes: [TerminalComputerUsePreview.Size?] = []
+        card.onMove = { _, move in sizes.append(move.size) }
+        card.show(Self.card())
+        card.toggleFull()
+        #expect(card.expanded && !card.full && sizes == [.large])
+        #expect(card.intrinsicContentSize.width <= TerminalComputerUsePreview.expandedWidth)
+        card.toggleExpanded()
+        #expect(card.place.size == .small && sizes == [.large, .small])
+    }
+
+    @Test func manualEdgeResizePreservesAspectRatioAndClampsToArea() {
+        let card = TerminalComputerUsePreview()
+        card.area = CGRect(x: 12, y: 12, width: 776, height: 576)
+        card.movable = true
+        card.frame = CGRect(x: 200, y: 200, width: 200, height: 125)
+        card.layout()
+        #expect(card.resizeEdge(at: CGPoint(x: 198, y: 2)) == .se)
+        #expect(card.resizeEdge(at: CGPoint(x: 100, y: 60)) == nil)
+        let grown = card.resizedFrame(from: card.frame, edge: .e, delta: CGPoint(x: 100, y: 0))
+        #expect(grown.width == 300 && grown.minX == 200)
+        let shrunk = card.resizedFrame(from: card.frame, edge: .se, delta: CGPoint(x: -500, y: 0))
+        #expect(shrunk.width == TerminalComputerUsePreview.minWidth)
+    }
+
+    /// With controls explicitly turned off: the top right card a click enlarges, with no drag and
+    /// no expand button; a close dismisses it, and the daemon's place is not drawn.
+    @Test func withTheControlsOffTheCardIsTheTopRightOne() {
+        let card = TerminalComputerUsePreview()
+        card.movable = false
+        card.area = CGRect(x: 12, y: 12, width: 776, height: 576)
+        var closed: [String] = []
+        card.onClose = { closed.append($0) }
+        var placed = Self.card()
+        placed.place = .init(x: 0, y: 1, size: .full)
+        card.show(placed)
+        let size = CGSize(width: 180, height: 112)
+        #expect(card.origin(for: size) == CGPoint(x: 608, y: 476), "the top-trailing corner, not the daemon's place")
+        #expect(!card.full && card.expanded)
+        card.toggleExpanded()
+        #expect(!card.expanded)
+        card.perform(NSSelectorFromString("close"))
+        #expect(card.isHidden && closed == ["terminal:t1:42"])
+        var hidden = Self.card()
+        hidden.hidden = true
+        card.show(hidden)
+        #expect(card.isHidden, "no chip")
+    }
+
+    @Test func cursorUsesKiteGradientGlidesAndRipplesOnClick() {
+        let card = TerminalComputerUsePreview()
+        #expect(card.movable, "dragging and controls are on by default")
+        card.frame = CGRect(x: 0, y: 0, width: 200, height: 100)
+        card.show(Self.card())
+        #expect(!card.cursor.isHidden)
+        #expect(card.cursor.colors?.count == 3, "three-stop cmux NEXT Computer Use kite gradient")
+        #expect(card.cursor.position == CGPoint(x: 100, y: 75))
+        var moved = Self.card()
+        moved.pointer = CGPoint(x: 0.75, y: 0.5)
+        moved.clicks = 3
+        card.show(moved)
+        #expect(card.cursor.position == CGPoint(x: 150, y: 50))
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            #expect(card.cursor.animation(forKey: "glide") != nil)
+            #expect(card.ripple.animation(forKey: "click") != nil)
+        }
+    }
 }

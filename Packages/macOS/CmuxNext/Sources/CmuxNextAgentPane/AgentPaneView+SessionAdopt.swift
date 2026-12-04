@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextSettings
 
 /// A prewarmed New Tab page opens an existing chat (a sidebar click, Open in Tab, a subagent's
@@ -27,13 +28,15 @@ extension AgentPaneView {
     public func adoptSession(_ session: String, tab: String? = nil, revealTurn: String? = nil, place: AgentPaneScrollAnchor?? = nil,
                              moved: (@MainActor () -> Void)? = nil) -> Bool {
         guard model.adoptSpareSession(session) else { return false }
+        // A spare adopted for a subagent's pane: the page built again after a crash or reload shows it too.
+        model.shownSubagent = AgentPaneShownSubagent(reveal: revealTurn, session: session)
         holdPageAway(moved: moved)
         // A New Tab page drew without it (AgentTabStore.makeView); the chat's pane keeps it until it drew.
         // On before the loading state begins: that is where the chat-open trace binds and takes its
         // first sample, which would otherwise read the New Tab page's hidden cover as the chat's saved
         // frame and count the cover that follows in the same turn as a flash (cmux#32448).
         showsLoadingState = true
-        beginLoadingState()
+        beginLoadingState(openKind: .adopt)
         // The chat's surface (R55), not the New Tab page's; the loading state takes its color.
         applyTheme()
         // The chat's kept tail rides on the event: the page draws it in the event's own render,
@@ -45,6 +48,30 @@ extension AgentPaneView {
                                          place: place ?? Self.adoptedPlace(session: session, tab: tab))
         evaluateScript("window.dispatchEvent(new CustomEvent('acpmux-session-adopt', {detail: \(json)}))")
         return true
+    }
+
+    /// Adopts the chat another device binds to tab `tab` while this page has none (a phone's first
+    /// send starts it there: `bind-conversation-tab-session` from no session), in place, as a
+    /// sidebar open adopts a New Tab page; `adopted` gets it. `bound` reads the tab's session (nil:
+    /// none yet, or the tree does not list the tab yet). The wait ends once the tab or this page has
+    /// a chat, or the page is gone. A page with a draft is not adopted
+    /// (``adoptSession(_:tab:revealTurn:moved:)``): its own send then says the tab has another chat.
+    public func adoptWhenBound(_ bound: @escaping @MainActor @Sendable () -> String?, tab: String,
+                               adopted: @escaping @MainActor (String) -> Void) {
+        guard model.sessionId == nil else { return }
+        // "": this page has its own chat, or is gone; nothing to adopt.
+        let read: @MainActor @Sendable () -> String? = { [weak self] in
+            guard let self, model.sessionId == nil else { return "" }
+            return bound()
+        }
+        // task-owner: one wait per page with no chat; ends once its tab or the page has one, or the page is gone
+        Task { [weak self] in
+            for await value in ObservationStream(read) where value != nil {
+                guard let self, let session = value, !session.isEmpty else { return }
+                if adoptSession(session, tab: tab) { adopted(session) }
+                return
+            }
+        }
     }
 
     /// Where the reader left chat `session` in tab `tab`, for its adopt event: `.some(nil)` when the

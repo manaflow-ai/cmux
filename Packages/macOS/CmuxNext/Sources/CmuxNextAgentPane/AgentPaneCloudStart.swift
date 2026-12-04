@@ -3,6 +3,7 @@ import CmuxNextCompat
 public import CmuxNextSettings
 public import Foundation
 import os
+import CmuxNextWakeups
 
 /// `cloud.startChat {task, cwd?, harness?, model?, mode?, effort?, account?, key}`: a new chat's first send with Cloud picked
 /// as where it runs (the environment picker's Cloud row, Labs). The App picks or makes a Cloud
@@ -23,6 +24,12 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
     public var repository: String?
     public var harness: String?
     public var model: String?
+    private var cloudOnly = false
+    /// A hybrid first turn reuses the Mac's composer selection and credentials.
+    /// A start with Cloud options picked (size, snapshot, variables, MCP servers) never starts here first.
+    public var allowsHybridStart: Bool { !cloudOnly && account == nil && !hasCloudOptions }
+    /// Whether the composer's Cloud options picked anything for this start.
+    public var hasCloudOptions: Bool { requestedSize != nil || snapshot != nil || !envVars.isEmpty || mcpServers != nil }
     /// The permission mode the person picked for the chat before its first send; nil: the machine's
     /// own start mode. The chat's machine applies it only when it is the caller's own (``seed(cwd:draft:)``).
     public var mode: String?
@@ -34,6 +41,9 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
     public var account: String?
     /// The selected Cloud environment id; nil lets workspace ensure resolve personal Default.
     public var environment: String?
+    /// The machine pinned by this send's native setup retry grant.
+    public var machine: String?
+    public internal(set) var usesMachineLogin = false
     /// The warm machine reserved by this compose; Send binds it using ``key``.
     public var reservationKey: String?
     /// The size a new machine needs for the chat's folder or repository (``sized(_:local:)``); nil: the chat size.
@@ -50,12 +60,26 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
     /// The team to switch to before this send (the plan card's Switch to <team>): a team id of the
     /// person's, switched to by the App as the team picker does; nil keeps the active team.
     public var team: String?
+    /// The machine size the composer's Cloud options picked (`size`, a ``CloudChatSize`` ladder name, cloudPlans.ts
+    /// `CLOUD_SIZES`); nil: sized for the folder alone. It is a floor: the folder may still need more
+    /// (``sized(_:local:)``). One past ``planMax`` is refused with the plan's upgrade (``requestedSizeRefusal``).
+    public var requestedSize: CloudChatSize?
+    /// The snapshot (`cloud.snapshot.list`) the chat's new machine boots from (`cloud.snapshot.restore`); nil: a
+    /// fresh or warm machine. Never with ``machine``; it replaces ``environment`` (the snapshot has its own disk).
+    public var snapshot: String?
+    /// Environment variables the Cloud options set for this chat, carried to cmux-tui's start plan as is
+    /// (`env_vars`); what each scope means on the machine is cmux-tui's (`link/start_chat_cli.rs` `PlanRequest`).
+    public var envVars: [AgentPaneCloudStartEnvVar] = []
+    /// Hosted MCP server ids (`/v1/mcp-servers`) the Cloud options picked for this chat, carried to the start
+    /// plan as is (`mcp_servers`). Nil: not chosen, every server; empty: none.
+    public var mcpServers: [String]?
     /// The page's empty chat this start replaces (a new chat whose local session opened before its
     /// first send, webviews App.tsx `emptyLocalChat`): the start is taken from a pane that shows that
     /// chat, and the App closes the tab with it once the Cloud chat opens. Nil: a pane with no chat.
     public var replacesChat: String?
     /// The page's send: a second call with the same key while one runs is the same send.
     public var key: String
+    var autoPlaced = false
     /// The folder the copy uploads (the Git working copy that holds ``cwd``, else ``cwd``), set by
     /// the pane once it checked that folder against its roots too (``AgentPaneHandOff``); nil when
     /// the page named no folder. The App copies only this folder, never one it finds anew.
@@ -94,7 +118,8 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
               let key = params?["key"] as? String, UUID(uuidString: key) != nil,
               let harness = name("harness"), let model = name("model"), let environment = name("environment"),
               let team = name("team"), let mode = name("mode"), let effort = name("effort"), let account = name("account"),
-              let replacesChat = name("replacesChat") else { return nil }
+              let replacesChat = name("replacesChat"), let machine = name("machine"),
+              machine.map(CloudSetup.isConnectionID) != false else { return nil }
         // A connection id only (``CloudSetup/isConnectionID(_:)``).
         if let account, !CloudSetup.isConnectionID(account) { return nil }
         let reservationKey = params?["reservationKey"]
@@ -107,9 +132,12 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
         let home = params?["home"]
         if let home, !(home is Bool) || cwd != nil { return nil }
         self.init(task: task, cwd: repository == nil ? cwd as? String : nil, harness: harness, model: model, key: key, environment: environment, reservationKey: reservationKey as? String, gestureTicket: gestureTicket as? String)
+        self.machine = machine
         (self.home, self.repository) = (home as? Bool ?? false, repository)
         self.team = team
         self.replacesChat = replacesChat
+        self.autoPlaced = params?["autoPlaced"] as? Bool == true
+        self.cloudOnly = params?["cloudOnly"] as? Bool == true
         self.mode = mode
         (self.effort, self.account) = (effort, account)
         self.attachments = attachments
@@ -117,6 +145,19 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
         if let signedIn, !(signedIn is Bool) { return nil }
         self.signedIn = signedIn as? Bool ?? false
         self.planMax = (params?["planMax"] as? String).flatMap(CloudChatSize.init(rawValue:)) // a size this app does not know: none
+        // The Cloud options menu's picks: all well formed, or the start is refused (never run with part of them).
+        guard let options = AgentPaneCloudStartOptions(params: params), options.snapshot == nil || machine == nil else { return nil }
+        // A snapshot's machine has the snapshot's own size and disk: the size and environment picks give way to it.
+        let size = options.snapshot == nil ? options.size : nil
+        (self.requestedSize, self.snapshot, self.envVars, self.mcpServers) = (size, options.snapshot, options.envVars, options.mcpServers)
+        self.size = size // a start with no folder to size keeps it; ``sized(_:local:)`` raises it for a folder
+        if options.snapshot != nil { self.environment = nil }
+    }
+
+    public func onMachine(_ id: String) -> Self {
+        var copy = self
+        copy.machine = id
+        return copy
     }
 
     // The send's machine, its create, tab and copy keys and its pin are cmux-tui's
@@ -170,7 +211,8 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
     public func seed(cwd: String?, draft: String? = nil) -> AgentPaneSeed {
         var seed = AgentPaneSeed(cwd: cwd, draft: draft, prompt: task, promptAttachments: attachments.isEmpty ? nil : attachments,
                                  promptBy: .person, harness: harness, model: model, mode: mode)
-        seed.effort = effort
+        seed.effort = effort; seed.hostedMcpServers = mcpServers
+        seed.autoCloudStartKey = autoPlaced ? key : nil
         return seed
     }
 }
@@ -217,7 +259,7 @@ struct AgentPaneHandOff {
         guard let run = model.onSandboxRun else { return AgentPaneModel.unsupported("sandbox.run") }
         // Read as the send is issued, before `held` waits on the send line: the tab may close by then (#31109).
         let incognito = model.sendIsIncognito?() ?? true
-        return await held("sandbox.run") { replacements in
+        return await held("sandbox.run") { replacements, _ in
             await model.sandboxRuns.run(task: task, key: key) {
                 defer { replacements.endSandbox() }
                 return await run(task, agent, key, incognito)
@@ -252,6 +294,11 @@ struct AgentPaneHandOff {
     nonisolated static func refusedHere(_ reply: [String: Any]) -> String? {
         guard reply["ok"] as? Bool == false, let code = (reply["error"] as? [String: Any])?["code"] as? String else { return nil }
         return code.hasPrefix("transport.") || refusedHereCodes.contains(code) ? code : nil
+    }
+
+    /// Whether the App answered the start with Run on This Mac (``CloudMachineCap/runHereCode``).
+    nonisolated static func runsHere(_ reply: [String: Any]) -> Bool {
+        reply["ok"] as? Bool == false && (reply["error"] as? [String: Any])?["code"] as? String == CloudMachineCap.runHereCode
     }
 
     private func cloudChecked(_ start: AgentPaneCloudStart) async -> [String: Any] {
@@ -300,10 +347,26 @@ struct AgentPaneHandOff {
         if let chat = start.replacesChat, chat == model.sessionId { model.cloudStartReplaces = chat }
         let picksFolder = await AgentPaneCloudStart.picksFolder(start, transport: model.transport) // else a Send needs no gesture
         return await held("cloud.startChat", replacing: start.replacesChat, gestureTicket: start.gestureTicket, gestureParams: ["key": start.key],
-                          signInGrant: grantKey, needsGesture: picksFolder) { [start] replacements in
+                          signInGrant: grantKey, needsGesture: picksFolder) { [start] replacements, completion in
+            var start = start
+            if let completion, (completion.usesMachineLogin && completion.machine == nil)
+                || (completion.bindsEnvironment && (completion.environment != start.environment
+                    || (start.machine != nil && completion.machine != nil && start.machine != completion.machine))) {
+                replacements.endSandbox()
+                return AgentPaneReply.failure(code: "cloud_sign_in_cancelled", message: "cloud_sign_in_cancelled")
+            }
+            start.machine = completion?.machine ?? start.machine
+            start.usesMachineLogin = completion?.usesMachineLogin == true
             let reply = await run(start)
-            // A chat that started on the machine keeps the hold: this pane never starts one too,
-            // also when the App could not close it. Its reservation is spent with it.
+            // The App answered Run on This Mac (a hybrid start's first turn, or the cap card's button): the
+            // page now starts the chat here in the folder this send named. The Send's gesture went to this
+            // start, which took that folder as the person's pick without making it a root, so the chat's
+            // `session/new` was refused as outside the pane's folders (cmux#66911). The pick goes on here.
+            if let folder = start.cwd, Self.runsHere(reply) {
+                await model.transport.grantPicked(folder, trust: false)
+            }
+            // A chat that started on the machine keeps the hold, even if the App could not close this pane.
+            // Placement handles the reservation when it binds the spare or picks a ready machine.
             if reply["ok"] as? Bool != true { replacements.endSandbox() } else if let key = start.reservationKey { model.cloudReservationBound(key) }
             return reply
         }
@@ -317,7 +380,7 @@ struct AgentPaneHandOff {
     /// `needsGesture` false: a gesture is spent if there is one, but none refuses nothing, except for a seeded prompt (``AgentPaneUserGestures/automationSeedWaits``).
     private func held(_ method: String, replacing chat: String? = nil, gestureTicket: String? = nil, gestureParams: [String: Any]? = nil,
                       signInGrant: String? = nil, needsGesture: Bool = true,
-                      _ body: @MainActor (AcpmuxPaneReplacements) async -> [String: Any]) async -> [String: Any] {
+                      _ body: @MainActor (AcpmuxPaneReplacements, CloudSetup.SetupCompletion?) async -> [String: Any]) async -> [String: Any] {
         guard model.sessionId == nil || (chat != nil && model.sessionId == chat) else { return AgentPaneModel.unsupported(method) }
         let notNow = AgentPaneReply.failure(code: "unavailable_now", message: "unavailable_now")
         let transport = model.transport
@@ -328,13 +391,15 @@ struct AgentPaneHandOff {
         let replacements = transport.replacements
         guard replacements.beginSandbox(replacingOpened: chat != nil) else { return notNow }
         let authorized: Bool
+        var completion: CloudSetup.SetupCompletion?
         let free = !needsGesture && !transport.gestures.automationSeedWaits
         if let signInGrant {
             // No await from here to `body`'s `run`: the check and the start are one turn.
-            guard model.takeCloudSignInGrant(signInGrant) else {
+            guard let grant = model.takeCloudSignInGrant(signInGrant) else {
                 replacements.endSandbox()
                 return AgentPaneReply.failure(code: "cloud_sign_in_cancelled", message: "cloud_sign_in_cancelled")
             }
+            completion = grant
             authorized = true
         } else if let gestureTicket, let connection = transport.connection, let gestureParams {
             authorized = transport.gestures.redeem(gestureTicket, connection: connection, method: method, params: gestureParams) || free
@@ -346,7 +411,7 @@ struct AgentPaneHandOff {
             replacements.endSandbox()
             return AgentPaneModel.transportFailure(.gestureRequired)
         }
-        return await body(replacements)
+        return await body(replacements, completion)
     }
 }
 
@@ -401,6 +466,15 @@ extension AgentPaneCloudStart {
         if let setupHasScript { setupFields["hasScript"] = .bool(setupHasScript) }
         if !setupFields.isEmpty { value["setup"] = .object(setupFields) }
         let push = JSONValue.object(value)
+        view.model.noteCloudStartProgress(push) // a page built again shows the steps so far (AgentPaneCloudStartResume)
+        view.deliver([AgentPageEvent(kind: "cloudStartProgress", value: push)],
+                     scripts: ["window.cmuxAcpmuxBridge?.cloudStartProgress?.(\(push.compactText));"])
+    }
+
+    /// Whether the card's machine step says "Waking machine": while the start's machine settles out of a pause or
+    /// a resume in flight, as Rust's `cloud_move_settle` answers (ask-259986a6c4). Keeps the step it is on.
+    @MainActor public static func waking(_ on: Bool, start key: String, to view: AgentPaneView) {
+        let push = JSONValue.object(["key": .string(key), "waking": .bool(on)])
         view.deliver([AgentPageEvent(kind: "cloudStartProgress", value: push)],
                      scripts: ["window.cmuxAcpmuxBridge?.cloudStartProgress?.(\(push.compactText));"])
     }
@@ -434,27 +508,111 @@ extension AgentPaneModel {
     }
 
     /// `cloud.setUp {key, action, family}`: the Set up Cloud card's button, on its click. Runs that way
-    /// in (Settings > Models' own op), waits for a connection serving `family` and keeps the click for
+    /// in (Settings > Cloud > Cloud models at the family's form), waits for a connection serving `family` and keeps the click for
     /// the page's one send again of start `key` (`cloud.startChat {..., signedIn: true}`), as
     /// `cloud.signIn` does: the chat starts with no retyping once one appears. `cloud.signInCancel`
     /// withdraws it (the page left Cloud, or gave up).
-    func setUpCloud(key: String, action: String, family: String) async -> [String: Any] {
+    func setUpCloud(key: String?, action: String, family: String, machine: String?, environment: String? = nil) async -> [String: Any] {
         guard let onCloudSetUp, let way = CloudSetup.Action(rawValue: action),
-              onCloudStartChat != nil, !chatIsElsewhere, sessionId == nil || sessionId == cloudStartReplaces else {
+              key == nil || (onCloudStartChat != nil && !chatIsElsewhere && (sessionId == nil || sessionId == cloudStartReplaces)),
+              machine.map({ ownsCloudConnectionMachine?($0) == true }) != false else {
             return Self.unsupported("cloud.setUp")
         }
         guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
+        guard let key else {
+            return await setUpCloudFromPicker { await onCloudSetUp(way, family, machine, environment) }
+        }
         let generation = cloudSignInGeneration
         cloudSetUpWait?.cancel() // one wait per pane: a newer click replaces it
-        let wait = Task { await onCloudSetUp(way, family) } // the model's own actor: it only awaits the App's wait
+        let wait = Task { await onCloudSetUp(way, family, machine, environment) } // the model's own actor: it only awaits the App's wait
         cloudSetUpWait = wait
-        let ready = await wait.value
-        if cloudSetUpWait == wait { cloudSetUpWait = nil }
-        guard ready, cloudSignInGeneration == generation else {
+        let result = await wait.value
+        let current = cloudSetUpWait == wait
+        if current { cloudSetUpWait = nil }
+        if current, let failed = Self.setUpFailure(result) { return failed }
+        guard case .success(let completion) = result, current, cloudSignInGeneration == generation else {
             return AgentPaneReply.failure(code: "cloud_sign_in_cancelled", message: "cloud_sign_in_cancelled")
         }
-        keepCloudSignInGrant(key, generation: generation)
+        keepCloudSignInGrant(key, generation: generation, completion: completion)
         return AgentPaneReply.success(["ready": true])
+    }
+
+    /// Opens Settings > Cloud > Cloud models for the named family. The picker reads `cloud.setup.state` again when reopened.
+    func connectCloud(family: String, machine: String?, environment: String? = nil) async -> [String: Any] {
+        guard let onCloudConnect else { return Self.unsupported("cloud.connect") }
+        let recoveryMachine: String?
+        let recoverySession: String?
+        if chatIsElsewhere {
+            guard family == "claude", let mayRecoverCloudConnection, let tab = tabKey(),
+                  let session = sessionId else { return Self.unsupported("cloud.connect") }
+            guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
+            guard let owned = await mayRecoverCloudConnection(tab), tab == tabKey(), session == sessionId,
+                  machine == nil || machine == owned else { return Self.unsupported("cloud.connect") }
+            recoveryMachine = owned
+            recoverySession = session
+        } else {
+            guard onCloudStartChat != nil, machine.map({ ownsCloudConnectionMachine?($0) == true }) != false else {
+                return Self.unsupported("cloud.connect")
+            }
+            guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
+            recoveryMachine = machine
+            recoverySession = nil
+        }
+        onCloudConnect(family, recoveryMachine, chatIsElsewhere ? nil : environment, recoverySession)
+        return AgentPaneReply.success()
+    }
+
+    /// Cloud launch support and credential readiness are independent. Only readiness can be unknown
+    /// for an individual supported family.
+    /// Only a new chat's page asks for this state.
+    func cloudSetupState(machine: String?, environment: String? = nil) async -> [String: Any] {
+        guard let onCloudServed, onCloudStartChat != nil, !chatIsElsewhere else { return Self.unsupported("cloud.setup.state") }
+        let state = await onCloudServed(machine, environment)
+        var fields: [String: Any] = [
+            "families": state.families,
+            "runnableFamilies": Array(Set(CloudSetup.families).union(state.families.keys)).sorted(),
+            "servedHarnesses": state.servedHarnesses,
+            "pendingHarnesses": state.pendingHarnesses,
+            "unavailableEndpointHarnesses": state.unavailableEndpointHarnesses,
+            "reasons": state.reasons.mapValues(\.rawValue),
+        ]
+        if let matches = state.environmentMatches { fields["environmentMatches"] = matches }
+        return AgentPaneReply.success(fields)
+    }
+
+    /// The model picker's setup has its own bounded wait and keeps no click for a start.
+    private func setUpCloudFromPicker(_ run: @escaping @MainActor () async -> Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>) async -> [String: Any] {
+        pickerSetUpWait?.cancel()
+        let wait = Task { await run() }
+        pickerSetUpWait = wait
+        let deadline = DemandTimer(owner: "agent-pane-picker-cloud-set-up")
+        deadline.schedule(after: Self.pickerSetUpLimit) { wait.cancel() }
+        let result = await wait.value
+        deadline.cancel()
+        let current = pickerSetUpWait == wait
+        if current { pickerSetUpWait = nil }
+        if current, let failed = Self.setUpFailure(result) { return failed }
+        guard current, !wait.isCancelled, case .success = result else {
+            return AgentPaneReply.failure(code: "cloud_sign_in_cancelled", message: "cloud_sign_in_cancelled")
+        }
+        return AgentPaneReply.success(["ready": true])
+    }
+
+    /// A set up whose in-place sign-in failed (cmux#63349): `cloud_setup_failed` with acpmux's code, so the card
+    /// stops waiting, says why and offers Try again. Nil for any other end.
+    static func setUpFailure(_ result: Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>) -> [String: Any]? {
+        guard case .failure(.failed(let code)) = result else { return nil }
+        return AgentPaneReply.failure(code: "cloud_setup_failed", message: code)
+    }
+
+    /// How long the picker's set up waits for a connection: the Set up Cloud card's (cloudSetup.ts `CLOUD_SETUP_LIMIT_MS`).
+    static let pickerSetUpLimit: Duration = .seconds(600)
+
+    /// `cloud.setupState`: `{families: {claude: Bool, codex: Bool}}` (``CloudSetup/serving()``), or `{}` when nothing
+    /// could be read, which the picker reads as nothing to hold back.
+    func cloudPickerSetupState() async -> [String: Any] {
+        guard let families = await onCloudSetupState?() else { return AgentPaneReply.success([:]) }
+        return AgentPaneReply.success(["families": families])
     }
 
     /// `cloud.signInCancel {expired?}`: the page stopped waiting on a `cloud.signIn` (it left Cloud, or
@@ -478,15 +636,15 @@ extension AgentPaneModel {
 
     /// Keeps the click of a `cloud.signIn` that signed in, for one send again of the start `key`
     /// while ``cloudSignInGeneration`` is still `generation`.
-    func keepCloudSignInGrant(_ key: String, generation: Int) {
-        cloudSignInGrant = (key, generation, ContinuousClock.now.advanced(by: Self.cloudSignInGrantLifetime))
+    func keepCloudSignInGrant(_ key: String, generation: Int, completion: CloudSetup.SetupCompletion = .init()) {
+        cloudSignInGrant = (key, generation, ContinuousClock.now.advanced(by: Self.cloudSignInGrantLifetime), completion)
     }
 
-    /// Takes the kept click for the start `key`: true once, only while no `cloud.signInCancel` came
-    /// since its sign-in and within its lifetime. Any try spends it.
-    func takeCloudSignInGrant(_ key: String) -> Bool {
-        guard let grant = cloudSignInGrant else { return false }
+    /// Takes the kept click for the start `key` within its lifetime. Any try spends it.
+    func takeCloudSignInGrant(_ key: String) -> CloudSetup.SetupCompletion? {
+        guard let grant = cloudSignInGrant else { return nil }
         cloudSignInGrant = nil
-        return grant.key == key && grant.generation == cloudSignInGeneration && ContinuousClock.now < grant.until
+        guard grant.key == key, grant.generation == cloudSignInGeneration, ContinuousClock.now < grant.until else { return nil }
+        return grant.completion
     }
 }

@@ -108,7 +108,10 @@ pub(crate) struct Device {
 
 /// The account's device `target` names, other than this one.
 fn device(call: Call<'_>, own_id: &str, target: &str) -> Res<Device> {
-    let answer = call("GET", "/v1/devices", None)?;
+    // A person waits on this: one more try after a timeout or a cut-off answer (`hub_read`).
+    let answer = super::hub_read::retry("device list", super::hub_read::WAITED_ON, || {
+        call("GET", "/v1/devices", None)
+    })?;
     let devices: Vec<Device> = answer
         .get("devices")
         .and_then(Value::as_array)
@@ -258,6 +261,6 @@ pub(crate) fn print_record(verb: &str, share: &Value) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "verbs_tests.rs"]
 mod tests;

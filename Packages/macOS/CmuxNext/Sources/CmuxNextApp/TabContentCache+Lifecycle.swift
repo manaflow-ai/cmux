@@ -45,6 +45,11 @@ extension TabContentCache {
     /// The pane presenting `key`, if any.
     func presenter(of key: String) -> (any SurfacePresenter)? { ledger.owner(of: key).flatMap { presenters[$0]?.value } }
 
+    /// A selection may have withdrawn the tab while its pane still keeps the view until first paint.
+    func lastPresenter(of key: String) -> (any SurfacePresenter)? {
+        presenter(of: key) ?? withdrawnBy[key]?.value
+    }
+
     func isRendering(_ key: String) -> Bool { ledger.isRendering(key) }
 
     /// `key`'s content phase (`debug.surfaces`, hibernation, the tab strip).
@@ -88,7 +93,7 @@ extension TabContentCache {
     /// `byPerson`: the person's Hibernate Workspace (its pages never wake on a hover).
     func hibernateTabs(_ keys: [String], byPerson: Bool = false) {
         for key in keys {
-            evictHiddenTerminal(key)
+            evictHiddenTerminal(key); lastFrames.stow(key) // its last frame goes to disk (TerminalDormantFrames)
             if browsers[key] != nil { hibernation?.hibernateForWorkspace(key, byPerson: byPerson) }
             hibernation?.agentPages?.pages.releaseForWorkspace(key)
         }
@@ -174,8 +179,9 @@ extension TabContentCache {
     }
 
     private func conceal(_ key: String, token: ContentLifecycle<String>.Token) {
+        onConceal?(key)
         if let entry = terminals[key] {
-            // No picture on a switch: hover and drag render one on demand (`previewImage`), or `evict` keeps one.
+            terminalCards.willLeaveScreen(key, session: entry.session) // kept on disk for the cards after a relaunch (#56159); hover and drag render a live one on demand (`previewImage`)
             entry.session.isRenderingSuspended = true
             entry.io.setVisible(false)
         }

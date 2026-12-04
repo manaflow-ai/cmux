@@ -19,6 +19,30 @@ import Testing
         }
     }
 
+    /// 2026-11-29 06:33Z and 07:04Z: a Claude chat with no connection on a machine with no model-route report started
+    /// "on its own software" and died on "Not logged in · Please run /login". It now ends with the route-unavailable
+    /// refusal unless the machine's own Claude sign-in works now; any other agent, or a chat with its connection, starts.
+    @MainActor @Test func aClaudeChatOnAMachineWithNoReportNeedsAWorkingSignIn() async {
+        #expect(CloudMachineRoute.refusesUnreported(.unsupported, family: "claude", carriesConnection: false))
+        #expect(!CloudMachineRoute.refusesUnreported(.unsupported, family: "claude", carriesConnection: true))
+        #expect(!CloudMachineRoute.refusesUnreported(.unsupported, family: "codex", carriesConnection: false))
+        #expect(!CloudMachineRoute.refusesUnreported(.unsupported, family: nil, carriesConnection: false))
+        for verdict in [CloudMachineRoute.Verdict.ready, .notEdge, .holdsCredential, .invalid, .noDaemon] {
+            #expect(!CloudMachineRoute.refusesUnreported(verdict, family: "claude", carriesConnection: false))
+        }
+        let failure = CloudMachineRoute.routeUnavailable(machine: "vm_1")
+        #expect(failure.message == CloudStartSessionStrings.routeUnavailable("vm_1", id: "vm_1", agent: "claude", agentName: "Claude", router: false))
+        #expect(failure.retry == .move(machineID: "vm_1"))
+        // Through `prepare`, once the pinned FFI judges a report (the machine prints none: unsupported).
+        await withKnownIssue("the pinned FFI release has no cloud_machine_route yet", isIntermittent: true) {
+            await #expect(throws: CloudMoveFailure.self) {
+                try await CloudMachineRouteTests.machine(printing: "").prepare(family: "claude") {}
+            }
+            try await CloudMachineRouteTests.machine(printing: "").prepare(family: "claude", ownSignIn: { true }) {}
+            try await CloudMachineRouteTests.machine(printing: "").prepare(carriesConnection: true, family: "claude") {}
+        }
+    }
+
     /// With no reading of the chat's agent (an agent Cloud does not serve), only an unrouted machine starts on the chat's
     /// own connection: one that holds a provider login, or whose agent service is down, is refused whatever the chat
     /// carries; without a connection an unrouted one is too.
@@ -74,6 +98,22 @@ import Testing
     /// cmux#45773: a machine whose Claude signs in by itself (`claude setup-token`'s token in acpmux's env, or its saved
     /// sign-in) starts a Claude chat with no connection of the chat's own and no gateway; Rust calls that machine
     /// ``CloudMachineRoute/Verdict/holdsCredential``, which refused every such start.
+    /// A team start on the team's gateway carries its route with the launch (`claude_team_route`): an unrouted machine
+    /// with no sign-in starts it, where judging it as carrying nothing showed "Connect Claude to use Cloud" (2026-11-28).
+    @Test func aTeamStartOnAnUnroutedMachineStartsOnTheTeamRoute() {
+        let unrouted = CloudMachineRoute.Agent(daemonRunning: true, routed: false, signsIn: false)
+        let team = CloudMachineRoute.carriesRoute(connection: false, teamRoute: true)
+        #expect(team)
+        #expect(CloudMachineRoute.starts(.notEdge, agent: unrouted, carriesConnection: team))
+        #expect(!CloudMachineRoute.needsConnection(.notEdge, agent: unrouted, carriesConnection: team))
+        let neither = CloudMachineRoute.carriesRoute(connection: false, teamRoute: false)
+        #expect(CloudMachineRoute.needsConnection(.notEdge, agent: unrouted, carriesConnection: neither))
+        #expect(CloudMachineRoute.carriesRoute(connection: true, teamRoute: false))
+        // A down agent service is still refused, team route or not.
+        let down = CloudMachineRoute.Agent(daemonRunning: false, routed: false, signsIn: false)
+        #expect(!CloudMachineRoute.starts(.notEdge, agent: down, carriesConnection: team))
+    }
+
     @Test func aMachineWhoseClaudeSignsInStartsAClaudeChatWithNoConnection() throws {
         for report in [Self.unrouted(variables: ["CLAUDE_CODE_OAUTH_TOKEN"]),
                        Self.unrouted(logins: [("~/.claude/.credentials.json", "claude")]),
@@ -318,6 +358,25 @@ import Testing
             }
             return CloudExecResult(exitCode: 0, stdout: report, stderr: "")
         }
+    }
+
+    @Test func anEndpointUpdatesAMachineThatLacksItsCapability() async throws {
+        let updated = UpdateCount()
+        do {
+            try await Self.machine(printing: Self.unrouted()).prepare(serves: { false }, carriesConnection: true, family: "opencode", requiresCredentialCapability: true) { await updated.add() }
+            Issue.record("the endpoint reached a machine without its capability")
+        } catch let failure as CloudMoveFailure {
+            #expect(failure.message == CloudMachineRoute.tooOld)
+        }
+        #expect(await updated.count == 1)
+    }
+
+    @Test func anEndpointCanLaunchWhenTheReportOnlyNamesOtherAgents() async throws {
+        let updated = UpdateCount()
+        try await Self.machine(printing: Self.unrouted(variables: ["CLAUDE_CODE_OAUTH_TOKEN"])).prepare(
+            carriesConnection: true, family: "opencode", requiresCredentialCapability: true
+        ) { await updated.add() }
+        #expect(await updated.count == 0)
     }
 
     private actor UpdateCount {
