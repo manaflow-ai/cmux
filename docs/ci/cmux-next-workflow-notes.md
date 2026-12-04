@@ -1344,13 +1344,7 @@ Release step), so a push keeps it.
 
 Above `path_route: EVENT_LABELS` in `.github/workflows/cmux-next.yml`.
 
-The event's labels, used only when the live read fails. path_route reads
-the pull request's labels live on every attempt and exports them as
-`needs.path_route.outputs.labels` (`,a,b,`); every job reads that, not
-`github.event.pull_request.labels`. On 2026-11-25 (#53099, cmux#56909) a
-synchronize event delivered after full-ci was added carried no labels; it
-shared the concurrency group, cancelled the labeled run, and deferred every
-Mac tier. Adding full-ci or dev-build and re-running also routes on them.
+See [PR label routing and concurrency](cmux-next-workflow-notes/2026-12-02-pr-label-routing.md).
 
 ## note-98
 
@@ -3490,9 +3484,7 @@ Above `jobs.path_route` in `.github/workflows/cmux-next.yml`.
 Picks the tiers a pull request runs (scripts/ci/cmux_next_route.py; the
 header above lists them). The diff is the merge commit against its first
 parent, so commits that landed on the base after the branch point are not
-counted as the pull request's own. Labels are read live, so labeling a
-PR full-ci and re-running the workflow runs every tier, not only the
-routed ones.
+counted as the pull request's own. Label routing is described in note-97.
 Pushes and dispatches run every tier.
 
 The daemon and scheme tiers also need this commit's same-tree cmux-tui.
