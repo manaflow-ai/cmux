@@ -12,6 +12,11 @@ fi
 # shellcheck source=/dev/null
 source "$VERSION_HELPER"
 
+# The routed shell guard also runs in PR checkouts without submodules.
+if [[ ! -f "$ROOT_DIR/ghostty/build.zig.zon" ]]; then
+  (cd "$ROOT_DIR" && bash scripts/ci/init-submodule.sh ghostty)
+fi
+
 expected="$(
   sed -nE 's/^[[:space:]]*\.minimum_zig_version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' \
     "$ROOT_DIR/ghostty/build.zig.zon" | head -1
