@@ -184,7 +184,7 @@ final class PagedTabStripUITests: XCTestCase {
     }
 
     /// Taps, one per kind of chip: the next chip, the one after it, the active chip (its page
-    /// menu, no tab change), a chip back, then a chip of another pane after a fling to the pane's end.
+    /// menu, no tab change), a chip back, then from the second pane's tab the first pane's last chip.
     @MainActor
     private func runTaps(quickSlide q: String, appearance a: String) throws {
         let app = open(appearance: a, strip: true, quickSlide: q)
@@ -223,17 +223,18 @@ final class PagedTabStripUITests: XCTestCase {
         shot(app, "\(q)-44-tapped-back")
         assertActive(app, "t-strip-ho", "\(q): a tapped chip to the left becomes the tab")
 
-        // Out to the first pane's last tab, then a tap on the second pane's chip past the divider.
-        for _ in 0..<4 {
+        // Into the second pane, then a tap on the first pane's last chip, past the divider. (From
+        // the first pane's long last chip, the second pane's chip sits under the grid button.)
+        for _ in 0..<5 {
             fling(center)
             pause(0.8)
         }
-        assertActive(app, "t-strip-long", "\(q): four flings reach the first pane's last tab")
-        tapChip(app, "t-strip-solo")
+        assertActive(app, "t-strip-solo", "\(q): five flings reach the second pane's tab")
+        tapChip(app, "t-strip-long")
         pause(1.0)
         shot(app, "\(q)-45-tapped-across-panes")
-        assertActive(app, "t-strip-solo", "\(q): a tapped chip of the next pane becomes the tab")
-        assertCentered(app, "t-strip-solo")
+        assertActive(app, "t-strip-long", "\(q): a tapped chip of the pane before becomes the tab")
+        assertCentered(app, "t-strip-long")
     }
 
     /// Every pane's tabs in one row (Aziz, 2026-12-03): a swipe off a pane's last tab lands on the
@@ -350,6 +351,13 @@ final class PagedTabStripUITests: XCTestCase {
         let f = liveFrame(app, id) ?? element.frame
         let x = f.midX > app.frame.midX ? f.minX + min(24, f.width * 0.3) : f.maxX - min(24, f.width * 0.3)
         print("CMUX_STRIP_TAPCHIP \(id) live=\(f) own=\(element.frame)")
+        // A chip under the bar's own buttons is not one a person can tap.
+        for label in ["Back", "Tabs"] {
+            let button = app.buttons.matching(NSPredicate(format: "label ==[c] %@", label)).firstMatch
+            if button.exists, button.frame.insetBy(dx: -4, dy: 0).contains(CGPoint(x: x, y: f.midY)) {
+                return XCTFail("chip \(id) at x \(Int(x)) is under the \(label) button \(button.frame)")
+            }
+        }
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: f.midY)).tap()
     }
 
