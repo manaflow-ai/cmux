@@ -180,6 +180,7 @@ impl CmuxClient {
                 Update::Set(profile_id) => Optional::Value(profile_id),
             },
             engine: Optional::Missing,
+            agent: Optional::Missing,
         })?;
         let text = |key: &str| result.get(key).and_then(Value::as_str).map(str::to_string);
         let updated = || -> Option<FrontendBrowserTabUpdated> {
