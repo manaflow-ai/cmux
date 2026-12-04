@@ -57,15 +57,14 @@ nonisolated extension AgentPaneGitDiscard {
         var failure: String?
         var notMoved: [String] = []
         for path in paths where !done.contains(path) && (untracked[path] != nil || newInIndex.contains(path)) {
-            guard !Task.isCancelled else { return partial(failure ?? CancellationError().localizedDescription, left()) }
+            // Once git's index/worktree changed, finish trashing every step even if the caller cancelled.
             let message: String?
             if let work {
                 do {
-                    message = try await work.run(.userBlocking, mayBlock: .files) { trash(path, in: repository, using: mover) }
-                } catch {
-                    guard !(error is CancellationError), !Task.isCancelled else {
-                        return partial(failure ?? error.localizedDescription, left())
+                    message = try await work.run(.userBlocking, mayBlock: .files, shutdown: .blockShutdown) {
+                        trash(path, in: repository, using: mover)
                     }
+                } catch {
                     message = trash(path, in: repository, using: mover)
                 }
             } else {
