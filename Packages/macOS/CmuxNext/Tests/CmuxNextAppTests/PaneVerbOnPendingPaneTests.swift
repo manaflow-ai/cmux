@@ -116,4 +116,24 @@ struct PaneVerbOnPendingPaneTests {
             #expect(services.refusalHUD.shownCount == shown, "a refusal showed: \(services.refusalHUD.message ?? "")")
         }
     }
+
+    /// Rapid Cmd-D followed immediately by Cmd-T and Cmd-W on the pending split's pane/tab must never send
+    /// a provisional pane or surface to the daemon or flash "This pane is still opening".
+    @Test func rapidNewTabAndCloseOnAPendingSplitShowsNoPaneNotReadyNotice() async throws {
+        try await PinnedPageTests.withApp { services, _ in
+            let content = try #require(services.windows.active?.workspaceContent)
+            let before = Set(content.panes.keys)
+            let shown = services.refusalHUD.shownCount
+            #expect(services.registry.perform("splitRight", invocation: ActionInvocation(origin: .user)))
+            let pending = try #require(content.panes.first { !before.contains($0.key) }?.value, "the split shows no pane in its turn")
+            PaneHandlers.focus(pending.layoutPaneID, in: content)
+            #expect(services.registry.perform("newTab.default", invocation: ActionInvocation(origin: .user)))
+            #expect(services.registry.perform("closeTab", invocation: ActionInvocation(origin: .user)))
+
+            try await PinnedPageTests.until({
+                content.panes.values.allSatisfy { $0.pane.handle.rawValue < ProvisionalPane.firstHandle }
+            }, report: { "pending split did not settle; HUD \(services.refusalHUD.message ?? "none")" })
+            #expect(services.refusalHUD.shownCount == shown, "rapid split + newTab + closeTab showed a refusal: \(services.refusalHUD.message ?? "")")
+        }
+    }
 }

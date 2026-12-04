@@ -91,7 +91,7 @@ final class AgentPaneContextMenuReporter: NSObject, WKScriptMessageHandler {
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let view, message.webView === view.webView, message.frameInfo.isMainFrame else { return }
+        guard let view, message.webView === view.webKitViewIfLoaded, message.frameInfo.isMainFrame else { return }
         view.receiveContextMenuReport(message.body)
     }
 }
@@ -202,7 +202,12 @@ extension AgentPaneView {
 
     /// Undoes ``installContextMenu()`` when the pane closes.
     func removeContextMenu() {
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.contextMenuHandler, contentWorld: .page)
+        if let wk = webKitViewIfLoaded {
+            wk.configuration.userContentController.removeScriptMessageHandler(forName: Self.contextMenuHandler, contentWorld: .page)
+            (wk as? AgentPaneWKWebView)?.contextMenuEditor = nil
+            (wk as? AgentPaneWKWebView)?.onFilesDropped = nil
+            (wk as? AgentPaneWKWebView)?.onPaste = nil
+        }
         page?.removeMessageHandler(Self.contextMenuHandler)
         page?.chromiumMenuWait = nil
         page?.contextMenuEditor = nil
@@ -210,9 +215,6 @@ extension AgentPaneView {
         page?.onPaste = nil
         page?.onFilesChosen = nil
         fileChooser?.onChosen = nil
-        (webView as? AgentPaneWKWebView)?.contextMenuEditor = nil
-        (webView as? AgentPaneWKWebView)?.onFilesDropped = nil
-        (webView as? AgentPaneWKWebView)?.onPaste = nil
     }
 
     /// The page's report for the menu about to open (nil: the pointer is not on a message). A
@@ -348,7 +350,7 @@ extension AgentPaneView {
                 self?.runMessageAction("chat.pinChapter", ["rowId": rowId, "sessionId": sessionId])
             },
             page: { [weak self] name, params in self?.runMessageAction(name, params) },
-            pasteTarget: webView,
+            pasteTarget: webKitViewIfLoaded,
             inspectElement: AgentPaneTunables.pointerInspector.value ? {
                 NotificationCenter.default.post(name: .cmuxNextInspectUIElement, object: self)
             } : nil,

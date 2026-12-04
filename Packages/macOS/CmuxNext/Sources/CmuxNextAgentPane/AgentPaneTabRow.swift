@@ -135,7 +135,7 @@ public import Foundation
     /// Offers `view`'s page the top `height` points of the pane, less `trailingInset` at the trailing
     /// end (0: no row), converted to CSS pixels; pushed only when it changed.
     public static func offer(points height: CGFloat, trailingInset: CGFloat, to view: AgentPaneView) {
-        let zoom = max(0.25, view.webView.pageZoom)
+        let zoom = max(0.25, view.page.map { CGFloat($0.pageZoom) } ?? view.webView.pageZoom)
         let on = height > 0
         let nativeRowTools = view.model.tabRow.nativeToolsEnabled
         let row = view.model.tabRow
@@ -228,8 +228,8 @@ extension PaneTabRowSharing where Self: AgentPaneView {
     /// laid over the strip put it on the tabs. A new or reloaded page starts with the kept width (``sharedWidth(zoom:)``)
     /// until it reports, so a New Tab page that loaded, or one shown in a fast run of switches, did that (Lucas
     /// 2026-12-02: "the omnibar will go ontop of the tabs when navigating very fast or slow/loading").
-    public var tabRowToolsWidth: CGFloat? { topBar.shows ? nil : model.tabRow.sharedWidth(zoom: webView.pageZoom) }
-    public var tabRowToolsNeed: CGFloat? { model.tabRow.sharedNeed(zoom: webView.pageZoom) }
+    public var tabRowToolsWidth: CGFloat? { topBar.shows ? nil : model.tabRow.sharedWidth(zoom: page.map { CGFloat($0.pageZoom) } ?? webView.pageZoom) }
+    public var tabRowToolsNeed: CGFloat? { model.tabRow.sharedNeed(zoom: page.map { CGFloat($0.pageZoom) } ?? webView.pageZoom) }
     public var onTabRowToolsChange: (() -> Void)? { get { model.tabRow.onChange } set { model.tabRow.onChange = newValue } }
     public func setTabRow(height: CGFloat, trailingInset: CGFloat) { AgentPaneTabRow.offer(points: height, trailingInset: trailingInset, to: self) }
     public func setTabRowTabs(shown: Bool) { model.tabRow.tabsShown = shown }

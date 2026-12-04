@@ -89,13 +89,14 @@ enum PanePlacementRouting {
     /// Moves a new tab (a tiled browser) out of `pane` into a new pane
     /// toward `direction`. It stays a tab when the pane has no room.
     static func moveToSplit(_ ctx: AppActionContext, _ surface: SurfaceID, of pane: PaneModel, direction: PaneDirection) {
+        let daemon = ctx.services.daemon(for: pane)
         guard case .split = ctx.services.splitRoom(for: pane, edge: PaneHandlers.edge(direction)),
-              let connection = ctx.services.daemon(for: pane).connection else { return }
-        let handle = pane.handle
+              let connection = daemon.connection else { return }
+        let handle = pane.handle, store = daemon.store
         let daemonDirection: SplitDirection = direction == .right ? .right : .down
         ctx.registry.track(Task {
             do {
-                _ = try await connection.split(handle, direction: daemonDirection, movingTab: surface)
+                _ = try await connection.split(try await store.daemonTarget(handle), direction: daemonDirection, movingTab: surface)
                 return nil
             } catch {
                 return "move-tab-to-split: \(error)"
