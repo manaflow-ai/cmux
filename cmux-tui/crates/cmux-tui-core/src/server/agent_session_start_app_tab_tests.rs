@@ -214,7 +214,7 @@ fn an_untrusted_folder_names_the_folder_and_starts_nothing() {
 /// The home folder is the person's answer, as the Mac's pane asks it.
 #[test]
 fn the_home_folder_needs_the_persons_answer() {
-    let Some(home) = crate::platform::home_dir().and_then(|h| std::fs::canonicalize(h).ok()) else {
+    let Some(home) = platform::home_dir().and_then(|h| std::fs::canonicalize(h).ok()) else {
         return;
     };
     let home = home.to_string_lossy().into_owned();
