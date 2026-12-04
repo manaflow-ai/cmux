@@ -50,8 +50,9 @@ final class AgentChatPolishUITests: XCTestCase {
                 copy.tap()
                 let copied = app.buttons["Copied"].firstMatch
                 XCTAssertTrue(copied.waitForExistence(timeout: 2), "\(size) \(look): the copy button never says Copied")
-                // At once: the checkmark holds 1.5 s, and on a loaded simulator one more query can outlast it.
-                attach(copied.exists ? copied.screenshot() : app.screenshot(), "polish__code-copy__\(size)__\(look)__glyph-copied")
+                // At once, and of the whole app: the checkmark holds 1.5 s, and on a loaded simulator it can go
+                // between an `exists` check and the element's screenshot, which then fails the test.
+                attach(app.screenshot(), "polish__code-copy__\(size)__\(look)__glyph-copied")
                 let back = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: copied)
                 wait(for: [back], timeout: 4)
                 XCTAssertEqual(copyButtons(app).count, cards, "\(size) \(look): the copy glyph never came back")

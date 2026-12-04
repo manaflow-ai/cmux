@@ -513,7 +513,9 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         copyGlyph.contentMode = .center
         copyGlyph.isUserInteractionEnabled = false
         copy.addSubview(copyGlyph)
-        copy.addTarget(self, action: #selector(copyCode), for: .touchUpInside)
+        // A UIAction, not a target and selector: `sendActions` reaches it without a UIApplication
+        // (the package's tests run hostless), as the conversation header's buttons.
+        copy.addAction(UIAction { [weak self] _ in self?.copyCode() }, for: .touchUpInside)
         copy.accessibilityLabel = "Copy code"
         scroll.showsHorizontalScrollIndicator = false
         scroll.showsVerticalScrollIndicator = false
@@ -617,7 +619,7 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
     }
 
     /// Copies the code: the glyph morphs to a checkmark and back, with a light tap (`CodeCard`'s).
-    @objc private func copyCode() {
+    private func copyCode() {
         UIPasteboard.general.string = code
         copiedReset?.cancel()
         copy.accessibilityLabel = "Copied"
