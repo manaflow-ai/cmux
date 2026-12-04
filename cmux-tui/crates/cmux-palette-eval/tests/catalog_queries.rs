@@ -122,7 +122,7 @@ fn pin_means_pin_workspace() {
             "{query:?}: {order:?}"
         );
     }
+    // "keep" is a keyword, not a whole-query alias: Pin Workspace is listed, not led.
     let keep = ranked("keep");
-    let at = keep.iter().position(|id| id == "action:palette.toggleWorkspacePin");
-    assert!(at.is_some(), "\"keep\": {keep:?}");
+    assert!(keep.iter().any(|id| id == "action:palette.toggleWorkspacePin"), "\"keep\": {keep:?}");
 }
