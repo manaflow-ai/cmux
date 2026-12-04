@@ -677,7 +677,7 @@ public struct ScreenSessionView: View {
     /// frame; VoiceOver reads the whole sentence.
     private var reconnectChip: some View {
         HStack(spacing: 6) {
-            CmuxSpinner().frame(width: 14, height: 14)
+            CmuxSpinner(.inline)
             Text("Reconnecting").font(.footnote.weight(.medium))
         }
         .padding(.horizontal, 10)
