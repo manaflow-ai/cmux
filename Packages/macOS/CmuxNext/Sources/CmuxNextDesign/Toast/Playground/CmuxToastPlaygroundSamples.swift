@@ -26,7 +26,21 @@ struct CmuxToastPlaygroundSamples {
 
     /// What every light and dark sheet shows, in order: every kind, then the sidebar refusal's three copies
     /// (#43233). The sheets and their test read this one list.
-    static let sheet: [CmuxToast] = kinds + sidebarRefusals
+    /// Screenshot only (CMUX-1240, never landed): the memory pressure toast as MemoryPressureToast builds it.
+    static let memoryPressure: [CmuxToast] = [
+        CmuxToast(id: "playground.memoryPressure.critical",
+                  message: "cmux uses 1.1 GB. Programs running in cmux use 2.4 GB: perl (1.5 GB) in api-server and python3 (802 MB) in ios-app.",
+                  detail: "macOS counts the programs you run in cmux terminals and agents as cmux. Stop asks them to quit, as Activity Monitor\u{2019}s Quit does.",
+                  action: CmuxToast.Action(title: "Stop perl"), secondaryAction: CmuxToast.Action(title: "Show"),
+                  duration: CmuxToast.untilClosed, tone: .error),
+        CmuxToast(id: "playground.memoryPressure.warning",
+                  message: "cmux uses 1.1 GB. Programs running in cmux use 51 GB: rustc \u{00D7}4 (48 GB) in acpmux, node \u{00D7}12 (2.1 GB) in web and tsgolint (900 MB) in web.",
+                  detail: "macOS counts the programs you run in cmux terminals and agents as cmux. Stop asks them to quit, as Activity Monitor\u{2019}s Quit does.",
+                  action: CmuxToast.Action(title: "Stop rustc \u{00D7}4"), secondaryAction: CmuxToast.Action(title: "Show"),
+                  duration: CmuxToast.untilClosed, tone: .warning),
+    ]
+
+    static let sheet: [CmuxToast] = memoryPressure
 
     /// What Fire it shows, as real toasts in the window: a hint, an Undo and a prompt (the stack's three).
     static let fired: [CmuxToast] = [kinds[0], kinds[2], kinds[5]]
