@@ -87,6 +87,8 @@ fn device_steps(root: &Path) -> usize {
 fn cli(root: &Path) -> (Machine, Cli) {
     let home = root.join("home");
     let mut cli = Cli { program: codex_stub(root).display().to_string(), ..Cli::default() };
+    // The stand-in is Codex's device-code login, off by default (`codex_login::DEVICE_AUTH_ENV`).
+    cli.env.insert(crate::chatgpt::codex_login::DEVICE_AUTH_ENV.into(), "1".into());
     cli.env.insert("HOME".into(), home.display().to_string());
     cli.env.insert("CODEX_HOME".into(), home.join(".codex").display().to_string());
     (Machine { root: root.to_owned(), home }, cli)

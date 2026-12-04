@@ -331,6 +331,31 @@ into `first-party-apps/integrations/dist/main.js`.
 
 ---
 
+<!-- notices-section: manual-openai-codex-sign-in-with-chatgpt -->
+## OpenAI Codex (Sign in with ChatGPT)
+
+acpmux's Sign in with ChatGPT (`cmux-tui/crates/acpmux/src/chatgpt/codex_login.rs` and
+`chatgpt/oauth.rs`: the PKCE browser login, its localhost callback server, the
+code exchange and Codex's `auth.json`) is ported from the login crate of OpenAI
+Codex (`codex-rs/login`: `server.rs`, `pkce.rs`, `token_data.rs`) and changed for
+cmux; each file states the upstream files, the commit and the changes in its
+header. The Apache License 2.0 text ships beside the code as
+`cmux-tui/crates/acpmux/src/chatgpt/LICENSE-codex`.
+
+- **License:** Apache License 2.0
+- **Source:** https://github.com/openai/codex (commit `0192da5b9ba0973d6582a93de1a396e46d449cc4`)
+
+NOTICE (OpenAI Codex):
+
+OpenAI Codex
+Copyright 2025 OpenAI
+
+This project includes code derived from [Ratatui](https://github.com/ratatui/ratatui), licensed under the MIT license.
+Copyright (c) 2016-2022 Florian Dehau
+Copyright (c) 2023-2025 The Ratatui Developers
+
+---
+
 <!-- notices-section: manual-t3code-agent-harness-support -->
 ## t3code (agent harness support)
 

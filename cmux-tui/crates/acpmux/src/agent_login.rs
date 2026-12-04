@@ -4,8 +4,12 @@
 //! (copying it may be against the agent's terms). The server side is
 //! `server/agent_login.rs`; this is the work.
 //!
-//! - `start {agent}` runs `claude auth login --claudeai` or `codex login
-//!   --device-auth` in a private temp folder, reads its output for at most
+//! - `start {agent}` runs `claude auth login --claudeai`, or for Codex Sign in
+//!   with ChatGPT in the browser (`acpmux __codex-chatgpt-login`,
+//!   `chatgpt::codex_login`, a port of `codex login`'s own browser login that
+//!   writes Codex's `auth.json`; its automatic link returns to its listener at
+//!   `http://localhost:<port>/auth/callback` on this machine, as Claude's does),
+//!   in a private temp folder, reads its output for at most
 //!   [`URL_WAIT`] and [`OUTPUT_CAP`] bytes, and answers the link to open (only
 //!   an https link on a host of `parse::ALLOWED_HOSTS`) and Codex's one-time
 //!   code. A pending Claude sign-in owns its account store until it ends.
@@ -89,6 +93,8 @@ use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 use zeroize::Zeroizing;
+
+use crate::chatgpt::codex_login;
 
 mod cursor_keychain;
 mod device_flow;
@@ -1179,7 +1185,37 @@ pub async fn start_in(
     }
     let folder = Folder::new(agent)
         .map_err(|e| LoginError::new(reason::FAILED, format!("make a temp folder: {e}")))?;
+    // Codex signs in with ChatGPT in the browser (`chatgpt::codex_login`, run as this binary).
+    // TODO(cmux): Codex's device-code login (`codex login --device-auth`) is off for now and kept
+    // only behind `CMUX_CODEX_DEVICE_AUTH=1` until it has its own place in the UI again.
+    let codex_browser = agent == Agent::Codex
+        && !codex_login::device_auth_enabled_by(cli.var(codex_login::DEVICE_AUTH_ENV).as_deref());
+    let own_cli;
+    let cli = if codex_browser {
+        // Tests stand a script in for this binary (the test harness is no acpmux).
+        #[cfg(test)]
+        let stand_in = cli.env.get(codex_login::TEST_PROGRAM_ENV).cloned();
+        #[cfg(not(test))]
+        let stand_in: Option<String> = None;
+        let program = match stand_in {
+            Some(program) => program,
+            None => std::env::current_exe()
+                .map_err(|e| {
+                    LoginError::new(
+                        reason::FAILED,
+                        format!("find acpmux for the ChatGPT sign-in: {e}"),
+                    )
+                })?
+                .display()
+                .to_string(),
+        };
+        own_cli = Cli { program, globals: Vec::new(), env: cli.env.clone() };
+        &own_cli
+    } else {
+        cli
+    };
     let args: &[&str] = match agent {
+        Agent::Codex if codex_browser => &[codex_login::ARG],
         Agent::Claude => &["auth", "login", "--claudeai"],
         Agent::Codex | Agent::Grok => &["login", "--device-auth"],
         Agent::Antigravity => &["acp", "--login"],
@@ -1190,7 +1226,11 @@ pub async fn start_in(
         Agent::OpenCode => &[],
     };
     let mut cmd = cli.command(args, &folder.0);
-    if agent == Agent::Claude {
+    if codex_browser {
+        // The login is written exactly where `finish` reads it.
+        cmd.env("CODEX_HOME", &store);
+    }
+    if agent == Agent::Claude || codex_browser {
         let shim = folder.browser_shim().map_err(|e| {
             LoginError::new(reason::FAILED, format!("make the sign-in's browser: {e}"))
         })?;
@@ -1235,7 +1275,9 @@ pub async fn start_in(
             let buf = output.lock().unwrap_or_else(|e| e.into_inner());
             String::from_utf8_lossy(&buf).into_owned()
         };
-        if let Some(offer) = hot::offer(agent, &text) {
+        let found =
+            if codex_browser { parse::link_offer(agent, &text) } else { hot::offer(agent, &text) };
+        if let Some(offer) = found {
             break Some(offer);
         }
         if ended.load(Ordering::SeqCst) >= 2 {
@@ -1265,10 +1307,22 @@ pub async fn start_in(
             format!("{} did not show a sign-in link", agent.name()),
         ));
     };
-    // Claude asks its BROWSER to open the automatic link right after it
-    // printed the other one.
+    // Claude (and Codex's browser sign-in) asks its BROWSER to open the automatic link right
+    // after it printed the other one.
     let auto = match agent {
         Agent::Claude => {
+            let deadline = Instant::now() + AUTO_URL_WAIT;
+            loop {
+                if let Some(found) = folder.auto_url() {
+                    break Some(found);
+                }
+                if Instant::now() >= deadline || ended.load(Ordering::SeqCst) >= 2 {
+                    break None;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+        Agent::Codex if codex_browser => {
             let deadline = Instant::now() + AUTO_URL_WAIT;
             loop {
                 if let Some(found) = folder.auto_url() {

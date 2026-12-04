@@ -109,6 +109,22 @@ struct AgentPaneSignInPageTests {
         #expect(AgentPaneSignInPage.callbackPort(elsewhere) == nil)
     }
 
+    /// Codex's Sign in with ChatGPT (acpmux `chatgpt::codex_login`): its page on auth.openai.com returns
+    /// to its own listener's `/auth/callback` on the chat's machine, so it opens there like Claude's.
+    @Test func codexsChatGPTSignInPageNamesItsAuthCallback() {
+        let page = { (host: String, target: String) -> URL in
+            var parts = URLComponents(string: "https://\(host)/oauth/authorize")!
+            parts.queryItems = [URLQueryItem(name: "redirect_uri", value: target), URLQueryItem(name: "state", value: "s")]
+            return parts.url!
+        }
+        #expect(AgentPaneSignInPage.callbackPort(page("auth.openai.com", "http://localhost:1455/auth/callback")) == 1455)
+        for bad in ["http://localhost:1455/auth/callbacks", "http://127.0.0.1:1455/auth/callback",
+                    "http://localhost:1455/x/auth/other", "https://localhost:1455/auth/callback"] {
+            #expect(AgentPaneSignInPage.callbackPort(page("auth.openai.com", bad)) == nil, "\(bad)")
+        }
+        #expect(AgentPaneSignInPage.callbackPort(page("evil.example", "http://localhost:1455/auth/callback")) == nil)
+    }
+
     private actor NoHost: AgentPaneHostProviding {
         func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
     }

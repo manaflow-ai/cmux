@@ -192,10 +192,14 @@ public final class RemoteLocalhostService {
             case active(port: UInt16, owner: String?, current: @MainActor () -> Bool)
             case restored
 
+            /// The redirect paths of the automatic pages (`AgentPaneSignInPage.callbackPort`): Claude's,
+            /// Google's and Codex's Sign in with ChatGPT.
+            static let callbackPaths: Set<String> = ["/callback", "/oauth2callback", "/auth/callback"]
+
             func allows(_ url: URL) -> Bool {
                 guard case .active(let port, _, let current) = self else { return false }
                 return url.scheme == "http" && url.host == "localhost" && url.port == Int(port)
-                    && url.path == "/callback" && url.user == nil && url.password == nil && current()
+                    && Self.callbackPaths.contains(url.path) && url.user == nil && url.password == nil && current()
             }
         }
 

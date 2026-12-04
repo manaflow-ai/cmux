@@ -947,7 +947,7 @@ export type ModelsRun =
   | { action: "enable"; id: string; on: boolean }
   | { action: "rename"; id: string; instance: string | null; name: string }
   | { action: "remove"; id: string; instance: string | null }
-  | { action: "connectChatGPT"; id?: string }
+  | { action: "connectChatGPT"; id?: string; servesCloud?: boolean }
   | { action: "cancelChatGPT" }
   | {
       action: "connectChatGPTDevice";

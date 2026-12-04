@@ -817,6 +817,12 @@ test("Claude's automatic page: an allowed page whose one redirect is the machine
     ),
   ).toBeUndefined();
   expect(autoSignIn(AUTO.replace("https://claude.com", "https://evil.example"))).toBeUndefined();
+  // Codex's Sign in with ChatGPT returns to its listener's /auth/callback on the machine.
+  const codex = `https://auth.openai.com/oauth/authorize?redirect_uri=${encodeURIComponent("http://localhost:1455/auth/callback")}`;
+  expect(autoSignIn(codex)).toEqual({ url: codex, port: 1455 });
+  expect(
+    autoSignIn(`https://auth.openai.com/x?redirect_uri=${encodeURIComponent("http://localhost:1455/auth/other")}`),
+  ).toBeUndefined();
 });
 
 test("Claude, no paste: one click opens the automatic page on the machine, the approve signs in by itself", async () => {

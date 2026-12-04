@@ -1,5 +1,12 @@
 //! The OAuth side of Sign in with ChatGPT: the authorize URL, the loopback callback, the code
 //! exchange, refresh and revocation, and the OpenID configuration's JWKS.
+//!
+//! Ported from OpenAI Codex's login crate (https://github.com/openai/codex, `codex-rs/login`:
+//! `server.rs`, `pkce.rs`, `token_data.rs`, at commit 0192da5b9ba0973d6582a93de1a396e46d449cc4),
+//! Copyright 2025 OpenAI, licensed under the Apache License, Version 2.0
+//! (`LICENSE-codex` beside this file; NOTICE in THIRD_PARTY_LICENSES.md, "OpenAI Codex (Sign in
+//! with ChatGPT)"). Changed for cmux: tokio in place of tiny_http, the daemon's own account
+//! store, ID token validation against the issuer's JWKS, and cmux's own callback pages.
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -541,6 +548,36 @@ pub(super) struct VerifiedSignIn {
     answer: TokenAnswer,
 }
 
+impl VerifiedSignIn {
+    /// Codex's own `auth.json` for this sign-in, as `codex login` writes it (codex-rs/login
+    /// `persist_tokens_async`: `auth_mode`, `OPENAI_API_KEY`, `tokens` with the ChatGPT account,
+    /// `last_refresh`), so Codex reads, refreshes and signs out of it as of its own login. No API
+    /// key is minted: Codex runs on the ChatGPT plan's tokens.
+    pub(super) fn codex_auth_json(
+        &self,
+        endpoints: &Endpoints,
+        login_owner_id: &str,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Value {
+        serde_json::json!({
+            "auth_mode": "chatgpt",
+            "OPENAI_API_KEY": null,
+            "tokens": {
+                "id_token": self.answer.id_token.as_deref().unwrap_or_default(),
+                "access_token": self.answer.access_token,
+                "refresh_token": self.answer.refresh_token.as_deref().unwrap_or_default(),
+                "oauth_provenance": {
+                    "issuer": endpoints.issuer,
+                    "client_id": endpoints.client_id,
+                },
+                "login_owner_id": login_owner_id,
+                "account_id": self.claims.account,
+            },
+            "last_refresh": now.to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+        })
+    }
+}
+
 /// Writes the account's record and its `chatgpt-plan` route; the route id.
 pub(super) fn save_import(
     places: &Places,
@@ -684,6 +721,17 @@ impl Page {
         }
     }
 
+    /// Codex on this machine signed in with ChatGPT (`codex_login`).
+    pub(crate) fn codex_signed_in() -> Self {
+        Self {
+            ok: true,
+            title: "Signed in with ChatGPT".into(),
+            detail: "Codex in cmux now runs on your ChatGPT plan. You can close this tab and return to cmux."
+                .into(),
+            code: None,
+        }
+    }
+
     pub(crate) fn failed(code: &str) -> Self {
         let detail = match code {
             "access_denied" => "The sign-in was cancelled. Return to cmux to try again.",
@@ -727,8 +775,8 @@ pub(crate) fn auth_page(ok: bool, title: &str, detail: &str, code: Option<&str>)
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
 <meta name=\"color-scheme\" content=\"light dark\"><meta name=\"robots\" content=\"noindex\">\
-<title>{title} \u{b7} cmux</title><style>{AUTH_PAGE_CSS}</style></head>\
-<body><main><section class=\"card\" data-auth-state=\"{state}\">\
+<title>{title} \u{b7} cmux</title><style>{AUTH_PAGE_CSS}{AUTH_BRAND_CSS}</style></head>\
+<body><main><section class=\"card\" data-auth-state=\"{state}\">{AUTH_BRAND}\
 <div class=\"mark\" aria-hidden=\"true\">{mark}</div><h1>{title}</h1>{detail}{code}</section></main></body></html>",
         title = escape(title),
         state = if ok { "ok" } else { "error" },
@@ -762,6 +810,29 @@ h1{font-size:22px;font-weight:600;line-height:30px;letter-spacing:-0.01em}\
 .code span{margin-left:4px;padding:1px 6px;border:1px solid var(--border);border-radius:6px;\
 font-family:ui-monospace,SFMono-Regular,Menlo,monospace}";
 
+/// The brand row over the outcome: cmux's chevron and ChatGPT's mark, each on its own tile (OpenAI's
+/// Sign in with ChatGPT guidance: the ChatGPT mark on black in light, on white in dark, kept apart
+/// from the app's). Inline paths only, so the page still fetches nothing.
+pub(crate) const AUTH_BRAND: &str = "<div class=\"brand\" data-auth-brand=\"cmux-chatgpt\">\
+<span class=\"tile cmux\" title=\"cmux\"><svg viewBox=\"0 0 256 256\" aria-hidden=\"true\">\
+<path d=\"M91 65 L179 128 L91 191 L91 151 L139 128 L91 105 Z\"/></svg></span>\
+<span class=\"link\" aria-hidden=\"true\"></span>\
+<span class=\"tile chatgpt\" title=\"ChatGPT\"><svg viewBox=\"180.4 180.4 354.9 354.9\" aria-hidden=\"true\">\
+<path d=\"M508.7 317.4a90.2 90.2 0 0 0-110.4-110.5 90.2 90.2 0 0 0-151 40.5A90.2 90.2 0 0 0 207 398.3a90.2 90.2 0 0 0 110.5 110.5 90.2 90.2 0 0 0 151-40.5 90.2 90.2 0 0 0 40.3-150.9M471 244.8c16 16 22.6 37.8 19.8 58.6L415.6 260c-3.2-1.8-7-1.8-10.3 0l-87.9 50.8v-33.3c0-2.3 1.3-4.5 3.3-5.7l67-38.6a70 70 0 0 1 83.2 11.6m-113 66.3 40.4 23.4v46.7l-40.5 23.3-40.4-23.3v-46.7zm-93.1-41.4A69.7 69.7 0 0 1 377 215.6l-75 43.3a10 10 0 0 0-5.2 8.9v101.5L268 352.7a7 7 0 0 1-3.3-5.7zm-61.4 46.8a70 70 0 0 1 40.9-46.5v86.7c0 3.7 2 7 5 8.9l88 50.8-28.8 16.6a7 7 0 0 1-6.6 0l-67-38.6a70 70 0 0 1-31.5-78m41.4 154.4a70 70 0 0 1-19.8-58.6l75.1 43.3c3.2 1.9 7 1.9 10.2 0l88-50.7V438c0 2.4-1.3 4.6-3.3 5.7l-67 38.7a70 70 0 0 1-83.2-11.6m206.1-25A69.7 69.7 0 0 1 338.5 500l75.2-43.4c3.1-1.8 5-5.2 5-8.8V346.3l29 16.7c2 1.1 3.2 3.3 3.2 5.7zm61.4-46.7a70 70 0 0 1-40.9 46.5v-86.8c0-3.6-2-7-5.1-8.8l-88-50.8 28.9-16.6c2-1.2 4.5-1.2 6.5 0l67 38.6a70 70 0 0 1 31.6 78\"/></svg></span></div>";
+
+/// [`AUTH_BRAND`]'s styles, apart from [`AUTH_PAGE_CSS`] (which stays the same as the other
+/// loopback pages' copies).
+pub(crate) const AUTH_BRAND_CSS: &str = "\
+.brand{display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:28px}\
+.tile{display:inline-flex;width:40px;height:40px;align-items:center;justify-content:center;border-radius:10px}\
+.tile svg{width:24px;height:24px}\
+.tile.cmux{background:var(--card);border:1px solid var(--border);color:#2d8cff}\
+.tile.cmux svg{fill:currentColor}\
+.tile.chatgpt{background:#000000;color:#ffffff}\
+.tile.chatgpt svg{fill:currentColor}\
+.link{width:20px;border-top:1.5px dashed var(--border)}\
+@media (prefers-color-scheme:dark){.tile.chatgpt{background:#ffffff;color:#000000}}";
+
 /// The success mark: a check in a circle, in the page's own color.
 const AUTH_MARK_OK: &str = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" \
 stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m7.5 12.5 3 3 6-6.5\"/></svg>";
@@ -793,7 +864,7 @@ pub(crate) async fn respond(
     respond_page(stream, status, &Page::notice(text)).await
 }
 
-async fn respond_page(
+pub(super) async fn respond_page(
     stream: &mut tokio::net::TcpStream,
     status: &str,
     page: &Page,

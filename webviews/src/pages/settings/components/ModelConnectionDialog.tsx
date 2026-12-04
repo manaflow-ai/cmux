@@ -11,6 +11,7 @@ import { Icon } from "../icons";
 import { SETTINGS_SENTENCES, type ModelConnection, type ModelsState } from "../ops";
 import {
   isDeviceSignIn,
+  usesDeviceForm,
   isGoogleSignIn,
   MAC_GOOGLE_SIGN_IN_HARNESS,
   providerDialogTitle,
@@ -106,6 +107,8 @@ export function ModelConnectionDialog({
           : undefined
       : undefined;
   const browserPending = allowChatGPTBrowser && !!models?.chatgpt.attempt;
+  // ChatGPT signs in in the browser unless its device code form is on (`chatgptSignIn.device`).
+  const chatgptBrowser = provider?.kind === "subscription" && provider.signIn === "chatgpt" && !usesDeviceForm("chatgpt");
   const accountFamily =
     !cloud &&
     !useSettingsClaudeLogin &&
@@ -336,7 +339,7 @@ export function ModelConnectionDialog({
                 onUseApiKey={onPickProvider ? () => onPickProvider("google") : undefined}
                 error={error}
               />
-            ) : isDeviceSignIn(provider.signIn) ? (
+            ) : chatgptBrowser ? null : isDeviceSignIn(provider.signIn) ? (
               <ChatGPTDeviceForm
                 signIn={provider.signIn}
                 models={models}
@@ -358,9 +361,13 @@ export function ModelConnectionDialog({
                 onCancel={onDismiss}
               />
             ))}
-          {/* ChatGPT signs in with a device code (the Connect above). The browser form only shows a
-              browser sign-in already running (its wait and Cancel); it never starts one beside Connect. */}
-          {browserPending && !devicePending && !accountSignIn.running && (
+          {/* Sign in with ChatGPT in the browser: one form for its start, its wait (with Cancel) and its
+              end, so the dialog closes once the sign-in it started is done. */}
+          {chatgptBrowser && !accountFamily && !accountSignIn.running && (
+            <ChatGPTBrowserForm models={models} busy={busy} failure={error} run={run} onClose={onClose} target={target} />
+          )}
+          {/* With the device code form on: a browser sign-in already running shows its wait and Cancel. */}
+          {!chatgptBrowser && browserPending && !devicePending && !accountSignIn.running && (
             <ChatGPTBrowserForm models={models} busy={busy} failure={null} run={run} onClose={onClose} />
           )}
         </div>
