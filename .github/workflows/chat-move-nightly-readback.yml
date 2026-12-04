@@ -29,7 +29,17 @@ on:
         required: false
         default: chat-move
         type: choice
-        options: [chat-move, autocloud-toggle, cloud-api-idle-spawns]
+        options: [chat-move, autocloud-toggle, cloud-api-idle-spawns, cloud-move-latency]
+      build_at:
+        description: "cloud-move-latency only: build the app at this 40-character commit and time that copy (empty = the NIGHTLY)"
+        required: false
+        default: ""
+        type: string
+      runs:
+        description: "cloud-move-latency only: round trips (1..30; empty = 10)"
+        required: false
+        default: ""
+        type: string
       seed:
         description: "cloud-api-idle-spawns only: seed=handoffs:N before launch (empty = none)"
         required: false
@@ -89,6 +99,8 @@ jobs:
           BUILD: ${{ inputs.build }}
           CHECK: ${{ inputs.check || 'chat-move' }}
           SEED: ${{ inputs.seed }}
+          BUILD_AT: ${{ inputs.build_at }}
+          RUNS: ${{ inputs.runs }}
           REF_SHA: ${{ github.sha }}
           # The client's `--sign-in agent` account, and the Stack project a NIGHTLY signs in to (production;
           # scripts/cmux-next/dev-signin-token.py BACKENDS; a publishable key is public).
@@ -119,6 +131,8 @@ jobs:
             # How many `cmux cloud api` children an idle signed-in NIGHTLY starts (Leo's did ~13/s; lane
             # cloud-api-spawn-churn). No fleet Mac and no lane holds the agent account, so this job is its route.
             cloud-api-idle-spawns) script=scripts/measure/cloud-api-idle-spawns.sh; report=.build/cloud-api-idle-spawns/report.tgz ;;
+            # Leo: "why was it taking 30+ seconds": Move to Cloud and Bring Back Local timed by step, p50/p95 per leg.
+            cloud-move-latency) script=scripts/measure/cloud-move-latency.sh; report=.build/cloud-move-latency/report.tgz ;;
             *) echo "::error::unknown check: $CHECK"; exit 1 ;;
           esac
           out="$RUNNER_TEMP/chat-move-nightly-readback"
@@ -137,13 +151,26 @@ jobs:
           # then push run 46208592783 (ordinary because "this file changed"), whose red then stood on base.
           # --urgent takes the urgent display hold after 5 min (hq docs/handbook/urgent-step-waits-behind-a-hold.md).
           # A push runs only when this file changes, so it adds about one urgent step per workflow edit.
+          step_timeout=2400
+          if [ -n "$BUILD_AT$RUNS" ] && [ "$CHECK" != cloud-move-latency ]; then
+            echo "::error::build_at and runs take check=cloud-move-latency"; exit 1
+          fi
+          if [ -n "$BUILD_AT" ]; then
+            printf '%s' "$BUILD_AT" | grep -Eqx '[0-9a-f]{40}' || { echo "::error::build_at takes a 40-character commit"; exit 1; }
+            args+=("--arg=build-at=$BUILD_AT"); step_timeout=7200
+          fi
+          if [ -n "$RUNS" ]; then
+            printf '%s' "$RUNS" | grep -Eqx '[0-9]{1,2}' || { echo "::error::runs takes 1..30"; exit 1; }
+            args+=("--arg=runs=$RUNS")
+          fi
+          if [ "$CHECK" = cloud-move-latency ]; then args+=("--arg=backend=prod"); fi
           args+=(--urgent --reason "chat move NIGHTLY readback: a Leo ask receipt (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)")
           status=0
           "$client" run --class exclusive --display --sign-in agent \
             --script "$script" --ref "$REF_SHA" --repo manaflow-ai/cmux \
             --key "$CHECK-readback-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ${args[@]+"${args[@]}"} \
             --artifact "$report" \
-            --timeout 2400 --queue-timeout 10800 2>&1 | tee "$out/step.log" || status=${PIPESTATUS[0]}
+            --timeout "$step_timeout" --queue-timeout 10800 2>&1 | tee "$out/step.log" || status=${PIPESTATUS[0]}
           step="$(grep -o -E 'step [0-9a-f]{24}' "$out/step.log" | head -1 | cut -d' ' -f2 || true)"
           if [[ "$status" == 75 && -n "$step" ]]; then
             # Not started within the queue wait: the step stays queued after the client stops waiting.
@@ -153,7 +180,7 @@ jobs:
             "$client" artifact "$step" "$out/report.tgz" || "$client" artifact --failed "$step" "$out/report.tgz" || true
           fi
           echo "fleet step ${step:-none} exited $status; report: $([[ -s "$out/report.tgz" ]] && echo returned || echo none)"
-          grep -E '^(CMV |CHAT_MOVE_READBACK |ATL |AUTOCLOUD_TOGGLE_LOOK |CAS |CLOUD_API_IDLE_SPAWNS )' "$out/step.log" >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E '^(CMV |CHAT_MOVE_READBACK |ATL |AUTOCLOUD_TOGGLE_LOOK |CAS |CLOUD_API_IDLE_SPAWNS |CML |CLOUD_MOVE_LATENCY )' "$out/step.log" >> "$GITHUB_STEP_SUMMARY" || true
           # No step id means the controller never took the step (a refusal, no route): that is the rig, whatever the
           # client's exit code. Run 46086119436 reported a refused step (HTTP 400) as a product failure.
           if [[ -z "$step" && "$status" != 0 ]]; then
