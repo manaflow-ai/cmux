@@ -48,6 +48,14 @@ pub(super) const DIRECT_RETRY: Duration = Duration::from_secs(2);
 pub(super) const DIRECT_RETRY_MAX: Duration = Duration::from_secs(30);
 /// Drops from direct back to a relay count toward the retry's backoff this long.
 const DROP_MEMORY: Duration = Duration::from_secs(300);
+/// A direct route that received anything (terminal output, a keepalive, a late
+/// pong) this recently loses no probe: its lost probes wait, and count only once
+/// the route has been silent this long. An iPhone's Wi-Fi power save holds
+/// packets for hundreds of ms, past a probe's 1 s timeout now and then, while
+/// the route still carries the session; three such probes declared the LAN dead
+/// and sent a same-network link to TURN (I29). A route that is really cut still
+/// goes: about this long plus one probe after its last packet.
+pub(super) const DIRECT_LIVENESS: Duration = Duration::from_millis(2500);
 
 struct Entry {
     id: PathId,
@@ -55,6 +63,11 @@ struct Entry {
     watch: PathWatch,
     /// When this dead direct route is probed again while the session rides a relay.
     retry_at: Option<Instant>,
+    /// When anything authenticated last arrived on this route.
+    last_heard: Option<Instant>,
+    /// Probes this direct route lost while it still received traffic
+    /// ([`DIRECT_LIVENESS`]): reported together once it goes silent.
+    deferred_losses: u8,
 }
 
 /// One route the underlay may use, and whether it rides a TURN server.
@@ -147,6 +160,8 @@ impl Paths {
                         route: want.route,
                         watch: PathWatch::default(),
                         retry_at: None,
+                        last_heard: None,
+                        deferred_losses: 0,
                     });
                     break;
                 }
@@ -247,6 +262,8 @@ impl Paths {
     pub fn heard(&mut self, route: Route, now: Instant) {
         let Some(entry) = self.entries.iter_mut().find(|entry| entry.route == route) else { return };
         entry.watch.heard();
+        entry.last_heard = Some(now);
+        entry.deferred_losses = 0;
         if self.selector.path(entry.id).is_some_and(|view| view.state == PathState::Dead) {
             entry.watch.probe_now(now);
         }
@@ -259,6 +276,8 @@ impl Paths {
         if let Some(rtt_us) = entry.watch.answer(&config, probe, now) {
             // An answer also says the path is not silent.
             entry.watch.heard();
+            entry.last_heard = Some(now);
+            entry.deferred_losses = 0;
             let before = self.selector.current();
             let _ = self.selector.on_probe(id, ProbeOutcome::Answered { rtt_us });
             self.note_switch(before, "a probe answered", now);
@@ -354,8 +373,21 @@ impl Paths {
             };
         }
         for id in lost {
+            let direct = self.is_direct_id(Some(id)) == Some(true);
+            let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) else { continue };
+            let live = entry.last_heard.is_some_and(|at| now.saturating_duration_since(at) < DIRECT_LIVENESS);
+            if direct && live {
+                // Still carrying traffic: a late or dropped pong, not a dead route.
+                entry.deferred_losses = entry.deferred_losses.saturating_add(1);
+                tracing::debug!(route = ?entry.route, deferred = entry.deferred_losses,
+                    "WireGuard direct route lost a probe but still receives; not counted yet");
+                continue;
+            }
+            let losses = 1 + std::mem::take(&mut entry.deferred_losses);
             let before = self.selector.current();
-            let _ = self.selector.on_probe(id, ProbeOutcome::Lost);
+            for _ in 0..losses {
+                let _ = self.selector.on_probe(id, ProbeOutcome::Lost);
+            }
             self.note_switch(before, "a probe was lost", now);
         }
         let chosen_quiet = chosen.is_some_and(|id| silent.contains(&id));
@@ -633,6 +665,96 @@ mod tests {
         );
     }
 
+    /// I29: an iPhone's Wi-Fi power save holds packets past the 1 s probe
+    /// timeout now and then. Every LAN pong here comes 1.4 s late (each probe
+    /// is lost, its answer still arrives on the route): before, three such
+    /// probes declared the LAN dead and the session rode TURN.
+    #[test]
+    fn a_power_save_delay_past_the_probe_timeout_keeps_the_session_on_the_lan() {
+        let ms = std::time::Duration::from_millis;
+        let mut paths = paths_on(lan_table());
+        let lan = udp("192.168.1.30:4100");
+        let relay = turn("203.0.113.9:4100");
+        paths.sync(&[Wanted { route: lan, relayed: false }, Wanted { route: relay, relayed: true }]);
+        let start = answer_all(&mut paths, Instant::now(), ms(2));
+        assert_eq!(paths.current(), Some(lan));
+        let mut late: Vec<(Instant, PathId, u64)> = Vec::new();
+        let mut now = start;
+        let mut on_relay = None;
+        while now.duration_since(start) < std::time::Duration::from_secs(30) {
+            now += ms(10);
+            if let Some(route) = paths.current() {
+                paths.sent(route, now);
+            }
+            for (_, id, probe) in late.iter().filter(|(at, _, _)| *at <= now) {
+                // The held packet arrives: on the route, then as the pong.
+                paths.heard(lan, now);
+                paths.on_pong(*id, *probe, now);
+            }
+            late.retain(|(at, _, _)| *at > now);
+            let due = paths.poll(now);
+            for (id, probe) in due.pings {
+                if paths.route_of(id) == Some(lan) {
+                    late.push((now + ms(1400), id, probe));
+                } else {
+                    paths.on_pong(id, probe, now + ms(2));
+                }
+            }
+            if paths.current() == Some(relay) {
+                on_relay = Some(now.duration_since(start));
+                break;
+            }
+        }
+        assert_eq!(on_relay, None, "a LAN route whose pongs come late is not dropped for TURN");
+    }
+
+    /// A direct route that keeps receiving (terminal output, keepalives) is
+    /// not dropped for probes it loses (the session stays on it, sending on
+    /// every route while its probes go unanswered); once it goes silent its lost probes
+    /// count at once, so a real cut still reaches the relay.
+    #[test]
+    fn a_lan_route_that_still_receives_is_kept_and_a_silent_one_still_goes() {
+        let ms = std::time::Duration::from_millis;
+        let mut paths = paths_on(lan_table());
+        let lan = udp("192.168.1.30:4100");
+        let relay = turn("203.0.113.9:4100");
+        paths.sync(&[Wanted { route: lan, relayed: false }, Wanted { route: relay, relayed: true }]);
+        let start = answer_all(&mut paths, Instant::now(), ms(2));
+        let mut now = start;
+        // Ten seconds of output on the LAN route, every LAN probe lost.
+        while now.duration_since(start) < std::time::Duration::from_secs(10) {
+            now += ms(10);
+            if let Some(route) = paths.current() {
+                paths.sent(route, now);
+            }
+            if now.duration_since(start).as_millis().is_multiple_of(100) {
+                paths.heard(lan, now);
+            }
+            let due = paths.poll(now);
+            for (id, probe) in due.pings {
+                if paths.route_of(id) == Some(relay) {
+                    paths.on_pong(id, probe, now + ms(2));
+                }
+            }
+            assert_ne!(paths.current(), Some(relay), "kept the LAN while it received");
+        }
+        // Still the LAN's session: held (sending on every route while its probes go
+        // unanswered), never handed to the relay.
+        assert_eq!(paths.selector.chosen().and_then(|id| paths.route_of(id)), Some(lan));
+        // Then the LAN goes silent: the relay takes over within the window and a probe or two.
+        let cut = now;
+        let moved = drive(
+            &mut paths,
+            cut,
+            std::time::Duration::from_secs(10),
+            |route| route == relay,
+            |paths| paths.current() == Some(relay),
+        )
+        .expect("a silent LAN route still falls to the relay");
+        let took = moved.duration_since(cut);
+        assert!(took <= DIRECT_LIVENESS + std::time::Duration::from_millis(2500), "relay after {took:?}");
+    }
+
     #[test]
     fn a_flapping_lan_path_backs_the_retry_off() {
         let mut paths = paths_on(lan_table());
@@ -722,5 +844,193 @@ mod tests {
         assert!(!paths.drives());
         answer_all(&mut paths, Instant::now(), std::time::Duration::from_millis(2));
         assert_eq!(paths.current(), Some(lan));
+    }
+    // ---- I29 bench: a same-Wi-Fi session's time on TURN over a synthetic Wi-Fi trace ----
+    // Appended to wireguard_paths.rs's test module for base, recovery-only and
+    // recovery+liveness; it uses only Paths APIs all three have. Run with
+    // `cargo test -p cmux-mobile-link --lib i29_wifi_trace -- --ignored --nocapture`.
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn unit(&mut self) -> f64 {
+            (self.next() >> 11) as f64 / (1u64 << 53) as f64
+        }
+        fn range_ms(&mut self, lo: u64, hi: u64) -> u64 {
+            lo + (self.unit() * (hi - lo) as f64) as u64
+        }
+    }
+
+    /// A packet to the phone: when it arrives, on which route, and the pong it carries.
+    type Delivery = (u64, Route, Option<(PathId, u64)>);
+
+    #[derive(Default, Debug)]
+    struct TraceStats {
+        drops: u32,
+        relay_ms: u64,
+        longest_relay_ms: u64,
+        spray_ms: u64,
+    }
+
+    /// One hour of a phone on the same Wi-Fi as the Mac. LAN: 4 ms RTT, with
+    /// power-save holds (all LAN packets to the phone held, then delivered),
+    /// lossy bursts (each LAN packet lost with p=0.6) and outages (all lost).
+    /// The relay answers in 40 ms. Terminal output reaches the phone every 300 ms
+    /// on the session's route (both while none is current).
+    fn wifi_trace(seed: u64) -> TraceStats {
+        let ms = std::time::Duration::from_millis;
+        let mut rng = Rng(seed);
+        let mut paths = paths_on(lan_table());
+        let lan = udp("192.168.1.30:4100");
+        let relay = turn("203.0.113.9:4100");
+        paths.sync(&[Wanted { route: lan, relayed: false }, Wanted { route: relay, relayed: true }]);
+        let start = answer_all(&mut paths, Instant::now(), ms(2));
+        // Events on the LAN: (from_ms, to_ms, kind) kind 0 hold, 1 lossy, 2 outage.
+        let total_ms: u64 = 3_600_000;
+        let mut events: Vec<(u64, u64, u8)> = Vec::new();
+        for (kind, mean_gap_ms, lo, hi) in [
+            (0u8, 15_000u64, 150u64, 1_500u64),
+            (0, 120_000, 1_500, 4_000),
+            (1, 60_000, 5_000, 20_000),
+            (2, 600_000, 2_000, 8_000),
+        ] {
+            let mut t = 0u64;
+            loop {
+                t += (-(1.0 - rng.unit()).ln() * mean_gap_ms as f64) as u64;
+                if t >= total_ms {
+                    break;
+                }
+                events.push((t, t + rng.range_ms(lo, hi), kind));
+            }
+        }
+        let state = |t: u64| -> Option<(u8, u64)> {
+            events
+                .iter()
+                .filter(|(a, b, _)| *a <= t && t < *b)
+                .map(|(_, b, k)| (*k, *b))
+                .max_by_key(|(k, _)| *k)
+        };
+        // Deliveries to the phone pending: (at_ms, route, pong).
+        let mut pending: Vec<Delivery> = Vec::new();
+        let mut stats = TraceStats::default();
+        let mut on_relay_since: Option<u64> = None;
+        let mut t = 0u64;
+        while t < total_ms {
+            t += 10;
+            let now = start + ms(t);
+            // Due deliveries first.
+            let mut due: Vec<_> = pending.iter().filter(|(at, _, _)| *at <= t).cloned().collect();
+            pending.retain(|(at, _, _)| *at > t);
+            due.sort_by_key(|(at, _, _)| *at);
+            for (_, route, pong) in due {
+                paths.heard(route, now);
+                if let Some((id, probe)) = pong {
+                    paths.on_pong(id, probe, now);
+                }
+            }
+            // Keystrokes out on the current route, or every route while none is.
+            if t.is_multiple_of(300) {
+                match paths.current() {
+                    Some(route) => paths.sent(route, now),
+                    None => paths.sent_everywhere(now),
+                }
+            }
+            // A LAN packet to the phone sent now: when (if ever) it arrives.
+            let lan_delivery = |rng: &mut Rng, rtt: u64| -> Option<u64> {
+                match state(t) {
+                    Some((0, end)) => Some(end.max(t + rtt)),
+                    Some((1, _)) if rng.unit() < 0.6 => None,
+                    Some((2, _)) => None,
+                    _ => Some(t + rtt),
+                }
+            };
+            // Terminal output every 300 ms on the route the session uses (every route while
+            // none is current): the Mac's own selector mirrors the phone's.
+            if t % 300 == 150 {
+                let current = paths.current();
+                if current != Some(relay)
+                    && let Some(at) = lan_delivery(&mut rng, 2)
+                {
+                    pending.push((at, lan, None));
+                }
+                if current != Some(lan) {
+                    pending.push((t + 20, relay, None));
+                }
+            }
+            let due_probes = paths.poll(now);
+            for (id, probe) in due_probes.pings {
+                match paths.route_of(id) {
+                    Some(route) if route == lan => {
+                        // The probe out and its pong back both cross the LAN.
+                        if let Some(at) = lan_delivery(&mut rng, 4) {
+                            pending.push((at, lan, Some((id, probe))));
+                        }
+                    }
+                    Some(route) => pending.push((t + 40, route, Some((id, probe)))),
+                    None => {}
+                }
+            }
+            match paths.current() {
+                Some(route) if route == relay => {
+                    if on_relay_since.is_none() {
+                        on_relay_since = Some(t);
+                        stats.drops += 1;
+                    }
+                    stats.relay_ms += 10;
+                }
+                current => {
+                    if let Some(since) = on_relay_since.take() {
+                        stats.longest_relay_ms = stats.longest_relay_ms.max(t - since);
+                    }
+                    if current.is_none() {
+                        stats.spray_ms += 10;
+                    }
+                }
+            }
+        }
+        if let Some(since) = on_relay_since {
+            stats.longest_relay_ms = stats.longest_relay_ms.max(total_ms - since);
+        }
+        stats
+    }
+
+    #[test]
+    #[ignore = "I29 bench: prints a Wi-Fi trace's time on TURN"]
+    fn i29_wifi_trace() {
+        let mut total = TraceStats::default();
+        for seed in [
+            0x9e37_79b9_7f4a_7c15u64,
+            0x2545_f491_4f6c_dd1d,
+            0xd1b5_4a32_d192_ed03,
+            0xa076_1d64_78bd_642f,
+            0xe703_7ed1_a0b4_28db,
+        ] {
+            let s = wifi_trace(seed);
+            println!(
+                "I29TRACE seed={seed:x} drops={} relay_s={:.1} relay_pct={:.2} longest_relay_s={:.1} spray_s={:.1}",
+                s.drops,
+                s.relay_ms as f64 / 1000.0,
+                s.relay_ms as f64 / 36_000.0,
+                s.longest_relay_ms as f64 / 1000.0,
+                s.spray_ms as f64 / 1000.0
+            );
+            total.drops += s.drops;
+            total.relay_ms += s.relay_ms;
+            total.longest_relay_ms = total.longest_relay_ms.max(s.longest_relay_ms);
+            total.spray_ms += s.spray_ms;
+        }
+        println!(
+            "I29TRACE total hours=5 drops={} drops_per_hour={:.1} relay_pct={:.2} longest_relay_s={:.1} spray_pct={:.2}",
+            total.drops,
+            total.drops as f64 / 5.0,
+            total.relay_ms as f64 / 180_000.0,
+            total.longest_relay_ms as f64 / 1000.0,
+            total.spray_ms as f64 / 180_000.0
+        );
     }
 }
