@@ -694,6 +694,15 @@ public final class CmuxMobileAuthModel {
         }
     }
 
+    /// Whether account deletion first asks the mobile service to forget the account's devices. Not in a
+    /// build whose cloud calls are refused (a Debug build with no usable dev tag, such as the fleet's
+    /// untagged UI-test build): it never reached the service, so there is nothing of it there, and the
+    /// purge's own request is refused, which blocked every deletion with "Couldn't remove your devices"
+    /// (fleet AccountDeletionLiveUITests, 2026-12-04). Shipping builds are never refused.
+    nonisolated static func purgesServiceData(buildSpace: CMUXBuildSpaceState) -> Bool {
+        buildSpace.refusal == nil
+    }
+
     /// Permanently deletes the account (App Store Guideline 5.1.1(v)):
     /// `purgeServiceData` first (the mobile service forgets this account's
     /// devices, push tokens and preferences, PROTOCOL.md `DELETE /v1/me`),
@@ -705,7 +714,7 @@ public final class CmuxMobileAuthModel {
             return
         }
         guard let coordinator else { throw AccountDeletionError.account("Not signed in.") }
-        if let purgeServiceData {
+        if let purgeServiceData, Self.purgesServiceData(buildSpace: buildSpace) {
             do {
                 try await purgeServiceData()
             } catch {

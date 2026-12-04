@@ -48,9 +48,21 @@ final class AccountDeletionLiveUITests: XCTestCase {
                                 "usersMeBefore": String(Self.usersMeStatus(accessToken: account.accessToken))])
         XCTAssertEqual(Self.usersMeStatus(accessToken: account.accessToken), 200, "the new account must exist before deletion")
 
+        let arguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
+                         "-cmuxMobile.setupComplete", "YES"]
+        // Start signed out, in a launch of its own: an earlier test's session survives in the Keychain, and
+        // auto-login keeps a session it finds (the 2026-12-04 demo run deleted the plain run's account), while
+        // CMUX_MOBILE_CLEAR_AUTH in the same launch would stop the auto-login.
+        let signedOut = XCUIApplication()
+        signedOut.launchArguments += arguments
+        signedOut.launchEnvironment["CMUX_MOBILE_CLEAR_AUTH"] = "1"
+        signedOut.launch()
+        XCTAssertTrue(signedOut.buttons["Continue with email"].waitForExistence(timeout: 30),
+                      "the app must start signed out; on screen: \(signedOut.debugDescription.prefix(1500))")
+        signedOut.terminate()
+
         let app = XCUIApplication()
-        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
-                                "-cmuxMobile.setupComplete", "YES"]
+        app.launchArguments += arguments
         app.launchEnvironment["CMUX_MOBILE_STACK_EMAIL"] = account.email
         app.launchEnvironment["CMUX_MOBILE_STACK_PASSWORD"] = account.password
         if demo { app.launchEnvironment["CMUX_MOBILE_REVIEW_DEMO"] = "1" }
@@ -64,6 +76,9 @@ final class AccountDeletionLiveUITests: XCTestCase {
         let settingsTab = app.tabBars.buttons["Settings"]
         XCTAssertTrue(settingsTab.waitForExistence(timeout: 10), "the tab bar must have Settings")
         tap(settingsTab)
+        let shown = app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", account.email)).firstMatch
+        XCTAssertTrue(shown.waitForExistence(timeout: 10),
+                      "Settings must show the new account \(account.email); on screen: \(app.debugDescription.prefix(1500))")
         capture("\(label)-02-settings", app)
 
         // Tap 2: Delete Account, in the Account section at the top of Settings, no scrolling.
