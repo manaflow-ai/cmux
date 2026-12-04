@@ -200,9 +200,12 @@ function PickerChips({
         }
         // This Mac's pick; Cloud's own pick is kept separately and shown again when Cloud is picked.
         start();
-        // Bound to the chat the pick was made in: one that opened meanwhile (a fork) refuses it.
+        // Bound to the chat the pick was made in: one that opened meanwhile (a fork) refuses it, and
+        // that refusal is the pick's end, not an error (the chip draws the chat now shown).
         const expectedSessionId = shown.summary?.sessionId;
-        void callNative("chat.model", { modelId, ...(expectedSessionId ? { expectedSessionId } : {}) });
+        void callNative("chat.model", { modelId, ...(expectedSessionId ? { expectedSessionId } : {}) }).catch(
+          () => undefined,
+        );
       }}
       onMode={onMode}
       onEffort={(configId, value) => {

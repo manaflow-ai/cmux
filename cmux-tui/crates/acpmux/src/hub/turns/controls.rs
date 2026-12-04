@@ -388,7 +388,10 @@ impl Hub {
             // the fork ("claude did not start: agent process closed", a Fable fork of an Opus
             // chat, 2026-12-03). The start finishes; the agent restarts on the new model once
             // quiet, and the next prompt waits for that restart (`respawn_required`).
-            if session.turn().is_none() && session.spawn_lock.try_lock().is_err() {
+            // Held through the end below, as `detach_idle_route_child` holds it: a start that
+            // begins after this check waits for it, so this switch never ends it either.
+            let spawning = session.spawn_lock.try_lock();
+            if session.turn().is_none() && spawning.is_err() {
                 self.respawn_when_quiet_required(session);
                 self.append(
                     session,
@@ -405,7 +408,10 @@ impl Hub {
             // switch does (`route_switch.rs`), so the next prompt runs on it. Between turns
             // the process ends now, under the turn lock, and the next prompt starts it.
             let idle = || {
-                if session.turn().is_none() && session.pending_permissions().is_empty() {
+                if spawning.is_ok()
+                    && session.turn().is_none()
+                    && session.pending_permissions().is_empty()
+                {
                     session.turn_lock.try_lock().ok()
                 } else {
                     None
@@ -425,6 +431,7 @@ impl Hub {
             } else {
                 "afterTurn"
             };
+            drop(spawning);
             self.append(
                 session,
                 "mux",
