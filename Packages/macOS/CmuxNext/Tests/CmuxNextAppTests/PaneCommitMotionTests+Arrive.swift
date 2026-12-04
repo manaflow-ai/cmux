@@ -221,6 +221,63 @@ extension PaneCommitMotionTests {
         }
     }
 
+    /// The opacity that `layer` shows `time` seconds after this turn's commit: its own plus each additive step of
+    /// `opacity` on it at that point of its way (a gate that hides a layer until it has room).
+    static func opacity(_ layer: CALayer, at time: Double) -> Float {
+        let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+        var value = layer.opacity
+        for key in layer.animationKeys() ?? [] {
+            guard let step = layer.animation(forKey: key) as? CAKeyframeAnimation, step.keyPath == "opacity", step.isAdditive,
+                  let values = step.values as? [NSNumber], let times = step.keyTimes, step.duration > 0 else { continue }
+            let t = time + (step.beginTime == 0 ? 0 : now - step.beginTime)
+            guard t >= 0, t < step.duration else { continue }
+            let index = times.lastIndex { $0.doubleValue <= t / step.duration } ?? 0
+            value += values[min(index, values.count - 1)].floatValue
+        }
+        return value
+    }
+
+    /// A close in a strip, then, two frames later, a new column past the view's edge that the focus shows: the column
+    /// before it still moves from the close (it shows on the trailing side of its place), and the camera moves. The new
+    /// column's leading edge is on that column's drawn edge in each frame in which it shows; while its leading edge,
+    /// there, is past its trailing edge it has less than no room and shows no pixel, and it shows from the first frame
+    /// in which it has room. Before, it started on the place of that column at rest: under the part of that column
+    /// that was still on its way.
+    @Test func aNewColumnBesideAColumnThatStillMovesShowsOnlyOnItsDrawnEdge() throws {
+        let harness = Commit.Harness(Commit.strip([1, 2, 3]), focused: "p1", holds: false) { $0.rowsEnabledOverride = true }
+        defer { harness.window.closeAfterTest() }
+        harness.model.newColumnWidthModeOverride = .matchCurrent
+        Self.movePanes(harness)
+        Commit.rest(harness)
+        let screen = try #require(harness.screen)
+        harness.model.apply(screens: Commit.strip([1, 3]))
+        harness.root.syncWithModel()
+        for _ in 0..<2 { _ = harness.root.advanceFrame(Self.dt) }
+        try #require(Self.inFlight(screen), "SETUP: the close shows in one frame")
+        Self.committed(screen, ago: 2 * Self.dt)
+
+        harness.model.apply(screens: Commit.strip([1, 3, 4]))
+        harness.model.focus("p4", notify: false)
+        harness.root.syncWithModel()
+        _ = harness.root.advanceFrame(Self.dt)
+        let shown = Self.hosts(of: screen)
+        let new = try #require(shown["p4"]?.layer, "the frame that shows the new column does not show it")
+        let before = try #require(shown["p3"]?.layer, "SETUP: the column before the new one does not show")
+        try #require(Self.move(of: before).moves, "SETUP: the column before the new one no longer moves from the close")
+        let rest = new.frame.minX - before.frame.maxX
+        var showed = false
+        for frame in 0..<40 {
+            let time = Double(frame) * Self.dt, at = Self.drawn(new, at: time), shows = Self.opacity(new, at: time) > 0
+            if at.width < -0.5 { #expect(!shows, "\(time) s into the move the new column shows with \(at.width) pt of room") }
+            if at.width > 0.5 { #expect(shows, "\(time) s into the move the new column has \(at.width) pt of room and shows nothing") }
+            guard shows else { continue }
+            showed = true
+            let gap = at.minX - Self.drawn(before, at: time).maxX
+            #expect(gap > -1 && gap < rest + 1, "\(time) s into the move the new column is \(gap) pt from the column before it (at rest \(rest))")
+        }
+        #expect(showed, "the new column shows in no frame of its move")
+    }
+
     /// A close of the middle one of three panes in a row: the panes on both sides grow into its room. The left pane
     /// shows a page that does not ride. It only grows where it is, so it shows at its new rect from the frame that
     /// shows the close; the right pane still moves into the room. Before, the one pane that does not ride showed the
