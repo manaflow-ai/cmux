@@ -108,6 +108,10 @@ extension PaneCommitMotionTests {
         #expect(Self.lastFrames(on: screen).count == 1 && last.superview === host.clipView,
                 "the last frame is not one view in its pane's clip: the clip's inset and corners do not cut it")
         #expect(last.layer?.contents != nil && (last.layer?.animationKeys() ?? []).isEmpty, "the last frame has no picture, or an animation scales or moves it")
+        // One picture at each point: the content under the last frame has its new size, and in a see-through window the
+        // last frame's ground is clear, so that content's new text showed through its old text.
+        #expect(unzoom.picture.layer?.animation(forKey: PaneLastFrameView.coverKey) != nil,
+                "the content that gave the last frame shows under it while the last frame shows")
 
         let dim = try #require(Dim.dim(harness), "the frame that shows the unzoom shows no dim over the other panes")
         let parts = (dim.layer.sublayers ?? []).map { Self.move(of: $0) }
@@ -132,6 +136,8 @@ extension PaneCommitMotionTests {
         #expect(Double(ticks) * Self.dt <= Self.unzoom.time + 2 * Self.dt,
                 "the unzoom's motion ended \(Double(ticks) * Self.dt) s after the frame that began it; an unzoom's time is \(Self.unzoom.time) s")
         #expect(Self.lastFrames(on: screen).isEmpty && last.superview == nil, "the frame that ends the motion still shows the pane's last frame")
+        #expect(unzoom.picture.layer?.animation(forKey: PaneLastFrameView.coverKey) == nil,
+                "the content that gave the last frame does not show again in the frame that takes the last frame away")
         #expect(layer.zPosition == 0, "after the motion's end the pane's layer is still above the others: \(layer.zPosition)")
         #expect(unzoom.picture.asked.count == 1, "the motion asked for the last frame on a frame: \(unzoom.picture.asked.count) times")
         var runs = true
@@ -159,6 +165,8 @@ extension PaneCommitMotionTests {
         _ = harness.root.advanceFrame(Self.dt)
         let left = unzoom.host.subviews.filter { $0.identifier?.rawValue == PaneCommitMotion.lastFrameName }
         #expect(Self.lastFrames(on: screen).isEmpty && left.isEmpty, "the frame that shows the second act still shows the pane's old picture")
+        #expect(unzoom.picture.layer?.animation(forKey: PaneLastFrameView.coverKey) == nil,
+                "the frame that shows the second act hides the content that gave the old picture")
         #expect(Self.places(after, on: screen), "the frame that shows the second act does not have its panes at their places: \(Self.hosts(of: screen).mapValues(\.frame))")
         for _ in 0..<Commit.frames { _ = harness.root.advanceFrame(Self.dt) }
         #expect(after.isShown(by: Commit.shown(screen)) && !Self.inFlight(screen), "\(Commit.frames) frames after the second act the screen does not show its layout alone, at rest")
