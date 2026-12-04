@@ -126,6 +126,8 @@ public final class HomeNewMessage {
     /// The active team's members (`team.members.list`), read once per sheet;
     /// the list shows them under "Team" when they arrive.
     private func loadTeam() {
+        // Teammates are the Cloud's (`team.members.list`, `dm.open`): none on the iPhone for now (CloudGate).
+        guard CloudGate.enabled else { return }
         let me = directory.me
         #if DEBUG
         if context.sources.account == nil, DeveloperOptions.mockContentEnabled {

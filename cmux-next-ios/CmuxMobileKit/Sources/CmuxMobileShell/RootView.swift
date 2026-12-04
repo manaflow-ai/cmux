@@ -778,6 +778,9 @@ struct ShellView: View {
     @Environment(BillingModel.self) private var billing: BillingModel?
     @State private var shell: ShellModel
     @State private var inviteEmail = ""
+    /// Screen Sharing's DEV switch (``UnfinishedFeature/screenSharing``): a flip builds or ends the
+    /// service at once. Release builds ignore the stored value.
+    @AppStorage(UnfinishedFeature.screenSharing.switchKey) private var screenSharingSwitch = ""
     private let options: ShellLaunchOptions
     /// RootView's coordinator; it can arrive after the shell is built.
     private let live: LiveCoordinator?
@@ -923,6 +926,7 @@ struct ShellView: View {
             // On the model SwiftUI keeps (init also builds throwaway ones).
             FeedRouting.shared.openTerminal = { [weak shell] item in shell?.openTerminal(item) }
         }
+        .onChange(of: screenSharingSwitch) { _, _ in shell.refreshScreenSharing() }
         .onChange(of: live.map(ObjectIdentifier.init)) { _, _ in
             shell.attach(live: live)
             // A tapped notification that waited for the link (cold launch) opens now, or waits for its Mac's tree.

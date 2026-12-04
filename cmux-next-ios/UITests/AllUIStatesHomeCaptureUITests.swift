@@ -58,9 +58,6 @@ final class AllUIStatesHomeCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "home-cloud-chief-menu", args: ["-cmux-mobile-demo", "call-scope-home"], settle: 4) { app in
                 C.longPress(C.any(app, "home.chief"), "Cloud Chief row")
             },
-            Scene(group: g, id: "cloud-chats-no-mac", args: ["-cmux-mobile-tab", "home"]) { app in
-                C.tap(app.buttons["Cloud chats"].firstMatch, "Cloud chats button")
-            },
             Scene(group: g, id: "cloud-chats-gallery", args: ["-cmux-mobile-recovery-gallery", "cloud"]),
             Scene(group: g, id: "cloud-chats-gallery-scrolled", args: ["-cmux-mobile-recovery-gallery", "cloud"]) { app in
                 C.scrollDown(app, times: 2)

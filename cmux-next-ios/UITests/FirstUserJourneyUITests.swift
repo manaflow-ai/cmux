@@ -273,7 +273,7 @@ final class FirstUserJourneyUITests: XCTestCase {
             return app
         }, skip: destructive)
         let pages = ["account", "team", "transport", "devices", "terminal", "terminalSizing", "composer", "notifications",
-                     "acknowledgements", "chiefCalls", "screenSharing", "accentColor", "cloudMachines", "automations",
+                     "acknowledgements", "chiefCalls", "accentColor",
                      "longPressMenus"]
         for page in pages where !outOfTime {
             let app = launch(arguments: ["-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", page])
