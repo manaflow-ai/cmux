@@ -86,6 +86,7 @@ use cmux_json::JsonSet as _;
 
 mod daemon;
 mod history_later;
+mod preflight;
 mod record;
 
 use std::path::PathBuf;
@@ -328,6 +329,10 @@ impl Clock {
 }
 
 pub(super) fn run(args: &[String]) -> i32 {
+    // `preflight`: whether the machine would take the chat, asked before anything moves.
+    if args.first().map(String::as_str) == Some("preflight") {
+        return preflight::run(&args[1..]);
+    }
     let help = args.first().map(String::as_str) == Some("help")
         || args.iter().any(|arg| matches!(arg.as_str(), "-h" | "--help"));
     if help {
