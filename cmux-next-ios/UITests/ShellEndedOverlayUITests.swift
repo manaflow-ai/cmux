@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// I20 (Aziz, 2026-12-03): "I briefly get a Shell ended banner in the middle of opening a workspace
@@ -30,10 +31,37 @@ final class ShellEndedOverlayUITests: XCTestCase {
             XCTAssertTrue(terminal.waitForExistence(timeout: 20), "the terminal page opened")
             attach(app, "ended-\(dark ? "dark" : "light")-1-live")
             XCTAssertTrue(ended.waitForExistence(timeout: 15), "a shell that ended shows the overlay")
-            XCTAssertTrue(app.buttons["Restart Shell Here"].firstMatch.exists, "with Restart Shell Here")
+            let restart = app.buttons["Restart Shell Here"].firstMatch
+            XCTAssertTrue(restart.exists, "with Restart Shell Here")
+            // Its label reads against its fill in both appearances (dark once drew white on white).
+            let contrast = labelContrast(restart.screenshot().image)
+            XCTAssertGreaterThan(contrast, 0.02, "\(dark ? "dark" : "light"): Restart Shell Here's label is visible "
+                                 + "(\(Int(contrast * 100))% of the button's middle differs from its fill)")
             attach(app, "ended-\(dark ? "dark" : "light")-2-overlay")
             app.terminate()
         }
+    }
+
+    /// The share of the button's middle band (where its label sits) whose luminance is far
+    /// from the band's median: a label the fill hides leaves next to none.
+    private func labelContrast(_ image: UIImage) -> Double {
+        guard let cg = image.cgImage else { return 0 }
+        let width = cg.width, height = cg.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0 }
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var lumas: [Double] = []
+        for y in (height / 4)..<(height * 3 / 4) {
+            for x in (width / 5)..<(width * 4 / 5) {
+                let i = (y * width + x) * 4
+                lumas.append(0.2126 * Double(pixels[i]) + 0.7152 * Double(pixels[i + 1]) + 0.0722 * Double(pixels[i + 2]))
+            }
+        }
+        guard !lumas.isEmpty else { return 0 }
+        let median = lumas.sorted()[lumas.count / 2]
+        return Double(lumas.filter { abs($0 - median) > 100 }.count) / Double(lumas.count)
     }
 
     @MainActor private func launch(_ demo: String, dark: Bool = false) -> XCUIApplication {
