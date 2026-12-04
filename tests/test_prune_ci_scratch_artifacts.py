@@ -12,95 +12,72 @@ import prune_ci_scratch_artifacts as mod  # noqa: E402
 NOW = dt.datetime(2026, 12, 4, 3, 0, tzinfo=dt.timezone.utc)
 
 
-def make_run(run_id, days, *, branch="main", event="workflow_dispatch", name="v1;sha=abc;release=arm64"):
-    return {
-        "id": run_id,
-        "created_at": (NOW - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "head_branch": branch,
-        "event": event,
-        "name": name,
-    }
-
-
-def make_art(aid, name, days, *, size=700 * 1024 * 1024, expired=False):
+def make_art(aid, name, days, *, wf_id=227933670, branch="main", size=700 * 1024 * 1024, expired=False):
     return {
         "id": aid,
         "name": name,
         "created_at": (NOW - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "size_in_bytes": size,
         "expired": expired,
+        "workflow_run": {"id": aid * 10, "workflow_id": wf_id, "head_branch": branch},
     }
 
 
 class FakeAPI:
-    def __init__(self, runs_by_wf, arts_by_run):
-        self.runs_by_wf = runs_by_wf
-        self.arts_by_run = arts_by_run
+    def __init__(self, artifacts, *, page_size=4):
+        self.artifacts = sorted(artifacts, key=lambda a: mod.parse_ts(a["created_at"]), reverse=True)
+        self.page_size = page_size
         self.deleted = []
-        self.queries = []
+        self.pages_read = 0
         self.remaining = None
 
-    def workflow_runs(self, workflow, since, until=None, *, max_pages=4):
-        self.queries.append((workflow, since, until, max_pages))
-        out = []
-        for run in self.runs_by_wf.get(workflow, []):
-            ts = mod.parse_ts(run["created_at"])
-            if ts < since:
-                continue
-            if until is not None and ts > until:
-                continue
-            out.append(run)
-        return out
-
-    def run_artifacts(self, run_id):
-        return list(self.arts_by_run.get(run_id, []))
+    def artifact_page(self, page):
+        start = (page - 1) * self.page_size
+        batch = self.artifacts[start : start + self.page_size]
+        if batch:
+            self.pages_read += 1
+        return batch
 
     def delete(self, aid):
         self.deleted.append(aid)
 
 
 class ScratchPruneTests(unittest.TestCase):
-    def test_deletes_older_than_1d_and_keeps_newest_per_workflow_and_skips_release_tags(self):
-        api = FakeAPI(
-            {
-                "ci.yml": [
-                    make_run(1, 0.2),  # fresh <1d
-                    make_run(2, 1.5),  # >1d eligible
-                    make_run(3, 2.5),  # >1d eligible
-                    make_run(4, 2.0, branch="v1.2.3", event="push"),  # tag/release branch -> skip
-                    make_run(5, 2.0, event="release"),  # release event -> skip
-                ],
-                "auto-resume-nightly-notarization.yml": [
-                    make_run(10, 1.2),  # newest in workflow (even though >1d) -> keep!
-                    make_run(11, 2.2),  # older -> delete
-                ],
-            },
-            {
-                1: [make_art(101, "app-host-products-v1-aaa-1", 0.2)],
-                2: [make_art(102, "app-host-products-v1-bbb-1", 1.5), make_art(199, "unrelated-log", 1.5)],
-                3: [make_art(103, "app-host-products-v1-ccc-1", 2.5, size=800 * 1024 * 1024)],
-                4: [make_art(104, "app-host-products-v1-tag-1", 2.0)],
-                5: [make_art(105, "app-host-products-v1-rel-1", 2.0)],
-                10: [make_art(201, "cmux-continuation-tools-aaa", 1.2, size=150 * 1024 * 1024)],
-                11: [make_art(202, "cmux-continuation-tools-bbb", 2.2, size=150 * 1024 * 1024)],
-            },
-        )
+    def test_deletes_older_than_1d_keeps_newest_per_workflow_and_skips_release_tags(self):
+        api = FakeAPI([
+            make_art(101, "app-host-products-v1-aaa-1", 0.2, wf_id=1),  # fresh <1d
+            make_art(102, "app-host-products-v1-bbb-1", 1.5, wf_id=1, size=700 * 1024 * 1024),
+            make_art(103, "app-host-products-v1-ccc-1", 2.5, wf_id=1, size=800 * 1024 * 1024),
+            make_art(104, "app-host-products-v1-tag-1", 2.0, wf_id=1, branch="v1.2.3"),  # tag -> skip
+            make_art(105, "app-host-products-v1-rel-1", 2.0, wf_id=1, branch="release/1.2"),  # release -> skip
+            make_art(199, "unrelated-log", 2.0, wf_id=1),  # unrelated -> ignore
+            make_art(201, "cmux-continuation-tools-aaa", 1.2, wf_id=2, size=150 * 1024 * 1024),  # newest in wf 2 -> keep!
+            make_art(202, "cmux-continuation-tools-bbb", 2.2, wf_id=2, size=150 * 1024 * 1024),  # older -> delete
+        ])
         summary = mod.prune_scratch(api, NOW, delete=True)
-        # 103 (800 MiB) deleted first, then 102 (700 MiB), then 202 (150 MiB); 101 fresh, 201 newest in wf, 104/105 release/tag, 199 unrelated.
+        # 103 (800 MiB) first, then 102 (700 MiB), then 202 (150 MiB).
         self.assertEqual(api.deleted, [103, 102, 202])
         self.assertEqual(summary["kept_newest"], 1)
         self.assertEqual(summary["skipped_release"], 2)
-        # Verify bounded old-runs query passed until=cutoff
-        self.assertTrue(any(wf == "ci.yml" and until is not None for wf, _, until, _ in api.queries))
+
+    def test_stops_scanning_past_lookback_horizon(self):
+        api = FakeAPI(
+            [
+                make_art(1, "app-host-products-v1-a-1", 0.5),
+                make_art(2, "app-host-products-v1-b-1", 5.0),
+                make_art(3, "app-host-products-v1-c-1", 6.0),
+            ],
+            page_size=2,
+        )
+        summary = mod.prune_scratch(api, NOW, delete=False, lookback_days=4.0)
+        self.assertEqual(api.pages_read, 1)
+        self.assertEqual(summary["candidates"], 1)
 
     def test_dry_run_deletes_nothing(self):
-        api = FakeAPI(
-            {"ci.yml": [make_run(1, 0.1), make_run(2, 2.0)]},
-            {
-                1: [make_art(101, "app-host-products-v1-a-1", 0.1)],
-                2: [make_art(102, "app-host-products-v1-b-1", 2.0)],
-            },
-        )
+        api = FakeAPI([
+            make_art(101, "app-host-products-v1-a-1", 0.1),
+            make_art(102, "app-host-products-v1-b-1", 2.0),
+        ])
         summary = mod.prune_scratch(api, NOW, delete=False)
         self.assertEqual(summary["candidates"], 1)
         self.assertEqual(summary["deleted"], 0)

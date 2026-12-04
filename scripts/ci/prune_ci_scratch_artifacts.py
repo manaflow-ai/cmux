@@ -3,10 +3,9 @@
 
     prune_ci_scratch_artifacts.py --repo OWNER/NAME [--delete] [--max-deletes N] [--max-age-days D]
 
-Queries only the producer workflows (`ci.yml`, `ci-macos.yml`, `auto-resume-nightly-notarization.yml`)
-using a bounded `created=since..cutoff` range so high-frequency workflows (hundreds of runs/day)
-jump straight to >1d runs without burning pages on fresh runs. Keeps the newest live artifact per
-workflow and per name/prefix, and skips any release or tag runs. Uses GITHUB_TOKEN (`actions: write`).
+Walks recent repository artifact pages (stopping once pages pass the lookback horizon), keeps the
+newest live artifact per workflow and per name/prefix, and skips any artifact from a release or tag
+run. Uses GITHUB_TOKEN (`actions: write`) so it spends none of the fleet login quota.
 """
 from __future__ import annotations
 
@@ -23,9 +22,9 @@ import urllib.request
 
 API = "https://api.github.com"
 SCRATCH_PREFIXES = ("app-host-products-v1-", "cmux-continuation-tools-")
-PRODUCER_WORKFLOWS = ("ci.yml", "ci-macos.yml", "auto-resume-nightly-notarization.yml")
 DEFAULT_MAX_AGE_DAYS = 1.0
-LOOKBACK_DAYS = 14
+LOOKBACK_DAYS = 4.0
+MAX_SCAN_PAGES = 350
 QUOTA_FLOOR = 50
 DELETE_INTERVAL = 0.4
 TAG_BRANCH_RE = re.compile(r"^(v\d|release[-/]|nightly[-/]|tags/)", re.I)
@@ -74,45 +73,9 @@ class GitHub:
             self.remaining = int(remaining)
         return json.loads(body) if body else None
 
-    def workflow_runs(
-        self,
-        workflow: str,
-        since: dt.datetime,
-        until: dt.datetime | None = None,
-        *,
-        max_pages: int = 4,
-    ) -> list[dict]:
-        """List runs for `workflow` in `[since, until]` (or `>= since` when `until` is None)."""
-        runs: list[dict] = []
-        fmt = lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ")
-        created_q = f"{fmt(since)}..{fmt(until)}" if until is not None else f">={fmt(since)}"
-        for page in range(1, max_pages + 1):
-            try:
-                data = self.request(
-                    "GET",
-                    f"/actions/workflows/{workflow}/runs",
-                    {"created": created_q, "per_page": 100, "page": page},
-                )
-            except urllib.error.HTTPError as err:
-                if err.code == 404:
-                    return runs
-                raise
-            batch = (data or {}).get("workflow_runs", [])
-            runs.extend(batch)
-            if len(batch) < 100 or low_quota(self):
-                break
-        return runs
-
-    def run_artifacts(self, run_id: int) -> list[dict]:
-        found: list[dict] = []
-        page = 1
-        while True:
-            data = self.request("GET", f"/actions/runs/{run_id}/artifacts", {"per_page": 100, "page": page})
-            batch = (data or {}).get("artifacts", [])
-            found.extend(batch)
-            if len(batch) < 100 or low_quota(self):
-                return found
-            page += 1
+    def artifact_page(self, page: int) -> list[dict]:
+        data = self.request("GET", "/actions/artifacts", {"per_page": 100, "page": page})
+        return (data or {}).get("artifacts", [])
 
     def delete(self, artifact_id: int) -> None:
         try:
@@ -132,16 +95,10 @@ def expiring(artifact: dict, now: dt.datetime) -> bool:
     return bool(stamp) and parse_ts(stamp) <= now
 
 
-def is_release_or_tag_run(run: dict) -> bool:
-    if run.get("event") in ("release", "push_tag"):
-        return True
-    branch = str(run.get("head_branch") or "")
-    if TAG_BRANCH_RE.match(branch):
-        return True
-    name = str(run.get("name") or "").lower()
-    if "release" in name and not any(tok in name for tok in ("release=arm64", "release=x86_64", "release=universal")):
-        return True
-    return False
+def is_release_or_tag_artifact(artifact: dict) -> bool:
+    wr = artifact.get("workflow_run") or {}
+    branch = str(wr.get("head_branch") or "")
+    return bool(TAG_BRANCH_RE.match(branch))
 
 
 def low_quota(api) -> bool:
@@ -163,11 +120,13 @@ def prune_scratch(
     delete: bool,
     max_deletes: int = 400,
     max_age_days: float = DEFAULT_MAX_AGE_DAYS,
-    workflows: tuple[str, ...] = PRODUCER_WORKFLOWS,
+    lookback_days: float = LOOKBACK_DAYS,
+    max_scan_pages: int = MAX_SCAN_PAGES,
 ) -> dict:
     cutoff = now - dt.timedelta(days=max_age_days)
-    since = now - dt.timedelta(days=LOOKBACK_DAYS)
+    horizon = now - dt.timedelta(days=lookback_days)
     summary = {
+        "pages_scanned": 0,
         "candidates": 0,
         "candidate_bytes": 0,
         "deleted": 0,
@@ -184,26 +143,39 @@ def prune_scratch(
     newest_by_prefix: dict[str, tuple[dt.datetime, int]] = {}
     name_counts: dict[str, int] = {}
 
-    def record_run_artifacts(workflow: str, run: dict) -> bool:
-        try:
-            arts = api.run_artifacts(run["id"])
-        except Unavailable as err:
-            rid = run["id"]
-            print(f"stopping on run {rid}: {err}", file=sys.stderr)
+    for page_num in range(1, max_scan_pages + 1):
+        if low_quota(api):
             summary["capped"] = True
-            return False
-        for art in arts:
+            break
+        try:
+            page = api.artifact_page(page_num)
+        except Unavailable as err:
+            print(f"stopping on page {page_num}: {err}", file=sys.stderr)
+            summary["capped"] = True
+            break
+        if not page:
+            break
+        summary["pages_scanned"] += 1
+        oldest_on_page: dt.datetime | None = None
+        for art in page:
+            ts = parse_ts(art["created_at"])
+            if oldest_on_page is None or ts < oldest_on_page:
+                oldest_on_page = ts
             if art.get("expired") or expiring(art, now):
                 continue
             name = str(art.get("name") or "")
             prefix = matching_prefix(name)
             if prefix is None:
                 continue
-            ts = parse_ts(art["created_at"])
+            if is_release_or_tag_artifact(art):
+                summary["skipped_release"] += 1
+                continue
             aid = int(art["id"])
-            prev_wf = newest_by_wf.get(workflow)
+            wr = art.get("workflow_run") or {}
+            wf_key = str(wr.get("workflow_id") or prefix)
+            prev_wf = newest_by_wf.get(wf_key)
             if prev_wf is None or ts > prev_wf[0]:
-                newest_by_wf[workflow] = (ts, aid)
+                newest_by_wf[wf_key] = (ts, aid)
             prev_nm = newest_by_name.get(name)
             if prev_nm is None or ts > prev_nm[0]:
                 newest_by_name[name] = (ts, aid)
@@ -213,50 +185,8 @@ def prune_scratch(
             name_counts[name] = name_counts.get(name, 0) + 1
             if ts < cutoff:
                 seen_artifacts[aid] = (prefix, art)
-        return True
-
-    for workflow in workflows:
-        if low_quota(api):
-            summary["capped"] = True
+        if oldest_on_page is not None and oldest_on_page < horizon:
             break
-        # 1. Check up to 5 newest runs in [cutoff, now] so fresh artifacts protect newest_by_wf/prefix.
-        try:
-            fresh_runs = api.workflow_runs(workflow, cutoff, None, max_pages=1)
-        except Unavailable as err:
-            print(f"stopping on {workflow} fresh: {err}", file=sys.stderr)
-            summary["capped"] = True
-            break
-        for run in sorted(fresh_runs, key=lambda r: parse_ts(r["created_at"]), reverse=True)[:5]:
-            if low_quota(api):
-                summary["capped"] = True
-                break
-            if is_release_or_tag_run(run):
-                continue
-            if not record_run_artifacts(workflow, run):
-                break
-
-        if summary["capped"] or low_quota(api):
-            break
-
-        # 2. Jump directly to runs in [since, cutoff] so high-volume workflows (200+/day) reach >1d runs on page 1.
-        try:
-            old_runs = api.workflow_runs(workflow, since, cutoff, max_pages=4)
-        except Unavailable as err:
-            print(f"stopping on {workflow} old: {err}", file=sys.stderr)
-            summary["capped"] = True
-            break
-
-        for run in sorted(old_runs, key=lambda r: parse_ts(r["created_at"]), reverse=True):
-            if low_quota(api):
-                summary["capped"] = True
-                break
-            if is_release_or_tag_run(run):
-                summary["skipped_release"] += 1
-                continue
-            if parse_ts(run["created_at"]) >= cutoff:
-                continue
-            if not record_run_artifacts(workflow, run):
-                break
 
     protected = {aid for _, aid in newest_by_wf.values()} | {aid for _, aid in newest_by_prefix.values()}
     for name, (_, aid) in newest_by_name.items():
@@ -306,8 +236,8 @@ def render(summary: dict, delete: bool) -> str:
     tail = "; capped, remainder next run" if summary["capped"] else ""
     lines = [
         f"{verb} {cnt} scratch artifacts, {gib(bts)} "
-        f"(candidates {summary['candidates']}, {gib(summary['candidate_bytes'])}; "
-        f"kept {summary['kept_newest']} newest; skipped {summary['skipped_release']} release/tag runs){tail}"
+        f"(scanned {summary['pages_scanned']} pages; candidates {summary['candidates']}, {gib(summary['candidate_bytes'])}; "
+        f"kept {summary['kept_newest']} newest; skipped {summary['skipped_release']} release/tag){tail}"
     ]
     for prefix, row in summary["by_prefix"].items():
         if row["candidates"]:
