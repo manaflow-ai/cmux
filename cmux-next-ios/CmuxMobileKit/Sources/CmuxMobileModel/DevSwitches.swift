@@ -80,6 +80,12 @@ public enum DevSwitches {
             "dock": "Fisheye dock", "scrub": "Hold-and-scrub strip", "rail": "Edge index rail",
             "drop": "Pull-down tab drawer", "fling": "Momentum fling", "off": "Off",
         ]),
+        // Settings > Appearance's Light / Dark / System cards (AppearanceCardStyle, I39): today's, or one of
+        // cmux's own directions; release builds ignore the switch and draw today's.
+        DevSwitch("settings.appearanceCards", title: "Appearance Cards", default: "current", [
+            "current": "Current", "prompt": "Prompt", "workspace": "Workspace", "chevron": "Chevron",
+            "type": "Type", "glass": "Glass",
+        ]),
         // Plans, prices and StoreKit (BillingGate): off as v1 ships; release builds ignore the switch.
         DevSwitch("billing.enabled", title: "Billing", default: "off", [
             "off": "Off (as v1 ships)", "on": "On (plans and StoreKit)",
