@@ -1443,7 +1443,7 @@ test("Labs: with Sandboxed picked the control names it, no machine is checked, a
 // little cloud icon or the selection you know whatever works just not the existing
 // GAHHH". Then: "we ideally also can just hide the machines too and it's just a cloud button without
 // as much of the whole subttitling on whatever... it's just a cloud button". Then, 2026-11-03, on
-// Codex desktop's strip: "imo claude has kinda stuff bad ways to deal with remote stuff. chatgpt's is
+// Codex desktop's strip: "imo claude has kinda bad ways to deal with remote stuff. chatgpt's is
 // better." / "yeah chatgpt codex has nicer ways to deal with stuff" / "and you can also just start
 // with nothing". A new chat's strip is three single-purpose chips: Project | Where (This Mac, Cloud,
 // Other devices; one line each, no headers) | Machine, only while the pick is another machine. The

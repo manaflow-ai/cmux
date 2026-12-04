@@ -24,6 +24,13 @@ match CHANGELOG.md @WTF-Am-ID
 
 # Third-party data and license texts.
 path *PublicSuffixList.dat
+# Generated from the Public Suffix List (backend/scripts/update-public-suffix.ts): real suffixes, one long line.
+path backend/apps/api/src/domains/public-suffix-data.ts
+# The IANA root zone list: real top-level domains, refreshed whole.
+path Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Resources/TopLevelDomains.txt
+path cmux-tui/crates/cmux-browser-rules/data/top-level-domains.txt
+# A minified bundle (first-party-apps/codemirror/build-web.ts) of third-party editor code.
+path first-party-apps/codemirror/web/main.js
 path */generated/emoji-data.json
 path THIRD_PARTY_LICENSES.md
 
@@ -37,6 +44,10 @@ match *.patch "Slut MessagesLab"
 
 # The license's own name, used to recognize it in third-party notices.
 match cmux-tui/build-support/notices/* "WTFPL"
+
+# The name of a real programming language, in the markdown highlighter showcase.
+match webviews/src/gallery/fixtures/markdown-showcase.md Brainfuck
+match webviews/src/gallery/fixtures/markdown-showcase.md brainfuck
 
 # Synthetic chat-simulator replays: random word fragments, not prose.
 path webviews/test/fixtures/chat-sim/*

@@ -26,7 +26,7 @@
 #    checks of the "cmux-next checks" CI job, ast-grep, SwiftFormat and SwiftLint
 #    on what the push changes and refuses a push that adds a violation. Skip once with
 #    CMUX_NEXT_CHECKS_SKIP_REASON="<check> fails in files this push does not touch".
-# 2a. Profanity (always): scripts/check-profanity.py (from the checks copy) refuses a push that adds a profane word in
+# 2a. Profanity (unless the pass cache answers): scripts/check-profanity.py (from the checks copy) refuses a push that adds a profane word in
 #    a line or a commit message (CLAUDE.md); a false positive goes in scripts/profanity/allowlist.txt.
 # 3. Base-merge warning (always, never refuses): scripts/ci/base_merge_warning.py says when the push
 #    merges the base into a branch whose old head still has CI running, which the push cancels.
@@ -511,7 +511,7 @@ fi
 
 if [[ -n "$PASS_HIT" ]]; then
     phase pass-cache
-    echo "pre-push: these refs already passed the fast tier, the web lint and the cmux-next gate in this clone" \
+    echo "pre-push: these refs already passed the fast tier, the profanity check, the web lint and the cmux-next gate in this clone" \
         "($PASS_HIT pass, key ${PASS_KEY:0:12}: the same commits, base and installed checks); not judged again." \
         "CMUX_PREPUSH_PASS_CACHE=0 judges anyway." >&2
 fi
@@ -527,7 +527,7 @@ if [[ -f "$FAST_TIER" ]]; then
     bounded "fast tier" CMUX_PREPUSH_FAST_TIER_TIMEOUT_SECONDS 120 "CI runs these suites" refuse -- \
         "$PYTHON3_BIN" -I "$FAST_TIER" --repo "$REPO_ROOT" --remote "$PUSHED_REMOTE" < "$REFS_FILE"
 fi
-# Profanity (always): the installed checks copy's scripts/check-profanity.py refuses a push whose net added lines or
+# Profanity (unless the pass cache answers): the installed checks copy's scripts/check-profanity.py refuses a push whose net added lines or
 # commit messages hold a word from scripts/profanity/words.rot13 (CLAUDE.md); the pushed head's allowlist applies.
 PROFANITY="$CHECKS/check-profanity.py"
 phase profanity

@@ -87,6 +87,9 @@ class InstallGitHooksTests(unittest.TestCase):
             "scripts/ci/deadline_http.py",
             "scripts/ci/generated_files_guard.py",
             "scripts/ci/ci_process_tree.py",
+            # The pre-push hook's profanity phase: the checker's word list and allowlist (a folder entry of
+            # checks-copy-inputs, which copy_input_files leaves out).
+            "scripts/profanity",
             "scripts/webviews_bun_version.py",
             "scripts/check-webviews-bun-version.sh",
             *self.installed_sources(),

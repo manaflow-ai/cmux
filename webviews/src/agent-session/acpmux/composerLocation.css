@@ -615,7 +615,7 @@
 /* The mode chip names its mode in every row that shows the label: the chat's bar and New Tab's
    Codex row (.nt-pickers). Without .nt-pickers here New Tab's trigger kept the icon-only 34 px width
    above and its centred, clipped label read "s pern" for "Bypass permissions" (Leo 2026-10-31:
-   "Ours is stuff"). test/composer-codex-row.test.ts checks the label is drawn whole. */
+   "Ours is bad"). test/composer-codex-row.test.ts checks the label is drawn whole. */
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-mode-text {
   display: inline;
   white-space: nowrap;

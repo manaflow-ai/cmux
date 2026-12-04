@@ -634,6 +634,7 @@ print("Hello, Markdown!")
 | APL | `apl` |
 | J | `j` |
 | BQN | `bqn` |
+| Brainfuck | `brainfuck` |
 | Befunge | `befunge` |
 | Lean | `lean` |
 | Coq | `coq` |
@@ -1728,6 +1729,12 @@ values =: 1 2 3 4 5
 Square ← {𝕩 × 𝕩}
 values ← 1‿2‿3‿4‿5
 +´ Square¨ values
+```
+
+### Brainfuck
+
+```brainfuck
+++++++++[>++++++++<-]>+.
 ```
 
 ### Befunge
