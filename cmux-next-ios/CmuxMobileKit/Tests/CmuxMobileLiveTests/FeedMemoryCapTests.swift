@@ -491,11 +491,11 @@ import Testing
         for start in stride(from: 0, to: count, by: 500) { store.mergeHistory((start..<start + 500).map(event)) }
         // The shipped Feed: every event in memory, the same things done to them.
         var shipped = (0..<count).reversed().map(event)
-        func shipped(_ id: String, _ change: (inout FeedItem) -> Void) {
+        func change(_ id: String, _ change: (inout FeedItem) -> Void) {
             if let index = shipped.firstIndex(where: { $0.id == id }) { change(&shipped[index]) }
         }
         store.markDone("e2990")
-        shipped("e2990") { $0.isDone = true; $0.isRead = true }
+        change("e2990") { $0.isDone = true; $0.isRead = true }
         var heads = 0
         store.onHeadChange = { heads += 1 }
         for _ in 0..<6 { await store.loadOlderPage() }
@@ -508,11 +508,11 @@ import Testing
         store.insert(FeedSpillTests.item(count + 10, ask: true), atTop: true)
         shipped.insert(FeedSpillTests.item(count + 10, ask: true), at: 0)
         store.markRead(["e2995"])
-        shipped("e2995") { $0.isRead = true }
+        change("e2995") { $0.isRead = true }
         var update = event(2980)
         update.markdown = "the Mac's newer copy"
         store.mergeHistory([update])
-        shipped("e2980") { $0.markdown = "the Mac's newer copy" }
+        change("e2980") { $0.markdown = "the Mac's newer copy" }
 
         func saved(_ rows: [FeedItem]) -> [FeedItem] {
             let archive = FeedArchive(url: FileManager.default.temporaryDirectory.appending(path: "feed-archive-\(UUID().uuidString).json"))
