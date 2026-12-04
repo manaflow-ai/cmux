@@ -118,13 +118,16 @@ take_vm_slot() {
   local i
   for ((i = 0; i < VM_SLOTS; i++)); do
     exec 8>>"$VM_SLOT_DIR/slot-$i"
-    perl -MFcntl=:flock -e 'open(my $f, ">&=", 8) or die; flock($f, LOCK_EX | LOCK_NB) or exit 1' && return 0
+    perl -MFcntl=:flock -e 'open(my $f, ">&=", 8) or die; flock($f, LOCK_EX | LOCK_NB) or exit 1' &&
+      { VM_SLOT_MINE="$VM_SLOT_DIR/slot-$i"; return 0; }
     exec 8>&-
   done
-  exec 8>>"$VM_SLOT_DIR/slot-$((RANDOM % VM_SLOTS))"   # every slot busy: wait for one
+  VM_SLOT_MINE="$VM_SLOT_DIR/slot-$((RANDOM % VM_SLOTS))"   # every slot busy: wait for one
+  exec 8>>"$VM_SLOT_MINE"
   perl -MFcntl=:flock -e 'open(my $f, ">&=", 8) or die; flock($f, LOCK_EX) or die "flock: $!"'
 }
-release_vm_slot() { exec 8>&-; }
+release_vm_slot() { exec 8>&-; VM_SLOT_MINE=""; }
+VM_SLOT_MINE=""
 CURRENT_VM=""
 # A failing command under set -e skips the RETURN trap: stop and delete the clone at exit too.
 trap '[[ -n "$CURRENT_VM" ]] && { "$TART_BIN" stop "$CURRENT_VM" --timeout 30 >/dev/null 2>&1; [[ "$KEEP_VM" == 1 ]] || "$TART_BIN" delete "$CURRENT_VM" >/dev/null 2>&1; }; relock_keychain; true' EXIT
@@ -348,7 +351,23 @@ unlock_keychain() {  # unlock_keychain OUT
     echo "login keychain unlock failed" >"$1/failure"; return 1; }
   RELOCK=1
 }
-relock_keychain() { if [[ "$RELOCK" == 1 ]]; then security lock-keychain "$KEYCHAIN" || true; RELOCK=0; fi; }
+# Relock only when no other VM on this host holds a slot: the VM that unlocked may end while another
+# lane's VM boots, and a relock then would fail that boot (the host key is read at boot). The last VM
+# out relocks, whether or not it was the one that unlocked.
+other_vm_running() {
+  local f
+  for f in "$VM_SLOT_DIR"/slot-*; do
+    [[ -e "$f" && "$f" != "$VM_SLOT_MINE" ]] || continue
+    perl -MFcntl=:flock -e 'open(my $f, ">>", $ARGV[0]) or exit 1; flock($f, LOCK_EX | LOCK_NB) or exit 0; exit 1' "$f" &&
+      return 0
+  done
+  return 1
+}
+relock_keychain() {
+  [[ "$RELOCK" == 1 || -r "${FUZZ_KEYCHAIN_PASSWORD_FILE:-}" ]] || return 0
+  RELOCK=0
+  other_vm_running || security lock-keychain "$KEYCHAIN" || true
+}
 
 # onboarding: both tools are compiled on the host like a probe, from this reviewed runner directory.
 # vmeye (OCR and the video) runs on the host and never enters the guest; the agent is copied into the

@@ -112,5 +112,45 @@ release_vm_slot
         self.assertEqual(peak, 2)
 
 
+    def test_a_vm_sees_another_vms_slot_but_not_its_own(self) -> None:
+        # The VM that unlocked the keychain relocked it when it ended, while another lane's VM was
+        # booting: only the last VM out relocks (relock_keychain asks other_vm_running).
+        text = VM.read_text()
+        slots = text[text.index("VM_SLOTS="):text.index("\n", text.index("release_vm_slot() {"))]
+        other = text[text.index("other_vm_running() {"):text.index("\n}\n", text.index("other_vm_running() {")) + 2]
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        script = tmp / "check.sh"
+        script.write_text(f"""set -uo pipefail
+{slots}
+{other}
+take_vm_slot
+other_vm_running && echo alone=no || echo alone=yes
+touch "$TMPD/holding"
+while [ ! -e "$TMPD/go" ]; do python3 -c 'import time; time.sleep(0.05)'; done
+other_vm_running && echo with_other=yes || echo with_other=no
+release_vm_slot
+""")
+        env = {**os.environ, "FUZZ_VM_SLOT_DIR": str(tmp / "slots"), "TMPD": str(tmp)}
+        env.pop("FUZZ_VM_SLOTS", None)
+        first = subprocess.Popen(["bash", str(script)], env=env, stdout=subprocess.PIPE, text=True)
+        for _ in range(200):
+            if (tmp / "holding").exists():
+                break
+            subprocess.run(["python3", "-c", "import time; time.sleep(0.05)"])
+        holder = subprocess.Popen(["bash", "-c", f"""{slots}
+take_vm_slot; touch "$TMPD/second"; while [ ! -e "$TMPD/done" ]; do python3 -c 'import time; time.sleep(0.05)'; done"""],
+                                  env=env)
+        for _ in range(200):
+            if (tmp / "second").exists():
+                break
+            subprocess.run(["python3", "-c", "import time; time.sleep(0.05)"])
+        (tmp / "go").touch()
+        out, _ = first.communicate(timeout=60)
+        (tmp / "done").touch()
+        holder.wait(timeout=60)
+        self.assertIn("alone=yes", out)
+        self.assertIn("with_other=yes", out)
+
 if __name__ == "__main__":
     unittest.main()
