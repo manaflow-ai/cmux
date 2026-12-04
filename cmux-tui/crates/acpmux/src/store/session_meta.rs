@@ -195,6 +195,13 @@ pub struct SessionMeta {
     /// folder's trust only by this (`hub/trust_wait.rs`), so a harness that claims a mode gets none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode_set_by_cmux: Option<String>,
+    /// The mode the chat was in when its agent's last start refused to go back to it (an agent
+    /// that came up without it, such as an Antigravity whose account had not loaded and offered
+    /// no Auto: cmux#74355). The agent's own report (`modes`) then reads its start mode, but the
+    /// chat keeps this one: every later start and prompt puts the agent in it again
+    /// (`hub/held_mode.rs`), until one does or a mode is set on the chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode_held: Option<HeldMode>,
     #[serde(default)]
     pub config_options: Option<SharedValue>,
     #[serde(default)]

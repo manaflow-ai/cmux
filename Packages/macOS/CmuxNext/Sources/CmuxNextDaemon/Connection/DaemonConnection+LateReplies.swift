@@ -25,7 +25,11 @@ extension DaemonConnection {
     /// `send` must repeat one change: a request with a fixed mutation identity (the daemon replays
     /// it), or one whose effect repeats harmlessly (a pin). Any other error, and a timeout past the
     /// budget, is thrown. Each pass waits out a whole deadline, so it never spins.
-    public static func retryingLateReplies<T>(_ what: String, until giveUp: ContinuousClock.Instant? = nil,
+    /// `acrossReconnect`: a send made while the connection reconnects (`notConnected`, which a dropped
+    /// socket leaves until its reconnect is up) waits for it too, within the same budget. For a step of a
+    /// change already under way, such as a Cloud start's pin (cmux#73990: app health's restart dropped
+    /// the socket and the start failed "closed by client" or "not connected" a few hundred ms later).
+    public static func retryingLateReplies<T>(_ what: String, until giveUp: ContinuousClock.Instant? = nil, acrossReconnect: Bool = false,
                                               _ send: () async throws -> T) async throws -> T {
         let giveUp = giveUp ?? lateReplyDeadline()
         // A dropped connection (connectionClosed, connectFailed) fails at once; space those re-sends so the
@@ -35,7 +39,8 @@ extension DaemonConnection {
         while true {
             do {
                 return try await send()
-            } catch let error as DaemonError where error.isLateReplyRecoverable && ContinuousClock.now < giveUp && !Task.isCancelled {
+            } catch let error as DaemonError where (error.isLateReplyRecoverable || acrossReconnect && error.isReconnecting)
+                        && ContinuousClock.now < giveUp && !Task.isCancelled {
                 lateReplyLogger.info("\(what, privacy: .public): \(String(describing: error), privacy: .public); asking again")
                 if case .timedOut = error { continue }
                 // concurrency-allow: Backoff.wait is an async sleep while the connection reconnects, not a blocking wait.
@@ -182,6 +187,12 @@ private extension DaemonError {
         case .connectionClosed, .daemonShutdown, .connectFailed, .timedOut: true
         default: false
         }
+    }
+
+    /// A request made while the connection is down (``DaemonConnection/retryingLateReplies(_:until:acrossReconnect:_:)``).
+    var isReconnecting: Bool {
+        if case .notConnected = self { return true }
+        return false
     }
 
     /// A reply that missed its deadline: the daemon may still be doing the work.
