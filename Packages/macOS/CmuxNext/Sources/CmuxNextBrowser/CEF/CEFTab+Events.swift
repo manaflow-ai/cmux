@@ -150,6 +150,9 @@ extension CEFTab {
             emit(.takeFocus(forward: forward))
         case .renderTerminated(_, let status, let code, _):
             rendererTerminated(.cef(status: status, code: code))
+            // The renderer that heard the background color and see-through switch is gone (a crash, a kill, a hang
+            // end): the next apply sends both again, as for a new document. The reload's commit forgets them too.
+            backgroundSent.forgetDocument()
         case .renderUnresponsive: machine.apply(.unresponsiveChanged(true)); hiddenHangChanged()
         case .renderResponsive: machine.apply(.unresponsiveChanged(false)); hiddenHangChanged()
         case .permissionPrompt, .permissionDismissed, .passwordPrompt: CEFPermissionPrompts(tab: self).handle(event)
