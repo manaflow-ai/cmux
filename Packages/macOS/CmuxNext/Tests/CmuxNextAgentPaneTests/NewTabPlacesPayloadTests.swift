@@ -120,7 +120,8 @@ struct NewTabPlacesPayloadTests {
         hidden = false
         view.shownPushes.flush(view) // what the pane's visibility probe calls when it shows
         #expect(scripts.count == 1)
-        let tabs = try #require(try Self.detail(try #require(scripts.first))["tabs"] as? [[String: Any]])
+        let script = try #require(scripts.first)
+        let tabs = try #require(try Self.detail(script)["tabs"] as? [[String: Any]])
         #expect(tabs.map { $0["id"] as? String } == ["tab_3"])
     }
 
