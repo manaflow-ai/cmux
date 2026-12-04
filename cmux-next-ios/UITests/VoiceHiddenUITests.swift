@@ -6,7 +6,8 @@ import XCTest
 ///
 /// - Hidden (the switch off, as Release always is): the agent chat composer has no voice button,
 ///   collapsed or open, and an empty one shows no send arrow either; typing brings the send arrow.
-///   The terminal composer has no voice button while an agent runs there.
+///   The terminal composer has no voice button while an agent runs there. Chief's composer has no
+///   record (audio message) button.
 /// - Switch on: both voice buttons are back (VoiceModeUITests walks voice mode itself).
 final class VoiceHiddenUITests: XCTestCase {
     override func setUp() { continueAfterFailure = true }
@@ -52,6 +53,20 @@ final class VoiceHiddenUITests: XCTestCase {
         }
     }
 
+    /// Chief's composer (Messages' bar) records audio messages with its microphone button: hidden too,
+    /// empty or typed, so nothing in Chief asks for the microphone.
+    @MainActor func testChiefComposerHasNoRecordButtonLightAndDark() {
+        for look in ["light", "dark"] {
+            let app = launch(look, on: false, demo: "chief-open")
+            let field = app.textViews.firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 30), "\(look): Chief's composer\n\(app.debugDescription)")
+            pause(1.5)
+            attach(app, "hidden-\(look)-chief-empty")
+            XCTAssertFalse(app.buttons["conversation.composer.record"].exists, "\(look): Chief's composer has no record button")
+            app.terminate()
+        }
+    }
+
     @MainActor func testSwitchOnShowsBothVoiceButtons() {
         let chat = launch("dark", on: true, demo: "voice-chat")
         XCTAssertTrue(chat.buttons["agentChat.composer.voice"].waitForExistence(timeout: 30),
@@ -66,6 +81,13 @@ final class VoiceHiddenUITests: XCTestCase {
         pause(1)
         attach(terminal, "on-dark-terminal")
         terminal.terminate()
+
+        let chief = launch("dark", on: true, demo: "chief-open")
+        XCTAssertTrue(chief.buttons["conversation.composer.record"].waitForExistence(timeout: 30),
+                      "with the switch on Chief's composer has its record button\n\(chief.debugDescription)")
+        pause(1)
+        attach(chief, "on-dark-chief")
+        chief.terminate()
     }
 
     // MARK: Helpers
