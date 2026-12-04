@@ -20,48 +20,89 @@ final class QuietActionToastsCaptureUITests: UIStateCaptureCase {
         ])
     }
 
-    /// A row of the open page menu or palette whose label starts with `title`.
+    /// Polls `condition` for up to `seconds` (a menu or sheet gives the test no signal to wait on).
     @MainActor
-    private static func row(_ app: XCUIApplication, _ title: String) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+    private static func waitFor(_ seconds: Double, _ condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if condition() { return true }
+            C.pause(0.25)
+        }
+        return condition()
+    }
+
+    /// A row of the open page menu whose label starts with `title`, when it is on screen. The app's
+    /// hidden Command Palette key has the same label and no size, so only a wide row counts.
+    @MainActor
+    private static func menuRow(_ app: XCUIApplication, _ title: String) -> XCUIElement? {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).allElementsBoundByIndex
+            .first { $0.exists && $0.frame.width > 100 && $0.isHittable }
     }
 
     /// The current tab's page menu: the glyph in the address pill (bottom toolbar), or a tap on
     /// the current tab's chip in the middle of the top tab strip (horizontal tabs, the default).
-    /// Open once its Command Palette… row is listed.
+    /// A second tap when the first opened nothing: a toast over the strip takes the first.
     @MainActor
     private static func pageMenu(_ app: XCUIApplication) -> String? {
-        let glyph = app.buttons["Page Menu"].firstMatch
-        if glyph.exists, glyph.isHittable {
-            glyph.tap()
-        } else {
-            let strip = C.any(app, "tabs.strip")
-            guard strip.waitForExistence(timeout: 10), C.onScreen(strip) else { return "no Page Menu or tab strip" }
-            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY)).tap()
+        for _ in 0..<2 {
+            let glyph = app.buttons["Page Menu"].firstMatch
+            if glyph.exists, glyph.isHittable {
+                glyph.tap()
+            } else {
+                let strip = C.any(app, "tabs.strip")
+                guard strip.waitForExistence(timeout: 10), C.onScreen(strip) else { return "no Page Menu or tab strip" }
+                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY)).tap()
+            }
+            if waitFor(4, { menuRow(app, "Command Palette") != nil }) { return nil }
         }
-        return row(app, "Command Palette").waitForExistence(timeout: 6) ? nil : "no page menu"
+        return "no page menu after two taps on the tab"
     }
 
-    /// Runs the page menu's `title` row: from the menu when the row is on screen, else through the
-    /// menu's Command Palette…, searched for `query` (a long menu loads only the rows it shows).
+    /// The command palette for the tab on screen: Cmd-Shift-P (the Mac's key, which the app takes
+    /// from a hardware keyboard), else the page menu's Command Palette… row. Its search field has
+    /// focus once it is up; `query` is typed there.
     @MainActor
-    private static func run(_ app: XCUIApplication, _ title: String, query: String) -> String? {
-        if let miss = pageMenu(app) { return miss }
-        C.pause(0.6)
-        let inMenu = row(app, title)
-        if inMenu.exists, C.onScreen(inMenu), inMenu.isHittable {
-            print("QUIET-TOASTS \(title): from the page menu")
-            return C.tap(inMenu, title)
+    private static func palette(_ app: XCUIApplication, query: String) -> String? {
+        let bar = app.navigationBars["Command Palette"].firstMatch
+        app.typeKey("p", modifierFlags: [.command, .shift])
+        if !bar.waitForExistence(timeout: 4) {
+            if let miss = pageMenu(app) { return "no palette by Cmd-Shift-P; \(miss)" }
+            guard let row = menuRow(app, "Command Palette") else { return "no Command Palette… row" }
+            row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            guard bar.waitForExistence(timeout: 8) else { return "no command palette" }
         }
-        print("QUIET-TOASTS \(title): through the command palette")
+        C.pause(0.8)
+        let field = app.searchFields.firstMatch
+        if field.exists, C.onScreen(field) { field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        C.pause(0.4)
+        app.typeText(query)
+        C.pause(0.8)
+        return nil
+    }
+
+    /// The palette's row whose title contains `title`.
+    @MainActor
+    private static func paletteRow(_ app: XCUIApplication, _ title: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'palette.row.' AND label CONTAINS %@", title)).firstMatch
+    }
+
+    /// Runs the page menu's `title` row: from the menu when the row is on screen, else from the
+    /// command palette, searched for it (a long menu loads only the rows it shows).
+    @MainActor
+    private static func run(_ app: XCUIApplication, _ title: String) -> String? {
+        if pageMenu(app) == nil {
+            C.pause(0.6)
+            if let row = menuRow(app, title) {
+                row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                return nil
+            }
+            // Close the menu: a tap outside it, low on the page.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
+            C.pause(0.8)
+        }
         return C.steps([
-            { C.tap(row(app, "Command Palette"), "Command Palette… row") },
-            { C.wait(C.any(app, "palette"), "command palette", timeout: 8) },
-            { C.pause(0.8); app.typeText(query); C.pause(0.8); return nil },
-            {
-                let found = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'palette.row.' AND label BEGINSWITH %@", title)).firstMatch
-                return C.tap(found, "\(title) palette row", timeout: 6)
-            },
+            { Self.palette(app, query: title) },
+            { C.tap(Self.paletteRow(app, title), "\(title) palette row", timeout: 6) },
         ])
     }
 
@@ -73,27 +114,42 @@ final class QuietActionToastsCaptureUITests: UIStateCaptureCase {
     /// the phone, so a run can start muted); `tapped` gets the title it ran.
     @MainActor
     private static func toggleMute(_ app: XCUIApplication, _ tapped: Tapped) -> String? {
-        if let miss = pageMenu(app) { return miss }
-        C.pause(0.6)
-        let unmute = row(app, "Unmute Chat Notifications")
-        tapped.title = unmute.exists ? "Unmute Chat Notifications" : "Mute Chat Notifications"
-        let inMenu = row(app, tapped.title)
-        if inMenu.exists, C.onScreen(inMenu), inMenu.isHittable {
-            print("QUIET-TOASTS \(tapped.title): from the page menu")
-            return C.tap(inMenu, tapped.title)
+        if pageMenu(app) == nil {
+            C.pause(0.6)
+            for title in ["Unmute Chat Notifications", "Mute Chat Notifications"] {
+                if let row = menuRow(app, title) {
+                    tapped.title = title
+                    row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                    return nil
+                }
+            }
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
+            C.pause(0.8)
         }
-        print("QUIET-TOASTS \(tapped.title): through the command palette")
         return C.steps([
-            { C.tap(row(app, "Command Palette"), "Command Palette… row") },
-            { C.wait(C.any(app, "palette"), "command palette", timeout: 8) },
-            { C.pause(0.8); app.typeText("Chat Notifications"); C.pause(0.8); return nil },
+            { Self.palette(app, query: "Chat Notifications") },
             {
-                let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'palette.row.' AND label CONTAINS 'Chat Notifications'"))
-                let found = rows.firstMatch
-                guard found.waitForExistence(timeout: 6) else { return "no Chat Notifications palette row" }
-                tapped.title = found.label.hasPrefix("Unmute") ? "Unmute Chat Notifications" : "Mute Chat Notifications"
-                return C.tap(found, "\(tapped.title) palette row")
+                let row = Self.paletteRow(app, "Chat Notifications")
+                guard row.waitForExistence(timeout: 6) else { return "no Chat Notifications palette row" }
+                tapped.title = row.label.contains("Unmute") ? "Unmute Chat Notifications" : "Mute Chat Notifications"
+                return C.tap(row, "\(tapped.title) palette row")
             },
+        ])
+    }
+
+    /// The flipped row after a toggle: in the page menu when it is on screen, else in the palette.
+    @MainActor
+    private static func showFlipped(_ app: XCUIApplication, _ tapped: Tapped) -> String? {
+        let flipped = tapped.title == "Mute Chat Notifications" ? "Unmute Chat Notifications" : "Mute Chat Notifications"
+        if pageMenu(app) == nil {
+            C.pause(0.6)
+            if menuRow(app, flipped) != nil { return nil }
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
+            C.pause(0.8)
+        }
+        return C.steps([
+            { Self.palette(app, query: "Chat Notifications") },
+            { Self.paletteRow(app, flipped).waitForExistence(timeout: 6) ? nil : "no \(flipped) row after the toggle" },
         ])
     }
 
@@ -105,7 +161,7 @@ final class QuietActionToastsCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "move-tab-to-workspace", args: Self.list) { app in
                 C.steps([
                     { Self.openCmux(app) },
-                    { Self.run(app, "Move Tab to Workspace", query: "Move Tab to Workspace") },
+                    { Self.run(app, "Move Tab to Workspace") },
                     { C.tap(C.any(app, "move-to.ws-web"), "cmux.com row") },
                     { C.pause(0.6); return nil },
                 ])
@@ -114,7 +170,7 @@ final class QuietActionToastsCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "move-tab-to-new-workspace", args: Self.list) { app in
                 C.steps([
                     { Self.openCmux(app) },
-                    { Self.run(app, "Move Tab to New Workspace", query: "Move Tab to New Workspace") },
+                    { Self.run(app, "Move Tab to New Workspace") },
                     { C.pause(0.6); return nil },
                 ])
             },
@@ -133,22 +189,7 @@ final class QuietActionToastsCaptureUITests: UIStateCaptureCase {
                 return C.steps([
                     { Self.openCmux(app) },
                     { Self.toggleMute(app, tapped) },
-                    { C.pause(1.5); return Self.pageMenu(app) },
-                    {
-                        let flipped = tapped.title == "Mute Chat Notifications" ? "Unmute Chat Notifications" : "Mute Chat Notifications"
-                        let inMenu = Self.row(app, flipped)
-                        if inMenu.waitForExistence(timeout: 3), C.onScreen(inMenu), inMenu.isHittable { return nil }
-                        // The row is below the menu's fold: the palette lists it under the same title.
-                        return C.steps([
-                            { C.tap(Self.row(app, "Command Palette"), "Command Palette… row") },
-                            { C.wait(C.any(app, "palette"), "command palette", timeout: 8) },
-                            { C.pause(0.8); app.typeText("Chat Notifications"); C.pause(0.8); return nil },
-                            {
-                                let found = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'palette.row.' AND label BEGINSWITH %@", flipped)).firstMatch
-                                return found.waitForExistence(timeout: 6) ? nil : "no \(flipped) row after the toggle"
-                            },
-                        ])
-                    },
+                    { C.pause(1.5); return Self.showFlipped(app, tapped) },
                 ])
             },
         ])
