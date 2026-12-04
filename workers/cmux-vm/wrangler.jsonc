@@ -180,7 +180,11 @@
         // publishes one. No reads: a first attempt sends no exact-slug read and no boot image read before the create.
         // Rollback: remove the line.
         "CMUX_VM_SIZED_IMAGE_SERVICE_IDS": "cloud-platform-dev,cloud-platform-staging",
-        "CMUX_VM_CREATE_NO_READS_SERVICE_IDS": "cloud-platform-dev,cloud-platform-staging"
+        "CMUX_VM_CREATE_NO_READS_SERVICE_IDS": "cloud-platform-dev,cloud-platform-staging",
+        // Paused-VM mesh IPv4 address release (RFD 0250, src/upstream/address-release.ts): release a mesh member VM's
+        // private address after 30 min paused (keeping memory) and re-attach the same address on start/resume.
+        // Rollback while released VMs remain: set to "reattach" (never unset).
+        "CMUX_VM_ADDRESS_RELEASE": "30"
       }
     },
     // Workers custom domain in the cmux.dev zone; attached by the first
@@ -284,7 +288,11 @@
         "CMUX_VM_MESH_TENANT_IDS": "",
         "CMUX_VM_MESH_SERVICE_IDS": "cloud-platform-production",
         // Mesh ACL scopes added to that service key, as on staging (only acl:read and acl:write may be granted here).
-        "CMUX_VM_SERVICE_KEY_SCOPE_GRANTS": "{\"cloud-platform-production\":[\"acl:read\",\"acl:write\"]}"
+        "CMUX_VM_SERVICE_KEY_SCOPE_GRANTS": "{\"cloud-platform-production\":[\"acl:read\",\"acl:write\"]}",
+        // Paused-VM mesh IPv4 address release (RFD 0250, src/upstream/address-release.ts): release a mesh member VM's
+        // private address after 30 min paused (keeping memory) and re-attach the same address on start/resume.
+        // Rollback while released VMs remain: set to "reattach" (never unset).
+        "CMUX_VM_ADDRESS_RELEASE": "30"
       }
     }
   }
