@@ -6,54 +6,11 @@ import Foundation
 #endif
 import Testing
 
-/// One toolbar at the top (`TabsKitTheme.Metrics.controlsEdge = .top`; Aziz 2026-12-03: "move the
-/// toolbar to the top since a lot of tasks like the horizontal tabs rely on it"): the grid's New
-/// and Done join its top row, and nothing is left at the bottom edge for the cards to clear.
-struct OverviewControlsAtTopTests {
-    private let size = CGSize(width: 402, height: 874)
-
-    private func grid(top: Bool, count: Int = 7) -> OverviewLayout {
-        OverviewLayout(size: size, safeTop: 62, safeBottom: 34, count: count, controlsAtTop: top)
-    }
-
-    /// New and Done: two 48 pt circles 8 pt apart, 20 pt from the trailing edge, in the row the
-    /// host's Back and title use (4 pt under the safe area), above the first card.
-    @Test func trailingGroupSharesTheTopRow() {
-        let g = grid(top: true)
-        let r = g.topTrailingRect
-        #expect(r.maxX == size.width - 20)
-        #expect(r.width == 2 * 48 + 8 && r.height == 48)
-        // CGFloat on both sides: as a bare `62 + 4`, #expect types the right side Int and compares false.
-        #expect(r.minY == CGFloat(62 + 4))
-        #expect(r.maxY < g.card(0).minY)
-        #expect(g.controlsRect == r)
-        #expect(grid(top: false).controlsRect == grid(top: false).barRect)
-    }
-
-    /// No bottom bar: the cards run down to the home indicator, and a card just above it counts as shown.
-    @Test func cardsReachTheBottomSafeArea() {
-        let top = grid(top: true, count: 9), bottom = grid(top: false, count: 9)
-        #expect(top.bottomLimit == size.height - 34)
-        #expect(bottom.bottomLimit == bottom.barRect.minY)
-        #expect(top.contentHeight < bottom.contentHeight)
-        // The first rows are where they were: only the end of the scroll moves.
-        #expect(top.card(0) == bottom.card(0) && top.card(8) == bottom.card(8))
-        // A card whose title row ends between the bar's top and the home indicator is fully shown only without the bar.
-        let offset = (0...2000).map(CGFloat.init).first { o in
-            let r = bottom.screenFrame(6, offset: o)
-            return r.maxY + OverviewLayout.titleRow > bottom.barRect.minY && r.maxY + OverviewLayout.titleRow <= top.bottomLimit
-                && r.minY >= 62 + 4 + 48
-        }
-        if let offset {
-            #expect(top.isFullyVisible(6, offset: offset))
-            #expect(!bottom.isFullyVisible(6, offset: offset))
-        }
-    }
-}
-
 #if os(iOS)
-/// The page's ‹ › dock with the controls at the top: one row under the bar, lined up with Back,
-/// and the keyboard never moves it.
+/// One toolbar at the top (`TabsKitTheme.Metrics.controlsEdge = .top`; Aziz 2026-12-03: "move the
+/// toolbar to the top since a lot of tasks like the horizontal tabs rely on it"): the page's ‹ ›
+/// dock rests one row under the bar, lined up with Back, and the keyboard never moves it. The
+/// grid's bottom bar is not the setting's: GridBottomBarUITests pins it in both placements.
 @MainActor
 struct DockUnderTheTopBarTests {
     private let size = CGSize(width: 402, height: 874)
