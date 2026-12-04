@@ -352,11 +352,13 @@ extension LiveCoordinator {
     /// with nothing kept on the phone said "Connecting to <Mac>…" for as long (cmux#74478). Tried
     /// again a few times, waiting longer each time (2, 4, 8, 16 s), while the link is this one.
     private func rebindChatsUntilReady(_ session: MacSession, _ link: any MacLink, passed: Task<Bool, Never>) async {
+        // Once the channel is ready this is done for good: a channel that ends later is the stall
+        // recovery's and the Feed's Retry's to replace, not this loop's.
         for delay in Self.chatsRebindDelays {
             guard !session.acpmux.isReady, session.currentLink === link, await passed.value else { return }
             log.info("acpmux not ready on a live link: binding again in \(String(describing: delay), privacy: .public)")
-            do { try await Task.sleep(for: delay) } catch { return }
-            guard !session.acpmux.isReady, session.currentLink === link, sessions[session.macID] === session else { return }
+            if await session.acpmux.waitUntilReady(timeout: delay, clock: ContinuousClock()) { return }
+            guard !Task.isCancelled, session.currentLink === link, sessions[session.macID] === session else { return }
             await recoverAcpmuxChannel(macID: session.macID)
         }
     }
