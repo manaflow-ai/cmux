@@ -1,6 +1,7 @@
 /// The few rows a crowded right-click menu keeps at its top level (Leo 2026-10-11: the
 /// workspace menu's twelve rows were "overwhelming"). Every other row of that menu moves into
-/// one More submenu, in its old order; its short folders show there as sections, its long ones
+/// one More submenu, in its old order (or, for a menu with a `Rows.more` list, More holds just
+/// those rows and the palette keeps the rest, #66977); its short folders show there as sections, its long ones
 /// as submenus (`inlineFolderLimit`). The close rows end the menu
 /// after a separator. The group rows stay at the top level in their own section (Lawrence
 /// 2026-10-14: "my groups UI is lost"); More never takes them.
@@ -15,6 +16,11 @@ nonisolated enum ContextMenuEssentials {
         var tail: [ActionID] = []
         /// Top-level folders just above More: the menu's Copy ▸ (`copyFolder`).
         var beforeMore: [ContextMenuEntry] = []
+        /// When set, More holds exactly these rows (those the menu places and does not show
+        /// elsewhere), flat, and every other row of the menu is left out (the palette and the CLI
+        /// keep them). The menu is then two levels at most: a top-level folder keeps
+        /// only its plain rows (#66977). Nil moves every other row into More, as before.
+        var more: [ContextMenuEntry]?
     }
 
     /// One Copy ▸ on the workspace, tab and pane menus, at their top level just above More, the
@@ -45,23 +51,21 @@ nonisolated enum ContextMenuEssentials {
     }
 
     static let menus: [ActionMenuContext: Rows] = [
-        // Move ▸ (Up, Down, Top, Bottom of the group, …) stays at the top level (u2418: "I need an
-        // option to … move a workspace to the top of a group"; under More it was not found).
-        // Send Message… (u5402: "send messages in the iMessage UI via right clicking") opens the
-        // Chief's chat about this workspace.
-        // Rename and the color row open the menu as its name field and swatches (MenuIdentityHeader,
-        // Leo 2026-10-20: "like Chrome"). Duplicate remains in More so the workspace menu stays
-        // within its row cap after the top-level Copy folder.
-        // Archive Workspace (Archive or Unarchive for the row) sits in the closing section just above
-        // Close Workspace, as the reference chat apps end their row menus with Archive (#48536: it
-        // was only under More, so people did not find it).
-        // Mark as Read / Mark as Unread follow Pin, as in classic (#44931: 8611011c8add moved them into
-        // Options ▸, then #19754 under More); the App shows the one that fits the row (`exclusiveRows`).
+        // #66977 ("pls fix ux", "too much stuff here": ~50 rows, More ▸ Options ▸ Notification Sound ▸):
+        // the everyday rows at the top, as Chrome's, Arc's and Linear's row menus: the name field and
+        // swatches (Rename and the color row, MenuIdentityHeader), Pin, Mark as Read / Unread (#44931;
+        // the App shows the one that fits the row, `exclusiveRows`), New Workspace Below, Ask Chief
+        // About This… (u5402), the group rows (Lawrence 2026-10-14: "my groups UI is lost"), Copy ▸,
+        // one flat More (`workspaceMore`), then Archive and Close (#48536). Move ▸ (window and Space
+        // moves) read as a second Move beside Move to Group: Move to Space ▸ (shown only with a
+        // second Space) joins Move to Group, Move to New Window sits in More, and Duplicate to Space,
+        // Move to Window… and Merge Into… are in the palette.
         .workspaceRow: Rows(top: [.action("renameWorkspace"), .action("palette.toggleWorkspacePin"),
                                   .action("palette.markWorkspaceRead"), .action("palette.markWorkspaceUnread"), .choices("palette.workspaceColor"),
-                                  .action("workspace.newBelow"), .action("home.messageAbout"), .folder(.move, [])],
-                            group: [.choices("moveWorkspaceToGroup"), .action("groupSelectedWorkspaces"), .action("removeWorkspaceFromGroup")],
-                            close: ["workspace.toggleArchive", "closeWorkspace"], beforeMore: copyFolder),
+                                  .action("workspace.newBelow"), .action("home.messageAbout")],
+                            group: [.choices("moveWorkspaceToGroup"), .choices("workspace.moveToSpace"), .action("groupSelectedWorkspaces"),
+                                    .action("removeWorkspaceFromGroup")],
+                            close: ["workspace.toggleArchive", "closeWorkspace"], beforeMore: copyFolder, more: workspaceMore),
         // New Tab to the Right and the group rows stay at the top (Lawrence 2026-10-14, "my groups
         // UI is lost"; scripts/cmux-next/check-group-menus.py), then the frequent tab actions (Leo
         // 2026-10-23: keep the obviously useful rows), then Copy ▸ and More. Moves, Rename and
@@ -93,7 +97,30 @@ nonisolated enum ContextMenuEssentials {
                             // row takes the right-clicked row's new state (`workspace.toggleArchive`). Leo, 2026-11-21:
                             // "there's no right click archive chat in the left bit."
                             close: ["workspace.toggleArchive", "closeWorkspace", "palette.closeOtherWorkspaces", "palette.closeWorkspacesBelow"],
-                            tail: ["reopenClosedWorkspace"]),
+                            tail: ["reopenClosedWorkspace"], more: workspaceMore),
+    ]
+
+    /// The workspace menus' More (#66977): one flat list of the less frequent rows a person still
+    /// reaches for on one workspace, then the few bulk rows Chrome's tab menu has (Close Others,
+    /// Close Below, Reopen Closed) and Archive Others. Everything else the menu used to carry
+    /// (Notification Sound ▸, the name, description and browser-profile Clear rows, Follow and
+    /// Unfollow, the Above and In Group bulk variants, Close All, Save and Close, Point at Element…,
+    /// Reveal in Sidebar, the New ▸ and Open In variants, Disconnect) is in the command palette only.
+    /// Customize… stays last, as on each big part's menu (#43407). A row hidden for the
+    /// target (Reconnect on a local workspace) does not show; separators collapse.
+    static let workspaceMore: [ContextMenuEntry] = [
+        // The header's No Color swatch (MenuIdentityHeader.clearActions takes this row out of More).
+        .action("palette.resetWorkspaceColor"),
+        .action("workspace.duplicate"), .action("moveWorkspaceToNewWindow"), .separator,
+        .action("workspace.setIcon"), .action("editWorkspaceDescription"), .action("palette.workspaceStatus"),
+        .action("markWorkspaceDone"), .separator,
+        // Dismiss Highlight shows only while the row rings (SidebarContextMenus, cx-epgo); #67066 had left it out.
+        .action("notifications.dismissHighlight"),
+        .action("notifications.toggleWorkspaceMute"), .action("workspace.toggleKeepAwake"), .action("workspace.hibernate"), .separator,
+        .action("reconnectWorkspace"), .separator,
+        .action("palette.closeOtherWorkspaces"), .action("palette.closeWorkspacesBelow"),
+        .action("workspace.archiveOtherWorkspaces"), .action("reopenClosedWorkspace"), .separator,
+        .action("customize.open"),
     ]
 
     /// `entries` (a whole generated menu) as its essential rows, its group section, More, and
@@ -102,13 +129,18 @@ nonisolated enum ContextMenuEssentials {
     static func apply(_ rows: Rows, to entries: [ContextMenuEntry]) -> [ContextMenuEntry] {
         let placed = Set(ContextMenuCatalog.referencedIDs(entries))
         let keep = { (entry: ContextMenuEntry) in ContextMenuCatalog.referencedIDs([entry]).allSatisfy(placed.contains) }
-        let top = rows.top.compactMap { generated($0, in: entries) }.filter(keep), group = rows.group.filter(keep)
+        let flat = rows.more != nil
+        let top = rows.top.compactMap { generated($0, in: entries, flat: flat) }.filter(keep), group = rows.group.filter(keep)
         let close = rows.close.filter(placed.contains), tail = rows.tail.filter(placed.contains)
-        let beforeMore = rows.beforeMore.compactMap { generated($0, in: entries) }.filter(keep)
+        let beforeMore = rows.beforeMore.compactMap { generated($0, in: entries, flat: flat) }.filter(keep)
         // referencedIDs counts a choices row's trailer, so More drops New Group with Move to Group.
         // A section whose rows all went to the top leaves no empty section behind in More.
         let shown = Set(ContextMenuCatalog.referencedIDs(top + group + beforeMore) + close + tail)
-        let rest = collapsingSeparators(inliningShortFolders(ContextMenuCatalog.removing(shown, from: entries)))
+        let rest = if let list = rows.more {
+            collapsingSeparators(ContextMenuCatalog.removing(shown, from: list.filter(keep)))
+        } else {
+            collapsingSeparators(inliningShortFolders(ContextMenuCatalog.removing(shown, from: entries)))
+        }
         let more: [ContextMenuEntry] = rest.isEmpty ? [] : [.folder(.more, rest)]
         let groupSection: [ContextMenuEntry] = group.isEmpty ? [] : [.separator] + group + [.separator]
         // When Close is already among the frequent rows, separate More without adding an
@@ -135,10 +167,17 @@ nonisolated enum ContextMenuEssentials {
         }
     }
 
-    /// A listed folder as the menu's own folder of that kind, with its rows; other rows as listed.
-    private static func generated(_ entry: ContextMenuEntry, in entries: [ContextMenuEntry]) -> ContextMenuEntry? {
+    /// A listed folder as the menu's own folder of that kind, with its rows (`flat`: only its plain
+    /// rows and separators, so it opens no submenu of its own); other rows as listed.
+    private static func generated(_ entry: ContextMenuEntry, in entries: [ContextMenuEntry], flat: Bool = false) -> ContextMenuEntry? {
         guard case .folder(let folder, _) = entry else { return entry }
-        for case .folder(folder, let children) in entries { return .folder(folder, children) }
+        for case .folder(folder, let children) in entries {
+            guard flat else { return .folder(folder, children) }
+            let plain = collapsingSeparators(children.filter {
+                switch $0 { case .action, .separator: true; default: false }
+            })
+            return plain.isEmpty ? nil : .folder(folder, plain)
+        }
         return nil
     }
 

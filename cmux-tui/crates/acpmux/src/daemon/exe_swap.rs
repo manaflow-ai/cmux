@@ -129,19 +129,92 @@ pub(crate) async fn hold_for_calm(
     }
 }
 
-/// The installed path and its identity when the watch started, for [`replaced`] and a client's
-/// swap request ([`request_swap`]).
-static WATCHED: std::sync::OnceLock<(PathBuf, super::home_watch::Owned)> =
-    std::sync::OnceLock::new();
+/// Run `hold`, a wait the update watch started on its own (the update lock, chat starts, an
+/// overloaded host), unless a client asks for the swap meanwhile ([`request_swap`], `asked`):
+/// `Some` with the hold's answer, or `None` when the ask cut it short. The watch sits in the hold,
+/// not in its `select!`, so without this the app's ask went unheard until the hold ended: after a
+/// Restart to Update on a loaded Mac the app waited its whole `swapWithin` (45 s) for the old
+/// daemon, and no chat could start meanwhile (2026-12-01).
+pub(crate) async fn unless_asked(
+    asked: &tokio::sync::Notify,
+    hold: impl std::future::Future<Output = bool>,
+) -> Option<bool> {
+    tokio::select! {
+        biased;
+        () = asked.notified() => None,
+        held = hold => Some(held),
+    }
+}
+
+/// How long a swap waits while a host update holds the host's update lock ([`update_lease_held`]).
+/// That update installs, restarts this daemon itself and checks the new one, or puts the build it
+/// ran back: either way it, not this watch, decides the restart. Before, the watch swapped on its
+/// copy and again on its put-back (2026-12-01: the restart window held self-update five passes in
+/// a row, and each pass's copy and put-back cost two restarts, ten for one build).
+// timeout: hazard is an update that never ends; fallback is the swap, as before this hold.
+pub(crate) const LEASE_HOLD: Duration = Duration::from_secs(900);
+const LEASE_LOOK: Duration = Duration::from_secs(1);
+
+/// Whether an update holds the host's update lock: the flock on `update.lease` in the default
+/// acpmux home (`cli/host_lock.rs`), which the update's own process keeps for its whole length.
+/// Tried shared and not waited for, and given back at once: an update that takes it in that
+/// instant finds it held and runs at its next pass.
+pub(crate) fn update_lease_held(lease: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(lease) else { return false };
+    cmux_file_lock::FileLock::held_elsewhere(&file, cmux_file_lock::Kind::Shared).unwrap_or(false)
+}
+
+/// Whether the file at `installed` is the very build this process runs, byte for byte (Linux:
+/// `/proc/self/exe` still reads the file this process started from, whatever replaced its path).
+/// An update that put back the build it replaced leaves such a file: nothing to swap to.
+pub(crate) fn same_build(installed: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        same_bytes(Path::new("/proc/self/exe"), installed)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = installed;
+        false
+    }
+}
+
+/// Whether `a` and `b` hold the same bytes; false when either cannot be read.
+pub(crate) fn same_bytes(a: &Path, b: &Path) -> bool {
+    use std::io::Read as _;
+    let (Ok(mut fa), Ok(mut fb)) = (std::fs::File::open(a), std::fs::File::open(b)) else {
+        return false;
+    };
+    let (Ok(ma), Ok(mb)) = (fa.metadata(), fb.metadata()) else { return false };
+    if ma.len() != mb.len() {
+        return false;
+    }
+    let (mut ba, mut bb) = (vec![0u8; 1 << 16], vec![0u8; 1 << 16]);
+    loop {
+        let Ok(n) = fa.read(&mut ba) else { return false };
+        if n == 0 {
+            return true;
+        }
+        if fb.read_exact(bb.get_mut(..n).unwrap_or_default()).is_err() || ba.get(..n) != bb.get(..n)
+        {
+            return false;
+        }
+    }
+}
+
+/// The installed path and its identity when the watch started (or when it last found the same
+/// build there again), for [`replaced`] and a client's swap request ([`request_swap`]).
+static WATCHED: std::sync::Mutex<Option<(PathBuf, super::home_watch::Owned)>> =
+    std::sync::Mutex::new(None);
 /// A client asked for the swap now (`_acpmux/shutdown` with `swapIfReplaced`).
 static SWAP_NOW: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// Why the installed executable is no longer the file this daemon runs, when a runnable build
 /// is there now; `None` when it is the same file, the watch is off, or no build runs there yet.
 pub(crate) fn replaced() -> Option<String> {
-    let (installed, owned) = WATCHED.get()?;
+    let (installed, owned) = WATCHED.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
     let why = owned.lost()?;
-    runnable(installed).then_some(why)
+    runnable(&installed).then_some(why)
 }
 
 /// A client's swap request: when an update replaced this daemon's executable and a build runs at
@@ -170,10 +243,11 @@ enum Wake {
 pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> + Send + 'static {
     let start = start();
     if let Some((installed, owned, _, _)) = &start {
-        let _ = WATCHED.set((installed.clone(), owned.clone()));
+        *WATCHED.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((installed.clone(), owned.clone()));
     }
     async move {
-        let Some((installed, owned, _watcher, mut rx)) = start else {
+        let Some((installed, mut owned, _watcher, mut rx)) = start else {
             return std::future::pending().await;
         };
         let mut watching = true;
@@ -182,7 +256,7 @@ pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> 
         // lifetime-ok: this watcher is intentionally long-lived and wakes on kernel events or bounded retries.
         loop {
             let retry = failed.checked_sub(1).and_then(|i| RETRY_AFTER.get(i)).copied();
-            let wake = tokio::select! {
+            let mut wake = tokio::select! {
                 got = rx.recv(), if watching => match got {
                     Some(()) => Wake::Changed,
                     None => {
@@ -197,6 +271,45 @@ pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> 
                 failed = 0;
                 continue;
             };
+            // A host update holds the update lock: it restarts this daemon itself, or puts back
+            // the build it replaced ([`LEASE_HOLD`]). Wait for it, then look again.
+            let lease = crate::config::default_home().join("update.lease");
+            if !matches!(wake, Wake::Asked) && update_lease_held(&lease) {
+                tracing::info!(
+                    "update: {why}; a host update holds the update lock, so it restarts this daemon itself: the swap waits up to {}s",
+                    LEASE_HOLD.as_secs()
+                );
+                match unless_asked(
+                    &SWAP_NOW,
+                    hold_for_calm(|| update_lease_held(&lease), LEASE_HOLD, LEASE_LOOK),
+                )
+                .await
+                {
+                    None => wake = Wake::Asked,
+                    Some(false) => tracing::warn!(
+                        "update: the host update still holds the lock after {}s; swapping anyway",
+                        LEASE_HOLD.as_secs()
+                    ),
+                    Some(true) => {}
+                }
+            }
+            if owned.lost().is_none() {
+                failed = 0;
+                continue;
+            }
+            // The same build back at the installed path (an update put back the one it replaced,
+            // or wrote this build again): no restart, only a new baseline.
+            if runnable(&installed)
+                && same_build(&installed)
+                && let Some(now) = super::home_watch::Owned::now(&[&installed])
+            {
+                tracing::info!("update: {why}, but with this very build: no swap");
+                *WATCHED.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((installed.clone(), now.clone()));
+                owned = now;
+                failed = 0;
+                continue;
+            }
             // The move, the new copy and its mode are separate steps of the update, and the last
             // (a chmod) changes no identity the watch sees: look again until a file runs.
             let mut waited = Duration::ZERO;
@@ -228,11 +341,13 @@ pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> 
                         "update: {held} chat start(s) in flight; holding the swap up to {}s",
                         START_HOLD.as_secs()
                     );
-                    if !hold_for_starts(&STARTS, START_HOLD).await {
-                        tracing::warn!(
+                    match unless_asked(&SWAP_NOW, hold_for_starts(&STARTS, START_HOLD)).await {
+                        None => wake = Wake::Asked,
+                        Some(false) => tracing::warn!(
                             "update: chat starts still in flight after {}s; swapping anyway",
                             START_HOLD.as_secs()
-                        );
+                        ),
+                        Some(true) => {}
                     }
                 }
             }
@@ -241,11 +356,18 @@ pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> 
                     "update: the host is overloaded; holding the swap up to {}s",
                     LOAD_HOLD.as_secs()
                 );
-                if !hold_for_calm(crate::gauges::host_overloaded, LOAD_HOLD, LOAD_LOOK).await {
-                    tracing::warn!(
+                match unless_asked(
+                    &SWAP_NOW,
+                    hold_for_calm(crate::gauges::host_overloaded, LOAD_HOLD, LOAD_LOOK),
+                )
+                .await
+                {
+                    None => wake = Wake::Asked,
+                    Some(false) => tracing::warn!(
                         "update: host still overloaded after {}s; swapping anyway",
                         LOAD_HOLD.as_secs()
-                    );
+                    ),
+                    Some(true) => {}
                 }
             }
             match wake {

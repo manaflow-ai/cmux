@@ -227,6 +227,16 @@ impl Shared {
             }
             FromHost::Fatal { reason, .. } => *lock(&self.fatal) = Some(reason),
             FromHost::Mounted { .. } | FromHost::Scene { .. } | FromHost::State { .. } => {}
+            // A script cell reads op results, not live streams.
+            FromHost::Open { cb, name, .. } => {
+                let body = json!({
+                    "code": "operation.unsupported",
+                    "message": format!("{name} opens a stream, which a script cannot read; an extension can"),
+                    "retryable": false,
+                });
+                self.send(&ToHost::Resolve { cb, ok: false, body });
+            }
+            FromHost::Consumed { .. } => {}
         }
     }
 

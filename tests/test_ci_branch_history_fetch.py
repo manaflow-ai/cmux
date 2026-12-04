@@ -13,6 +13,13 @@ import tempfile
 import unittest
 
 import yaml
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -148,6 +155,46 @@ class ReusedWorkspaceFetch(unittest.TestCase):
         trace = self.run_script()
         self.assertIn("--unshallow", trace)
         self.assert_complete()
+
+    def test_fetch_also_brings_an_off_branch_commit_in_the_same_fetch(self):
+        _git(self.up, "checkout", "-q", "-b", "pr")
+        head = self.commit(9)
+        _git(self.up, "checkout", "-q", "main")
+        self.commit(5)
+        self.checkout_tip()
+        env = dict(os.environ, GIT_TRACE="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", FETCH_ALSO=head)
+        out = subprocess.run(["bash", str(ROOT / "scripts" / "ci" / "fetch_branch_history.sh"), "main", str(self.ws)],
+                             check=True, capture_output=True, text=True, env=env)
+        self.assertEqual(out.stderr.count("built-in: git fetch"), 1, out.stderr)
+        self.assert_complete()
+        self.assertEqual(_git(self.ws, "cat-file", "-t", head), "commit")
+
+    def test_fetch_also_refuses_a_non_commit_id(self):
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", FETCH_ALSO="main; rm")
+        out = subprocess.run(["bash", str(ROOT / "scripts" / "ci" / "fetch_branch_history.sh"), "main", str(self.ws)],
+                             capture_output=True, text=True, env=env)
+        self.assertEqual(out.returncode, 2)
+
+
+class IosVerifyOneFetch(unittest.TestCase):
+    """cmux ios verify fetches feat-cmux-next and the PR head in one fetch, after the passing-record skip.
+
+    Two fetches were two negotiations with github.com: 35 s + 31 s of a 166 s mean job (20 jobs, 2026-12-01
+    01:4xZ), at ~2,000 jobs a day."""
+
+    def test_one_fetch_after_the_record_skip(self):
+        steps = yaml.safe_load((WORKFLOWS / "cmux-next-ios-verify-auto.yml").read_text())["jobs"]["verify-fleet"]["steps"]
+        runs = [s.get("run") or "" for s in steps]
+        fetches = [i for i, r in enumerate(runs) if "fetch_branch_history.sh" in r]
+        self.assertEqual(len(fetches), 1)
+        self.assertIn('FETCH_ALSO="$SHA"', runs[fetches[0]])
+        self.assertIn('FETCH_AUTH_HEADER="$auth"', runs[fetches[0]])
+        self.assertEqual([i for i, r in enumerate(runs) if " fetch " in r], [])
+        proved = [i for i, s in enumerate(steps) if s.get("id") == "proved"][0]
+        self.assertGreater(fetches[0], proved)
+        self.assertEqual(steps[fetches[0]]["if"], "${{ steps.proved.outputs.go == 'true' }}")
+        checkouts = [i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("actions/checkout@")]
+        self.assertNotIn("fetch-depth", steps[checkouts[0]].get("with") or {})
 
 
 if __name__ == "__main__":

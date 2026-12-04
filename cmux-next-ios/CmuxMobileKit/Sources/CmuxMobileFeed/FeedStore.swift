@@ -169,6 +169,8 @@ public final class FeedStore {
 
     /// Shown on an item answered while no Mac is connected.
     public static let notConnectedMessage = "Not connected to your Mac. Nothing was sent."
+    /// A pull to refresh with no Mac connected: nothing was being sent, so it doesn't say so (I37).
+    public static let notConnectedRefreshMessage = "Not connected to your Mac."
 
     /// The Feed before live data: sample items only with mock content on (DEBUG).
     static func initialItems(mockContentEnabled: Bool) -> [FeedItem] {
@@ -270,7 +272,6 @@ public final class FeedStore {
     private func derivedPass() {
         derivedRuns += 1
         refreshDerived()
-        if !items.isEmpty { markKnown() }
         onItemsChange?(items)
     }
 
@@ -305,6 +306,9 @@ public final class FeedStore {
     @ObservationIgnored private var spilledIDs: Set<String> = []
     /// Spilled events the source withdrew (`remove`): they do not come back.
     @ObservationIgnored private var removedWhileSpilled: Set<String> = []
+    /// Events a page read back from disk brought into the window (`loadOlderPage`), until the list
+    /// takes them (`takeReadBack`): old events, never new ones, though the list never showed them.
+    @ObservationIgnored private var readBackIDs: Set<String> = []
     /// Mark All as Read covered every event up to then, the spilled ones too.
     @ObservationIgnored private var allReadThrough: Date?
     public private(set) var isLoadingOlder = false
@@ -335,6 +339,7 @@ public final class FeedStore {
         }
         if let spill, !spilled.isEmpty {
             spilledIDs.formUnion(spilled.map(\.id))
+            if !readBackIDs.isEmpty { readBackIDs.subtract(spilled.map(\.id)) }
             spill.push(spilled)
             olderOnDisk += spilled.count
         }
@@ -377,7 +382,7 @@ public final class FeedStore {
         let encoder = JSONEncoder()
         let window = (try? encoder.encode(items))?.count ?? 0
         let waiting = spill.flatMap { try? encoder.encode($0.rowsInMemory()) }?.count ?? 0
-        let ids = spilledIDs.union(removedWhileSpilled).reduce(0) { $0 + $1.utf8.count }
+        let ids = spilledIDs.union(removedWhileSpilled).union(readBackIDs).reduce(0) { $0 + $1.utf8.count }
         return window + waiting + ids
     }
 
@@ -390,7 +395,14 @@ public final class FeedStore {
         olderOnDisk = 0
         spilledIDs = []
         removedWhileSpilled = []
+        readBackIDs = []
         allReadThrough = nil
+    }
+
+    /// The events read back from disk since the last call (the "N new" pill never counts them).
+    func takeReadBack() -> Set<String> {
+        defer { readBackIDs = [] }
+        return readBackIDs
     }
 
     /// The person reached the end of the Feed: the newest page of spilled events comes back
@@ -427,6 +439,7 @@ public final class FeedStore {
             }
             guard !back.isEmpty else { continue }
             windowLimit = max(windowLimit, items.count + back.count)
+            readBackIDs.formUnion(back.map(\.id))
             // At their time, a stable sort as `mergeHistory`'s: the window's own rows are newer
             // than any page on disk and do not move, and an older row the window kept (an open
             // ask, a reply on its way) goes below the page's newer events. Appended after it, the
@@ -460,7 +473,7 @@ public final class FeedStore {
         // In time order, newest first, as `items` is, for every filter: an open ask sits at its
         // own time like any event, and one that closes keeps its place in that order (Aziz,
         // 2026-11-29: no pinned Needs you group; the Needs you chip and the tab's badge find the
-        // open ones). Closed, it no longer keeps its own row: FeedStacks may fold it with its chat.
+        // open ones).
         let visible = items.filter {
             !$0.isDone && filter.matches($0) && !mutedWorkspaces.contains($0.workspaceID) && !isOnClosedTab($0)
         }
@@ -532,12 +545,6 @@ public final class FeedStore {
     }
     /// Called after every change (live mode saves the Feed with `FeedArchive`).
     @ObservationIgnored public var onItemsChange: (@MainActor ([FeedItem]) -> Void)?
-    /// Called once when the live source has answered, including an empty Feed. The archive
-    /// uses this to remember that an empty result is known, so a relaunch does not show a
-    /// spinner while waiting for a list that was already read.
-    @ObservationIgnored public var onKnownData: (@MainActor () -> Void)?
-    /// The live source or an account archive has answered at least once this run.
-    public private(set) var hasKnownData = false
     public var filter: FeedFilter = .all {
         didSet { if filter != oldValue { refreshDerived() } }
     }
@@ -588,38 +595,17 @@ public final class FeedStore {
             if read.contains(item.id) { item.isRead = true }
             return item
         }
-        hasKnownData = !items.isEmpty
         self.answersLocally = answersLocally
         reindex()
         refreshDerived()
         memoryPressure.register(self) { [weak self] in self?.relieveMemoryPressure() }
     }
 
-    /// Marks even an empty live result as known. This is separate from `items` because an
-    /// empty reply does not change the array and therefore does not trigger `onItemsChange`.
-    public func markKnown() {
-        guard !hasKnownData else { return }
-        hasKnownData = true
-        // The lists go with the flag: a frame's derived pass still waiting would show the empty
-        // state ("No events") for that frame under a known Feed.
-        flushDerived()
-        onKnownData?()
-    }
-
-    /// Starts a new account/team Feed source before its snapshot or live reply
-    /// arrives. The rows are replaced separately so an uncached team can show
-    /// its first-load placeholder without inheriting the previous team's state.
-    public func resetKnownData() {
-        hasKnownData = false
-        evictedDoneIDs = []
-        refreshError = nil
-    }
-
     /// Pull to refresh: re-reads the Mac's sessions and open asks through
     /// `actions`. Fails visibly (`refreshError`) with no Mac connected.
     public func refresh() async {
         guard let actions else {
-            refreshError = answersLocally ? nil : Self.notConnectedMessage
+            refreshError = answersLocally ? nil : Self.notConnectedRefreshMessage
             return
         }
         do {
@@ -640,7 +626,7 @@ public final class FeedStore {
 
     #if DEBUG
     public func setRefreshErrorForDemo() {
-        refreshError = Self.notConnectedMessage
+        refreshError = Self.notConnectedRefreshMessage
     }
 
     /// FeedShiftProbe: the header's error goes again.
@@ -752,13 +738,11 @@ public final class FeedStore {
     /// deleted by the caller); nothing is saved for it any more.
     public func clearForSignOut() {
         onItemsChange = nil
-        onKnownData = nil
         actions = nil
         // Signed out: the emptied Feed shows at once, and no frame's pass is left for it.
         derivedScheduler = nil
         derivedScheduled = false
         replaceAll([])
-        hasKnownData = false
         useSpill(nil)
         evictedDoneIDs = []
         useReadMarks(nil)
@@ -917,9 +901,7 @@ public final class FeedStore {
     /// Shown on a permission card while its Allow is signed and sent to the Mac.
     public static let sendingAllow = "Sending…"
 
-    /// `settled`: called once an Allow went out (true) or failed (false), for a haptic that
-    /// confirms the outcome rather than the tap; never called for a Deny.
-    public func respond(_ id: String, option: ACPPermissionOption, settled: (@MainActor (Bool) -> Void)? = nil) {
+    public func respond(_ id: String, option: ACPPermissionOption) {
         if let actions, let item = item(id: id), case .permission(let request) = item.kind {
             guard item.pending == nil else { return }
             let attempt = item.attempt + 1
@@ -941,10 +923,8 @@ public final class FeedStore {
                         $0.resolution = Self.allowedText(option.name)
                         $0.isRead = true
                     }
-                    settled?(true)
                 } catch {
                     if actions.isAlreadyAnswered(error) { return settleAnsweredElsewhere(id, attempt: attempt) }
-                    if option.isAllow { settled?(false) }
                     mutate(id) {
                         guard $0.attempt == attempt else { return }
                         $0.pending = nil
@@ -964,12 +944,10 @@ public final class FeedStore {
                 try? await Task.sleep(for: delay)
                 mutate(id) { $0.pending = nil }
                 applyRespond(id, option: option)
-                settled?(true)
             }
             return
         }
         applyRespond(id, option: option)
-        if option.isAllow { settled?(true) }
     }
 
     /// The card's line after an Allow: the option's own words when they say more than

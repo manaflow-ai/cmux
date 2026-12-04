@@ -6,6 +6,7 @@
 //! generated Swift mirrors (cmux-tui/bindings/codegen/swift_app) read.
 
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 fn schema() -> Value {
     serde_json::from_str(include_str!("../../../../spec/sdk-schema.json")).unwrap()

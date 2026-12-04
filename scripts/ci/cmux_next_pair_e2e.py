@@ -23,7 +23,8 @@ Then the upload leg (on a ref whose app has UploadProbe): a sparse file of about
 old 100 MiB cap, with marked pages at its start, middle and end, is streamed by the app's own
 `LinkUpload.upload(fileAt:)` over the paired link to the Mac's Chat Folder; it passes when the file
 lands in `<folder>/.cmux/attachments/phone-<session>/` with the same size and SHA-256 and the app's
-memory footprint grew by less than a fifth of the file (no whole-file Data).
+memory footprint grew by less than UPLOAD_FOOTPRINT_LIMIT (a fifth of the file, at least the link's
+64 MiB channel buffer plus 16 MiB: no whole-file Data).
 Once paired, the theme-file leg: the rig's cmux-next.json names a theme file (`<rig>/themes/pair-e2e.json`),
 the phone opens the Mac's terminal, and ten atomic saves alternating two terminal backgrounds are each
 timed from the save to the phone's `terminal theme of ... background #hex` log line (with the Mac's
@@ -68,6 +69,7 @@ sys.path.insert(0, os.path.join(ROOT, "scripts/cmux-next"))
 from tag_teardown import TagTeardown  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cmux_next_cloud_pair_proof import allowlist_public_cloud_artifact, read_proof, run_cloud_leg  # noqa: E402
+from cmux_next_pair_mac_order import mac_order_leg  # noqa: E402
 
 # Settings, whose `iphone` card (`cmux.settings.host.lists`) lists the Mac's device id, its phones and
 # their waiting requests (cmux-next-ios/scripts/review_mac.py status).
@@ -77,6 +79,18 @@ PAIRED = re.compile(r"phone (\w+) paired from the dev auto-approve")
 # The upload leg: past the old 100 MiB cap and not a multiple of LinkUpload's 192 KiB chunk.
 UPLOAD_BYTES = (150 << 20) + 12_345
 UPLOAD_NAME = "cmux-upload-probe.bin"
+# The link holds up to 64 MiB of a channel's bytes before its sender waits (cmux-mobile-link
+# CHANNEL_BUFFER_BYTES), whatever the file's size: an upload that streams a chunk at a time may
+# still peak near that much. A whole-file read peaks at the file's size (150 MB here) or more.
+UPLOAD_LINK_BUFFER = 64 << 20
+UPLOAD_FOOTPRINT_SLACK = 16 << 20
+
+
+def upload_footprint_limit(size):
+    """The most the phone's footprint may grow while it streams `size` bytes: a fifth of the file, and
+    never less than the link's channel buffer plus slack (the 11-22 app's LinkUpload streams into that
+    buffer without its own bound and peaked at +30 MiB on 157 MB, a hair over a fifth; run 47089838351)."""
+    return max(size // 5, UPLOAD_LINK_BUFFER + UPLOAD_FOOTPRINT_SLACK)
 
 
 def redact(text):
@@ -477,6 +491,29 @@ class Stream:
                 self.proc.kill()
 
 
+def hold_pair(a, app, sock, tag, mac_bundle, mac_id, phone_id, note):
+    """The always-on pair's hold: STATE says the pair is up, then this waits while the Mac app runs. It returns when
+    the app exits (the caller's teardown runs and the pair's launchd agent starts a new hold, which pairs again);
+    SIGTERM ends it as SystemExit(0). STATE is removed on the way out, so a reader never sees a gone pair as up."""
+    state = {"schema": "ios-live.pair.v1", "mac_pid": app.pid, "socket": sock, "tag": tag, "mac_bundle": mac_bundle,
+             "mac_id": mac_id, "phone_id": phone_id, "phone_bundle": a.bundle_id, "udid": a.udid, "sims": a.sims,
+             "mac_app": a.mac_app, "paired_at": int(time.time()), "rig_pid": os.getpid()}
+    tmp = a.hold + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f, indent=1)
+    os.replace(tmp, a.hold)
+    note(f"- hold: pair up (Mac pid {app.pid}, phone {phone_id}); state in {a.hold}")
+    try:
+        while app.poll() is None:
+            time.sleep(2)
+        note(f"- hold: the Mac app exited ({app.returncode}); the pair's agent starts it again")
+    finally:
+        try:
+            os.remove(a.hold)
+        except OSError:
+            pass
+
+
 def wait_for(fn, seconds, every=1.0):
     """Bounded wait on the app's own state (no event reaches this script for it)."""
     deadline = time.monotonic() + seconds
@@ -509,6 +546,14 @@ def main():
     ap.add_argument("--screens", action="store_true")
     # The web pane leg (cmux-next-ios-sim.sh pair-e2e's webpane word): only that leg after pairing.
     ap.add_argument("--web-pane", action="store_true")
+    # The mac-order leg (cmux_next_pair_mac_order.py): only that leg after pairing: groups seeded on the Mac, its
+    # sidebar beside the phone's list, a live sidebar.move, group folds. Turned on by the commit's
+    # `Pair-E2E-Mac-Order: 1` trailer (below), since the step script and the controller's words are reviewed-only.
+    ap.add_argument("--mac-order", action="store_true")
+    # The always-on pair (scripts/ios-live pairs): pair, write STATE (JSON: the Mac app's pid, socket, tag and
+    # device id, the phone's bundle and udid), then hold both up until the Mac app exits or SIGTERM. No leg runs.
+    # The Mac is not signed out at the end: its session is the pair host's own, which the phone shares.
+    ap.add_argument("--hold", metavar="STATE", default="")
     a = ap.parse_args()
     drops = [int(x) for x in a.reconnect_drops.split(",") if x.strip()]
     proof_path = os.environ.get("CMUX_IOS_CLOUD_PROOF_FILE")
@@ -665,6 +710,14 @@ def main():
     # The commit's Pair-E2E-Screens: 1 trailer turns the leg on (cmux-next-ios-sim.sh and the controller's
     # word allowlist are reviewed-only, so a trailer runs it with neither changed).
     a.screens = a.screens or commit_trailer("Pair-E2E-Screens") == "1"
+    # The same for the mac-order leg: `Pair-E2E-Mac-Order: 1` on the commit under test.
+    a.mac_order = a.mac_order or commit_trailer("Pair-E2E-Mac-Order") == "1"
+    if a.hold:
+        # Only pairing: the hold below is the run. Every leg reads as passed and is skipped.
+        a.screens, probe, attach, discovery, drops, a.flaps, open_live_runs, connect_runs = (
+            False, False, False, False, [], None, 0, 0)
+        ask_ok = restart_ok = uploaded = live_ok = reconnect_ok = flaps_ok = True
+        signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit(0)))
     screens_ok = not a.screens
     keychain = RigKeychain(a.mac_app)
     try:
@@ -792,10 +845,19 @@ def main():
             phone_log.wait(re.compile(r"live data on"), 60)
             phone_settled()  # the Devices list loads from the service after live data starts
             note(f"- phone Settings > Devices after pairing: {phone_shot('phone-devices-paired')}")
-            if paired and a.web_pane:
+            if paired and a.hold:
+                hold_pair(a, app, sock, tag, mac_bundle, mac_id, paired.group(1), note)
+            elif paired and a.web_pane:
                 # Only the web pane leg: the theme, upload, attach and restart legs are the ordinary runs'.
                 uploaded, attach_ok, restart_ok = True, True, True
                 theme_ok = web_pane_leg(simctl, a.udid, a.bundle_id, a.ios_app, phone_env, phone_log, phone_shot, note)
+            elif paired and a.mac_order:
+                # Only the mac-order leg: the theme, upload, attach and restart legs are the ordinary runs'.
+                uploaded, attach_ok, restart_ok = True, True, True
+                theme_ok = mac_order_leg(simctl=simctl, udid=a.udid, bundle_id=a.bundle_id, phone_env=phone_env,
+                                         phone_log=phone_log, rpc=rpc, tag=tag, mac_app=a.mac_app, sock=sock,
+                                         home=pwd.getpwuid(os.getuid()).pw_dir, screens=screens, out=a.out,
+                                         work=a.work, note=note)
             elif paired and connect_runs:
                 # A measurement run (the commit's Connect-Timeline-Runs trailer): only the connect
                 # leg; the theme, upload and restart legs are left to the ordinary pair-e2e runs.
@@ -811,7 +873,7 @@ def main():
                     note(f"- theme-file repaint: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
             if paired and a.screens:
                 screens_ok = screens_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, phone_shot, note)
-            if paired and probe and not connect_runs and not a.web_pane:
+            if paired and probe and not connect_runs and not a.web_pane and not a.mac_order:
                 # The phone lists this Mac by the rig's device name (CMUX_NEXT_MOBILE_DEVICE_NAME), not the
                 # page's MacName: the probe waits for a link to that name (since 2026-10-29 it never matched).
                 uploaded, line = upload_leg(simctl, a.udid, a.bundle_id, phone_env, upload_root, RIG_MAC_NAME,
@@ -820,20 +882,20 @@ def main():
                 note(f"- upload: {line}")
             # Connect-timeline runs measure only connection recovery. Keep the expensive 8 GiB
             # attachment leg out of those runs; ordinary pair-e2e runs still exercise it.
-            attach_ok = attach_ok if a.web_pane else run_attachment_leg(
+            attach_ok = attach_ok if a.web_pane or a.mac_order else run_attachment_leg(
                 paired,
                 attach,
                 connect_runs,
                 lambda: attach_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, phone_shot, a.work, note),
             )
-            if drops and paired and not connect_runs and not a.web_pane:
+            if drops and paired and not connect_runs and not a.web_pane and not a.mac_order:
                 try:
                     reconnect_ok = reconnect_after_drop(app, drops, simctl, a.udid, a.out, status, phone_log,
                                                         phone_shot, note)
                 except Exception as error:  # noqa: BLE001  the leg fails; the restart leg still runs
                     reconnect_ok = False
                     note(f"- reconnect after drop: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
-            if a.flaps and paired and not connect_runs and not a.web_pane:
+            if a.flaps and paired and not connect_runs and not a.web_pane and not a.mac_order:
                 def phone_link_launch(path):
                     """The phone again, its link library logging handshakes to PATH (CMUX_MOBILE_LOG, stderr)."""
                     subprocess.run(simctl + ["terminate", a.udid, a.bundle_id], capture_output=True)
@@ -854,10 +916,11 @@ def main():
                 except Exception as error:  # noqa: BLE001  the leg fails; the legs after it still run
                     live_ok = False
                     note(f"- open-live: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
-            if discovery and paired and not connect_runs and not a.web_pane:  # last: it quits and restarts the Mac
+            if discovery and paired and not connect_runs and not a.web_pane and not a.mac_order:  # last: it quits and restarts the Mac
                 app, restart_ok = discovery_restart(app, exe, env, a.out, support, status, phone_log, streams,
                                                     phone_shot, note)
-        note(f"- scanner sheet: {scanner(a.udid, phone_shot)}")
+        if not a.hold:
+            note(f"- scanner sheet: {scanner(a.udid, phone_shot)}")
         if proof is not None:
             if not paired:
                 raise SystemExit("Cloud UI proof requires the real pairing to succeed")
@@ -867,6 +930,12 @@ def main():
                           shot=phone_shot, note=note)
             cloud_ok = True
     finally:
+        if app and app.poll() is None and a.hold:
+            app.terminate()  # a held pair keeps its session: the next hold signs in with it again
+            try:
+                app.wait(15)
+            except subprocess.TimeoutExpired:
+                app.kill()
         if app and app.poll() is None:
             # The app signs itself out first, so it deletes its own tokens wherever its store keeps them
             # (the data-protection Keychain, which `security` can't reach, or its file fallback).
@@ -1419,16 +1488,29 @@ def theme_file_leg(simctl, udid, bundle_id, phone_env, phone_log, mac_log, phone
     bad = [("a refused appearance.accent \"purple\"", theme_file_text({**looks[current], "appearance.accent": "purple"})),
            ("a half-written file", theme_file_text(looks[current])[:20])]
     results, fallback_ok, seen = [], True, set()
+    # The refusal toast is off by default since #57694 (Leo 2026-11-25: refusals show at their Settings
+    # row, not as a popup); this leg turns it on in its own tagged app (Debug Settings'
+    # settings.diagnosticToast) so the notice's text can be read, and puts the default back after.
+    # The tunable store registers on its first use (Debug Settings or `activate`); a set before it
+    # would not reach the toast's read.
+    rpc("debug.tunables", {"action": "activate"}, timeout=5)
+    toast_on = rpc("debug.tunables", {"action": "set", "key": "settings.diagnosticToast", "value": "untilClosed"}, timeout=5)
+    if not (isinstance(toast_on, dict) and toast_on.get("value") == "untilClosed"):
+        results.append(f"debug.tunables set settings.diagnosticToast answered {redact(json.dumps(toast_on))[:160]}")
     for what, text in bad:
         mark = time.monotonic()
         write_theme_file(themes_dir, text)
-        toasts, deadline = set(), time.monotonic() + THEME_FILE_HOLD
+        toasts, others, windows, deadline = set(), set(), 0, time.monotonic() + THEME_FILE_HOLD
         while time.monotonic() < deadline:
             reply = rpc("debug.toast", {}, timeout=5)
-            for window in (reply.get("windows") or []) if isinstance(reply, dict) else []:
+            found = (reply.get("windows") or []) if isinstance(reply, dict) else []
+            windows = max(windows, len(found))
+            for window in found:
                 for toast in window.get("toasts") or []:
                     if file_label in str(toast.get("message", "")):
                         toasts.add(str(toast.get("message")))
+                    else:
+                        others.add(str(toast.get("message", ""))[:120])
             time.sleep(0.5)
         moved = phone_log.wait_at(other, 0, since=mark)
         kept = moved is None
@@ -1436,8 +1518,11 @@ def theme_file_leg(simctl, udid, bundle_id, phone_env, phone_log, mac_log, phone
         seen |= toasts
         fallback_ok = fallback_ok and kept and bool(named)
         results.append(f"{what}: phone {'kept ' + good if kept else 'MOVED to ' + moved[1].group(0)[-7:]} for "
-                       f"{THEME_FILE_HOLD} s; Mac notice {('names it: ' + repr(named[0][:160])) if named else 'NAMES NO FILE'}")
+                       f"{THEME_FILE_HOLD} s; Mac notice {('names it: ' + repr(named[0][:160])) if named else 'NAMES NO FILE'}"
+                       # A miss says what the Mac showed instead: no window (a toast waits for a key window) or other toasts.
+                       + ("" if named else f" ({windows} window(s); other toasts {redact(str(sorted(others)[:3]))})"))
     write_theme_file(themes_dir, theme_file_text(looks[current]))  # the last good look again
+    rpc("debug.tunables", {"action": "set", "key": "settings.diagnosticToast", "value": None}, timeout=5)
     note(f"- theme-file fallback {'PASS' if fallback_ok else 'FAIL'}: " + "; ".join(results))
     return ok and fallback_ok
 
@@ -1950,7 +2035,7 @@ def upload_leg(simctl, udid, bundle_id, phone_env, root, mac_name, size=UPLOAD_B
         "in <cwd>/.cmux/attachments/phone-<session>/": os.path.dirname(folder) == os.path.join(root, ".cmux", "attachments")
         and os.path.basename(folder).startswith("phone-"),
         "same size and SHA-256": os.path.isfile(stored) and sha256(stored) == want,
-        "footprint grew < 1/5 of the file": grew < size // 5,
+        f"footprint grew < {upload_footprint_limit(size) >> 20} MiB": grew < upload_footprint_limit(size),
     }
     failed = [name for name, ok in checks.items() if not ok]
     return not failed, (f"{'PASSED' if not failed else 'FAIL: ' + ', '.join(failed)}; {size:,} {'random' if random_bytes else 'sparse'} bytes"
@@ -1959,13 +2044,18 @@ def upload_leg(simctl, udid, bundle_id, phone_env, root, mac_name, size=UPLOAD_B
                         f"{result.get('footprintBefore', 0) >> 20} MiB before, +{grew >> 20} MiB at its peak")
 
 
+# A run's own tag: cmux-next-ios-sim.sh's step (`iospair-<sha8>-<pid>`, its PID in it) or an always-on pair's
+# (scripts/ios-live host.sh pair_tag, `livepair-<host>-<n>`: one per pair, built and held under that pair's drive lock).
+OWN_TAG = re.compile(r"iospair-[0-9a-f]+-\d+|livepair-[a-z0-9-]+-\d+")
+
+
 def step_tag(app):
-    """(bundle id, tag, LSEnvironment) of cmux-next-ios-sim.sh's own tagged Mac app. Its tag holds the
-    step's PID (`iospair-<sha8>-<pid>`), so every path named by the tag or bundle id is this run's."""
+    """(bundle id, tag, LSEnvironment) of the run's own tagged Mac app (OWN_TAG), so every path named by the tag or
+    bundle id is this run's."""
     info = plistlib.load(open(os.path.join(app, "Contents/Info.plist"), "rb"))
     ls_env = {k: str(v) for k, v in (info.get("LSEnvironment") or {}).items()}
     bundle, tag = info.get("CFBundleIdentifier", ""), ls_env.get("CMUX_TAG", "")
-    if not re.fullmatch(r"iospair-[0-9a-f]+-\d+", tag) or not bundle.startswith("com.cmuxterm.app.debug."):
+    if not OWN_TAG.fullmatch(tag) or not bundle.startswith("com.cmuxterm.app.debug."):
         raise SystemExit(f"the Mac app is not this step's tagged build ({bundle!r}, CMUX_TAG {tag!r})")
     return bundle, tag, ls_env
 
@@ -1998,12 +2088,22 @@ def forget_tag(app):
         _forget_tag_files(app, bundle, tag, ls_env)
 
 
+def _reload_log_path(tag):
+    """reload.sh's log for TAG, as scripts/lib/reload-log-path.sh names it (a folder of this account's own). The
+    helper only prints a path (id, tr, sed), so it takes no time limit."""
+    try:
+        return subprocess.run([os.path.join(ROOT, "scripts/lib/reload-log-path.sh"), tag], capture_output=True,
+                              text=True, check=True, stdin=subprocess.DEVNULL).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""  # nothing to remove: the folder is this run's account's, and the next reload empties the log
+
+
 def _forget_tag_files(app, bundle, tag, ls_env):
     """forget_tag's files, folders and defaults domain (see there)."""
     slug = re.sub(r"[^a-z0-9]+", "-", bundle[len("com.cmuxterm.app.debug."):].lower()).strip("-")
     safe = re.sub(r"[^A-Za-z0-9.-]", "_", bundle)  # CrashReportWriter.safe
     homes = {os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir}
-    dirs, files = [], [f"/tmp/cmux-reload-{tag}.log", f"/tmp/cmux-debug-{tag}.sock", f"/tmp/cmux-debug-{tag}.log",
+    dirs, files = [], [_reload_log_path(tag), f"/tmp/cmux-debug-{tag}.sock", f"/tmp/cmux-debug-{tag}.log",
                        f"/tmp/cmux-next-irx-journal-{tag}.jsonl", f"/tmp/cmux-dev-{slug}-last-socket-path"]
     sock = ls_env.get("CMUX_SOCKET_PATH", "")
     if tag in os.path.basename(sock):

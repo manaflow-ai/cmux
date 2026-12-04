@@ -10,6 +10,8 @@ impl Hub {
     /// Every model id a profile can run: declared in config, then reported
     /// (Claude's static list for the stdio backend).
     pub async fn catalog_ids(&self, profile: &str) -> Vec<String> {
+        // A chat's start reads the list: deferred probes may start (`wait_kept_list_probe`).
+        self.open_kept_list_probes();
         let cfg = self.config.read().await;
         let Some(p) = cfg.harnesses.get(profile) else { return vec![] };
         let mut ids: Vec<String> = p.models.iter().map(|m| m.id().to_owned()).collect();
@@ -109,7 +111,13 @@ impl Hub {
         // answer without them keeps the ones known.
         let lists_ids = models.and_then(|m| m.get("availableModels")).is_some_and(Value::is_array);
         let efforts_changed = lists_ids && {
-            let efforts = crate::model_catalog::variant_efforts(&list, models);
+            let mut efforts = crate::model_catalog::variant_efforts(&list, models);
+            if let Some((model, levels)) = config_options
+                .and_then(Value::as_array)
+                .and_then(|opts| crate::model_catalog::option_efforts(opts))
+            {
+                efforts.entry(model).or_insert(levels);
+            }
             let mut known = self.known_efforts.lock().unwrap_or_else(PoisonError::into_inner);
             let old = if efforts.is_empty() {
                 known.remove(agent)
@@ -320,8 +328,8 @@ impl Hub {
             handles.push(tokio::spawn(async move {
                 // Probes spawn agents: wait for the login environment.
                 hub.wait_startup().await;
-                // A list the daemon already serves waits for its first use (bounded).
-                hub.wait_kept_list_probe(&name, wait).await;
+                // Waits for the lists' first read, or the startup bound (`wait_kept_list_probe`).
+                hub.wait_kept_list_probe(wait).await;
                 // Nobody waits on it: one of the daemon's background CLI slots, shared with the
                 // live lists, the harness check and auto-update (`background_cli`); its 60 s
                 // bound starts then. A refresh someone waits on takes none.
@@ -337,18 +345,20 @@ impl Hub {
                 {
                     Ok(Ok(n)) => {
                         tracing::info!(agent = %name, models = n, "model probe done");
-                        hub.probe_errors.lock().unwrap().remove(&name);
+                        hub.clear_probe_error(&name).await;
                     }
                     Ok(Err(e)) => {
                         tracing::warn!(agent = %name, error = %e, "model probe failed");
-                        hub.probe_errors.lock().unwrap().insert(name, format!("{e:#}"));
+                        let reason = hub.explain_probe_failure(&name, format!("{e:#}"));
+                        hub.record_probe_error(&name, reason).await;
                     }
                     Err(_) => {
                         tracing::warn!(agent = %name, "model probe timed out");
-                        hub.probe_errors
-                            .lock()
-                            .unwrap()
-                            .insert(name, "the model probe timed out after 60 s".into());
+                        let reason = hub.explain_probe_failure(
+                            &name,
+                            "the model probe timed out after 60 s".into(),
+                        );
+                        hub.record_probe_error(&name, reason).await;
                     }
                 }
             }));
@@ -360,14 +370,47 @@ impl Hub {
         }
     }
 
-    /// A background probe of a list this daemon already serves (kept on disk from an earlier run,
-    /// or probed already) waits until the model list is first read (`models_catalog`: a picker,
-    /// a completion) or `KEPT_LIST_PROBE_DEFER` after startup, whichever is first. A fresh Cloud
-    /// VM's daemon started two `opencode acp` probes at once in its first 25 s, at 75 to 88% of a
-    /// core each, while the machine's first commands ran; the kept lists were served all along.
-    /// A missing list, and a probe someone waits on (`refresh_models`), start at once.
-    pub(super) async fn wait_kept_list_probe(&self, name: &str, wait: bool) {
-        if wait || self.model_lists.acp_freshness(name) == Freshness::Missing {
+    /// Records a probe or sign-in start failure for `harness` and notifies watchers if the error
+    /// changed so pickers stop routing new chats or forks to a signed-out harness immediately.
+    pub(super) async fn record_probe_error(&self, harness: &str, error: String) {
+        let changed = self
+            .probe_errors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(harness.to_owned(), error.clone())
+            .as_deref()
+            != Some(error.as_str());
+        if changed {
+            self.announce_harnesses().await;
+        }
+    }
+
+    /// Clears a recorded probe or sign-in failure for `harness` and notifies watchers if one was
+    /// present.
+    pub(super) async fn clear_probe_error(&self, harness: &str) {
+        let removed = self
+            .probe_errors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(harness)
+            .is_some();
+        if removed {
+            self.announce_harnesses().await;
+        }
+    }
+
+    /// A background probe waits until the model list is first read (`models_catalog`: a picker,
+    /// a completion; `catalog_ids`: a chat's start) or `KEPT_LIST_PROBE_DEFER` after startup,
+    /// whichever is first, whether its list is kept (on disk from an earlier run, or probed
+    /// already) or missing. A fresh Cloud VM's daemon started two `opencode acp` probes at once in
+    /// its first 25 s, at 75 to 88% of a core each, while the machine's first commands ran; the
+    /// kept lists were served all along. A new 2-CPU VM has no kept list: its `gemini` probe ran
+    /// at once and held a whole core 19 s into the machine's life, while its first network
+    /// answers waited on the guest. A missing list shows "default" until the probe answers, as
+    /// for a failed probe; the read that wants it is the event that starts the probe, so a read
+    /// never waits behind this. A probe someone waits on (`refresh_models`) starts at once.
+    pub(super) async fn wait_kept_list_probe(&self, wait: bool) {
+        if wait {
             return;
         }
         let mut open = self.kept_list_probes.subscribe();
@@ -478,6 +521,14 @@ impl Hub {
         })
         .await
         .unwrap_or((None, None));
+        // Kept whether or not this probe lists anything: a probe that fails records no list, and
+        // so no fingerprint to compare an update against (`changed_acp_fingerprints`).
+        if let Some(b) = &binary {
+            self.probed_binaries
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(name.to_owned(), b.clone());
+        }
         let child = crate::agent::ChildAgent::spawn(name, &resolved, &cwd, tx, tap).await?;
         if quiet && let Some(pid) = child.pid {
             crate::cpu_class::CpuClass::Background.enter(pid);
@@ -597,7 +648,13 @@ impl Hub {
                         && self.probes(name)
                 })
                 .filter_map(|(name, profile)| {
-                    let (read_binary, read_auth) = self.model_lists.acp_fingerprint(name)?;
+                    let (read_binary, read_auth) = match self.model_lists.acp_fingerprint(name) {
+                        Some(read) => read,
+                        // No list: its last probe failed or listed nothing (an `agy` older than
+                        // 1.5.0 has no `agy acp`; a signed-out one lists no models). The binary
+                        // that probe ran is the one an update replaces.
+                        None => (Some(self.probed_binary(name)?), None),
+                    };
                     if read_binary.is_none() && read_auth.is_none() {
                         return None;
                     }
@@ -634,6 +691,20 @@ impl Hub {
         .unwrap_or_default();
         let mut changed = std::collections::BTreeSet::new();
         for (harness, read_binary, current_binary, read_auth, current_auth) in now {
+            if self.model_lists.acp_fingerprint(&harness).is_none() {
+                // No list to mark stale: claim the new binary here, once per update.
+                if current_binary.is_some() && current_binary != read_binary {
+                    let mut probed =
+                        self.probed_binaries.lock().unwrap_or_else(PoisonError::into_inner);
+                    if probed.get(&harness) == read_binary.as_ref() {
+                        if let Some(current) = current_binary {
+                            probed.insert(harness.clone(), current);
+                        }
+                        changed.insert(harness);
+                    }
+                }
+                continue;
+            }
             if self.model_lists.claim_acp_change(
                 &harness,
                 read_binary.as_ref(),
@@ -645,6 +716,24 @@ impl Hub {
             }
         }
         changed
+    }
+
+    /// The binary the last probe of `name` ran (`probed_binaries`).
+    fn probed_binary(&self, name: &str) -> Option<crate::live_models::CacheKey> {
+        self.probed_binaries.lock().unwrap_or_else(PoisonError::into_inner).get(name).cloned()
+    }
+
+    /// Why the probe of `name` failed, as the picker shows it: an Antigravity CLI older than
+    /// [`AGY_ACP_SINCE`] has no `agy acp` at all, so the reason is the version and the update,
+    /// not the error its missing subcommand gave. The Antigravity tab otherwise falls back to the
+    /// legacy Gemini CLI route (Default / Auto Edit / YOLO modes, no reasoning level) with nothing
+    /// saying why (#74400).
+    pub(super) fn explain_probe_failure(&self, name: &str, error: String) -> String {
+        let row = self.health.rows().into_iter().find(|row| row.id == name);
+        match row.as_ref().and_then(|row| agy_too_old(name, row.version.as_deref())) {
+            Some(hint) => format!("{hint} ({error})"),
+            None => error,
+        }
     }
 
     /// Stale-while-revalidate for ACP harnesses (Antigravity/Gemini, Gemini CLI, OpenCode, Grok,
@@ -725,6 +814,26 @@ pub(super) fn asker(wait: bool) -> crate::background_cli::Asker {
     } else {
         crate::background_cli::Asker::Background
     }
+}
+
+/// The first Antigravity CLI with `agy acp`, the ACP server acpmux runs (its changelog, 1.5.0:
+/// "Added `acp` to `agy --help`"). An older `agy` cannot list models or start a chat.
+pub(super) const AGY_ACP_SINCE: &str = "1.5.0";
+
+/// The hint for an Antigravity harness (`antigravity`) whose installed `agy` (`version`, as its
+/// `--version` printed it) predates [`AGY_ACP_SINCE`].
+pub(super) fn agy_too_old(harness: &str, version: Option<&str>) -> Option<String> {
+    if harness != "antigravity" {
+        return None;
+    }
+    let version = version?.split_whitespace().next()?;
+    (crate::harness_health::probe::compare_versions(version, AGY_ACP_SINCE)
+        == Some(std::cmp::Ordering::Less))
+    .then(|| {
+        format!(
+            "Antigravity CLI {version} is too old for cmux: `agy acp` needs {AGY_ACP_SINCE} or newer. Update it with `agy update`"
+        )
+    })
 }
 
 /// The longest a kept list's background probe waits after startup for the list's first read

@@ -18,6 +18,7 @@ import { keepUnchangedKeys, keyDate, keyRequestRows, keyRows, type KeyRequestRow
 import { startOfDay } from "../sharedLinks";
 import { KEYS_KEY, keysQuery } from "../sectionQueries";
 import { locale, t } from "../strings";
+import { EmptyCallout } from "./EmptyCallout";
 
 export function KeysCard({ reveal = false }: { reveal?: boolean }) {
   const store = useStore();
@@ -114,14 +115,15 @@ export function KeysCard({ reveal = false }: { reveal?: boolean }) {
           onBlur={rowWindow.onBlur}
         >
           {unavailable ? (
-            <div className="row" data-keys-unavailable="">
-              <span className="row-help">{t("settingsPage.keys.unavailable")}</span>
+            <div className="row row-callout" data-keys-unavailable="">
+              <EmptyCallout icon="key" body={t("settingsPage.keys.unavailable")} />
             </div>
           ) : drawn && rows.length === 0 ? (
-            <div className="row" data-keys-empty="">
-              <span className="row-help">
-                <WithCode text={t("settingsPage.keys.empty")} code="cmux keys put NAME" />
-              </span>
+            <div className="row row-callout" data-keys-empty="">
+              <EmptyCallout
+                icon="key"
+                body={<WithCode text={t("settingsPage.keys.empty")} code="cmux keys put NAME" />}
+              />
             </div>
           ) : (
             rowWindow.items.map(({ index, key, gap }) => (
@@ -364,7 +366,6 @@ const KeyRowView = memo(function KeyRowView({
         </div>
         <span className="row-control keys-control">
           <span className="accounts-status devices-status" data-tone={tones[row.state]} data-key-status="">
-            <span className="accounts-dot" aria-hidden="true" />
             {state}
           </span>
           {row.state !== "revoked" && !confirming && (

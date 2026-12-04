@@ -275,9 +275,13 @@ function workedUnderNextPrompt(before: readonly AcpmuxRow[], after: readonly Acp
 /// watches (Leo, 2026-11-22: "the crazy [very] stupid folding animations somehow replay even though
 /// these messages had already been seen by me"). The transcript draws that end in place, like a turn
 /// that ended while the page was away (VirtualTranscript.tsx `turnEnds`).
-export function drawsCopy(snapshot: Pick<AcpmuxSnapshot, "chatAttached" | "drewKeptTail" | "connection">): boolean {
+export function drawsCopy(
+  snapshot: Pick<AcpmuxSnapshot, "chatAttached" | "drewKeptTail" | "connection" | "peerCopy">,
+): boolean {
   if (snapshot.chatAttached === true) return false;
-  return snapshot.drewKeptTail === true || snapshot.connection.startsWith("connecting");
+  return (
+    snapshot.drewKeptTail === true || snapshot.peerCopy !== undefined || snapshot.connection.startsWith("connecting")
+  );
 }
 
 /// A row drawn at the swap: its top in the view, and its copy when the swap removes it.
@@ -726,23 +730,48 @@ function searchFoldTiming(
 /// `text-tool`, end step, 208 ms in).
 const GROW_WINDOW_MS = 3 * FRAME_MS;
 
-/// Ends `fold` at once, drawn where it lands: animations finish, copies go.
+/// Ends `fold` at once, drawn where it lands: copies go, animations finish.
 export function settleTurnEnd(thread: HTMLElement | null, fold: TurnEndFold | undefined): void {
   if (!fold) return;
   fold.done = true;
   clearTimeout(fold.timer);
   fold.stop?.();
   fold.stop = undefined;
-  for (const animation of fold.animations) animation.finish();
-  fold.animations.clear();
+  // Remove copies and the fold attribute before finishing animations so a throwing `finish()`
+  // (e.g. InvalidStateError on a detached/suspended animation) can never leave copies behind
+  // over the transcript or skip `release` / `ended`.
   for (const copy of fold.copies) copy.remove();
   fold.copies.clear();
+  thread?.removeAttribute(TURN_END_ATTR);
+  for (const animation of fold.animations) {
+    try {
+      animation.finish();
+    } catch {
+      try {
+        animation.cancel();
+      } catch {
+        // Ignore already-detached animations.
+      }
+    }
+  }
+  fold.animations.clear();
   fold.release?.();
   fold.release = undefined;
-  thread?.removeAttribute(TURN_END_ATTR);
   const ended = fold.ended;
   fold.ended = undefined;
   ended?.();
+}
+
+/// Settles `fold` immediately if its document becomes hidden (e.g. switching away from a Cloud chat
+/// whose page stays alive/frozen rather than being released by hibernation): copies are removed before
+/// the renderer freezes, never paused mid-fold over the final reply.
+function endOnHidden(thread: HTMLElement, fold: TurnEndFold): () => void {
+  const doc = thread.ownerDocument;
+  const onVisibility = () => {
+    if (doc.visibilityState === "hidden") settleTurnEnd(thread, fold);
+  };
+  doc.addEventListener("visibilitychange", onVisibility);
+  return () => doc.removeEventListener("visibilitychange", onVisibility);
 }
 
 /// The reader's own scroll ends a fold in flight (cmuxterm-hq docs/design/transcript-animation-rules.md,
@@ -1160,12 +1189,14 @@ function playReplace(
   });
   // A reader scroll ends the swap at once, as it ends `playTurnEnd`'s fold (rule 4): rows drawn where they land, copies gone. Otherwise the `scroll` pass below would read it as a new place for every row (key is a top in the view) and restart wipes (motion gate `offscreen-start` residual). Registered first so the swap settles before that pass: `settleTurnEnd` removes the pass's listener, and a listener removed during dispatch isn't called. The view's own scroll (bottom pinned) still reaches the pass and plays on from the same clock.
   const unscroll = endOnReaderScroll(thread, scroller, fold);
+  const unhide = endOnHidden(thread, fold);
   scroller?.addEventListener("scroll", pass, { passive: true });
   fold.stop = () => {
     if (firstFrame !== undefined) View?.cancelAnimationFrame(firstFrame);
     observer?.disconnect();
     scroller?.removeEventListener("scroll", pass);
     unscroll();
+    unhide();
     for (const name of READER_GESTURES) page.removeEventListener(name, gesture, true);
   };
   arm();
@@ -1577,10 +1608,34 @@ export function playTurnEnd(
       ms = timing!.ms;
       if (fold.timer !== undefined) arm();
     }
-    const startsInView = (node: HTMLElement, from: number, height: number) => {
+    const startsAndDrawnInView = (node: HTMLElement, from: number, height: number) => {
       const drawn = drawnTop.get(node);
       return (drawn === undefined || bandSeen(drawn, height)) && startSeen(from, height);
     };
+    // A row that starts in the view but is laid out this pass above or below it (a send's rows moving the thread
+    // up) still plays when the row under it plays: that row plays from its captured place, so the captured places
+    // hold, and the two start joined. Gated out, it jumped to its place while the row under it played from where it
+    // was drawn: a band as tall as the move stood bare at the view's top for the fold's first frame (52 px over a
+    // row straddling the top, agent-pane-send-keeps-history-browser; https://github.com/manaflow-ai/cmux/issues/73317).
+    // A captured place gone stale by a scroll (turn-end-fold-row-out-of-view) leaves no row under it playing.
+    const joined = new Set<HTMLElement>();
+    for (let index = nodes.length - 2; index >= 0; index -= 1) {
+      const node = nodes[index]!;
+      const under = nodes[index + 1]!;
+      const before = was.get(node.dataset.rowId!);
+      const underBefore = was.get(under.dataset.rowId!);
+      if (!before || !underBefore) continue;
+      const height = preciseHeights.get(node) ?? 0;
+      const underHeight = preciseHeights.get(under) ?? 0;
+      if (
+        !startsAndDrawnInView(node, startTop(node, before.top), height) &&
+        startSeen(startTop(node, before.top), height) &&
+        (joined.has(under) || startsAndDrawnInView(under, startTop(under, underBefore.top), underHeight))
+      )
+        joined.add(node);
+    }
+    const startsInView = (node: HTMLElement, from: number, height: number) =>
+      joined.has(node) ? startSeen(from, height) : startsAndDrawnInView(node, from, height);
     // Rows excluded from motion are already at their final places. Moving rows must stay outside those
     // boxes, as ghosts do; captured positions no longer bound them.
     const atRest = nodes.flatMap((node, index) => {
@@ -2257,11 +2312,13 @@ export function playTurnEnd(
   };
   scroller?.addEventListener("scroll", onScroll, { passive: true });
   const unscroll = endOnReaderScroll(thread, scroller, fold);
+  const unhide = endOnHidden(thread, fold);
   fold.stop = () => {
     if (firstFrame !== undefined) View?.cancelAnimationFrame(firstFrame);
     observer?.disconnect();
     scroller?.removeEventListener("scroll", onScroll);
     unscroll();
+    unhide();
   };
   // A hidden page suspends animations: nothing of the fold outlasts its length.
   arm(lead);

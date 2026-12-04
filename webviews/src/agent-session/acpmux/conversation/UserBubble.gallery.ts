@@ -45,8 +45,8 @@ const answeredAsk = (reply: string): AcpmuxSnapshot =>
     ]),
   );
 
-/// An edited sibling is still running while the original branch has finished (Leo, 2026-10-24):
-/// the prompt keeps its version arrows, and the active branch's label carries the working spinner.
+/// An edited sibling is still running while the original branch has finished: prompts stay clean
+/// with no version switcher pill, spinner, or permanently pinned footer.
 const runningEditBranches = (): AcpmuxSnapshot => {
   const base = claude(
     chat([
@@ -234,19 +234,18 @@ export default agentPaneEntry({
       play: async (ctx) => ctx.hover({ text: "Now cover it with a test that fakes two timeouts" }),
     },
     "running-edit-branches": {
-      note: "An edited prompt runs in its sibling while the original branch finishes: the row shows 3/3 with previous/next arrows and a spinner on the running branch. Edit remains available during the run; switching back shows the finished branch without the spinner.",
+      note: "An edited prompt runs in its sibling while the original branch finishes: no version switcher pill, spinner, or permanently pinned footer renders.",
       snapshot: runningEditBranches(),
       play: async (ctx) => {
         await ctx.hover({ text: "Now cover it with two tests" });
-        const count = ctx.document.querySelector(".cv-user__version-count");
-        if (count?.textContent?.trim() !== "3/3") throw new Error(`expected 3/3, got ${count?.textContent}`);
-        if (!count.querySelector("svg")) throw new Error("the running branch has no spinner");
-        if (!ctx.document.querySelector('.cv-user__versions button[aria-label="Previous version"]'))
-          throw new Error("the running branch has no previous-version arrow");
+        if (ctx.document.querySelector(".cv-user__versions"))
+          throw new Error("unexpected prompt version switcher rendered");
+        if (ctx.document.querySelector(".cv-user__actions--versions"))
+          throw new Error("unexpected pinned version footer rendered");
       },
     },
     "finished-original-branch": {
-      note: "The original branch after the edited sibling finishes: the same prompt keeps its 1/3 version arrows, with no running spinner.",
+      note: "The original branch after the edited sibling finishes: the prompt draws cleanly without version switcher chrome.",
       snapshot: (() => {
         const snapshot = runningEditBranches();
         return {

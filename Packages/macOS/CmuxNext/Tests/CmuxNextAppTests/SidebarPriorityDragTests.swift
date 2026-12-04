@@ -7,7 +7,7 @@ import Testing
 /// A Priority row the person drags past the drag threshold moves to where they drop it and asks the
 /// App to keep it there (`SidebarPriorityAction.place`); a click, jitter included, still opens the
 /// chat (Leo 2026-10-21: "the click and drag doesn't quite work for moving guys up").
-@MainActor @Suite(.serialized, .closesItsWindows)
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff)
 struct SidebarPriorityDragTests {
     static let entries = ["a", "b", "c"].map { SidebarPriorityEntry(id: $0, title: $0, state: .idle) }
 

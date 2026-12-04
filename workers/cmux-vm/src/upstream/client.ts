@@ -46,6 +46,11 @@ export class UpstreamError extends Data.TaggedError("UpstreamError")<{
   readonly status: number | null;
   /** A bounded, internal classification of a provider response. Never contains provider text. */
   readonly kind?: "capacity_overloaded";
+  /**
+   * A create the provider create queue refused (limits/create-admission.ts): its estimated wait for a slot and how many
+   * creates are ahead of it, for the 503 to carry ("starting, N ahead"). Counts only.
+   */
+  readonly queue?: { readonly retryAfterMs: number; readonly ahead?: number };
 }> {}
 
 /** The fields of the provider's VM record this service reads. Everything else is ignored. */
@@ -55,6 +60,7 @@ export const UpstreamVm = Schema.Struct({
   idleTimeoutSeconds: Schema.optional(Schema.NullOr(Schema.Number)),
   maxRunSeconds: Schema.optional(Schema.NullOr(Schema.Number)),
   autoDeleteSeconds: Schema.optional(Schema.NullOr(Schema.Number)),
+  ttlSeconds: Schema.optional(Schema.NullOr(Schema.Number)),
   maxRunTotalSeconds: Schema.optional(Schema.NullOr(Schema.Number)),
   createdAt: Schema.String,
   updatedAt: Schema.String,
@@ -115,6 +121,8 @@ export interface CreateVmSpec {
   readonly idleTimeoutSeconds: number;
   readonly maxRunSeconds?: number;
   readonly autoDeleteSeconds?: number;
+  /** Deletes the VM this many seconds after creation, whatever its state; omitted sends nothing. */
+  readonly ttlSeconds?: number;
   /** Without a source snapshot: the size to boot; picks the base image size. */
   readonly size?: SizeRequest;
   /** Deployment name (staging, production, ...), tagged on the upstream VM. */
@@ -197,6 +205,11 @@ export interface UpstreamClientService {
   readonly instanceFingerprint: <C, R>(vm: Named<R, VmId>, proofs: { readonly owns: Owns<C, R>; readonly scope: KeyHasScope<C, "vm:read"> }) => Effect.Effect<string>;
   /** Reads saved-disk metadata without running guest code, including when retired. */
   readonly statFile: <C, R>(vm: Named<R, VmId>, proofs: { readonly owns: Owns<C, R>; readonly scope: KeyHasScope<C, "vm:files"> }, path: string) => Effect.Effect<FileStatRecord, UpstreamError>;
+  /**
+   * Sets this owned VM's provider idle timeout (PATCH, then a read that confirms it). Never starts, wakes or pauses the
+   * VM: a running VM keeps running until it has been quiet that long.
+   */
+  readonly setIdleTimeout: <C, R>(vm: Named<R, VmId>, proofs: { readonly owns: Owns<C, R>; readonly scope: Write<C> }, seconds: number) => Effect.Effect<UpstreamVm, UpstreamError>;
   /** Irreversibly fences this owned VM; success requires a confirmed zero budget and no running compute. */
   readonly retireVm: <C, R>(vm: Named<R, VmId>, proofs: { readonly owns: Owns<C, R>; readonly scope: Write<C> }) => Effect.Effect<UpstreamVm, UpstreamError>;
   /** Ensure resource floors on exactly this owned VM; never deletes it on failure. */

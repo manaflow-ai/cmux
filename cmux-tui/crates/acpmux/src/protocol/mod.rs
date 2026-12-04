@@ -682,9 +682,11 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped("_acpmux/place_set", Request),
         untyped("_acpmux/place_undo", Request),
         untyped("_acpmux/place_get", Request),
+        untyped("_acpmux/place_cancel", Request),
         untyped("_acpmux/chat_place", Request),
         untyped("_acpmux/chat_place_set", Request),
         untyped(method::MUX_PLACE_CHAT, Request),
+        untyped(method::MUX_FORK_MERGE, Request),
         keyed::<params::MoveTargetsParams>("_acpmux/move_targets", Request),
         untyped("_acpmux/peer_add", Request),
         untyped("_acpmux/peer_lease", Request),
@@ -719,6 +721,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_MACHINE_CANDIDATES, Request),
         untyped(method::MUX_MACHINE_LEAVE_IF_AUTO, Request),
         untyped(method::MUX_MACHINE_SIGNED_IN, Request),
+        untyped(method::MUX_MACHINE_JOIN_APPLY, Request),
         untyped(method::MUX_DEVICE_HELLO, Request),
         untyped(method::MUX_DEVICE_CHALLENGE, Request),
         untyped(method::MUX_DEVICE_ENROLL, Request),
@@ -850,9 +853,9 @@ pub(crate) fn merge_mux_meta(v: &mut Value, fields: Value) {
     if !mux.is_object() {
         *mux = json!({});
     }
-    if let (Some(dst), Some(src)) = (mux.as_object_mut(), fields.as_object()) {
-        for (k, v) in src {
-            dst.insert(k.clone(), v.clone());
-        }
+    // Moved, not cloned: `fields` is ours, and a clone of each value (a record's subagent events) was
+    // 310 MB of a 1 GB chat's load-time churn (dhat, `annotate_live`), freed at once.
+    if let (Some(dst), Value::Object(src)) = (mux.as_object_mut(), fields) {
+        dst.extend(src);
     }
 }

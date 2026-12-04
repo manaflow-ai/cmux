@@ -122,13 +122,15 @@ enum MenuGlyphs {
 
 /// An NSMenuItem with a closure.
 final class MenuAction: NSMenuItem {
-    private let run: () -> Void
+    private var run: (() -> Void)?
     /// cmux: the words alone (`title` also holds the icon's attachment character when an icon leads).
-    let label: String
-    init(title: String, symbol: String? = nil, _ run: @escaping () -> Void) {
+    private(set) var label = ""
+    /// cmux: Convenience, so the item keeps NSMenuItem's designated initializers: AppKit's copy of the item (or of its
+    /// menu) sends -init to this class, and with an own designated init that traps (manaflow-ai/cmux#72444).
+    convenience init(title: String, symbol: String? = nil, _ run: @escaping () -> Void) {
+        self.init(title: title, action: #selector(MenuAction.fire), keyEquivalent: "")
         self.run = run
         label = title
-        super.init(title: title, action: #selector(fire), keyEquivalent: "")
         target = self
         guard let symbol, let icon = Self.icon(symbol) else { return }
         // AppKit on macOS 27 does not draw NSMenuItem images in this menu; Messages (Catalyst)
@@ -177,8 +179,17 @@ final class MenuAction: NSMenuItem {
     /// Title start to the words when an icon leads, the icon's ink center from the title start,
     /// and its symbol size (Messages, right-click references; 11.7 pt from right-click-incoming-take1).
     static let iconAdvance: CGFloat = 20.5, iconCenterX: CGFloat = 5, iconPointSize: CGFloat = 11.7
-    required init(coder: NSCoder) { fatalError() }
-    @objc private func fire() { run() }
+    /// cmux: a copy runs the same closure and keeps its label, targeting itself.
+    override func copy(with zone: NSZone? = nil) -> Any {
+        let copy = super.copy(with: zone)
+        if let item = copy as? MenuAction {
+            item.run = run
+            item.label = label
+            if target === self { item.target = item }
+        }
+        return copy
+    }
+    @objc private func fire() { run?() }
 }
 
 /// Attach Sticker's icon: the public `face.smiling` (Messages draws its private `sticker.badge.plus`,

@@ -49,7 +49,14 @@ const base: Props = {
 
 const TARGETS: Record<Target, { name: string; props: Props }> = {
   mac: { name: "This Mac", props: base },
-  cloud: { name: "Cloud", props: { ...base, runMode: { mode: "cloud", onMode: () => undefined } } },
+  // With the Cloud options sliders beside Cloud, as a new Cloud chat shows them (cmux#72448: the row's icons share one ink).
+  cloud: {
+    name: "Cloud",
+    props: {
+      ...base,
+      runMode: { mode: "cloud", onMode: () => undefined, cloudOptions: { value: {}, onChange: () => undefined } },
+    },
+  },
   remote: {
     name: "another machine (gpu-box)",
     props: { ...base, summary: { sessionId: "", harness: "claude", host: "gpu-box", peer: "gpu-box" } },

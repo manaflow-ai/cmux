@@ -2961,6 +2961,14 @@ service workers, permissions), which loads the URL again. The profile is named
 by its id or exact name and must exist; an unknown or ambiguous one changes
 nothing.
 
+With capability `frontend-browser-tab-engine-v1`, `engine` (`webkit` or `cef`)
+moves the tab to that engine in place: the surface, tab id, position, URL,
+title and profile stay, the record's `engine` changes, and `tab-changed`
+carries the new `browser_engine`. The hosting app then re-makes the page on
+that engine at the same address (cmux-next moves a Chromium tab whose
+protected media cannot play to WebKit this way). Any other engine changes
+nothing and fails.
+
 Params:
 
 | Name | JSON type | Required/default | Constraints |
@@ -2971,11 +2979,12 @@ Params:
 | `favicon_url` | string or null | optional | As `url`; null clears |
 | `profile_id` | string or null | optional | As in `new-frontend-browser-tab`; null clears |
 | `owner` | string | optional | As in `new-frontend-browser-tab` |
+| `engine` | string | optional | `webkit` or `cef` (`frontend-browser-tab-engine-v1`) |
 
 Result:
 
 ```text
-object{surface:Id, url:string, title:string|null, favicon_url:string|null, profile_id:string|null, owner:string|null, changed:bool}
+object{surface:Id, url:string, title:string|null, favicon_url:string|null, profile_id:string|null, engine:string, owner:string|null, changed:bool}
 ```
 
 ### restart-tab
@@ -6084,6 +6093,37 @@ object{terminal_id:string, command:string|null}
 ```
 
 `command` is the stored resume command after the request, null when none is set.
+
+### program-resume-records
+
+| Field | Value |
+| --- | --- |
+| name | `program-resume-records` |
+| status | implemented |
+| since | protocol 12 additive extension |
+
+Lists the Program Resume Protocol (OSC 7577) records the owner keeps: for each
+hosted terminal, the resume command a program in it reported, verified with
+that terminal's own token (`docs/program-resume.md`). After a crash or reboot
+the terminal respawns in its own tab and runs the record's command there as
+its new shell's foreground job, while `sessions.resumeAgents` is on. A record
+goes when its program clears it, a report of its owner is rejected, its owner
+exits, its terminal is closed, or a resume of it never reported again.
+
+Params:
+
+| Name | JSON type | Required/default | Constraints |
+| --- | --- | --- | --- |
+| `terminal_id` | string or null | absent lists every terminal | Host id (32 lowercase hex) |
+
+Result:
+
+```text
+object{records:array<object{terminal_id:string, owner_pid:uint32, argv:array<string>, cwd:string|null, cwd_from_key:bool, accepted_at_ms:uint64, exited_at_ms:uint64|null, state:string}>}
+```
+
+`state` is `active`, or `resuming` while a resume started and its program has
+not reported yet. No reply carries a token.
 
 ### focus-pane
 
@@ -11443,6 +11483,28 @@ sandbox, folder-profile refusal and agent tools rules do not apply, and later
 prompts and permission answers through the attach verbs are local control
 (plans/cmux-next/remote-agent-attach.md, "Remote start").
 
+`agent-session-start-app-tab-v1` (advertised beside `agent-session-start-v1`):
+`app_host` (`install:` and 1 to 128 of letters, digits or `_`, `.`, `:`, `-`)
+starts an unbound agent tab whose `host` is that app's own, as the Mac app's
+first send starts it: `session/new {cwd, mcpServers: [], _meta.acpmux:
+{harness?, model?, workspaceId}}` with no `policy` (acpmux's start level, the
+person's default permission mode), no mode table, no mode settle and no family
+rule; the `registry:` rules and the Cloud params below do not apply
+(`credentials`, `claude_machine_login`, `claude_team_route`,
+`hosted_mcp_servers`, `require_person_key` are `agent_session.bad_request`).
+`harness` defaults to the tab record's. `cwd` is optional: absent, the folder
+is the store's `workspace.agent_start.get` answer for the tab's workspace (its
+agent folder, its first terminal folder, else its agent-home folder, made
+0700); a named one goes through that answer as its seed, so the home folder is
+`agent_session.home_unconfirmed` without `home_confirmed: true`, a folder above
+home `agent_session.above_home`, and a missing one `agent_session.bad_request`,
+each with `data.cwd`. An untrusted folder is `agent_session.untrusted_folder`
+with `data.cwd` (the canonical folder): the caller asks the person, answers
+acpmux `acp.trust.set`, and starts again. A tab already bound (the app's own
+send won) is `agent_session.bound` with `data.session`, the session to attach
+to. The answer is `{surface, session, harness, conversation, timings_ms}`.
+hostd fills `app_host` for its phone; a phone never names it.
+
 `agent-session-start-keyed-reason-v1` (cx-0w0jj): a client that signs the
 person's relayed allows with a person key of its own (the app's keyed acpmux
 restart, `acp daemon start --person-key-fd`) sends `require_person_key: true`
@@ -11988,6 +12050,22 @@ an agent tab of this store is bound to, read from the tab's store record
 without reaching acpmux; any other surface is `agent_transfer.unknown_tab`.
 Unlike `agent-session-attach` it does not mark the chat seen or touch its
 log, so a pump can tell the tab still shows the chat its recorded move took.
+
+### agent-transfer-info and agent-transfer-preflight
+
+`agent-transfer-preflight-v1`. A move asks its target whether it would take
+the chat before anything moves (`cmux link agent preflight`, which the app's
+Move to Cloud runs before any machine update, folder copy or freeze).
+`{id, cmd:"agent-transfer-info", surface | tab}` (source) answers
+`{session, tab, info}`: the tab's chat's `_acpmux/info` fields a target
+judges (`harness`, `family`, `ownershipEpoch`, `manifestEnv`). Read-only.
+`{id, cmd:"agent-transfer-preflight", manifest, cwd?, vm_kind?}` (target)
+applies the receive's machine kind gate and guard (without `cwd`:
+`$HOME/work` on a Cloud host, no guard elsewhere), sends
+`_acpmux/transfer_preflight {manifest, guard?}` and answers `{takes: true,
+env_lacking?}`, or the refusal the receive would give
+(`agent_transfer.refused` with acpmux's code and words). An acpmux older
+than the question answers `{unasked: true}`. Nothing is written.
 
 ### agent-transfer-read
 

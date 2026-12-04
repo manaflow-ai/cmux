@@ -1,5 +1,6 @@
 //! The shared repo actions on local sockets and authenticated Cloud links.
 use super::{ClientTransport, MessageWriter, Mux};
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{

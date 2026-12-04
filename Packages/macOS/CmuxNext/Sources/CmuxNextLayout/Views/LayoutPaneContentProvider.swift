@@ -59,6 +59,10 @@ final class LayoutViewContext {
     private(set) var hosts: [PaneID: PaneHostView] = [:]
     /// Panes present in any screen of the current snapshot.
     var livePanes: Set<PaneID> = []
+    #if DEBUG
+    /// The views a screen's last resize drag or window live resize start read to find its followers.
+    var resizeStartExamined = 0
+    #endif
     var requestFrames: () -> Void = {}
     /// The window's frame tick applies its input now (`LayoutFrameInput`): a screen's presentation and the overlay
     /// sync wait for the frame's one pass, after its springs step.

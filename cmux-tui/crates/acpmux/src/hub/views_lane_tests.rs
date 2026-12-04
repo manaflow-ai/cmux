@@ -40,6 +40,18 @@ fn sidebar_requires_open_only_marks_agent_started_sessions() {
     );
 }
 
+/// ask-99c2bbb13e: an ephemeral one-shot (`acpmux exec`, `run --ephemeral`) is background work
+/// that lives for seconds; it never projects into a sidebar row by itself.
+#[test]
+fn an_ephemeral_session_requires_open() {
+    assert_eq!(lane(&json!({"status": "running", "ephemeral": true}))["requiresOpen"], true);
+    assert_eq!(lane(&json!({"status": "running", "ephemeral": false}))["requiresOpen"], false);
+    assert_eq!(
+        lane(&json!({"status": "running", "createdBy": {"kind": "script"}}))["requiresOpen"],
+        false
+    );
+}
+
 #[test]
 fn a_running_turns_step_is_its_prompt_on_one_line() {
     assert_eq!(lane(&running("Run the guard\n  tests"))["step"], "Run the guard tests");
@@ -280,4 +292,17 @@ fn another_agents_message_steps_as_its_sender_and_first_line_never_its_envelope(
     let t =
         TurnInfo::prompted("acpmux-cli#7", "Run the guard\n  tests", "t5", "p5", Control::Local);
     assert_eq!(step(&t), "Run the guard tests");
+}
+
+/// Leo, 2026-11-30, on "Paused after an error: the agent showed no sign of work for 10m": a turn
+/// acpmux ended as stalled (`stalled_turn.rs`) goes on by itself, so its tab shows no failure.
+#[test]
+fn a_stalled_end_marks_no_failure_on_the_tab() {
+    use super::status_indicator;
+    let mut s = json!({"status": "ready", "turnCount": 1, "updatedAt": 9,
+                       "lastTurn": {"status": "failed", "endedAt": 6, "errorText": "boom"}});
+    assert_eq!(status_indicator(&s), Some("failed"));
+    s["lastTurn"]["detail"] = json!("stalled");
+    assert_ne!(status_indicator(&s), Some("failed"));
+    assert_ne!(lane(&s)["state"], "failed");
 }

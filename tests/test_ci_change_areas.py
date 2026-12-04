@@ -23,6 +23,7 @@ import yaml
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -2664,6 +2665,81 @@ def test_the_helper_walk_searches_each_token_once_and_ends_by_its_budget() -> No
             os.environ[module.HELPER_WALK_BUDGET_ENV] = previous
 
 
+def test_the_name_index_answers_every_token_as_git_grep_does() -> None:
+    """The walk answers from a name index built once per tree, not a `git grep` per walk level; for
+    every token it must name the same files, in the same order: whole names only, binary files and
+    links skipped, a path token matched as one string, a non-ASCII or name-less token searched."""
+    head = _helper_repo({
+        "scripts/ci/run-thing.sh": "bash scripts/ci/run-thing.sh\n",
+        "a.txt": "my-run-thing and run-thing_x and run-things\n",
+        "b.txt": "call run-thing now\n",
+        "d.txt": "see scripts/ci/run-thing for it\n",
+        "e.txt": "xrun-thing\nthen (run-thing)\n",
+        "f.txt": "scripts and ci and run-thing, apart\n",
+        "g.txt": "naïve run-thing ü.sh\n",
+        "z/ü.sh": "echo\n",
+    })
+    (head / "c.bin").write_bytes(b"\0run-thing\n")
+    (head / "link").symlink_to("b.txt")
+    subprocess.run(["git", "add", "-A"], cwd=head, check=True)
+    tokens = ["run-thing", "scripts/ci/run-thing", "scripts/ci", "ci", "scripts", "run-things", "ü", "ü.sh",
+              "z/ü.sh", "..", "absent", "thing"]
+
+    def answers(indexed: bool) -> dict[str, object]:
+        module._name_indexes.clear()
+        with patch.object(module, "NAME_INDEX_MIN_FILES", 0 if indexed else 10**9), module._helper_walk_scope():
+            index = module._name_index(str(head))
+            assert (index is not None) == indexed
+            return {token: module._files_naming_uncached(head, token) for token in tokens}
+
+    grepped, indexed = answers(False), answers(True)
+    assert indexed == grepped, {t: (indexed[t], grepped[t]) for t in tokens if indexed[t] != grepped[t]}
+    assert grepped["run-thing"] == ["b.txt", "d.txt", "e.txt", "f.txt", "g.txt", "scripts/ci/run-thing.sh"], grepped["run-thing"]
+
+
+def test_a_sparse_tree_is_never_answered_from_the_name_index() -> None:
+    """`git grep` reads a skip-worktree entry from its blob; the index reads only files on disk. On a
+    sparse tree (ci.yml's `changes` job stays sparse after widening) the index must not be built, and
+    the walk answers as `git grep` does."""
+    head = _helper_repo({"scripts/ci/run-thing.sh": "echo\n", "a.txt": "run-thing\n", "b.txt": "run-thing\n"})
+    subprocess.run(["git", "add", "-A"], cwd=head, check=True)
+    subprocess.run(["git", "update-index", "--skip-worktree", "b.txt"], cwd=head, check=True)
+    (head / "b.txt").unlink()
+    module._name_indexes.clear()
+    with patch.object(module, "NAME_INDEX_MIN_FILES", 0), module._helper_walk_scope():
+        assert module._name_index(str(head)) is None
+        grepped = subprocess.run(["git", "grep", "-I", "-l", "-F", "-e", "run-thing"], cwd=head,
+                                 capture_output=True, text=True).stdout.splitlines()
+        assert module._files_naming_uncached(head, "run-thing") == grepped
+    subprocess.run(["git", "update-index", "--no-skip-worktree", "b.txt"], cwd=head, check=True)
+    subprocess.run(["git", "checkout", "--", "b.txt"], cwd=head, check=True)
+    subprocess.run(["git", "config", "core.sparseCheckout", "true"], cwd=head, check=True)
+    module._name_indexes.clear()
+    with patch.object(module, "NAME_INDEX_MIN_FILES", 0), patch.object(module, "_tree_is_complete", lambda root: True), \
+            module._helper_walk_scope():
+        assert module._name_index(str(head)) is None
+
+
+def test_a_search_started_inside_the_budget_ends_at_it() -> None:
+    """The deadline was checked only between searches: under the 32-worker suite one search took
+    50-100 s, so a search started at 140 s ran the walk to ~300 s against its 150 s budget. Each
+    search now gets what is left of the budget as its timeout, and one stopped there answers every
+    area, as a walk past its budget did before."""
+    head = _helper_repo({**ROUTED_TREE, "scripts/ci/wrapper.sh": "python3 scripts/ci/helper.py\n"})
+    real_run = subprocess.run
+    timeouts: list[float] = []
+
+    def slow_grep(cmd, *args, **kwargs):
+        if isinstance(cmd, list) and "grep" in cmd and "-F" in cmd:
+            timeouts.append(kwargs.get("timeout"))
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout") or 0)
+        return real_run(cmd, *args, **kwargs)
+
+    with patch.object(module.subprocess, "run", slow_grep), module._helper_walk_scope():
+        assert module.ci_helper_areas("scripts/ci/helper.py", head, GUARD_ONLY_REFERENCES) is None
+    assert timeouts and all(t is not None and 0 <= t <= module._helper_walk_budget_s() for t in timeouts), timeouts
+
+
 def test_helper_a_test_only_unrouted_workflows_run_names_reaches_no_lane() -> None:
     """feat-cmux-next's cmux-next.yml and nightly.yml, outside ci.yml's call tree, run tests (the
     checks-workflow test, the nightly strip test) that name ci.yml helpers. Such a test is a dead end
@@ -2837,6 +2913,9 @@ def test_every_github_file_is_placed_by_the_helper_walk() -> None:
     assert module.referrer_role(".github/scripts/windows-step.ps1") == "script"
     # A captured CI log quotes the commands a run printed; it runs none of them (#41545's fixtures).
     assert module.referrer_role("tests/fixtures/base_red_excuse_step_mapping/run-head.log") == "documentation"
+    # A run-request file is prose whose edit triggers a workflow; #70854 added one nobody listed.
+    assert module.referrer_role(".github/some-new-sweep/request") == "data"
+    assert module.referrer_role(".github/some-new-sweep/nested/request") is None
     tracked = subprocess.run(
         ["git", "-C", str(ROOT), "ls-files", "--", ".github"],
         capture_output=True, text=True, check=True,
@@ -3594,7 +3673,8 @@ def _run_pin_step(script: str, pin: str, value: str | None) -> dict[str, str]:
                 Path(tree, name).write_text((value if name == pin else "0.0.1") + "\n", encoding="utf-8")
         out = Path(tree, "github-output")
         out.write_text("", encoding="utf-8")
-        subprocess.run(["bash", "-c", script], cwd=tree, env={"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(out)},
+        subprocess.run(["bash", "-c", script], cwd=tree,
+                       env=git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(out)}),
                        capture_output=True, timeout=20)
         return dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines() if "=" in line)
 
@@ -4850,6 +4930,16 @@ OVERFLOW_ADMISSION = ("(github.run_attempt == 1 && !contains(inputs.pr_owned_job
                       "inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner) || inputs.pr_retry_runner)")
 OVERFLOW_ADMISSION_FIRST = OVERFLOW_ADMISSION.replace("fromJSON(inputs.pr_admission_runner)",
                                                       "fromJSON(inputs.pr_admission_runner)[0]")
+# The side lane's capability array (tests/test_ci_side_lane_capability_labels.py): runs-on reads the array,
+# CMUX_PRODUCT_RUNNER its first label, the side pool label.
+SIDE_LANE_LABELS = "fromJSON(vars.CI_SIDE_LANE_LABELS)"
+
+
+def product_route(restated: str) -> str:
+    """CMUX_PRODUCT_RUNNER read as the runs-on it restates: each array it indexes with [0], whole."""
+    return (restated.replace(WARM_ADMISSION_FIRST, WARM_ADMISSION)
+            .replace(OVERFLOW_ADMISSION_FIRST, OVERFLOW_ADMISSION)
+            .replace(SIDE_LANE_LABELS + "[0]", SIDE_LANE_LABELS))
 
 
 def admission_route(runs_on: str) -> str:
@@ -4884,8 +4974,7 @@ def product_consumer_route_violations(workflow: dict) -> list[str]:
     """
     producer = workflow["jobs"]["macos-compile-admission"]
     violations = []
-    restated = (workflow_jobs.effective_env(workflow, producer).get("CMUX_PRODUCT_RUNNER") or "") \
-        .replace(WARM_ADMISSION_FIRST, WARM_ADMISSION).replace(OVERFLOW_ADMISSION_FIRST, OVERFLOW_ADMISSION)
+    restated = product_route(workflow_jobs.effective_env(workflow, producer).get("CMUX_PRODUCT_RUNNER") or "")
     if [restated] != workflow_jobs.runs_on_cells(producer):
         violations.append("macos-compile-admission: CMUX_PRODUCT_RUNNER does not restate runs-on")
     outputs = producer.get("outputs", {})
@@ -4950,8 +5039,7 @@ def test_product_consumer_guard_follows_a_new_admission_route() -> None:
         assert pull_request in producer_env[key], key
         producer_env[key] = producer_env[key].replace(pull_request, new_route, 1)
     producer["env"] = producer_env
-    producer_route = producer_env["CMUX_PRODUCT_RUNNER"].replace(WARM_ADMISSION_FIRST, WARM_ADMISSION) \
-        .replace(OVERFLOW_ADMISSION_FIRST, OVERFLOW_ADMISSION)
+    producer_route = product_route(producer_env["CMUX_PRODUCT_RUNNER"])
     producer["runs-on"] = producer_route
     assert product_consumer_route_violations(workflow) == []
     consumer = workflow["jobs"]["cli-product-tests"]
@@ -6349,12 +6437,43 @@ if __name__ == "__main__":
         sys.exit(1)
 
 
+def test_helper_walk_reads_registry_reasons_and_base_red_excuse_strings_as_prose() -> None:
+    # tests/test-execution.d/ci.toml named base_red_excuse only in a manual entry's
+    # `reason`; base_red_excuse.py named app-store-shelf-check only in GUARD_WORKFLOWS'
+    # explanation. Both failed open every script the shelf check runs.
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        registry = "tests/test-execution.d/x.toml"
+        (root / "tests/test-execution.d").mkdir(parents=True)
+        (root / registry).write_text(
+            'version = "1"\n[[test]]\npath = "tests/test_a.py"\nlane = "manual"\n'
+            'reason = "judges helper_x results"\n'
+        )
+        assert module._registry_names(root, registry, "helper_x") is False
+        assert module._registry_names(root, registry, "test_a") is True
+        (root / registry).write_text("not = [toml\n")
+        assert module._registry_names(root, registry, "helper_x") is None
+        (root / registry).write_text('other = 1\n[[test]]\npath = "a"\n')
+        assert module._registry_names(root, registry, "a") is None
+    assert "scripts/ci/base_red_excuse.py" in module._RUNS_NO_SCRIPT_IT_NAMES
+    prose = 'TABLE = {"g": "installs every listing (shelf-check.sh)"}\n'
+    assert module._python_names(prose, "shelf-check", modules_only=True) is False
+    assert module._python_names(prose, "shelf-check") is True
+    loads = 'from pathlib import Path\nP = Path(__file__).with_name("sibling.py")\n'
+    assert module._python_names(loads, "sibling", modules_only=True) is True
+    assert module._python_names("import sibling\n", "sibling", modules_only=True) is True
+
+
 def test_helper_walk_dead_ends_on_fixtures_docs_tables_comments_and_step_table() -> None:
     # Each of these failed every helper it names open (all areas) before the
     # walk placed it: #64464's fixture, #61514's docs table, #48644's comment.
     assert module.referrer_role("tests/fixtures/cmux-63557-acpmux.yml") == "data"
     assert module.referrer_role("docs/benches/relevance-map.toml") == "documentation"
     assert module.referrer_role("ci/steps.toml") == "workflow"
+    # One step of that table per file (scripts/ci/ci_steps.py ENTRIES); only that exact shape.
+    assert module.referrer_role("ci/steps.d/acpmux-skew-matrix.toml") == "workflow"
+    assert module.referrer_role("ci/steps.d/nested/x.toml") is None
+    assert module.referrer_role("ci/steps.d/x.json") is None
     text = "// runs scripts/x.sh\n/* scripts/y.sh */\nconst u = 'https://e.com/z';\n"
     stripped = module._without_slash_comments(text)
     assert "x.sh" not in stripped and "y.sh" not in stripped

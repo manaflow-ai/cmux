@@ -4,6 +4,7 @@
  * fake upstream provider behind the real upstream client.
  */
 import type { Defer } from "../../src/after-response.ts";
+import { setCloudCreatorRule } from "../../src/domain/principal.ts";
 import type { ApiVersionTable } from "../../src/api-version.ts";
 import { Effect, Layer, Option, Redacted } from "effect";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
@@ -39,12 +40,16 @@ const UPSTREAM_URL = "https://upstream.test";
 const UPSTREAM_KEY = "upstream-test-key";
 
 export interface HarnessOptions {
+  /** false runs with CMUX_VM_CLOUD_CREATOR_RULE=off. */
+  readonly cloudCreatorRule?: boolean;
   /** The Worker's per-request middleware (src/db/sql.ts withRequestConnection); none by default. */
   readonly perRequest?: <A, E, R>(app: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   /** What `request` passes as the Worker's waitUntil; none by default, so deferred work runs inline. */
   readonly defer?: Defer;
   /** The provider create queue the upstream client asks before each create send (src/limits/create-admission.ts); none by default. */
   readonly createAdmission?: CreateAdmissionClient;
+  /** RFD 0250's customer network (CMUX_VM_CUSTOMER_NETWORK); none by default. */
+  readonly customerNetwork?: { readonly id: string; readonly internalTenants: ReadonlySet<string> };
   /** The dated-version compat table the API serves (`Cmux-Api-Version`); default the Worker's own. */
   readonly apiVersions?: ApiVersionTable;
   readonly limits?: Layer.Layer<TenantLimits>;
@@ -116,6 +121,7 @@ interface StoredKey extends ApiKeyRecord {
 }
 
 export async function makeHarness(options: HarnessOptions = {}) {
+  setCloudCreatorRule(options.cloudCreatorRule !== false);
   const resources: OwnedResource[] = [];
   const recordFault = { before: 0, after: 0 };
   const meshRecordFault = { before: 0, after: 0 };
@@ -137,7 +143,7 @@ export async function makeHarness(options: HarnessOptions = {}) {
   /** Client sessions (migration 0016), as cmux_vm.vm_client_sessions holds them. */
   const clientSessions: ClientSessionRow[] = [];
   // The Worker names its provider resources with the same environment its policy runs in.
-  const upstreamClient = makeUpstreamClient(upstreamConfigOf({ baseUrl: UPSTREAM_URL, apiKey: UPSTREAM_KEY, environment: options.environment ?? "local", fetch: (request) => upstream.fetch(request), backgroundPollMs: 1, backgroundOutageMs: 5_000, startPollMs: 1, ...(options.createAdmission === undefined ? {} : { createAdmission: options.createAdmission }) }));
+  const upstreamClient = makeUpstreamClient(upstreamConfigOf({ baseUrl: UPSTREAM_URL, apiKey: UPSTREAM_KEY, environment: options.environment ?? "local", fetch: (request) => upstream.fetch(request), backgroundPollMs: 1, backgroundOutageMs: 5_000, startPollMs: 1, ...(options.createAdmission === undefined ? {} : { createAdmission: options.createAdmission }), ...(options.customerNetwork === undefined ? {} : { customerNetwork: options.customerNetwork }) }));
   const upstreamRequests = upstream.calls;
   const audit: AuditRow[] = [];
   /** Tenants whose plan allows creating VMs. */
@@ -462,7 +468,7 @@ export async function makeHarness(options: HarnessOptions = {}) {
     recordFault,
     meshRecordFault,
     setProviderConfig(baseUrl = UPSTREAM_URL, apiKey = UPSTREAM_KEY) {
-      Object.assign(upstreamClient, makeUpstreamClient(upstreamConfigOf({ baseUrl, apiKey, environment: options.environment ?? "local", fetch: (request) => upstream.fetch(request), backgroundPollMs: 1, backgroundOutageMs: 5_000, startPollMs: 1, ...(options.createAdmission === undefined ? {} : { createAdmission: options.createAdmission }) })));
+      Object.assign(upstreamClient, makeUpstreamClient(upstreamConfigOf({ baseUrl, apiKey, environment: options.environment ?? "local", fetch: (request) => upstream.fetch(request), backgroundPollMs: 1, backgroundOutageMs: 5_000, startPollMs: 1, ...(options.createAdmission === undefined ? {} : { createAdmission: options.createAdmission }), ...(options.customerNetwork === undefined ? {} : { customerNetwork: options.customerNetwork }) })));
     },
     /** One agent reaper run, as the Worker's cron does. */
     reap,

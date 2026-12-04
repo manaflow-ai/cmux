@@ -311,3 +311,16 @@ test("a turn held for capacity marks its footer waiting, so the last reply's res
   expect(other).toContain("cv-turn-actions--failed");
   expect(other).not.toContain("cv-turn-actions--waiting");
 });
+
+// Leo, 2026-11-30 (ask-8789813421), on a failed turn whose error card went once the chat went on,
+// leaving a bare Fork glyph in its own line: "EITHER KEEP THE RENDER OR REMOVE THE SPACE IT AND ITS
+// ICONS WOULDVE TAKEN UP".
+test("a failed turn that said nothing draws no footer once its card is gone", () => {
+  const failedRow = footer({ status: "failed", error: "boom", seq: 4, toolCount: 0 });
+  const live = renderToStaticMarkup(<TurnFooter row={failedRow} />);
+  expect(live).toContain("cv-turn-actions--failed");
+  expect(renderToStaticMarkup(<TurnFooter row={{ ...failedRow, recovered: true }} />)).toBe("");
+  // One that spoke keeps its row (Copy) after its card goes.
+  const spoke = renderToStaticMarkup(<TurnFooter row={{ ...failedRow, text: "Half an answer", recovered: true }} />);
+  expect(spoke).toContain("cv-turn-actions");
+});

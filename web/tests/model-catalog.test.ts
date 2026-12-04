@@ -43,6 +43,7 @@ describe("projectCatalog", () => {
       ["cursor", "Cursor", "cursor", "probe"],
       ["hermes", "Hermes Agent", "hermes", "probe"],
       ["deepseek", "DeepSeek", "deepseek", "probe"],
+      ["openclaw", "OpenClaw", "openclaw", "probe"],
     ]);
     expect(catalog).toMatchObject({ schemaVersion: 1, generatedAt: NOW.toISOString(), source: "live" });
   });
@@ -242,6 +243,7 @@ describe("the checked-in catalog", () => {
       "cursor",
       "hermes",
       "deepseek",
+      "openclaw",
     ]);
     expect(harness(catalog, "claude").models.length).toBeGreaterThan(0);
     expect(Buffer.byteLength(JSON.stringify(catalog))).toBeLessThan(MAX_CATALOG_BYTES);

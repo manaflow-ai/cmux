@@ -37,6 +37,15 @@ fn a_pushed_reading_keeps_what_the_hub_takes_and_nothing_else() {
     assert_eq!(wire(&json!({})), json!({}));
 }
 
+/// The daemon's real build id ("<sha> <date>") reaches the hub, with its space as `+`.
+#[test]
+fn a_pushed_reading_carries_the_daemons_dated_build() {
+    let w = wire(&json!({"build": "60580c43d 2026-11-30", "cpus": 4}));
+    assert_eq!(w["build"], "60580c43d+2026-11-30");
+    assert_eq!(wire(&json!({"build": "0.1.0"}))["build"], "0.1.0");
+    assert!(wire(&json!({"build": "a/b"})).get("build").is_none());
+}
+
 /// A peer's row keeps `signIn`, which the pick reads (`placement::claude_signin_refusal`).
 #[test]
 fn a_peer_row_keeps_what_its_host_cannot_sign_in() {

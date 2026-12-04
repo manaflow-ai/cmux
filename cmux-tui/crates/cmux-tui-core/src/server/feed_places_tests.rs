@@ -2,6 +2,8 @@
 //! (feed_places.rs).
 
 use super::super::*;
+use crate::server::feed_places::MuxFeedPlacesExt;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 use cmux_feed_core::client::{FeedItem, Poster, Row};
 
 fn run(mux: &Arc<Mux>, request: Value) -> anyhow::Result<Value> {

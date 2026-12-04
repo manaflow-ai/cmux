@@ -26,8 +26,6 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     let directory: (any SettingsDeviceDirectory)?
     /// The Macs' terminal sizing policies (nil in mock mode).
     let sizing: (any TerminalSizingService)?
-    /// The Macs that install a pull request's cmux Dev on this phone (Developer; nil in mock mode).
-    let tryPullRequests: (any TryPullRequestService)?
     @Binding var path: [SettingsRoute]
     let scrollRequest: String?
     /// Starts a live Chief call (Settings → Chief Calls' Call Chief); nil where calls can't start.
@@ -40,35 +38,20 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     private let callPreferences = VoiceCallPreferences.shared
     private let accentTheme = CmuxMobileAccentTheme.shared
     @Bindable private var macTheme = CmuxMobileMacTheme.shared
-    @AppStorage(CmuxMobilePreferences.Key.tabCardMonograms) private var tabCardMonograms = CmuxMobilePreferences.defaultTabCardMonograms
     @State private var confirmsSignOut = false
     @State private var editingTeam: Team?
     /// One device list for the "Devices" count here and the Devices page.
-    @State private var deviceList: SettingsDeviceList
+    @State private var deviceList = SettingsDeviceList()
     @State private var notificationPermission: NotificationPermission?
     @Environment(\.scenePhase) private var scenePhase
 
-    /// Where a scrolled-to id lands. The ends pin to their edge; a section in
-    /// the middle is centered, since `.top` aligns its header with the top of
-    /// the scroll view, under the inline bar and the menu button (iOS release
-    /// bar read-back: "Settings: menu button clears section header").
-    static func anchor(_ target: String) -> UnitPoint {
-        switch target {
-        case "bottom": .bottom
-        case "top": .top
-        default: .center
-        }
-    }
-
-    public init(auth: CmuxMobileAuthModel, store: AppStore, settings: SettingsStore, path: Binding<[SettingsRoute]>, scrollRequest: String? = nil, directory: (any SettingsDeviceDirectory)? = nil, sizing: (any TerminalSizingService)? = nil, tryPullRequests: (any TryPullRequestService)? = nil, callChief: (() -> Void)? = nil, screenSharing: ScreenSharingService? = nil, cloudPages: SettingsCloudPages? = nil, inviteToTeam: @escaping (Team) -> Void, saveAppearance: @escaping (TeamAppearance, Team) -> Void, @ToolbarContentBuilder leading: @escaping () -> Leading) {
-        _deviceList = State(initialValue: SettingsDeviceList(cache: auth.apiBaseURL == nil ? nil : auth.lastKnownList(screen: "devices")))
+    public init(auth: CmuxMobileAuthModel, store: AppStore, settings: SettingsStore, path: Binding<[SettingsRoute]>, scrollRequest: String? = nil, directory: (any SettingsDeviceDirectory)? = nil, sizing: (any TerminalSizingService)? = nil, callChief: (() -> Void)? = nil, screenSharing: ScreenSharingService? = nil, cloudPages: SettingsCloudPages? = nil, inviteToTeam: @escaping (Team) -> Void, saveAppearance: @escaping (TeamAppearance, Team) -> Void, @ToolbarContentBuilder leading: @escaping () -> Leading) {
         self.scrollRequest = scrollRequest
         self.callChief = callChief
         self.screenSharing = screenSharing
         self.cloudPages = cloudPages
         self.directory = directory
         self.sizing = sizing
-        self.tryPullRequests = tryPullRequests
         self.auth = auth
         self.store = store
         self.settings = settings
@@ -85,7 +68,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             List {
                 accountSection.id("top")
                 // Plan: the current plan and the App Store plans screen; nothing
-                // when the root injected no billing model (mock, DEBUG, staging).
+                // when the root injected no billing model (billing off in v1,
+                // BillingGate; mock, DEBUG, staging).
                 MobileSettingsPlanSection()
                 if let team = store.activeTeam {
                     Section {
@@ -124,25 +108,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                             SettingsLabel("Automations", symbol: "clock.badge.checkmark")
                         }
                         .accessibilityIdentifier("settings.automations")
-                        if cloudPages.vault != nil {
-                            NavigationLink(value: SettingsRoute.vault) {
-                                SettingsLabel("Vault", symbol: "lock.shield")
-                            }
-                            .accessibilityIdentifier("settings.vault")
-                        }
                         cloudPages.connectGitHub()
-                        // AutoCloud (the Mac's `cloud.autoCloud`), this phone's own choice.
-                        Toggle(isOn: $settings.cloudAutoMode) {
-                            SettingsLabel(verbatim: String(localized: "mobile.settings.cloudAutoMode", defaultValue: "AutoCloud", bundle: .module),
-                                          symbol: "arrow.triangle.2.circlepath")
-                        }
-                        .accessibilityIdentifier("settings.cloudAutoMode")
                     } header: {
                         Text("Cloud")
-                    } footer: {
-                        Text(String(localized: "mobile.settings.cloudAutoMode.footer",
-                                    defaultValue: "AutoCloud shows the chats that keep running in the Cloud when your Mac sleeps or goes offline.",
-                                    bundle: .module))
                     }
                 }
                 Section {
@@ -166,15 +134,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         SettingsLabel("Compact workspace list", symbol: "rectangle.grid.1x2")
                     }
                     .accessibilityIdentifier("settings.compactWorkspaceList")
-                    // The Mac's Needs You Look (`notifications.attention.mark`): a waiting workspace's
-                    // dot, or a gentle glow until it is opened. Badge by default (Leo, 2026-11-19).
-                    Picker(selection: $settings.attentionMark) {
-                        ForEach(AttentionMarkLook.allCases) { Text($0.title).tag($0) }
-                    } label: {
-                        SettingsLabel("Needs You look", symbol: "bell.badge")
-                    }
-                    .pickerStyle(.menu)
-                    .accessibilityIdentifier("settings.attentionMark")
+                    // Rows features register (SettingsFeatureRowCatalog.swift), each in its own file.
+                    SettingsFeatureRowList(placement: .general, context: rowContext)
                     NavigationLink(value: SettingsRoute.longPressMenus) {
                         SettingsLabel("Long-Press Menus", symbol: "contextualmenu.and.cursorarrow")
                     }
@@ -183,9 +144,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                 Section {
                     AppearanceTiles(selection: $settings.appearance)
                         .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
-                    // ask-87d30da8e5: on (the default), the chrome, wallpaper, accent (until one is picked) and
-                    // terminals follow the Mac's theme; off, the phone's own stock look. Leo, 2026-11-22: "if you
-                    // want it different, then it's a toggle."
+                    // ask-87d30da8e5: the accent (until one is picked) and the terminals take the Mac's theme;
+                    // the app's own backgrounds stay the stock ones.
                     Toggle(isOn: $macTheme.matchesMac) {
                         SettingsLabel("Match Mac theme", symbol: "macbook.and.iphone")
                     }
@@ -218,16 +178,11 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     NavigationLink(value: SettingsRoute.transport) {
                         SettingsLabel("Transport", symbol: "antenna.radiowaves.left.and.right", value: transportValue)
                     }
-                    // Experiment (off by default): a tab card with no picture yet shows its site's letter.
-                    Toggle(isOn: $tabCardMonograms) {
-                        SettingsLabel("Site Monograms on Tab Cards", symbol: "textformat.alt")
-                    }
-                    .accessibilityIdentifier("settings.tabCardMonograms")
                 } header: {
                     Text("Advanced")
                 }
                 #if DEBUG
-                DeveloperSection(auth: auth, store: store)
+                DeveloperSection(auth: auth, store: store, context: rowContext)
                 #endif
                 Section {
                     LinkRow("Help", symbol: "questionmark.circle", url: "https://cmux.com/docs")
@@ -236,9 +191,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     LinkRow("Join the cmux Discord", symbol: "bubble.left.and.bubble.right", url: "https://discord.gg/xsgFEVrWCZ")
                     LinkRow("Follow @cmux on X", symbol: "at", url: "https://x.com/cmux")
                     LinkRow("cmux on GitHub", symbol: "chevron.left.forwardslash.chevron.right", url: "https://github.com/manaflow-ai/cmux")
-                    // The Mac's bug report form, marked so HQ counts the report (FeedbackFormLink); its macOS,
-                    // chip and install fields describe the paired Mac.
-                    LinkRow("Send feedback", symbol: "envelope", url: Self.feedbackURL)
+                    // The new-issue page, not the Mac's prefilled bug report form: that form requires a macOS
+                    // version, a Mac chip and an install method, none of which an iPhone report has.
+                    LinkRow("Send feedback", symbol: "envelope", url: "https://github.com/manaflow-ai/cmux/issues/new")
                         .accessibilityIdentifier("settings.sendFeedback")
                     CopyLogsRow()
                     LinkRow("Terms of Use", symbol: "doc.text", url: "https://cmux.com/terms-of-service")
@@ -271,7 +226,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             }
             .onChange(of: scrollRequest) { _, target in
                 guard let target else { return }
-                withAnimation(theme.motion.gentle.animation.unlessReduceMotion) { proxy.scrollTo(target, anchor: Self.anchor(target)) }
+                withAnimation(theme.motion.gentle.animation.unlessReduceMotion) { proxy.scrollTo(target, anchor: target == "bottom" ? .bottom : .top) }
             }
             .listStyle(.insetGrouped)
             .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
@@ -287,8 +242,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                 TeamAppearanceEditor(team: team) { saveAppearance($0, team) }
             }
             // The count follows the account's Macs as discovery finds them.
-            .task(id: SettingsDeviceList.RefreshSource(directory: directory.map(ObjectIdentifier.init),
-                                                       macCount: store.accountMacCount)) { await deviceList.load(directory) }
+            .task(id: store.accountMacCount) { await deviceList.load(directory) }
             .onAppear { Task { notificationPermission = await NotificationPermission.current() } }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
@@ -301,7 +255,13 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
 
     /// The Devices page's Mac rows, counted; no value until they load.
     private var devicesValue: String? {
-        deviceList.macs(store: store, hasService: directory != nil).map { String($0.count) }
+        SettingsDeviceRows.rootValue(service: deviceList.devices, hasService: directory != nil,
+                                     liveMacs: store.teams.flatMap(\.macs))
+    }
+
+    /// What registered feature rows and pages read (``SettingsFeatureRows``).
+    private var rowContext: SettingsRowContext {
+        SettingsRowContext(auth: auth, store: store, settings: settings)
     }
 
     private var transportValue: String {
@@ -336,16 +296,14 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         case .account: AccountPage(auth: auth, directory: directory)
         case .team:
             if let team = store.activeTeam {
-                TeamPage(team: team, auth: auth, cache: auth.lastKnownList(screen: "members", teamID: team.id),
-                         edit: { editingTeam = team }, invite: { inviteToTeam(team) })
-                    .id(team.id)
+                TeamPage(team: team, auth: auth, edit: { editingTeam = team }, invite: { inviteToTeam(team) })
             }
         case .transport: TransportPage(settings: settings, store: store, relayAvailable: directory?.relayAvailable)
         case .devices: DevicesPage(store: store, directory: directory, list: deviceList)
         case .terminal: TerminalPage(settings: settings)
-        case .terminalSizing: TerminalSizingMacsPage(store: store, accountID: auth.user?.id, directory: directory, list: deviceList)
-        case .terminalSizingMac(let macID): TerminalSizingMacPage(macID: macID, store: store, list: deviceList, peers: directory?.terminalSizingPeers, service: sizing)
-        case .composer: ComposerPage(settings: settings, voice: callPreferences)
+        case .terminalSizing: TerminalSizingMacsPage(store: store)
+        case .terminalSizingMac(let macID): TerminalSizingMacPage(macID: macID, store: store, service: sizing)
+        case .composer: ComposerPage(settings: settings)
         case .browser: BrowserSettingsPage(settings: settings)
         case .accentColor: AccentColorPage(accents: accentTheme)
         case .notifications: NotificationsPage(settings: settings, macs: store.notificationMacs,
@@ -358,23 +316,17 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             cloudPages?.machines()
         case .automations:
             cloudPages?.automations()
-        case .vault:
-            cloudPages?.vault?()
         case .longPressMenus:
             LongPressMenusPage()
-        case .tryPullRequest: TryPullRequestMacsPage(store: store)
-        case .tryPullRequestMac(let macID): TryPullRequestPage(macID: macID, store: store, service: tryPullRequests)
+        case .devSwitches:
+            #if DEBUG
+            DevSwitchesPage()
+            #else
+            EmptyView()
+            #endif
+        case .feature(let id):
+            if let page = SettingsFeatureRows.page(id)?.destination { page(rowContext) }
         }
-    }
-
-    /// Settings > Send feedback: the bug report form with HQ's report marker (FeedbackFormLink).
-    static var feedbackURL: String {
-        let info = Bundle.main.infoDictionary ?? [:]
-        return FeedbackFormLink.url(
-            appVersion: info["CFBundleShortVersionString"] as? String ?? "?",
-            build: info["CFBundleVersion"] as? String ?? "?",
-            osVersion: UIDevice.current.systemVersion
-        ).absoluteString
     }
 }
 
@@ -398,11 +350,10 @@ public enum SettingsRoute: Hashable, Sendable {
     case automations
     /// Long-Press Menus: the menu items the person hid.
     case longPressMenus
-    /// Developer → Try a Pull Request (cmux Dev): the Macs that install one, and one Mac's list.
-    case tryPullRequest
-    case tryPullRequestMac(String)
-    /// Cloud → Vault (the end-to-end encrypted secrets vault).
-    case vault
+    /// Developer → Switches: every developer switch (``DevSwitches``) with its picker (DEBUG and Demo builds).
+    case devSwitches
+    /// A registered feature's own page (``SettingsFeatureRows/destination``), by its id.
+    case feature(String)
 
     /// The route named by its case name (DEBUG launch arguments). The old
     /// name "pairedMacs" opens Devices.
@@ -413,8 +364,13 @@ public enum SettingsRoute: Hashable, Sendable {
         }
         let all: [SettingsRoute] = [.account, .team, .transport, .devices, .terminal, .terminalSizing, .composer, .browser, .notifications,
                                     .acknowledgements, .chiefCalls, .screenSharing, .accentColor, .cloudMachines, .automations,
-                                    .longPressMenus, .tryPullRequest, .vault]
-        guard let route = all.first(where: { "\($0)" == name }) else { return nil }
+                                    .longPressMenus, .devSwitches]
+        guard let route = all.first(where: { "\($0)" == name }) else {
+            // A registered feature's page, by its id (SettingsFeatureRows).
+            guard SettingsFeatureRows.page(name) != nil else { return nil }
+            self = .feature(name)
+            return
+        }
         self = route
     }
 }
@@ -664,10 +620,11 @@ private struct DiagonalHalf: Shape {
 private struct DeveloperSection: View {
     let auth: CmuxMobileAuthModel
     let store: AppStore
+    /// What registered developer rows read (``SettingsFeatureRows``).
+    let context: SettingsRowContext
     @AppStorage(DeveloperOptions.mockDataKey) private var mockData = false
     @AppStorage(DeveloperOptions.launchDemoKey) private var launchDemo = ""
     @AppStorage(DeveloperOptions.slowApprovalKey) private var slowApproval = false
-    @AppStorage(DeveloperOptions.tabHistoryStyleKey) private var tabHistoryStyle = "dock"
     @State private var launchedWithMock = DeveloperOptions.mockData
     /// The Cloud service this launch uses and where it came from (the tag's `CMUX_NEXT_CLOUD_BACKEND`,
     /// kept from an earlier launch, a rig's variable, or the build's own).
@@ -680,10 +637,6 @@ private struct DeveloperSection: View {
         let mock = DeveloperOptions.mockSwitch(stored: mockData)
         Section {
             TransportDetails(store: store)
-            NavigationLink(value: SettingsRoute.tryPullRequest) {
-                SettingsLabel("Try a Pull Request", symbol: "arrow.triangle.pull")
-            }
-            .accessibilityIdentifier("settings.developer.tryPullRequest")
             Toggle(isOn: Binding(get: { mock.on }, set: { mockData = $0 })) {
                 SettingsLabel("Mock (layout only)", symbol: "theatermasks")
             }
@@ -703,16 +656,8 @@ private struct DeveloperSection: View {
                 SettingsLabel("Demo at next launch", symbol: "play.rectangle")
             }
             .pickerStyle(.menu)
-            // Where a web tab's page back and forward live (Thumb Dock ships); Back leaves the tab in all but Today.
-            Picker(selection: $tabHistoryStyle) {
-                ForEach(DeveloperOptions.tabHistoryStyles, id: \.id) { style in
-                    Text(verbatim: style.title).tag(style.id)
-                }
-            } label: {
-                SettingsLabel(verbatim: "Tab History", symbol: "arrow.left.arrow.right")
-            }
-            .pickerStyle(.menu)
-            .accessibilityIdentifier("settings.developer.tabHistoryStyle")
+            // Rows features register (SettingsFeatureRowCatalog.swift; Switches among them), each in its own file.
+            SettingsFeatureRowList(placement: .developer, context: context)
             HStack {
                 SettingsLabel("Service", symbol: "server.rack")
                 Spacer()

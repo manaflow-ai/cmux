@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextWakeups
 
 /// The Updated card's kept picture (``SidebarUpdatedCardPicture``): drawn as this view's own layer contents under
 /// its page in the card's first frame, while the page loads, then cleared when the page reports its words. The
@@ -45,15 +46,16 @@ extension SidebarUpdatedCardHost {
     /// takes one picture), when its look is not the one kept already.
     func keepPictureSoon() {
         pictureKeep?.cancel()
-        // task-owner: this view (cancelled by the next report or the card's going); one picture per settle.
-        // main-hop-allow: an async page capture (its await suspends off the main thread) that no frame or scheduler queue can await; bounded to one per settled card look per run and cancelled by the next report
-        pictureKeep = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1))
-            guard let self, !Task.isCancelled, drawn, let key = pictureKey, key != keptPictureKey,
-                  let island, island.view.bounds.size == cardRect.size, let image = await island.picture(),
-                  !Task.isCancelled, key == pictureKey, Self.keepsClearCorners(image) else { return }
-            keptPictureKey = key
-            pictures.save(image, for: key)
+        pictureKeepDeadline.schedule(after: .seconds(1), reason: "updated card picture") { @MainActor [weak self] in
+            // task-owner: this view (cancelled by the next report or the card's going); one picture per settle.
+            // main-hop-allow: an async page capture (its await suspends off the main thread) that no frame or scheduler queue can await; bounded to one per settled card look per run and cancelled by the next report
+            self?.pictureKeep = Task { @MainActor [weak self] in
+                guard let self, !Task.isCancelled, drawn, let key = pictureKey, key != keptPictureKey,
+                      let island, island.view.bounds.size == cardRect.size, let image = await island.picture(),
+                      !Task.isCancelled, key == pictureKey, Self.keepsClearCorners(image) else { return }
+                keptPictureKey = key
+                pictures.save(image, for: key)
+            }
         }
     }
 

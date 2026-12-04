@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import Foundation
 
 /// What a transcript list (`ChatTranscriptList`) shows: an agent chat's turns, or one subagent's
@@ -27,8 +28,11 @@ struct ChatTranscriptSource {
     }
 
     /// The subagent `id`'s transcript (`AgentSubagent.asTurn`); none once the store no longer
-    /// has it.
-    static func subagent(_ id: String, store: AgentChatStore) -> ChatTranscriptSource {
+    /// has it. Its footer says "Mac offline" only once the Mac has been out of reach for
+    /// `offlineQuiet`'s bound (the shared ``QuietStatusGate/threshold``), so a blip on a phone
+    /// network keeps the subagent's own line.
+    static func subagent(_ id: String, store: AgentChatStore,
+                         offlineQuiet: QuietStatusGate = QuietStatusGate()) -> ChatTranscriptSource {
         // An append makes the rows it changed, not the transcript's (SUB-6).
         let memo = SubagentRowsMemo()
         return ChatTranscriptSource(turns: { [unowned store] in store.subagent(id).map { [turn(of: $0)] } ?? [] },
@@ -39,7 +43,10 @@ struct ChatTranscriptSource {
                              frame: { [unowned store] in
                                  guard let agent = store.subagent(id) else { return nil }
                                  let parent = agent.parent.flatMap { store.subagent($0)?.name } ?? store.summary.name
-                                 return (parent, SubagentFooter(agent, offline: store.isOffline))
+                                 // The store reads its Mac's reach live; the gate holds the line for the bound.
+                                 let offline = store.isOffline
+                                 offlineQuiet.update(down: offline)
+                                 return (parent, SubagentFooter(agent, offline: offline, quietStatus: offlineQuiet))
                              },
                              turnRows: { [unowned store] turn in
                                  store.subagent(id).map { memo.rows(for: $0).rows } ?? turn.rows

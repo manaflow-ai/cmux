@@ -37,8 +37,7 @@ SWITCHES = {
 # label lost its CI_GATE_SKIP_FLEET switch with goal linux-pickers-gone (no variable picks a Linux runner).
 LITERAL_LEAD = re.compile(r"'(cmux-gcp-(?:secret|pr-control|queue|gate)-jit-x64)' }}")
 QUEUE_LABEL = "cmux-gcp-queue-jit-x64"
-# ci-dead-label-reaper.yml (cmux#68481) cancels runs queued past 24 h on a dead label: queue management too.
-QUEUE_WORKFLOWS = frozenset({"ci-dead-label-reaper.yml", "ci-owned-pool-rescue.yml", "ci-stale-run-janitor.yml"})
+QUEUE_WORKFLOWS = frozenset({"ci-owned-pool-rescue.yml", "ci-stale-run-janitor.yml"})
 FORK_HOSTED = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
                "github.repository && 'ubuntu-24.04' || ")
 LEAD = re.compile(r"(?:\([^()]*\) && )?vars\.(CI_[A-Z_]+_SKIP_FLEET) != '1' && '(cmux-gcp-[a-z-]+-jit-x64)' \|\| ")
@@ -49,6 +48,10 @@ EXCEPTIONS = {
     "screen-share-remote-commands-timing.yml": (1, "a macOS job (grants Accessibility as root): no GCP Linux JIT label can run it"),
     "relay-tls.yml": (1, "a macOS job (adds a System keychain trust root): no GCP Linux JIT label can run it"),
     "ios-e2e.yml": (1, "a macOS job (joins the tailnet as a fresh host): no GCP Linux JIT label can run it"),
+    # #70115 marked these one-job macOS runs-on lines `# ephemeral-required`; a GCP Linux JIT label cannot run them.
+    "ci-macos.yml": (1, "a macOS job whose last fallback is a hosted macOS 15 image (the SDK 15 Ghostty helper Xcode)"),
+    "cmux-next-frame-pacing.yml": (1, "a macOS job (bench_memory.py uses sudo): no GCP Linux JIT label can run it"),
+    "cmux-tui-team-signed.yml": (2, "macOS sign jobs outside SIGNING_JOBS (signing-runner-claim.sh): no Linux JIT label"),
     "ios-asc-subscription-records.yml": (1, "leads with the one-job nightly JIT label on the first attempt, the Linux pool on a retry; no skip switch"),
 }
 

@@ -1,30 +1,55 @@
 public import AppKit
+public import CmuxNextDesign
+public import CmuxNextDesignTokens
 
 /// The bar over a New Tab page (cx-e2aa, Lawrence 2026-10-09: "we should show the omnibar in new
-/// tab page"). The App gives the pane its omnibar row once (`view.topBar.set`); the pane shows it on
-/// top while the page is a New Tab page (spare, adopted, recycled or restored alike) and gives the
-/// page the whole pane once it becomes a chat. The bar never covers the page: the page is laid out
-/// below it, and autoresizing keeps the bar on top, full width, as the pane resizes.
+/// tab page"). The App gives the pane its omnibar row once (`view.topBar.set`): the browser's own
+/// chrome, so the New Tab bar is the browser tab's bar to the pixel. The pane shows it on top while
+/// the page is a New Tab page (spare, adopted, recycled or restored alike) and gives the page the
+/// whole pane once it becomes a chat. The bar never covers the page: the page is laid out below it,
+/// and each layout of the pane puts the bar on top, full width, at the height it asks for now
+/// (density follows live).
 @MainActor public final class AgentPaneTopBar {
     private weak var pane: AgentPaneView?
     /// The bar the App put over the page, shown or not.
     public private(set) var view: NSView?
-    private var height: CGFloat = 0
+    private var height: () -> CGFloat = { 0 }
+    /// Focus Location Bar (Cmd-L) on the page while the bar shows: the bar's field takes the keyboard.
+    private var focusField: (@MainActor () -> Void)?
 
     init(pane: AgentPaneView) { self.pane = pane }
 
-    /// Puts `bar` (nil: none) over the page, `height` points tall, while the page is a New Tab page.
-    public func set(_ bar: NSView?, height: CGFloat) {
+    /// Puts `bar` (nil: none) over the page while the page is a New Tab page; `height` is read at
+    /// each layout, so a density change resizes the row. `focus`: Cmd-L on the page focuses the bar's field.
+    public func set(_ bar: NSView?, height: @escaping @MainActor () -> CGFloat, focus: (@MainActor () -> Void)? = nil) {
+        focusField = focus
         guard let pane else { return }
         if view !== bar { view?.removeFromSuperview() }
         view = bar
-        self.height = max(0, height)
+        self.height = height
         if let bar, bar.superview !== pane { pane.addSubview(bar) }
         pane.model.onNewTabChange = { [weak self] in self?.update() }
         update()
     }
 
-    private var shows: Bool { view != nil && pane?.model.newTab != nil }
+    /// Cmd-L: the shown bar's field takes the keyboard; false without a bar that shows and takes it.
+    func focusLocation() -> Bool {
+        guard shows, let focusField else { return false }
+        focusField()
+        return true
+    }
+
+    /// Whether the bar shows now: there is one and the page is a New Tab page.
+    var shows: Bool { view != nil && pane?.model.newTab != nil }
+
+    private var shownHeight: CGFloat { shows ? max(0, height()) : 0 }
+
+    /// The pane shows its tab strip right above the bar (``ToolbarEdgeHosting/meetsTabStrip``): the bar's open card
+    /// reaches up to the tabs, as a browser tab's does.
+    var meetsTabStrip: Bool {
+        get { (view as? any ToolbarEdgeHosting)?.meetsTabStrip ?? false }
+        set { (view as? any ToolbarEdgeHosting)?.meetsTabStrip = newValue }
+    }
 
     /// The pane closes while it is a New Tab page: the page discards a chat a chip pick started
     /// behind it, never sent (cx-e2aa). A pane that became a chat keeps its chat.
@@ -35,8 +60,9 @@ public import AppKit
 
     /// Where the page draws: under the bar while it shows, else the whole pane.
     func contentFrame(in bounds: NSRect) -> NSRect {
-        guard shows, let pane else { return bounds }
-        let inset = min(height, bounds.height)
+        guard let pane else { return bounds }
+        let inset = min(shownHeight, bounds.height)
+        guard inset > 0 else { return bounds }
         return NSRect(x: bounds.minX, y: pane.isFlipped ? bounds.minY + inset : bounds.minY,
                       width: bounds.width, height: bounds.height - inset)
     }
@@ -54,21 +80,49 @@ public import AppKit
                       width: frame.width, height: frame.height + band)
     }
 
+    /// The pane's `layout()`: puts the bar at the top (``place()``), and gives where the page view goes (``pageFrame(in:)``).
+    func placeBar(pageIn bounds: NSRect) -> NSRect {
+        place()
+        return pageFrame(in: bounds)
+    }
+
     /// The points of a Chrome-style page window above its web contents.
     static let chromiumFrameBand: CGFloat = 1
 
-    /// The page became a New Tab page or a chat: the bar shows or leaves, and a bar that leaves
-    /// with the keyboard gives it to the page.
-    func update() {
+    /// Puts the bar at the pane's top edge at its height now, or hides it (the pane's `layout()`).
+    func place() {
         guard let pane, let bar = view else { return }
-        if !shows, let window = pane.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: bar) {
+        bar.isHidden = !shows
+        let height = shownHeight
+        let frame = NSRect(x: pane.bounds.minX, y: pane.isFlipped ? pane.bounds.minY : pane.bounds.maxY - height,
+                           width: pane.bounds.width, height: height)
+        if bar.frame != frame { bar.frame = frame }
+    }
+
+    /// The page became a New Tab page or a chat: the bar shows or leaves, and a bar that leaves
+    /// with the keyboard gives it to the page. The pane's tab row learns the row came or went.
+    func update() {
+        guard let pane, view != nil else { return }
+        if !shows, let bar = view, let window = pane.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: bar) {
             pane.focusChat()
         }
-        bar.isHidden = !shows
-        bar.autoresizingMask = [.width, pane.isFlipped ? .maxYMargin : .minYMargin]
-        bar.frame = NSRect(x: pane.bounds.minX, y: pane.isFlipped ? pane.bounds.minY : pane.bounds.maxY - height,
-                           width: pane.bounds.width, height: height)
+        place()
         pane.needsLayout = true
-        pane.layoutSubtreeIfNeeded()
+        pane.superview?.superview?.needsLayout = true // the pane's tab row divider follows `showsToolbarRow`
+    }
+}
+
+/// A New Tab page's bar is a browser toolbar row at the pane's top: the pane leaves its tab row's divider out over it
+/// and tells it when its tab strip sits right above (`PaneContentView`), as for a browser tab. The row never moves to
+/// the bottom edge (`browser.toolbarPosition`): the page under it lays out from the top.
+extension AgentPaneView: ToolbarEdgeHosting {
+    public var toolbarPosition: ToolbarPosition {
+        get { .top }
+        set {} // swiftlint:disable:this unused_setter_value
+    }
+    public var showsToolbarRow: Bool { topBar.shows }
+    public var meetsTabStrip: Bool {
+        get { topBar.meetsTabStrip }
+        set { topBar.meetsTabStrip = newValue }
     }
 }

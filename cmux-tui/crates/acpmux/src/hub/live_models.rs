@@ -321,10 +321,11 @@ impl Hub {
                     match tokio::task::spawn_blocking(move || target(&cfg, &id, cli)).await {
                         Ok(Ok(target)) => hub.probe_live(target, asker).await,
                         _ => {
-                            hub.probe_errors
-                                .lock()
-                                .unwrap_or_else(PoisonError::into_inner)
-                                .insert(name, "could not resolve the harness model probe".into());
+                            hub.record_probe_error(
+                                &name,
+                                "could not resolve the harness model probe".into(),
+                            )
+                            .await;
                         }
                     }
                 })
@@ -392,15 +393,11 @@ impl Hub {
             Err(e) => {
                 tracing::warn!(agent = %harness, error = %format!("{e:#}"), "live model list failed");
                 // A cached or reported list stays; the reason shows beside it.
-                self.probe_errors
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(harness, format!("{e:#}"));
+                self.record_probe_error(&harness, format!("{e:#}")).await;
                 return;
             }
         };
         tracing::info!(agent = %harness, models = models.len(), ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX), "live model list");
-        self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner).remove(&harness);
         if let Some(key) = binary.clone() {
             let (name, list) = (harness.clone(), models.clone());
             let _ = tokio::task::spawn_blocking(move || {
@@ -410,7 +407,10 @@ impl Hub {
         }
         let changed = self.model_lists.put_live(&harness, models, binary, written);
         if changed {
+            self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner).remove(&harness);
             self.announce_harnesses().await;
+        } else {
+            self.clear_probe_error(&harness).await;
         }
     }
 

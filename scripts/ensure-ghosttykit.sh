@@ -92,7 +92,7 @@ if ! git -C ghostty diff --quiet --ignore-submodules=all HEAD -- || [[ -n "$UNTR
           [[ -n "$path" ]] || continue
           printf 'path=%s\n' "$path"
           hash_file "$PROJECT_DIR/ghostty/$path"
-        done <<< "$UNTRACKED_FILES"
+        done < <(printf '%s\n' "$UNTRACKED_FILES")
       fi
     } | hash_stdin
   )"
@@ -134,7 +134,7 @@ print_sanitized_lock_error() {
       line="${line//$HOME/~}"
     fi
     printf '  %s\n' "$line" >&2
-  done <<< "$LOCK_MKDIR_ERR"
+  done < <(printf '%s\n' "$LOCK_MKDIR_ERR")
 }
 lock_mkdir_failed_because_contention() {
   if [[ -d "$LOCK_DIR" ]]; then

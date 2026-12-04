@@ -28,12 +28,13 @@ on:
       - scripts/cmux-next/degenerate-lab/**
       - .github/workflows/cmux-next-degenerate-lab.yml
       - webviews/bench/degenerate-chat-frames.bench.ts
-      # The daemon's store and journal and the god test: their restart, attach and shutdown
-      # budgets (god_daemon.rs) regressed on base unmeasured once (#65644's replay at the next
-      # open, 3.6-4.1 s to attach), since no PR that changed them ran this lab.
-      - cmux-tui/crates/acpmux/src/store/**
-      - cmux-tui/crates/cmux-journal/**
-      - cmux-tui/crates/acpmux/tests/god_daemon.rs
+      # Not the daemon's store, journal or god test: those paths started ~100 of the 122 pull
+      # request runs between 2026-11-30 01Z and 2026-12-01 01Z (one PR touching god_daemon.rs ran
+      # it 18 times), ~5.5k runner-min/day for a smoke verdict nothing gates. Their budgets
+      # (#65644's replay at the next open) are measured by the nightly matrix, read by the quality
+      # report at 1.2x. A PR that wants the lab before landing dispatches it on its branch:
+      #   gh workflow run cmux-next-degenerate-lab.yml --ref BRANCH -f preset=smoke
+      # Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time, period."
   workflow_dispatch:
     inputs:
       preset:

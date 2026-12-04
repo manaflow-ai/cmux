@@ -380,6 +380,18 @@ def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]
     through test_ci_post_merge_checks.load_workflows (a glob); test_egress_gate.py spells ROOT / "docs" / "privacy.md"."""
     exists: dict[str, bool] = {}
     cache: dict[str, set[str]] = {}
+    # Only what git tracks: a path on disk alone (a `.build/` folder, `.git/HEAD` where `.git` is a folder, a file a
+    # local tool wrote) differs between a CI checkout, a lane's worktree and a laptop, so ci/test-reads.txt derived from
+    # it drifted by the machine (cmux-next checks, Companion workflows, 2026-12-01). No git: what is on disk.
+    listing = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True)
+    files = {p for p in listing.stdout.split("\0") if p} if listing.returncode == 0 else None
+    folders = {str(parent) for f in files or () for parent in Path(f).parents if str(parent) != "."}
+
+    def on_disk(r: str) -> bool:
+        return (root / r).exists() if files is None else r in files or r in folders
+
+    def is_file(r: str) -> bool:
+        return (root / r).is_file() if files is None else r in files
 
     def reads_of(text: str) -> set[str]:
         if text in cache:
@@ -390,8 +402,8 @@ def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]
             if "/" not in r or r.startswith(CODE_DIRS) or "*" in r or r.startswith(("/", "..")):
                 continue
             if r not in exists:
-                exists[r] = (root / r).exists()
-            if exists[r] and ((root / r).is_file() or (enumerates and len(tracked(root, r)) <= MAX_READ_DIR_FILES)):
+                exists[r] = on_disk(r)
+            if exists[r] and (is_file(r) or (enumerates and len(tracked(root, r)) <= MAX_READ_DIR_FILES)):
                 out.add(r)
         cache[text] = out
         return out

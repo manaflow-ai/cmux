@@ -185,6 +185,20 @@ fn the_warm_home_op_sends_the_persons_recent_shapes() {
     assert_eq!(with["setupFiles"], json!([".claude/CLAUDE.md"]));
     let command = with["command"].as_str().unwrap();
     assert!(command.find(" sh -c ").unwrap() < command.find("warm-home").unwrap(), "{command}");
+    let cmd = call(c"cloud_warm_home", &json!({"claudeAuth": "team"})).1;
+    let cmd = cmd["command"].as_str().unwrap();
+    assert!(
+        cmd.contains("warm-home --wait --claude-team-route 2>/dev/null; rc=$?; [ \"$rc\" = 2 ] &&"),
+        "{cmd}"
+    );
+    let cmd = call(c"cloud_warm_home", &json!({"claudeAuth": "own"})).1;
+    let cmd = cmd["command"].as_str().unwrap();
+    assert!(
+        cmd.contains(
+            "warm-home --wait --claude-machine-login 2>/dev/null; rc=$?; [ \"$rc\" = 2 ] &&"
+        ),
+        "{cmd}"
+    );
     std::fs::remove_dir_all(&home).unwrap();
 }
 

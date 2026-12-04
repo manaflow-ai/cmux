@@ -111,7 +111,8 @@ class ShippingFeatureTests(unittest.TestCase):
         manifest = "[features]\ntailnet = []\nhub-carrier = []\n"
         self.assertEqual(self.flags(manifest, "aarch64-apple-darwin", "acpmux"),
                          "--features=acpmux/tailnet,acpmux/hub-carrier")
-        self.assertEqual(self.flags(manifest, "x86_64-pc-windows-gnu", "acpmux"), "")
+        # Windows ships the hub carrier and no tailnet (#67782: Screen Sharing's Open Terminal on that PC).
+        self.assertEqual(self.flags(manifest, "x86_64-pc-windows-gnu", "acpmux"), "--features=acpmux/hub-carrier")
         self.assertEqual(self.flags(manifest, "aarch64-apple-darwin"), "--features=tailnet,hub-carrier")
 
     def test_mac_ships_tailnet_when_supported(self):

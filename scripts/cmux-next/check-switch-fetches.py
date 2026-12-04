@@ -65,11 +65,6 @@ ALLOWED_LISTENERS = {
     (f"{ACPMUX}/newtab/NewTabClock.tsx", "visibilitychange"): "the New Tab clock re-reads only `Date.now()` when shown again, so the time is not a minute stale after a hide; no server or projection read",
     (f"{ACPMUX}/focusVisibleMark.ts", "focus"): "re-checks whether focus-visible is inside the "
     "composer or dock as the window regains focus (`data-focused`); it reads the DOM's focus, no data",
-    (f"{ACPMUX}/header/worktreePillModel.ts", "visibilitychange"): "the worktree pill reads "
-    "`git.status` as the page shows only when a read came due while it was hidden (its chat started "
-    "or ended a turn, or came back to a folder: the one read it held back, `owed`); a switch away "
-    "and back with nothing due reads nothing. Listed in shared-projections.md section 6 with the "
-    "change that removes it",
     (f"{ACPMUX}/chatSnapshot/live.ts", "visibilitychange"): "writes the chat's drawn copy for the "
     "next launch as the page hides (`chat.snapshot.put`, a write, not a read)",
     (f"{ACPMUX}/snapshotCache.ts", "visibilitychange"): "writes the reload copy as the page hides "
@@ -82,6 +77,9 @@ ALLOWED_LISTENERS = {
     "the page hides, so they don't replay on return; reads no data",
     (f"{ACPMUX}/conversation/sendTuck.ts", "visibilitychange"): "ends a send's tuck animation and "
     "removes its copies as the page hides; reads no data",
+    (f"{ACPMUX}/conversation/turnEndFold.ts", "visibilitychange"): "settles a turn-end fold in flight as "
+    "the page hides, so its copies never stay frozen over the final reply (#71704); only while a fold "
+    "runs (removed when it ends); reads no data",
     (f"{ACPMUX}/conversation/shimmerCadence.ts", "visibilitychange"): "pauses and restarts decorative "
     "shimmer timers as the page hides or shows; reads no data",
     (f"{ACPMUX}/chatPerfCapture.ts", "visibilitychange"): "`cmux app chat perf` notes when the "
