@@ -1027,6 +1027,8 @@ function ComposerFrame({
   );
   // Focus leaving the queue returns to the prompt. Stable for the composer's life: ComposerFrame renders on every key and the queue is memoised, so a new function redrew and re-laid out its rows each key.
   const leaveQueue = useCallback(() => field.current?.focus(), []);
+  // ⌘↩'s steer of what waits, set by the queue while it draws (ComposerQueue.tsx `steerRef`).
+  const steerQueued = useRef<(() => boolean) | undefined>(undefined);
   // The editor stays mounted while a turn streams. Stable callbacks keep the memoized Milkdown field from reconciling on every snapshot; refs are refreshed below after render.
   const promptBeforeInput = useRef<NonNullable<MarkdownFieldProps["onBeforeInput"]>>(() => false);
   const promptChange = useRef<MarkdownFieldProps["onChange"]>(() => {});
@@ -3007,6 +3009,22 @@ function ComposerFrame({
       send(false, followUpSteers("commandReturn", followUpMode, followUp));
       return;
     }
+    // ⌘Return on an empty prompt mid-turn steers what waits in the queue, oldest first, as each row's
+    // Steer does (Lawrence, 2026-12-04: "after sending a queued message, cmd enter needs to make it
+    // steer immediately"). A held key steers nothing; with nothing waiting it does nothing, as before.
+    if (
+      commandReturn &&
+      !shell &&
+      remote.canSend &&
+      snapshot.isWorking &&
+      !text.trim() &&
+      attachments.length === 0 &&
+      pending.length === 0
+    ) {
+      event.preventDefault();
+      if (!event.repeat) steerQueued.current?.();
+      return;
+    }
     // ⌘Return on an empty prompt after a turn answers a waiting tagged ask (NextStepCard.tsx).
     if (
       commandReturn &&
@@ -3418,6 +3436,7 @@ function ComposerFrame({
         commands={commands}
         onLeave={leaveQueue}
         onList={markQueue}
+        steerRef={steerQueued}
       />
       {context}
       {dropHost && (

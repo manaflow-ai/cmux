@@ -18,10 +18,12 @@
 // prompt into the running turn and stops only its current step, so the agent reads it at once and
 // the turn runs on. An agent that cannot steer (Antigravity, Gemini) cannot read it mid-turn, so
 // Steer stops the running turn and runs the prompt next (`_acpmux/queue_edit` `steer`): a deliberate Steer
-// reaches the model now, never only after the turn (Lucas, 2026-11-28). Only a
-// click steers, never a key: a held or repeated key once sent row after row (claude-sr2,
-// 2026-10-20). The row's right-click menu has Steer, Edit message, Open in side chat, Turn off
-// queueing, the moves and Delete.
+// reaches the model now, never only after the turn (Lucas, 2026-11-28). ⌘↩ is Steer's key
+// (Lawrence, 2026-12-04: "after sending a queued message, cmd enter needs to make it steer
+// immediately"): on a focused row it steers that row, and on an empty prompt mid-turn (Composer.tsx)
+// every waiting prompt of the person's, oldest first (`steerRef`). A held key steers nothing: a
+// repeated key once sent row after row (claude-sr2, 2026-10-20). The row's right-click menu has
+// Steer, Edit message, Open in side chat, Turn off queueing, the moves and Delete.
 //
 // Another agent's message waiting in the queue (`message`, direct.ts `queuedMessage`) is not the
 // person's prompt, and it is no row here (Leo, 2026-10-25: "I don't know why these things are queued
@@ -244,6 +246,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   readImage,
   onSideChat,
   commands,
+  steerRef,
   wakeNoteDelayMs = RESUME_NOTE_DELAY_MS,
 }: {
   /// How long a prompt held for a waking Cloud machine waits before its note says so (afterDelay.ts); gallery settled variants pass 0.
@@ -290,6 +293,9 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   onSideChat?(id: string, prompt: string): Promise<boolean>;
   /// The chat's commands: queued prompts read Codex skills `/name`; an edit saves them as `/$name` (slashCommands.ts), including skills added in the edit.
   commands?: readonly SlashCommand[];
+  /// Set while the queue is drawn to ⌘↩'s steer (Composer.tsx): Steer on each of the person's
+  /// waiting prompts, oldest first; false when none can go. A stable ref, so a key draws no row.
+  steerRef?: { current: (() => boolean) | undefined };
 }) {
   acpmuxPerf.render("composer:queue");
   const skills = useSkillWords(commands);
@@ -299,6 +305,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   leavingNow.current = leaving;
   // acpmux's next snapshot reflects a successful Send now, but the action must vanish right after the queue_edit reply so a second click cannot resend.
   const [sentNow, setSentNow] = useState<ReadonlySet<string>>(new Set());
+  // Steers asked for and not refused: a second ⌘↩ or click before the answer draws never sends one again.
+  const steersAsked = useRef(new Set<string>());
   const queueing = useQueueing();
   const [editing, setEditingId] = useState<string>();
   // The open edit as the latest render saw it, for calls settling later.
@@ -720,6 +728,18 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     drawnOwners.current = owners(shown);
     drawnRows.current = shown;
   });
+  // ⌘↩'s steer as the latest draw offers it (`steerWaiting`, below); none while no row draws. The
+  // composer's ref calls through it, and a queue that leaves (chat switch) unsets only its own.
+  const steerLatest = useRef<() => boolean>(undefined);
+  steerLatest.current = undefined;
+  useLayoutEffect(() => {
+    if (!steerRef) return;
+    const steer = () => steerLatest.current?.() ?? false;
+    steerRef.current = steer;
+    return () => {
+      if (steerRef.current === steer) steerRef.current = undefined;
+    };
+  }, [steerRef]);
   // Other agents' messages and inbox notices held by a failed turn go in by themselves (acpmux
   // `goes_in_by_itself`) and acpmux reads that hold as not paused, so no note shows (Leo, 2026-11-05:
   // "don't show these kinds of things"). A Stop's hold waits for Resume (`cancel.rs`): `paused`, so
@@ -799,17 +819,33 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   // older than `steer` refuses: the row sends `send_now`, unless the edit may have applied.
   const sendNow =
     onChange &&
-    ((entry: QueuedEntry) => {
-      if (entry.next || sentNow.has(entry.id)) return;
-      void onChange(entry.id, { op: "steer" })
+    ((entry: QueuedEntry): Promise<void> => {
+      if (entry.next || sentNow.has(entry.id) || steersAsked.current.has(entry.id)) return Promise.resolve();
+      steersAsked.current.add(entry.id);
+      const refused = () => void steersAsked.current.delete(entry.id);
+      return onChange(entry.id, { op: "steer" })
         .catch((error: unknown) => (mayHaveReachedAcpmux(error) ? false : onChange(entry.id, { op: "send_now" })))
         .then((ok) => {
-          if (!ok) return;
+          if (!ok) return refused();
           setSentNow((current) => new Set(current).add(entry.id));
         })
-        .catch(() => undefined);
+        .catch(refused);
     });
   const canSendNow = (entry: QueuedEntry) => Boolean(sendNow && !entry.next && !entry.held && !sentNow.has(entry.id));
+  // ⌘↩ with an empty prompt mid-turn: each of the person's waiting prompts goes as its row's Steer,
+  // oldest first, each asked once the one before it was answered so acpmux takes them in order. An
+  // agent that cannot steer stops its turn for the oldest alone; the rest run after it, as queued.
+  // A row open in its editor stays.
+  const steerWaiting = () => {
+    const waiting = shown.filter(
+      (entry) => !theirs(entry) && entry.id !== editing && canSendNow(entry) && !steersAsked.current.has(entry.id),
+    );
+    if (!sendNow || waiting.length === 0) return false;
+    const steered = running && !canSteer ? waiting.slice(0, 1) : waiting;
+    void steered.reduce<Promise<void>>((before, entry) => before.then(() => sendNow(entry)), Promise.resolve());
+    return true;
+  };
+  steerLatest.current = steerWaiting;
   // Move to the place of the row shown at `index` (acpmux counts leaving rows too); the moved row
   // keeps focus once the new order draws. Past the first or last shown row, an agent's waiting
   // message (in the transcript) may be the queue neighbour: it moves one place in the whole queue.
@@ -926,8 +962,9 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         }),
       );
     } else if (event.key === "Enter" && event.metaKey) {
-      // ⌘↩ on a row does nothing (Send now is a click); it would send the composer's prompt.
+      // ⌘↩ on a row is its Steer; never the composer's prompt, and a held key steers nothing.
       done();
+      if (!event.repeat && mine && canSendNow(entry)) void sendNow?.(entry);
     } else if (event.key === "Enter" && plain && onChange && mine) {
       done();
       setEditing(entry.id);
@@ -1251,7 +1288,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             data-reveal-host=""
             key={entry.id}
             data-prompt-id={entry.id}
-            aria-keyshortcuts={theirs(entry) ? undefined : "Enter Alt+ArrowUp Alt+ArrowDown Delete"}
+            aria-keyshortcuts={theirs(entry) ? undefined : "Enter Meta+Enter Alt+ArrowUp Alt+ArrowDown Delete"}
             {...rovingTabStopProps(false, (event) => rowKeyDown(event, entry, index))}
           >
             {editing === entry.id ? (
