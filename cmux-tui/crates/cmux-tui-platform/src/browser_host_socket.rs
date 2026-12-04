@@ -14,8 +14,12 @@
 //! Order: with a daemon named, its host, unless `CMUX_BROWSER_HOST_SOCKET`
 //! names another host that is not a per-user default pin (the daemon's own
 //! terminals name its host; a test harness names its own), or the daemon runs
-//! none. Without a daemon, `CMUX_BROWSER_HOST_SOCKET`, else the per-user
-//! default (`$XDG_RUNTIME_DIR/cmux/browser-host.sock`, else
+//! none. A daemon named through a link (a Chief's) counts as running one also
+//! before its host is up and while the link dangles (an app relaunch): the
+//! client waits for it or says the app is gone ([`Source::Daemon`] with a
+//! missing [`daemon_target`]), and never takes a stray pin with no app.
+//! Without a daemon that serves a host, `CMUX_BROWSER_HOST_SOCKET`, else the
+//! per-user default (`$XDG_RUNTIME_DIR/cmux/browser-host.sock`, else
 //! `$TMPDIR/cmux-<uid>/browser-host.sock`) for a client outside cmux.
 
 use std::ffi::OsString;
@@ -48,7 +52,8 @@ pub fn for_daemon(daemon_socket: &Path) -> PathBuf {
 /// the path it was given, not its real path (`/var` is `/private/var` on a
 /// Mac). Anything else, a missing path included, is the path itself.
 pub fn daemon_target(daemon_socket: &Path) -> PathBuf {
-    let is_link = std::fs::symlink_metadata(daemon_socket).is_ok_and(|m| m.file_type().is_symlink());
+    let is_link =
+        std::fs::symlink_metadata(daemon_socket).is_ok_and(|m| m.file_type().is_symlink());
     if !is_link {
         return daemon_socket.to_path_buf();
     }
@@ -78,40 +83,59 @@ pub fn resolve(env: impl Fn(&str) -> Option<OsString>) -> (PathBuf, Source) {
     let daemon = env("CMUX_TUI_SOCKET").or_else(|| env("CMUX_MUX_SOCKET")).map(PathBuf::from);
     if let Some(daemon) = daemon {
         let host = for_daemon(&daemon_target(&daemon));
+        // The daemon serves this host: its socket is there, or the daemon is
+        // named through a link (a Chief's `state/app-daemon.sock`), whose app
+        // runs one (up soon, or the link dangles while the app relaunches).
+        let link = is_link(&daemon);
+        let serves = link || host.exists();
         // A per-user default host named beside a daemon is a pin another
         // environment left (acpmux's per-session pin, inherited by an acpmux
         // started inside a session): the daemon's host, which the app's
-        // provider dials, wins whenever the daemon runs one. Any other named
+        // provider dials, wins whenever the daemon serves one. Any other named
         // host (a test harness's own, the daemon's own) stays the choice.
         match named {
-            Some(named) if named != host && is_default_shaped(&named) && host.exists() => {
+            Some(named) if named != host && is_default_shaped(&named, &env) && serves => {
                 return (host, Source::Daemon(daemon));
             }
             Some(named) => return (named, Source::Named),
-            None => return (host, Source::Daemon(daemon)),
+            None if serves => return (host, Source::Daemon(daemon)),
+            // A daemon with no browser host (none installed beside it): the
+            // per-user default below, as before.
+            None => {}
         }
     }
     if let Some(named) = named {
         return (named, Source::Named);
     }
     let base = match env("XDG_RUNTIME_DIR") {
-        Some(dir) => PathBuf::from(dir).join("cmux"),
+        Some(dir) => xdg_folder(&dir),
         None => std::env::temp_dir().join(user_dir()),
     };
     (base.join(SOCKET_FILE), Source::Default)
 }
 
-/// A path of the per-user default shape (`.../cmux-<uid>/browser-host.sock`
-/// or `$XDG_RUNTIME_DIR/cmux/browser-host.sock`), as acpmux pins it.
-fn is_default_shaped(path: &Path) -> bool {
-    let folder = path.parent().and_then(Path::file_name).and_then(|n| n.to_str());
-    path.file_name().is_some_and(|name| name == SOCKET_FILE)
-        && folder.is_some_and(|folder| {
-            folder == "cmux"
-                || folder.strip_prefix("cmux-").is_some_and(|uid| {
-                    !uid.is_empty() && uid.bytes().all(|b| b.is_ascii_digit())
-                })
-        })
+/// A path of the per-user default shape, as acpmux pins it: this user's
+/// `<any tmp>/cmux-<uid>/browser-host.sock` (a session's `TMPDIR` differs from
+/// this one's), or `$XDG_RUNTIME_DIR/cmux/browser-host.sock`.
+fn is_default_shaped(path: &Path, env: &impl Fn(&str) -> Option<OsString>) -> bool {
+    if path.file_name().is_none_or(|name| name != SOCKET_FILE) {
+        return false;
+    }
+    let Some(folder) = path.parent() else { return false };
+    if folder.file_name().and_then(|n| n.to_str()) == Some(user_dir().as_str()) {
+        return true;
+    }
+    env("XDG_RUNTIME_DIR").is_some_and(|dir| folder == xdg_folder(&dir))
+}
+
+/// The per-user default's folder under `$XDG_RUNTIME_DIR`.
+fn xdg_folder(runtime_dir: &std::ffi::OsStr) -> PathBuf {
+    Path::new(runtime_dir).join("cmux")
+}
+
+/// Whether `path` itself is a symlink (dangling or not).
+fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
 /// [`resolve`] on this process's environment.

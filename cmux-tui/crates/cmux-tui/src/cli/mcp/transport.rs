@@ -437,7 +437,11 @@ pub(super) fn watch_app_events(
 pub(super) fn browser_host_socket() -> std::path::PathBuf {
     use cmux_tui_platform::browser_host_socket as host;
     let (socket, source) = host::resolve_current();
-    let link_gone = matches!(&source, host::Source::Daemon(daemon) if !host::daemon_target(daemon).exists());
+    // Only a link (a Chief's): a plain daemon socket that is gone is that
+    // daemon's end, not an app to stand in for.
+    let link_gone = matches!(&source, host::Source::Daemon(daemon)
+        if std::fs::symlink_metadata(daemon).is_ok_and(|m| m.file_type().is_symlink())
+            && !host::daemon_target(daemon).exists());
     if link_gone && let Some(own) = own_app_host().filter(|own| own.exists()) {
         return own;
     }

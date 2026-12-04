@@ -53,7 +53,8 @@ public nonisolated enum ChiefAppLinks {
         if let reply: Reply = try? ChiefHomeRules().call("app_links_unclaimed", Request(root: home.root.path)) {
             return reply.unclaimed
         }
-        // The rules not running: only a missing link is surely unclaimed.
+        // The rules not running, or a pinned rules build without this op yet: only a missing link is
+        // surely unclaimed.
         return (try? FileManager.default.destinationOfSymbolicLink(atPath: controlLink(home).path)) == nil
     }
 

@@ -133,15 +133,27 @@ fn a_client_reaches_its_linked_daemons_host_over_a_stale_pin() {
     let host = cmux_tui_platform::browser_host_socket::for_daemon(&daemon);
     std::fs::create_dir_all(host.parent().unwrap()).unwrap();
     let listener = UnixListener::bind(&host).unwrap();
+    // Bounded: a client that goes elsewhere fails the test, never hangs it.
+    listener.set_nonblocking(true).unwrap();
     let server = std::thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(_) if std::time::Instant::now() < deadline => std::thread::yield_now(),
+                Err(error) => panic!("the client never reached the daemon's host: {error}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
         let mut line = String::new();
         BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
         let request: serde_json::Value = serde_json::from_str(&line).unwrap();
         let reply = serde_json::json!({"id": request["id"], "result": {"reached": "daemon host"}});
         writeln!(&stream, "{reply}").unwrap();
     });
-    let stale = dir.join("T/cmux-501/browser-host.sock");
+    // This user's per-session default, as acpmux pins it.
+    // SAFETY: getuid(2) has no failure modes or memory effects.
+    let stale = dir.join(format!("T/cmux-{}/browser-host.sock", unsafe { libc::getuid() }));
     let out = Command::new(env!("CARGO_BIN_EXE_cmux-browser-host"))
         .arg("list")
         .env("CMUX_BROWSER_HOST_SOCKET", &stale)
@@ -157,6 +169,8 @@ fn a_client_reaches_its_linked_daemons_host_over_a_stale_pin() {
     assert!(UnixStream::connect(&stale).is_err(), "no host was started on the stale pin");
     assert!(!stale.exists(), "nothing was bound at the stale pin");
     let _ = std::fs::remove_dir_all(&dir);
+    // The host's folder may be under the fallback runtime dir (a long temp path).
+    let _ = std::fs::remove_dir_all(host.parent().unwrap());
 }
 
 /// A supervised host serving listening sockets bound here (as the daemon
