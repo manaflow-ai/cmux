@@ -104,11 +104,11 @@ pub mod mcp_call;
 mod mcp_call_tests;
 pub mod page_cache;
 pub mod page_in;
+#[cfg(all(test, unix))]
+mod page_in_tests;
 pub mod pausing_mark;
 #[cfg(test)]
 mod pausing_mark_tests;
-#[cfg(all(test, unix))]
-mod page_in_tests;
 #[cfg(target_os = "linux")]
 mod poster_http;
 pub mod pressure;
