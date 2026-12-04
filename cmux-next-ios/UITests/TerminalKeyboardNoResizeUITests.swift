@@ -28,6 +28,15 @@ final class TerminalKeyboardNoResizeUITests: XCTestCase {
         try runKeyboardRounds(phase: "kbclaude", name: "claude")
     }
 
+    /// Aziz, 2026-12-04 (Claude Code on his phone, keyboard up): a row of the
+    /// transcript showed half hidden under the pinned header. The same with
+    /// the agent's transcript streaming under the header through every
+    /// keyboard round; the frames are kept for the row check.
+    @MainActor
+    func testAStreamingAgentKeepsWholeRowsUnderItsHeader() throws {
+        try runKeyboardRounds(phase: "kbclaudestream", name: "claude-stream")
+    }
+
     @MainActor
     private func runKeyboardRounds(phase: String, name: String) throws {
         XCUIDevice.shared.orientation = .portrait
