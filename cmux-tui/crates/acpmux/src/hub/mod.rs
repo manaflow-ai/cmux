@@ -478,6 +478,7 @@ mod team_directory;
 pub use team_directory::{TeamView, view_of_book};
 mod best_of_n;
 pub(crate) mod cache_rebuild;
+pub(crate) mod move_ask;
 mod team_information;
 mod team_sent;
 mod team_settings;
@@ -1685,6 +1686,8 @@ pub struct Hub {
     pub(super) mcp_connects: mcp_connect::McpConnects,
     /// Sub-session starts waiting on a folder's trust card, and Not nows (`trust_wait.rs`).
     pub(super) trust_waits: trust_wait::Waits,
+    /// Chat moves asked of the person, with each one's outcome (`move_ask.rs`).
+    pub(crate) move_asks: move_ask::MoveAskBook,
     /// Messages `send --no-wait` handed over, and forwarded prompts waiting for a peer's
     /// acceptance (`outbox.rs`).
     pub(crate) outbox: outbox::Outbox,
@@ -2131,6 +2134,7 @@ impl Hub {
             secrets: Default::default(),
             mcp_connects: Default::default(),
             trust_waits: Default::default(),
+            move_asks: Default::default(),
             outbox: Default::default(),
             outbox_attempts: tokio::sync::Semaphore::new(8),
             ssh_carry_cooldown: Default::default(),
