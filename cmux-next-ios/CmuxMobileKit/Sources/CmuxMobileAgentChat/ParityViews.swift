@@ -187,14 +187,18 @@ struct SubagentsScreen: View {
     }
 }
 
-/// A Subagents row. Equatable on what it draws, so a change to one subagent redraws its row only
-/// (the list follows a live chat's subagents several times a second).
+/// A Subagents row. Equatable on what it draws, so a change to one finished subagent redraws its
+/// row only (the list follows a live chat's subagents several times a second). A running row draws
+/// its time from the clock, so it is never equal and redraws with each change of the list, as the
+/// shipped list's rows all did: its time does not stop while it waits on a long tool call.
 struct SubagentListRow: View, Equatable {
     let agent: AgentSubagent
     let depth: Int
     let select: (String) -> Void
 
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.agent == rhs.agent && lhs.depth == rhs.depth }
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.agent.state != .running && lhs.agent == rhs.agent && lhs.depth == rhs.depth
+    }
 
     var body: some View {
         Button { select(agent.id) } label: {

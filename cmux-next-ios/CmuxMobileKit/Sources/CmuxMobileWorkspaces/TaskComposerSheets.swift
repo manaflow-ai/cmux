@@ -206,6 +206,9 @@ struct TaskComposerDraftsSheet: View {
     @State private var wantsMore = false
     /// The store's held drafts changed while a read ran: read the older rows again when it ends.
     @State private var needsReread = false
+    /// Drafts deleted while the sheet is open: a page read that started before the delete lands
+    /// without them.
+    @State private var deleted: Set<UUID> = []
     @Environment(\.dismiss) private var dismiss
 
     /// Drafts per page read from disk.
@@ -244,6 +247,7 @@ struct TaskComposerDraftsSheet: View {
                         }
                         .onDelete { offsets in
                             let ids = Set(offsets.map { drafts[$0].id })
+                            deleted.formUnion(ids)
                             older.removeAll { ids.contains($0.id) }
                             creator.taskDrafts.delete(ids)
                         }
@@ -306,24 +310,45 @@ struct TaskComposerDraftsSheet: View {
         let excluding = creator.taskDraft.id
         Task {
             let page = await store.page(after: last.map { TaskDraftCursor($0) }, limit: Self.pageSize, excluding: excluding)
-            older = Self.rows(held: [], older: older + page.drafts, excluding: excluding)
+            older = Self.olderRows(older + page.drafts, deleted: deleted, excluding: excluding)
             finishRead()
         }
     }
 
-    /// The older rows again, as many as were shown, from just past the store's oldest held draft.
+    /// The older rows again from just past the store's oldest held draft, through the last one
+    /// shown: the drafts that left memory lead them, and none shown is dropped.
     private func rereadOlder() {
         guard !readingOlder else { needsReread = true; return }
         readingOlder = true
         let store = creator.taskDrafts
         let excluding = creator.taskDraft.id
         let after = store.drafts.last.map { TaskDraftCursor($0) }
-        let limit = max(older.count, Self.pageSize)
+        let shown = older
         Task {
-            let page = await store.page(after: after, limit: limit, excluding: excluding)
-            older = Self.rows(held: [], older: page.drafts, excluding: excluding)
+            let page = await store.page(after: after, limit: shown.count + Self.pageSize, excluding: excluding)
+            older = Self.reread(page.drafts, shown: shown, deleted: deleted, excluding: excluding)
             finishRead()
         }
+    }
+
+    /// Older rows after a page read: once each, without the drafts deleted meanwhile or the one
+    /// the composer holds.
+    static func olderRows(_ rows: [SavedTaskDraft], deleted: Set<UUID>, excluding: UUID?) -> [SavedTaskDraft] {
+        Self.rows(held: [], older: rows.filter { !deleted.contains($0.id) }, excluding: excluding)
+    }
+
+    /// The older rows read again (`page`, from past the store's oldest held draft): through the
+    /// last row that was shown, so the drafts a save pushed out of memory lead and none shown is
+    /// lost; when that row is gone, as many as were shown and one more.
+    static func reread(_ page: [SavedTaskDraft], shown: [SavedTaskDraft], deleted: Set<UUID>,
+                       excluding: UUID?) -> [SavedTaskDraft] {
+        let through: ArraySlice<SavedTaskDraft>
+        if let last = shown.last?.id, let end = page.firstIndex(where: { $0.id == last }) {
+            through = page[...end]
+        } else {
+            through = page.prefix(shown.count + 1)
+        }
+        return olderRows(Array(through), deleted: deleted, excluding: excluding)
     }
 
     /// A read ended: read the older rows again when the held ones changed meanwhile, else past
