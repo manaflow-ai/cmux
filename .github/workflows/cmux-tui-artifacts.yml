@@ -2856,19 +2856,20 @@ jobs:
             fi
           fi
 
-      # On the marker path (a published tree with no marker yet) this job can
-      # wait in its key's concurrency group while another run of the key tests
-      # it, or queue while another run marks it. It asks R2 again now that it
-      # has a runner and skips the tests when the tree has its marker under
-      # both keys; before, it ran them again. The key step still runs, so
-      # publish-tree-tested (a no-op
-      # on a marked tree) and request-nightly-next go ahead. Only a push to a
-      # branch other than main on a tree another run published (tree_ready,
-      # unmarked): main and a dispatch test what they build. A failed read
-      # tests.
+      # While this job queues, another run can test the same inputs and mark
+      # both keys. On feat-cmux-next pushes, the marker can already exist even
+      # if preflight and the owner wait saw no published tree. Recheck it here
+      # and run the tests if the read misses. The key step still runs so
+      # publish-tree-tested and request-nightly-next can proceed. Main pushes
+      # and explicit dispatches test what they build.
       - name: Check whether another run already marked the tree daemon-tested
         id: marked
-        if: steps.current.outputs.stale != 'true' && github.event_name == 'push' && github.ref != 'refs/heads/main' && (needs.tree-preflight.outputs.tree_ready == 'true' || needs.tree-owner-wait.outputs.unmarked == 'true')
+        if: >-
+          steps.current.outputs.stale != 'true' &&
+          github.event_name == 'push' && github.ref != 'refs/heads/main' &&
+          (github.ref == 'refs/heads/feat-cmux-next' ||
+           needs.tree-preflight.outputs.tree_ready == 'true' ||
+           needs.tree-owner-wait.outputs.unmarked == 'true')
         env:
           KEY: ${{ needs.tree-preflight.outputs.key }}
           LEGACY_KEY: ${{ needs.tree-preflight.outputs.legacy_key }}
