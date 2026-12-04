@@ -345,10 +345,20 @@ class ReleaseBuildTests(unittest.TestCase):
 
 FAKE_XCRUN = r"""#!/usr/bin/env bash
 # simctl [--set SET] spawn UDID defaults write|read ... / notifyutil: records the call, answers the read.
+# FIXTURE_READ_BACK holds one answer per line: the Nth read gets line N, every read past the last gets the last.
 printf '%s\n' "$*" >>"$FIXTURE_CALLS"
 case "$*" in
-  *"defaults read com.apple.Accessibility ReduceMotionEnabled") printf '%s\n' "$FIXTURE_READ_BACK" ;;
+  *"defaults read com.apple.Accessibility ReduceMotionEnabled")
+    n="$(grep -c 'defaults read com.apple.Accessibility ReduceMotionEnabled' "$FIXTURE_CALLS")"
+    lines="$(printf '%s\n' "$FIXTURE_READ_BACK" | wc -l | tr -d ' ')"
+    [ "$n" -le "$lines" ] || n="$lines"
+    printf '%s\n' "$FIXTURE_READ_BACK" | sed -n "${n}p" ;;
 esac
+"""
+
+# The pause between attempts: recorded, never waited out.
+FAKE_SLEEP = r"""#!/usr/bin/env bash
+printf 'sleep %s\n' "$*" >>"$FIXTURE_CALLS"
 """
 
 
@@ -359,8 +369,9 @@ class ReduceMotionTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="ios-sim-reduce-motion-test-")
         self.addCleanup(self.temp.cleanup)
         self.dir = Path(self.temp.name)
-        (self.dir / "xcrun").write_text(FAKE_XCRUN)
-        (self.dir / "xcrun").chmod(0o755)
+        for name, text in (("xcrun", FAKE_XCRUN), ("sleep", FAKE_SLEEP)):
+            (self.dir / name).write_text(text)
+            (self.dir / name).chmod(0o755)
         self.calls = self.dir / "calls"
         self.lib = SCRIPT.parent / "lib/ios-sim-reduce-motion.sh"
 
@@ -370,19 +381,54 @@ class ReduceMotionTests(unittest.TestCase):
         return subprocess.run(["bash", "-c", f"set -euo pipefail; source {shlex.quote(str(self.lib))}; {body}"],
                               env=env, capture_output=True, text=True, timeout=30)
 
+    WRITE = "spawn UDID1 defaults write com.apple.Accessibility ReduceMotionEnabled -bool true"
+    READ = "spawn UDID1 defaults read com.apple.Accessibility ReduceMotionEnabled"
+
+    def calls_of(self, suffix):
+        return [c for c in self.calls.read_text().splitlines() if c.endswith(suffix)]
+
     def test_write_then_read_back_inside_the_simulator(self):
+        # A first read of 1: one write, one read, no pause, nothing on stderr (as before the retry).
         p = self.bash('v="$(sim_reduce_motion UDID1 /sims)"; echo "value=$v"')
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("value=1", p.stdout)
+        self.assertEqual(p.stderr, "")
         calls = self.calls.read_text().splitlines()
-        self.assertEqual(calls[0], "simctl --set /sims spawn UDID1 defaults write com.apple.Accessibility ReduceMotionEnabled -bool true")
-        self.assertEqual(calls[-1], "simctl --set /sims spawn UDID1 defaults read com.apple.Accessibility ReduceMotionEnabled")
+        self.assertEqual(calls, [
+            "simctl --set /sims " + self.WRITE,
+            "simctl --set /sims spawn UDID1 notifyutil -p com.apple.accessibility.reduce.motion.status",
+            "simctl --set /sims " + self.READ,
+        ])
 
-    def test_a_read_back_other_than_1_fails(self):
+    def test_a_late_1_passes_after_writing_again(self):
+        # d948731902b3: a just-made iPhone read back 0 right after the write. Each attempt writes again,
+        # after a pause, and the read that gives 1 ends it.
+        p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }; echo "value=$v"',
+                      "0\n0\n1")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("value=1", p.stdout)
+        self.assertEqual(len(self.calls_of(self.WRITE)), 3)
+        self.assertEqual(len(self.calls_of(self.READ)), 3)
+        self.assertEqual(self.calls_of("sleep 2"), ["sleep 2", "sleep 2"])
+        self.assertIn("read back 1 on attempt 3 of 10", p.stderr)
+        # Each pause is followed by a fresh write, never by a bare re-read.
+        calls = self.calls.read_text().splitlines()
+        for i, call in enumerate(calls):
+            if call.startswith("sleep "):
+                self.assertTrue(calls[i + 1].endswith(self.WRITE), calls)
+
+    def test_a_read_back_other_than_1_fails_after_10_attempts(self):
         for read_back in ("0", "", "The domain/default pair does not exist"):
             with self.subTest(read_back=read_back):
+                self.calls.unlink(missing_ok=True)
                 p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }', read_back)
                 self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+                self.assertIn(f"failed with {read_back}", p.stdout)
+                self.assertEqual(len(self.calls_of(self.WRITE)), 10)
+                self.assertEqual(len(self.calls_of(self.READ)), 10)
+                self.assertEqual(len(self.calls_of("sleep 2")), 9)
+                self.assertIn(f"never read back 1 in UDID1: 10 attempts (write, then read back), 2 s apart; "
+                              f"last value: '{read_back}'", p.stderr)
 
     def test_the_app_must_report_true(self):
         for log, verdict, status in (
