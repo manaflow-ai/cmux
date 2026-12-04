@@ -73,6 +73,8 @@ public enum DevSwitches {
         DevSwitch("billing.enabled", title: "Billing", default: "off", [
             "off": "Off (as v1 ships)", "on": "On (plans and StoreKit)",
         ]),
+        // The Feed tab, its routes and its loads (FeedGate): hidden by default; release builds ignore the switch.
+        FeedGate.devSwitch,
     ]
 
     public static let keyPrefix = "devswitch."
