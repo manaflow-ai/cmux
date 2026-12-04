@@ -96,7 +96,38 @@ done
 # restored afterwards; host builds and tests use stock nix. A run killed before
 # that restore (a CI step timeout) leaves the patched lock: put it back first.
 bash "$rust_dir/scripts/restore-ios-patch-lock.sh"
-cargo fetch --locked
+# A fleet Mac's cargo goes out through one github-egress forward (~/.cargo/config.toml [http] proxy, pinned by
+# cmuxterm-hq build-fleet/github-egress/mini-rollout.sh), and those forwards drop: the reselect agent moves the pin
+# only after two 5-minute misses, and a running cargo keeps the proxy it started with, so retries alone fail. The
+# matrix nightly lost its phone cells twice on 2026-12-04 that way (cmux13, runs 47297936974 and 47326891246, each
+# a few seconds before the reselect re-pinned). Use the pinned forward if it reaches index.crates.io, else the
+# first one of ~/.config/github-egress/forwards that does; never direct. No forwards file (a laptop, a hosted
+# runner) or a caller's CARGO_HTTP_PROXY: nothing changes.
+picked_crates_proxy=0
+pick_crates_proxy() {
+  local forwards="${GITHUB_EGRESS_FORWARDS:-$HOME/.config/github-egress/forwards}" pinned p
+  [[ "$picked_crates_proxy" == 1 ]] && unset CARGO_HTTP_PROXY && picked_crates_proxy=0
+  [[ -z "${CARGO_HTTP_PROXY:-}" && -f "$forwards" ]] || return 0
+  pinned="$(awk '/^\[/{s=($0=="[http]")} s && /^[ \t]*proxy[ \t]*=/{sub(/^[^=]*=[ \t]*/,""); sub(/[ \t]*#.*$/,""); gsub(/"/,""); print; exit}' \
+    "${CARGO_HOME:-$HOME/.cargo}/config.toml" 2>/dev/null)" || pinned=""
+  for p in $pinned $(cat "$forwards"); do
+    if curl -fsS -o /dev/null -m 15 -x "$p" https://index.crates.io/config.json 2>/dev/null; then
+      if [[ "$p" != "$pinned" ]]; then
+        echo "cargo: ${pinned:-no pinned proxy} does not reach index.crates.io; fetching through $p" >&2
+        export CARGO_HTTP_PROXY="$p"
+        picked_crates_proxy=1
+      fi
+      return 0
+    fi
+  done
+  echo "warning: no github-egress forward reached index.crates.io; cargo keeps ${pinned:-its own proxy}" >&2
+}
+pick_crates_proxy
+# A forward can still drop mid-fetch: pick again and fetch once more (what was downloaded stays).
+if ! cargo fetch --locked; then
+  pick_crates_proxy
+  cargo fetch --locked
+fi
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 # No builder path in the library: panic and log locations name the crates
 # registry and this checkout by fixed prefixes, so the same source gives the same
