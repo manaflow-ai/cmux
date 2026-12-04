@@ -252,3 +252,17 @@ fn under_previous_neighbor_a_zoomed_close_enters_the_rest_of_its_screen() {
     assert_eq!(focused(&state), Some("d"), "the close left the zoomed pane's screen");
 }
 
+/// The same hidden panes in another order are the same topology: the state is settled on it.
+#[test]
+fn the_same_hidden_panes_in_another_order_are_settled() {
+    let mut state = walked(&WALK);
+    show(&mut state, layout("w", &["a", "b", "c", "d"], Some("c")));
+    let reordered: Topology =
+        serde_json::from_value(json!({"workspace": "w", "panes": [pane("c")],
+        "screens": [[{"id": "col-c", "panes": ["c"]}]], "hidden": [["d", "a", "b"]]}))
+        .unwrap();
+    assert_eq!(reordered, layout("w", &["a", "b", "c", "d"], Some("c")));
+    let (changed, effects) = show(&mut state, reordered);
+    assert!(!changed, "another order of the hidden panes is a change: {effects:?}");
+}
+

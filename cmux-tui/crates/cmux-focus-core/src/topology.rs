@@ -90,7 +90,9 @@ pub struct Topology {
     /// `panes`, and it is never a focus target. The focus history keeps it,
     /// and a close on a zoomed screen picks on that screen
     /// (plans/cmux-next/close-focus.md, "Zoom"). The C topology sends
-    /// a screen's hidden panes as a column flagged `reserved = 1`.
+    /// a screen's hidden panes as a column flagged `reserved = 1`. Canonical
+    /// (`hiding`): each screen's ids sorted, no trailing empty screen, so the
+    /// order the app sends does not change the value.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden: Vec<Vec<String>>,
     /// Pane id -> index in `panes`; tab id -> (pane index, tab index).
@@ -153,8 +155,13 @@ impl Topology {
     }
 
     /// This topology with `hidden` (per screen) as the panes that exist and
-    /// are not shown; none hidden is empty (no screen listed).
+    /// are not shown, in the canonical form: each screen's ids sorted and
+    /// listed once, no trailing empty screen (none hidden: empty).
     pub fn hiding(mut self, mut hidden: Vec<Vec<String>>) -> Topology {
+        for ids in &mut hidden {
+            ids.sort_unstable();
+            ids.dedup();
+        }
         while hidden.last().is_some_and(Vec::is_empty) {
             hidden.pop();
         }

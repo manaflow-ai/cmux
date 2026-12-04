@@ -345,6 +345,16 @@ fn a_zoom_that_moves_to_another_pane_keeps_the_focus_on_its_screen() {
     assert_eq!(handle.focused(), Some("c"), "the close left the zoomed pane's screen");
 }
 
+/// The same hidden panes in another order are the same topology: the reply says nothing changed.
+#[test]
+fn the_same_hidden_panes_in_another_order_change_nothing() {
+    let handle = Handle::walked(&WALK);
+    zoomed("c", &["a", "b", "d"]).send_to(handle.0);
+    let reordered = zoomed("c", &["d", "a", "b"]);
+    let reply = reordered.send_to(handle.0);
+    assert_eq!((reply.ok, reply.changed), (1, 0), "another order of the hidden panes is a change");
+}
+
 /// A hidden pane is no focus target: FocusPane is ignored, SelectTab is remembered only.
 #[test]
 fn a_hidden_pane_is_not_a_focus_target() {
