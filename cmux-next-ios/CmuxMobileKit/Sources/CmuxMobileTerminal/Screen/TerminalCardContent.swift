@@ -33,6 +33,17 @@ public enum TerminalCardContent: Equatable, Sendable {
         return hasSnapshot ? .savedFrame : .placeholder
     }
 
+    /// A frozen preview's choice (the quick slide's dock): the page's own frame wherever there is
+    /// one, over the Mac's screen as text; a started page that is connecting shows its frame too.
+    /// Without a frame, the same choice as the grid's.
+    public func preferringFrame(hasSnapshot: Bool, started: Bool) -> Self {
+        guard hasSnapshot else { return self }
+        switch self {
+        case .screenText, .connecting: return started ? .snapshot : .savedFrame
+        case .snapshot, .savedFrame, .placeholder: return self == .placeholder ? (started ? .snapshot : .savedFrame) : self
+        }
+    }
+
     /// Whether the card stands for the terminal's screen now.
     public var isCurrent: Bool {
         switch self {

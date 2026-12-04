@@ -1,0 +1,231 @@
+#if os(iOS)
+import Combine
+import SwiftUI
+
+/// The dock's frozen previews: one still per tab of the active pane, drawn ahead of time from the
+/// tab's own card (`TabsDataSource.card(for:)`, the picture the grid and the swipe's neighbours
+/// show) laid out at the page's full size and scaled into the preview card, so a still is the page
+/// at its real proportions. A slide over the dock then only swaps pictures: nothing is mounted or
+/// drawn while it runs, and no tab shows an empty card because its page was not drawn in time
+/// (Aziz, 2026-12-03: "warmly maintain frozen preview frames of all the tabs in the active pane").
+///
+/// Kept warm: a tab's still is drawn when the tab joins the pane, and again when what its card
+/// shows changes (its `ImageRenderer` publishes) or the tab is left; one still per display frame,
+/// nearest the active tab first, and none while a quick slide, a swipe or a zoom runs (`held`).
+/// A closed tab's still goes with it. The stills share `QuickSlidePreviewBudget.bytes`.
+@MainActor @Observable final class QuickSlidePreviewStore {
+    /// What every still depends on: the page and card sizes, the scale and the appearance.
+    struct Layout: Equatable {
+        var page: CGSize
+        var card: CGSize
+        var scale: CGFloat
+        var dark: Bool
+        var typeSize: DynamicTypeSize
+    }
+
+    /// The stills, by tab. The dock's card reads its tab's.
+    private(set) var stills: [TabsKitTab.ID: UIImage] = [:]
+
+    @ObservationIgnored private var renderers: [TabsKitTab.ID: ImageRenderer<AnyView>] = [:]
+    @ObservationIgnored private var watches: [TabsKitTab.ID: AnyCancellable] = [:]
+    @ObservationIgnored private var tabs: [TabsKitTab.ID: TabsKitTab] = [:]
+    /// The pane's tabs, nearest the active one first: the order stale stills are drawn in.
+    @ObservationIgnored private var order: [TabsKitTab.ID] = []
+    @ObservationIgnored private var stale: Set<TabsKitTab.ID> = []
+    @ObservationIgnored private var make: (@MainActor (TabsKitTab) -> AnyView)?
+    @ObservationIgnored private var layout: Layout?
+    @ObservationIgnored private var drawing = false
+    @ObservationIgnored private var link: CADisplayLink?
+    @ObservationIgnored private var target: LinkTarget?
+    /// Stills drawn since launch (the trace).
+    @ObservationIgnored private(set) var renders = 0
+    /// When each still was last drawn: a tab whose card keeps changing (a streaming chat, a
+    /// terminal printing) is drawn again at most every `minInterval`, not every frame.
+    @ObservationIgnored private var drawnAt: [TabsKitTab.ID: CFTimeInterval] = [:]
+    @ObservationIgnored private var retry: Task<Void, Never>?
+    static let minInterval: CFTimeInterval = 0.5
+    /// Stills that came out one flat colour (the card drew nothing yet: no frame, no picture),
+    /// by tab: never shown (the live card stands in) and drawn again, at most `blankTries` times.
+    @ObservationIgnored private var blanks: [TabsKitTab.ID: Int] = [:]
+    @ObservationIgnored private(set) var blankDraws = 0
+    static let blankTries = 4
+
+    /// A quick slide, a swipe or a zoom runs: no still is drawn in their frames.
+    @ObservationIgnored var held = false {
+        didSet { if held { stopLink() } else { wake() } }
+    }
+
+    /// The pane's tabs as they are now (empty: the dock is off, every still goes). `make` builds a
+    /// tab's card for a still, already sized and with the screen's environment.
+    func sync(_ list: [TabsKitTab], active: TabsKitTab.ID?, layout: Layout, make: @escaping @MainActor (TabsKitTab) -> AnyView) {
+        self.make = make
+        if layout != self.layout {
+            // Another size, scale or appearance: every still is drawn again (kept until then).
+            self.layout = layout
+            renderers.removeAll()
+            watches.removeAll()
+            blanks.removeAll()
+            stale = Set(list.map(\.id))
+        }
+        let ids = Set(list.map(\.id))
+        for id in Array(tabs.keys) where !ids.contains(id) { drop(id) }
+        for tab in list where tabs[tab.id] != tab {
+            // New, or its title, kind or page changed: its card is built again.
+            tabs[tab.id] = tab
+            renderers[tab.id] = nil
+            watches[tab.id] = nil
+            stale.insert(tab.id)
+        }
+        let center = list.firstIndex { $0.id == active } ?? 0
+        order = list.indices.sorted { abs($0 - center) < abs($1 - center) }.map { list[$0].id }
+        wake()
+    }
+
+    /// `id`'s page may show something new (it was just left): its still is drawn again.
+    func refresh(_ id: TabsKitTab.ID) {
+        guard tabs[id] != nil else { return }
+        stale.insert(id)
+        wake()
+    }
+
+    /// The memory the stills take, in bytes.
+    var bytes: Int {
+        stills.values.reduce(0) { total, image in
+            guard let cg = image.cgImage else { return total }
+            return total + cg.bytesPerRow * cg.height
+        }
+    }
+
+    /// `stills: 50 bytes 31.2 MB scale 1.45 drawn 63 stale 0`, for the trace.
+    var summary: String {
+        String(format: "stills %ld bytes %.1f MB scale %.2f drawn %ld stale %ld blank %ld", stills.count,
+               Double(bytes) / 1_048_576, layout?.scale ?? 0, renders, stale.count, blankDraws)
+    }
+
+    private func drop(_ id: TabsKitTab.ID) {
+        tabs[id] = nil
+        renderers[id] = nil
+        watches[id] = nil
+        stale.remove(id)
+        drawnAt[id] = nil
+        blanks[id] = nil
+        if stills[id] != nil { stills[id] = nil }
+    }
+
+    private func wake() {
+        guard link == nil, !held, !stale.isEmpty, make != nil else { return }
+        let target = LinkTarget { [weak self] in self?.step() ?? false }
+        let link = CADisplayLink(target: target, selector: #selector(LinkTarget.frame(_:)))
+        link.add(to: .main, forMode: .common)
+        self.target = target
+        self.link = link
+    }
+
+    private func stopLink() {
+        link?.invalidate()
+        link = nil
+        target = nil
+    }
+
+    /// Draws the next stale still that is due; false when none is (a later one waits for its turn).
+    private func step() -> Bool {
+        let now = CACurrentMediaTime()
+        let due = { (id: TabsKitTab.ID) in now - (self.drawnAt[id] ?? 0) >= Self.minInterval }
+        guard !held, let next = order.first(where: { stale.contains($0) && due($0) }) else {
+            stopLink()
+            if !held, !stale.isEmpty { wakeLater() }
+            return false
+        }
+        draw(next)
+        return true
+    }
+
+    /// Stale stills drawn too recently: the link starts again once the soonest is due.
+    private func wakeLater() {
+        retry?.cancel()
+        // A redraw cadence for still pictures, not synchronization.
+        retry = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(Self.minInterval * 1000)))
+            guard !Task.isCancelled else { return }
+            self?.wake()
+        }
+    }
+
+    private func draw(_ id: TabsKitTab.ID) {
+        stale.remove(id)
+        guard let tab = tabs[id], let make, let layout else { return }
+        let renderer: ImageRenderer<AnyView>
+        if let existing = renderers[id] {
+            renderer = existing
+        } else {
+            renderer = ImageRenderer(content: make(tab))
+            renderer.proposedSize = ProposedViewSize(layout.card)
+            renderer.scale = layout.scale
+            renderer.isOpaque = true
+            renderers[id] = renderer
+            // What the card shows changed (its page's snapshot, the Mac's screen, a chat's last
+            // turn): drawn again on a later frame.
+            watches[id] = renderer.objectWillChange.sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, !self.drawing, self.tabs[id] != nil else { return }
+                    self.stale.insert(id)
+                    self.wake()
+                }
+            }
+        }
+        drawing = true
+        let image = renderer.uiImage
+        drawing = false
+        renders += 1
+        drawnAt[id] = CACurrentMediaTime()
+        guard let image else { return }
+        if Self.isFlat(image) {
+            // Nothing drawn yet: kept off the dock (a flat card read as an empty rect) and tried
+            // again on a later frame, a few times; its card's change redraws it after that.
+            blankDraws += 1
+            let tries = (blanks[id] ?? 0) + 1
+            blanks[id] = tries
+            if tries < Self.blankTries { stale.insert(id) }
+            return
+        }
+        blanks[id] = nil
+        // Converted now, between slides, into the format the screen draws: an `ImageRenderer`
+        // image is converted when first shown, on the main thread, and a slow slide that rests on
+        // each tab showed a new one every few frames (12 tabs: 2 hitches to 14, fleet run ae5a5472).
+        stills[id] = image.preparingForDisplay() ?? image
+    }
+
+    /// Whether `image` is one colour: read point by point (no averaging: a terminal's thin text on
+    /// its dark ground averaged away at 8 by 8 and read as flat) on a 64 by 128 grid, every pixel
+    /// within a few levels of the first.
+    nonisolated static func isFlat(_ image: UIImage) -> Bool {
+        guard let cg = image.cgImage else { return true }
+        let w = 64, h = 128
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        let drawn = px.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                                      bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.interpolationQuality = .none
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return true }
+        let (r, g, b) = (Int(px[0]), Int(px[1]), Int(px[2]))
+        for i in stride(from: 0, to: px.count, by: 4)
+        where abs(Int(px[i]) - r) > 12 || abs(Int(px[i + 1]) - g) > 12 || abs(Int(px[i + 2]) - b) > 12 {
+            return false
+        }
+        return true
+    }
+}
+
+/// A display link's target that holds no strong reference to its owner.
+/// The link stops itself when its step has nothing to do, so a store that went away (its screen
+/// closed while stills were pending: `self?.step()` is nil) leaves no link firing every frame.
+@MainActor private final class LinkTarget: NSObject {
+    let step: @MainActor () -> Bool
+    init(step: @escaping @MainActor () -> Bool) { self.step = step }
+    @objc func frame(_ link: CADisplayLink) { if !step() { link.invalidate() } }
+}
+#endif

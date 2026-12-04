@@ -67,6 +67,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var stripTapTarget: Int?
     /// The quick slide's gesture in flight (`TabsKitQuickSlide`).
     @State private var quickSlide = QuickSlideState()
+    /// The dock's frozen previews of the active pane's tabs, kept warm (`QuickSlidePreviewStore`).
+    @State private var quickPreviews = QuickSlidePreviewStore()
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.displayScale) private var displayScale
     /// The strip rests on the New Tab chip: the active tab stays on screen as it was, under the
     /// chip's menu (Aziz, 2026-12-02: "I prefer it to preserve the current tab").
     @State private var parkedOnNewTab = false
@@ -267,7 +272,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
             // The quick slide over the page: its rail, scrubber, drawer or counter.
             if let quick = quickSlideContext, zoomState.phase == .page, !chrome.editing {
-                QuickSlideLayer(context: quick, entries: stripEntries, activeIndex: stripShownIndex, preview: quickSlidePreview)
+                QuickSlideLayer(context: quick, entries: stripEntries, activeIndex: stripShownIndex, preview: quickSlidePreview,
+                                stills: quick.mode == .dock ? quickPreviews : nil)
                     .allowsHitTesting(!chrome.menuOpen)
             }
 
@@ -321,6 +327,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
             pickFromNewTabMenu(option)
         }
         .onChange(of: overviewVisible) { _, visible in source.overviewVisibilityChanged(visible) }
+        // The dock's stills follow the pane's tabs, and are drawn only between gestures.
+        .onChange(of: quickPreviewPlan, initial: true) { _, plan in syncQuickPreviews(plan) }
+        .onChange(of: quickPreviewsHeld, initial: true) { _, held in quickPreviews.held = held }
         // Leaving the foreground cancels the touches without ending their
         // gestures: a swipe up left part-way would keep the bar untouchable.
         .onChange(of: scenePhase) { _, phase in
@@ -354,6 +363,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // The tab a kind picked in the New Tab menu made: it slides in beside the one it was
             // picked over. Any other tab becoming active just takes the strip off the chip.
             if let from = newTabPickedFrom, old == from, let new { slideIntoNewTab(from: from, to: new) }
+            // The tab just left: its card is retaken and its dock still drawn again from it.
+            if let old, quickPreviewPlan.tabs.contains(where: { $0.id == old }) {
+                source.refreshCardStill(for: old)
+                quickPreviews.refresh(old)
+            }
             if parkedOnNewTab { leaveNewTabPage() }
             // A new browser tab opens with its address field up, as Safari's does.
             if let new, zoomState.phase == .page, source.takeAddressEditingRequest(for: new) { beginEditing() }
@@ -1020,6 +1034,54 @@ struct TabsScreen<Source: TabsDataSource>: View {
         return QuickSlideContext(mode: mode, state: quickSlide, geometry: geometry, onJump: quickJump)
     }
 
+    /// What the dock's stills are drawn from: the pane's tabs (none unless the dock is on), the
+    /// active tab (drawn outward from it) and their layout.
+    private struct QuickPreviewPlan: Equatable {
+        var tabs: [TabsKitTab]
+        var active: TabsKitTab.ID?
+        var layout: QuickSlidePreviewStore.Layout
+    }
+
+    private var quickPreviewPlan: QuickPreviewPlan {
+        let on = showsStrip && theme.metrics.quickSlide == .dock
+        let tabs: [TabsKitTab] = on ? stripEntries.compactMap { if case .tab(let tab) = $0 { tab } else { nil } } : []
+        let card = QuickSlideGeometry.dockCardSize(screen: size)
+        let scale = QuickSlidePreviewBudget.scale(count: tabs.count, card: card, display: displayScale)
+        return QuickPreviewPlan(tabs: tabs, active: activeID,
+                                layout: .init(page: size, card: card, scale: scale, dark: colorScheme == .dark,
+                                              typeSize: dynamicTypeSize))
+    }
+
+    /// No still is drawn while a quick slide, a swipe or a zoom runs, or off the page.
+    private var quickPreviewsHeld: Bool {
+        quickSlide.phase != .idle || chrome.swiping || zoomState.phase != .page || scenePhase != .active
+    }
+
+    private func syncQuickPreviews(_ plan: QuickPreviewPlan) {
+        let page = plan.layout.page, card = plan.layout.card
+        let scheme = colorScheme, typeSize = dynamicTypeSize, theme = theme
+        let source = source
+        quickSlide.previews = quickPreviews
+        quickPreviews.sync(plan.tabs, active: plan.active, layout: plan.layout) { tab in
+            // The page at its full size scaled into the card, as the swipe's neighbours draw it. The
+            // scale is fixed here, not read from a `GeometryReader` (`ScaledContent`): drawn off
+            // screen that way, agent and terminal stills came out one flat colour (fleet run
+            // dc5753fe, 2026-12-03).
+            let scale = page.width > 0 ? card.width / page.width : 1
+            return AnyView(source.card(for: tab)
+                .environment(\.tabsKitCardPageSize, page)
+                .environment(\.tabsKitFrozenPreview, true)
+                .frame(width: page.width, height: page.height, alignment: .top)
+                .scaleEffect(scale, anchor: .topLeading)
+                .frame(width: card.width, height: card.height, alignment: .topLeading)
+                .clipped()
+            .background(Color(uiColor: .systemBackground))
+            .environment(\.colorScheme, scheme)
+            .environment(\.dynamicTypeSize, typeSize)
+            .environment(\.tabsKitTheme, theme))
+        }
+    }
+
     /// A small live preview of a strip entry for the quick slide's callout (nil: New Tab).
     private func quickSlidePreview(_ index: Int) -> AnyView? {
         let entries = stripEntries
@@ -1048,14 +1110,16 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 chrome.swiping = false
             }
         case .newTab where newTabIsPage:
-            // As a roll onto the chip does: the tab on screen stays and the chip's menu opens.
+            // As a roll onto the chip does: the tab on screen stays and the chip's menu opens. Not in
+            // the no-animation transaction: the strip glides to the chip and opens the menu when it
+            // arrives (`PagedTabStrip.toNewTab`).
             withTransaction(t) {
                 stripTapTarget = nil
                 chrome.swipeOffset = 0
                 chrome.swiping = false
-                parkedOnNewTab = true
-                newTabMenuOpen = true
             }
+            parkedOnNewTab = true
+            newTabMenuOpen = true
         case .newTab:
             guard let option = source.newTabOptions.first else { return }
             Task {

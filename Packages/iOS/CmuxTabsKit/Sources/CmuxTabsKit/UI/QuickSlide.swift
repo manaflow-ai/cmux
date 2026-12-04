@@ -45,13 +45,20 @@ let quickSlideSpace = TabsScreenSpace.name
     /// The dock: where its fisheye is centered (spring-animated toward the finger), how open it is
     /// (0 closed into the strip, 1 open), and how far the release's preview has grown into the
     /// page (0 the preview card, 1 the whole screen).
+    /// `dockFocus` is in screen points; the fisheye runs on the track at `dockFocus + dockScroll`.
     var dockFocus: CGFloat = 0
+    /// How far the dock's row is scrolled along its track (0 unless its tabs overflow the screen).
+    var dockScroll: CGFloat = 0
     var dockOpen: CGFloat = 0
     var landProgress: CGFloat = 0
     /// The entry the dock released on.
     var landingTarget: Int?
     /// Frame timing while a scrub or the dock runs (the fleet's 120 Hz evidence).
     let frames = QuickSlideFrameProbe()
+    /// Scrolls the dock while the finger rests at a screen edge (`QuickSlideEdgeScroll`).
+    let edgeScroller = QuickSlideEdgeScroller()
+    /// The dock's frozen previews (their count and memory go in the trace).
+    @ObservationIgnored weak var previews: QuickSlidePreviewStore?
     /// What the last gesture did, for UI tests (the quick slide's accessibility value).
     var trace = "idle"
 
@@ -70,8 +77,34 @@ let quickSlideSpace = TabsScreenSpace.name
     }
 
     func end() {
+        edgeScroller.stop()
         phase = .idle
         hover = nil
+    }
+
+    /// The dock's finger moved to screen `x`: the entry under it, the fisheye's focus on its spring
+    /// (Reduce Motion: at once), and edge scrolling while it rests at a screen edge.
+    func dockFollow(_ x: CGFloat, geometry g: QuickSlideGeometry) {
+        let scroll = dockScroll
+        setHover(g.dockTrack.index(at: x + scroll))
+        let focus = g.dockFisheye.focus(forFinger: x + scroll) - scroll
+        if UIAccessibility.isReduceMotionEnabled {
+            dockFocus = focus
+        } else {
+            withAnimation(.interactiveSpring(response: 0.2, dampingFraction: 0.8)) { dockFocus = focus }
+        }
+        edgeScroller.follow(finger: x, geometry: g, state: self)
+    }
+
+    /// One edge-scroll step: the row moved to `scroll`; the finger, still, is over another entry.
+    fileprivate func edgeScrolled(to scroll: CGFloat, geometry g: QuickSlideGeometry) {
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            dockScroll = scroll
+            dockFocus = g.dockFisheye.focus(forFinger: finger.x + scroll) - scroll
+        }
+        setHover(g.dockTrack.index(at: finger.x + scroll))
     }
 
     func didJump() { jumps += 1 }
@@ -150,6 +183,56 @@ let quickSlideSpace = TabsScreenSpace.name
     }
 }
 
+/// Drives `QuickSlideState.dockScroll` from a display link while the dock's finger rests in an edge
+/// zone (`QuickSlideEdgeScroll`): faster the deeper and the longer it stays, stopping at either end.
+/// Alive only while the finger is in a zone of a row that can scroll that way.
+@MainActor final class QuickSlideEdgeScroller: NSObject {
+    private weak var state: QuickSlideState?
+    private var link: CADisplayLink?
+    private var geometry: QuickSlideGeometry?
+    private var depth: CGFloat = 0
+    /// When the finger entered the zone it is in (the ramp's clock), and the last frame.
+    private var since: CFTimeInterval = 0
+    private var last: CFTimeInterval = 0
+
+    var isScrolling: Bool { link != nil }
+
+    func follow(finger x: CGFloat, geometry g: QuickSlideGeometry, state: QuickSlideState) {
+        self.state = state
+        let d = QuickSlideEdgeScroll.depth(finger: x, width: g.size.width)
+        let scroll = g.dockScroll
+        let room = d < 0 ? state.dockScroll > 0 : state.dockScroll < scroll.maxScroll
+        guard d != 0, scroll.maxScroll > 0, room else { return stop() }
+        if link == nil || (d < 0) != (depth < 0) { since = CACurrentMediaTime() }
+        depth = d
+        geometry = g
+        guard link == nil else { return }
+        last = 0
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+        depth = 0
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        guard let g = geometry, let state, state.phase == .docking else { return stop() }
+        let dt = last > 0 ? min(link.timestamp - last, 0.05) : link.targetTimestamp - link.timestamp
+        last = link.timestamp
+        let v = QuickSlideEdgeScroll.velocity(depth: depth, held: CACurrentMediaTime() - since)
+        let range = g.dockScroll
+        let next = range.clamp(state.dockScroll + v * CGFloat(dt))
+        if next != state.dockScroll { state.edgeScrolled(to: next, geometry: g) }
+        // At the end: nothing more to scroll that way.
+        if next <= 0 || next >= range.maxScroll { stop() }
+    }
+}
+
 /// Where each quick slide sits on the screen (`quickSlideSpace` points).
 struct QuickSlideGeometry: Equatable {
     var size: CGSize
@@ -186,13 +269,26 @@ struct QuickSlideGeometry: Equatable {
 
     static let railWidth: CGFloat = 28
 
-    /// The dock runs across the screen under the bar, 16 points in from each edge.
-    var dockTrack: QuickSlideTrack {
-        QuickSlideTrack(count: count, start: 16, length: max(1, size.width - 32))
+    /// The dock runs across the screen under the bar, 16 points in from each edge; with more tabs
+    /// than fit there at `QuickSlideDockScroll.minCell` each, its track runs on past the screen and
+    /// the row scrolls (`QuickSlideState.dockScroll`; finger at screen `x` is track `x + scroll`).
+    var dockScroll: QuickSlideDockScroll {
+        QuickSlideDockScroll(start: 16, viewport: max(1, size.width - 32), count: count)
     }
 
+    var dockTrack: QuickSlideTrack { dockScroll.track }
+
     var dockFisheye: QuickSlideFisheye {
-        QuickSlideFisheye.make(count: count, start: dockTrack.start, length: dockTrack.length)
+        let scroll = dockScroll
+        return QuickSlideFisheye.make(count: count, start: scroll.start, length: scroll.track.length, viewport: scroll.viewport)
+    }
+
+    /// The preview card's size over the dock (its frozen previews are drawn at this size).
+    var dockCardSize: CGSize { Self.dockCardSize(screen: size) }
+
+    static func dockCardSize(screen size: CGSize) -> CGSize {
+        let w = min(190, size.width * 0.46)
+        return CGSize(width: w, height: (w * min(2.1, size.height / max(1, size.width))).rounded())
     }
 
     /// The dock row's top: just under the strip.
@@ -217,6 +313,8 @@ struct QuickSlideLayer: View {
     var activeIndex: Int
     /// A small live preview of `entries[i]` (nil: New Tab).
     var preview: (Int) -> AnyView?
+    /// The dock's frozen previews, kept warm by the tabs screen (`dock` only).
+    var stills: QuickSlidePreviewStore? = nil
 
     @Environment(\.tabsKitTheme) private var theme
     @GestureState private var railLive = false
@@ -257,7 +355,7 @@ struct QuickSlideLayer: View {
     /// The dock, drawn by `DockStage`: the layer itself reads none of the dock's per-frame values
     /// (focus, open, landing), so a finger move re-evaluates only the stage, never this layer.
     private var dock: some View {
-        DockStage(state: state, geometry: g, entries: entries, activeIndex: activeIndex, preview: preview,
+        DockStage(state: state, geometry: g, entries: entries, activeIndex: activeIndex, preview: preview, stills: stills,
                   reduceMotion: reduceMotion, colors: theme.colors)
     }
 
@@ -267,9 +365,12 @@ struct QuickSlideLayer: View {
         guard let target = state.landingTarget else { return state.end() }
         if entries.indices.contains(target), entries[target].isNewTab {
             // New Tab is a chip with a menu over the tab on screen (paged tabs, 2026-12-02): no page
-            // to grow into. The dock folds back into the strip and the chip's menu opens.
+            // to grow into. The dock folds back into the strip while the strip glides to the chip at
+            // its end (`PagedTabStrip.toNewTab`, the same 240 ms), and the chip's menu opens once the
+            // strip is there (Aziz, 2026-12-03: "nicely (but quickly) transition to the end of the
+            // scroll pages and show the menu, instead of a sudden snap").
             context.onJump(target)
-            withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.86)) {
+            withAnimation(reduceMotion ? .easeOut(duration: 0.15) : PagedTabStrip.toNewTab) {
                 state.dockOpen = 0
             } completion: {
                 state.landingTarget = nil
@@ -586,6 +687,7 @@ private struct DockStage: View {
     var entries: [StripEntry]
     var activeIndex: Int
     var preview: (Int) -> AnyView?
+    var stills: QuickSlidePreviewStore?
     var reduceMotion: Bool
     var colors: TabsKitTheme.Colors
 
@@ -593,8 +695,13 @@ private struct DockStage: View {
         let g = geometry
         let fisheye = g.dockFisheye
         let previewEntry = state.landingTarget ?? state.hover ?? activeIndex
-        // The release shows its tab's page at once (it grows into the page).
+        // The card shows the frozen still of the tab the finger rests on (`settle`), or its live
+        // card where it has none yet; while the finger sweeps on, the last one stays. A
+        // still per tab crossed was a 2-3 MB texture upload and a pop in every frame of a fast
+        // sweep (12 tabs: 11 hitches, fleet run 4fa95662). The release shows its tab's live page
+        // at once (it grows into the page).
         let pageEntry = state.landingTarget ?? settled ?? activeIndex
+        let still = state.landingTarget == nil ? stills?.stills[Self.id(entries, pageEntry)] : nil
         ZStack(alignment: .topLeading) {
             Color.black.opacity(0.22)
                 .frame(width: g.size.width, height: g.size.height)
@@ -604,15 +711,15 @@ private struct DockStage: View {
                       open: state.dockOpen, land: state.landProgress)
                 .allowsHitTesting(false)
             DockRow(fisheye: fisheye, glyphs: entries.map(Self.symbol), activeIndex: activeIndex, hover: state.hover,
-                    top: g.dockTop, width: g.size.width, focus: state.dockFocus, open: state.dockOpen,
+                    top: g.dockTop, width: g.size.width, scroll: state.dockScroll, focus: state.dockFocus, open: state.dockOpen,
                     land: state.landProgress, colors: colors, probe: state.frames)
                 .allowsHitTesting(false)
             DockPreviewCard(entry: previewEntry, pageEntry: pageEntry, count: entries.count, title: Self.title(entries, previewEntry),
                             symbol: entries.indices.contains(previewEntry) ? Self.symbol(entries[previewEntry]) : "plus",
-                            preview: preview, reduceMotion: reduceMotion, colors: colors, probe: state.frames)
+                            still: still, preview: preview, reduceMotion: reduceMotion, colors: colors, probe: state.frames)
                 .equatable()
                 .modifier(DockPreviewPlacement(fisheye: fisheye, entry: previewEntry, top: g.dockTop, size: g.size,
-                                               focus: state.dockFocus, open: state.dockOpen, land: state.landProgress,
+                                               cardSize: g.dockCardSize, scroll: state.dockScroll, focus: state.dockFocus, open: state.dockOpen, land: state.landProgress,
                                                reduceMotion: reduceMotion))
                 .allowsHitTesting(false)
         }
@@ -623,6 +730,10 @@ private struct DockStage: View {
             try? await Task.sleep(for: Self.settle)
             if !Task.isCancelled { settled = previewEntry }
         }
+    }
+
+    static func id(_ entries: [StripEntry], _ i: Int) -> String {
+        entries.indices.contains(i) ? entries[i].id : ""
     }
 
     static func symbol(_ entry: StripEntry) -> String {
@@ -686,6 +797,10 @@ private nonisolated struct DockRow: View, Animatable {
     var hover: Int?
     var top: CGFloat
     var width: CGFloat
+    /// How far the row is scrolled along its track: drawn at track point minus `scroll`. Set per
+    /// display frame by the edge scroll, never animated.
+    var scroll: CGFloat
+    /// The focus in screen points (the track's is `focus + scroll`).
     var focus: CGFloat
     var open: CGFloat
     var land: CGFloat
@@ -703,15 +818,19 @@ private nonisolated struct DockRow: View, Animatable {
         let lift = (1 - open) * -16
         let effective = QuickSlideFisheye(track: fisheye.track, magnification: 1 + (fisheye.magnification - 1) * open,
                                           radius: fisheye.radius)
-        let glyphs = glyphs, hover = hover, activeIndex = activeIndex, focus = focus, top = top, colors = colors
+        let scroll = scroll, width = width
+        let glyphs = glyphs, hover = hover, activeIndex = activeIndex, focus = focus + scroll, top = top, colors = colors
         Canvas(rendersAsynchronously: false) { context, _ in
             var resolved: [String: GraphicsContext.ResolvedImage] = [:]
             // Small tiles first, so the magnified ones draw over their neighbours.
             let order = glyphs.indices.map { ($0, effective.item($0, focus: focus)) }.sorted { $0.1.size < $1.1.size }
             for (i, item) in order {
                 let size = item.size
+                let x = item.center - scroll
+                // Off screen (a scrolled row of many tabs): nothing to draw.
+                guard x + size / 2 >= 0, x - size / 2 <= width else { continue }
                 // Anchored at the shelf's top edge, growing downward (the Dock grows up from its edge).
-                let rect = CGRect(x: item.center - size / 2, y: top + 8 + lift, width: size, height: size)
+                let rect = CGRect(x: x - size / 2, y: top + 8 + lift, width: size, height: size)
                 let shape = Path(roundedRect: rect, cornerRadius: size * 0.28, style: .continuous)
                 let hovered = hover == i
                 context.fill(shape, with: .color(hovered ? colors.accent : colors.label.opacity(0.12)))
@@ -752,6 +871,8 @@ private nonisolated struct DockPreviewCard: View, Equatable {
     var count: Int
     var title: String
     var symbol: String
+    /// The tab's frozen still (`QuickSlidePreviewStore`), drawn in place of its live card.
+    var still: UIImage?
     /// Called only when the page's body runs, which `Equatable` keeps to a change of `pageEntry`.
     var preview: (Int) -> AnyView?
     var reduceMotion: Bool
@@ -760,39 +881,64 @@ private nonisolated struct DockPreviewCard: View, Equatable {
 
     static func == (a: Self, b: Self) -> Bool {
         a.entry == b.entry && a.pageEntry == b.pageEntry && a.count == b.count && a.title == b.title
-            && a.symbol == b.symbol && a.reduceMotion == b.reduceMotion
+            && a.symbol == b.symbol && a.still === b.still && a.reduceMotion == b.reduceMotion
     }
 
     @MainActor var body: some View {
         ZStack(alignment: .bottom) {
-            DockPreviewPage(entry: pageEntry, preview: preview, reduceMotion: reduceMotion, colors: colors, probe: probe)
+            DockPreviewPage(entry: pageEntry, still: still, preview: preview, reduceMotion: reduceMotion, colors: colors, probe: probe)
                 .equatable()
                 // Still on the last tab's page while the finger moves on: dimmed until it settles.
                 .opacity(pageEntry == entry ? 1 : 0.55)
                 .animation(.easeOut(duration: 0.12), value: pageEntry == entry)
-            HStack(spacing: 5) {
-                Image(systemName: symbol).font(.system(size: 12, weight: .semibold))
-                Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text("\(entry + 1) of \(count)").font(.system(size: 11, weight: .medium).monospacedDigit()).opacity(0.7)
-            }
-            .foregroundStyle(colors.label)
-            .padding(.horizontal, 10)
-            .frame(height: 26)
-            .glassEffect(.regular, in: .capsule)
-            .padding(.bottom, 8)
+            DockPreviewLabel(symbol: symbol, title: title, entry: entry, count: count, colors: colors)
+                // Inset from the card's edges by the design system's `space.3` (12 pt) on every side
+                // it is near: it sat on the card's bottom edge with 8 pt below and its ends touching
+                // the card's sides (Aziz, 2026-12-03: "looks too close to the rect").
+                .padding(.horizontal, DockPreviewLabel.inset)
+                .padding(.bottom, DockPreviewLabel.inset)
         }
+    }
+}
+
+/// The preview card's label: the tab's glyph, title and "N of M" in a glass capsule. Its text follows
+/// Dynamic Type up to xxxLarge (the card is 190 points wide: past that the title would be all
+/// ellipsis), and the capsule grows with it rather than clipping at a fixed height.
+private struct DockPreviewLabel: View {
+    var symbol: String
+    var title: String
+    var entry: Int
+    var count: Int
+    var colors: TabsKitTheme.Colors
+
+    /// `space.3` of the design system's 4-point grid.
+    static let inset: CGFloat = 12
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol).font(.footnote.weight(.semibold))
+            Text(title).font(.footnote.weight(.semibold)).lineLimit(1)
+            Text("\(entry + 1) of \(count)").font(.caption2.weight(.medium).monospacedDigit()).opacity(0.7).fixedSize()
+        }
+        .foregroundStyle(colors.label)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .frame(minHeight: 26)
+        .glassEffect(.regular, in: .capsule)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 }
 
 /// The card's live page: mounted again only when `entry` changes (`Equatable`).
 private nonisolated struct DockPreviewPage: View, Equatable {
     var entry: Int
+    var still: UIImage?
     var preview: (Int) -> AnyView?
     var reduceMotion: Bool
     var colors: TabsKitTheme.Colors
     var probe: QuickSlideFrameProbe
 
-    static func == (a: Self, b: Self) -> Bool { a.entry == b.entry && a.reduceMotion == b.reduceMotion }
+    static func == (a: Self, b: Self) -> Bool { a.entry == b.entry && a.still === b.still && a.reduceMotion == b.reduceMotion }
 
     @MainActor var body: some View {
         let _ = probe.count("card")
@@ -802,7 +948,10 @@ private nonisolated struct DockPreviewPage: View, Equatable {
             // the preview and the grown page (fleet run f5525c1e, 2026-12-03).
             Color(uiColor: .systemBackground)
             colors.pageBackground
-            if let page = preview(entry) {
+            if let still {
+                // The page at its full size, drawn ahead into exactly this card's size.
+                Image(uiImage: still).resizable().interpolation(.high)
+            } else if let page = preview(entry) {
                 page
             } else {
                 Image(systemName: "plus").font(.system(size: 34, weight: .regular)).foregroundStyle(colors.label)
@@ -822,6 +971,8 @@ private nonisolated struct DockPreviewPlacement: ViewModifier, Animatable {
     var entry: Int
     var top: CGFloat
     var size: CGSize
+    var cardSize: CGSize
+    var scroll: CGFloat
     var focus: CGFloat
     var open: CGFloat
     var land: CGFloat
@@ -833,9 +984,8 @@ private nonisolated struct DockPreviewPlacement: ViewModifier, Animatable {
     }
 
     @MainActor func body(content: Content) -> some View {
-        let cardW = min(190, size.width * 0.46)
-        let cardH = cardW * min(2.1, size.height / max(1, size.width))
-        let x = fisheye.item(entry, focus: focus).center
+        let cardW = cardSize.width, cardH = cardSize.height
+        let x = fisheye.item(entry, focus: focus + scroll).center - scroll
         let cx = min(max(x, cardW / 2 + 12), size.width - cardW / 2 - 12)
         let card = CGRect(x: cx - cardW / 2, y: top + fisheye.baseTile * fisheye.magnification + 34, width: cardW, height: cardH)
         let full = CGRect(origin: .zero, size: size)

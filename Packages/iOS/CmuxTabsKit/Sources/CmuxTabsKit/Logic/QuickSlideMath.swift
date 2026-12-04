@@ -131,14 +131,17 @@ struct QuickSlideFisheye: Equatable {
     /// The row for `count` entries on a track `length` long: base tiles of at most `maxBase`
     /// points, swelling to at most `maxTile` under the finger, the row spreading by at most
     /// `spread` of the track (so with 40 tabs it still mostly fits on the screen).
-    static func make(count: Int, start: CGFloat, length: CGFloat, maxBase: CGFloat = 34, maxTile: CGFloat = 54,
-                     spread: CGFloat = 0.6) -> QuickSlideFisheye {
+    /// `viewport`: the part of the track on screen at once, when the track is longer than the screen
+    /// (`QuickSlideDockScroll`); the spread is a share of what is on screen. Default: all of it.
+    static func make(count: Int, start: CGFloat, length: CGFloat, viewport: CGFloat? = nil, maxBase: CGFloat = 34,
+                     maxTile: CGFloat = 54, spread: CGFloat = 0.6) -> QuickSlideFisheye {
         let track = QuickSlideTrack(count: count, start: start, length: length)
         let cell = length / CGFloat(max(1, count))
         let base = min(maxBase, cell * 0.82)
-        let radius = min(length, max(2.5 * cell, 64))
+        let seen = min(length, viewport ?? length)
+        let radius = min(seen, max(2.5 * cell, 64))
         let wanted = maxTile / max(1, base)
-        let allowed = 1 + spread * length / max(1, radius)
+        let allowed = 1 + spread * seen / max(1, radius)
         return QuickSlideFisheye(track: track, magnification: max(1, min(wanted, allowed)), radius: radius)
     }
 
@@ -173,6 +176,64 @@ struct QuickSlideFisheye: Equatable {
         if x < low { return low - (low - x) * 0.25 }
         if x > high { return high + (x - high) * 0.25 }
         return x
+    }
+}
+
+/// The dock's row when its tabs do not fit the screen: each entry keeps at least `minCell` points of
+/// track (13 points of tile, wide enough for its glyph), so 50 or 200 tabs make a track longer than
+/// the screen, and `scroll` says how far along it the screen is. Track points are screen points plus
+/// `scroll`; with few tabs the track is the screen and `maxScroll` is 0, as before.
+struct QuickSlideDockScroll: Equatable {
+    /// The screen part of the track: where it starts and how long it is.
+    var start: CGFloat
+    var viewport: CGFloat
+    var count: Int
+
+    static let minCell: CGFloat = 16
+
+    /// The whole track, in track points (its start is the screen start at scroll 0).
+    var track: QuickSlideTrack {
+        QuickSlideTrack(count: count, start: start, length: max(viewport, CGFloat(count) * Self.minCell))
+    }
+
+    var maxScroll: CGFloat { max(0, track.length - viewport) }
+
+    func clamp(_ scroll: CGFloat) -> CGFloat { min(max(scroll, 0), maxScroll) }
+
+    /// The scroll that puts entry `i` in the middle of the screen (as near as the ends allow).
+    func centered(on i: Int) -> CGFloat { clamp(track.center(of: i) - (start + viewport / 2)) }
+}
+
+/// Edge scrolling for the dock (the macOS Dock and Finder's drag at a window edge): a finger held in
+/// the `zone` points at either screen edge scrolls the row on, faster the deeper it is and the longer
+/// it stays, so every tab of a long pane is reachable in one gesture.
+enum QuickSlideEdgeScroll {
+    /// How far in from each screen edge the zone reaches.
+    static let zone: CGFloat = 56
+    /// Points per second at the zone's inner edge and added at the screen's edge, at first.
+    /// (At 16 points a tab: 8 tabs a second at the zone's inner edge, 40 at the screen's edge.)
+    static let slowest: CGFloat = 120
+    static let deeper: CGFloat = 520
+    /// How much faster it gets per second held, up to `longest` seconds.
+    static let ramp: CGFloat = 1.8
+    static let longest: Double = 2
+    static let fastest: CGFloat = 4000
+
+    /// -1...1: how deep the finger at `x` is in the left (negative) or right (positive) zone of a
+    /// screen `width` wide; 0 outside both.
+    static func depth(finger x: CGFloat, width: CGFloat) -> CGFloat {
+        guard width > 2 * zone else { return 0 }
+        if x < zone { return -min(1, (zone - x) / zone) }
+        if x > width - zone { return min(1, (x - (width - zone)) / zone) }
+        return 0
+    }
+
+    /// Points per second (signed like `depth`) after the finger has held in the zone for `held` seconds.
+    static func velocity(depth: CGFloat, held: Double) -> CGFloat {
+        guard depth != 0 else { return 0 }
+        let base = slowest + deeper * abs(depth)
+        let speed = min(fastest, base * (1 + ramp * CGFloat(min(max(held, 0), longest))))
+        return depth < 0 ? -speed : speed
     }
 }
 
@@ -222,5 +283,28 @@ struct QuickSlideFrameStats: Equatable {
             line += " bodies " + bodies.keys.sorted().map { "\($0) \(bodies[$0] ?? 0)" }.joined(separator: " ")
         }
         return line
+    }
+}
+
+/// How sharp the dock's frozen previews are drawn (`QuickSlidePreviewStore`): at the screen's scale
+/// while `count` stills of a `card`-sized preview fit in `bytes`, coarser past that (down to
+/// `floor`), so 50 or 200 tabs cost a bounded amount of memory. A still is 4 bytes a pixel.
+enum QuickSlidePreviewBudget {
+    static let bytes = 24 * 1024 * 1024
+    static let floor: CGFloat = 0.75
+    /// The sharpest a still is drawn: a 190-point card at 2x is already finer than the page it
+    /// shrinks (the page is scaled to under half), and 3x stills were 2.7 MB textures each.
+    static let ceiling: CGFloat = 2
+
+    static func scale(count: Int, card: CGSize, display: CGFloat, bytes: Int = Self.bytes) -> CGFloat {
+        let area = max(1, card.width * card.height) * 4
+        let fit = (CGFloat(bytes) / (CGFloat(max(1, count)) * area)).squareRoot()
+        return min(max(display, 1), ceiling, max(floor, fit))
+    }
+
+    /// The bytes `count` stills take at `scale` (what the budget bounds).
+    static func cost(count: Int, card: CGSize, scale: CGFloat) -> Int {
+        let w = Int((card.width * scale).rounded(.up)), h = Int((card.height * scale).rounded(.up))
+        return count * w * h * 4
     }
 }
