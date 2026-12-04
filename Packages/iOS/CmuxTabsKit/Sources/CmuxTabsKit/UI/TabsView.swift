@@ -1060,6 +1060,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 stripTapTarget = nil
                 chrome.swipeOffset = 0
                 chrome.swiping = false
+                parkedOver = activeID
                 parkedOnNewTab = true
                 newTabMenuOpen = true
             }
