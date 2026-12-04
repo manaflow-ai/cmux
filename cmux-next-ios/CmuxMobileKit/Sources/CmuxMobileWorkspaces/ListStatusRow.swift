@@ -34,7 +34,7 @@ public struct ListStatusRow: View {
                     .font(.footnote)
                     .foregroundStyle(theme.colors.label3.color)
             } else {
-                CmuxSpinner().controlSize(.small)
+                CmuxSpinner(role: state == .reconnecting ? .connecting : .inline).controlSize(.small)
             }
             Text(text)
                 .font(.footnote)

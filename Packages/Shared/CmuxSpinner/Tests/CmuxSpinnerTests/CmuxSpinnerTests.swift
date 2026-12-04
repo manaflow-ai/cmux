@@ -63,7 +63,7 @@ import Testing
             #expect(animation.repeatCount == .infinity)
             #expect(animation.duration > 0 && animation.duration <= CmuxSpinnerPeriod().seconds)
         }
-        // A turning style turns once per period; dots don't turn.
+        // The arc and the classic arc turn once per period; the spokes step; dots and chevron don't turn.
         #expect((running[CmuxSpinnerLayer.turnKey] != nil) == (style == .arc || style == .classic))
         layer.animate(false)
         #expect(!layer.isTurning)
@@ -109,6 +109,24 @@ import Testing
         #expect(head.max()! <= 1)
     }
 
+    /// The spokes step a spoke at a time, a turn a second, clockwise, as UIActivityIndicatorView and
+    /// the list's refresh wheel do: discrete, never a smooth turn.
+    @Test func spokesStepLikeTheSystemWheel() throws {
+        let loop = CmuxSpinnerLayer.loop(style: .spokes, period: CmuxSpinnerPeriod())
+        let step = try #require(loop.first?.2 as? CAKeyframeAnimation)
+        #expect(loop.count == 1 && loop.first?.0 == .spin)
+        #expect(step.keyPath == "transform.rotation.z")
+        #expect(step.calculationMode == .discrete)
+        #expect(step.duration == 1)
+        let values = try #require(step.values as? [CGFloat])
+        #expect(values.count == CmuxSpinnerLayer.spokeCount + 1)
+        #if os(macOS)
+        #expect(values.last == -2 * .pi)
+        #else
+        #expect(values.last == 2 * .pi)
+        #endif
+    }
+
     /// At rest the dots and spokes fall from full ink (a replicator clamps each instance's alpha to
     /// 0...1, so the ramp must start at 1 and go down, or every instance draws the same).
     @Test(arguments: [CmuxSpinnerStyle.dots, .spokes])
@@ -140,19 +158,40 @@ import Testing
 }
 
 @Suite struct CmuxSpinnerStyleTests {
-    @Test func unknownOrMissingIsStandard() {
-        #expect(CmuxSpinnerStyle(switchValue: nil) == .standard)
-        #expect(CmuxSpinnerStyle(switchValue: "nope") == .standard)
-        #expect(CmuxSpinnerStyle(switchValue: "dots") == .dots)
+    /// Each role's style on the phone (the usage rule), and the classic arc for every role on the Mac.
+    @Test func eachRoleHasItsStyle() {
+        #if os(macOS)
+        #expect(CmuxSpinnerRole.allCases.allSatisfy { $0.standard == .classic })
+        #else
+        #expect(CmuxSpinnerRole.page.standard == .spokes)
+        #expect(CmuxSpinnerRole.inline.standard == .spokes)
+        #expect(CmuxSpinnerRole.button.standard == .arc)
+        #expect(CmuxSpinnerRole.thinking.standard == .dots)
+        #expect(CmuxSpinnerRole.connecting.standard == .arc)
+        #endif
     }
 
-    @Test func readsTheSwitchKey() throws {
+    /// `ui.spinner` naming a style wins for every role; `auto`, nothing or an unknown value leaves
+    /// each role to its own switch, and an unknown role value to the role's standard.
+    @Test func resolveOrder() {
+        #expect(CmuxSpinnerStyle.resolve(role: .page, everywhere: "dots", roleValue: "arc") == .dots)
+        #expect(CmuxSpinnerStyle.resolve(role: .page, everywhere: "auto", roleValue: "arc") == .arc)
+        #expect(CmuxSpinnerStyle.resolve(role: .page, everywhere: nil, roleValue: "chevron") == .chevron)
+        #expect(CmuxSpinnerStyle.resolve(role: .thinking, everywhere: "nope", roleValue: nil) == CmuxSpinnerRole.thinking.standard)
+        #expect(CmuxSpinnerStyle.resolve(role: .button, everywhere: nil, roleValue: "nope") == CmuxSpinnerRole.button.standard)
+    }
+
+    @Test func readsTheSwitchKeys() throws {
         let defaults = try #require(UserDefaults(suiteName: "CmuxSpinnerStyleTests"))
         defaults.removePersistentDomain(forName: "CmuxSpinnerStyleTests")
-        #expect(CmuxSpinnerStyle.current(in: defaults) == .standard)
-        defaults.set("chevron", forKey: "devswitch.ui.spinner")
-        #expect(CmuxSpinnerStyle.current(in: defaults) == .chevron)
+        #expect(CmuxSpinnerStyle.current(for: .inline, in: defaults) == CmuxSpinnerRole.inline.standard)
+        defaults.set("chevron", forKey: "devswitch.ui.spinner.inline")
+        #expect(CmuxSpinnerStyle.current(for: .inline, in: defaults) == .chevron)
+        #expect(CmuxSpinnerStyle.current(for: .page, in: defaults) == CmuxSpinnerRole.page.standard)
+        defaults.set("dots", forKey: "devswitch.ui.spinner")
+        #expect(CmuxSpinnerStyle.current(for: .inline, in: defaults) == .dots)
         #expect(CmuxSpinnerStyle.switchKey == "devswitch." + CmuxSpinnerStyle.switchName)
+        #expect(CmuxSpinnerRole.connecting.switchKey == "devswitch.ui.spinner.connecting")
     }
 
     @Test func scaleSides() {

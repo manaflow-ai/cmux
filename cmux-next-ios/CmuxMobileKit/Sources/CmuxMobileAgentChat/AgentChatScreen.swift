@@ -667,7 +667,7 @@ struct AgentChatLoadingState: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            CmuxSpinner()
+            CmuxSpinner(role: .page)
             Text(Self.text(store))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -686,14 +686,17 @@ struct AgentChatConnectionLine: View {
 
     var body: some View {
         if let line = store.connectionLine {
-            Text(verbatim: line)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20)
-                .accessibilityIdentifier("agentChat.connectionLine")
-                .allowsHitTesting(false)
-                .transition(.opacity)
+            HStack(spacing: 6) {
+                CmuxSpinner(.inline, role: store.summary.status == .disconnected ? .connecting : .inline)
+                Text(verbatim: line)
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .accessibilityIdentifier("agentChat.connectionLine")
+            .allowsHitTesting(false)
+            .transition(.opacity)
         }
     }
 }
@@ -721,7 +724,7 @@ struct AgentChatJumpButton: View {
                         .frame(width: metrics.glassButton, height: metrics.glassButton)
                         .overlay(alignment: .topTrailing) {
                             if store.isRunning {
-                                CmuxSpinner(tint: .primary)
+                                CmuxSpinner(tint: .primary, role: .thinking)
                                     .controlSize(.mini)
                                     .frame(width: metrics.workingIndicatorBadge, height: metrics.workingIndicatorBadge)
                                     .background(Color.cmuxMobileBackground, in: .circle)

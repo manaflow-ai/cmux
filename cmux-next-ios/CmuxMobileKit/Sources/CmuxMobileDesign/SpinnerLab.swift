@@ -2,51 +2,44 @@
 import CmuxSpinner
 import SwiftUI
 
-/// The spinner lab (DEBUG): every ``CmuxSpinnerStyle`` at every ``CmuxSpinnerScale`` side, and one
-/// style in the app's places (a terminal attaching, a chat loading, a list's paging footer, a button
-/// waiting), drawn with the same design-system parts those screens use. Settings > Developer >
-/// Switches > Spinner Lab opens it; `-cmux-mobile-spinner-lab sizes|context[:STYLE]` launches into it
-/// for captures (`-cmux-mobile-gallery-appearance light|dark` picks the scheme).
+/// The spinner lab (DEBUG): every ``CmuxSpinnerStyle`` at every ``CmuxSpinnerScale`` side, and each
+/// ``CmuxSpinnerRole`` with its style and the others it could take, side by side. Settings > Developer >
+/// Switches > Spinner Lab opens it; `-cmux-mobile-spinner-lab sizes|roles` launches into it for captures
+/// (`-cmux-mobile-gallery-appearance light|dark` picks the scheme).
 public struct SpinnerLab: View {
-    public enum Page: Hashable, Sendable {
+    public enum Page: Int, Hashable, Sendable {
         /// Every style at every side.
         case sizes
-        /// One style (nil: the `ui.spinner` switch's) in the app's places.
-        case context(CmuxSpinnerStyle?)
+        /// Each role, its style first.
+        case roles
     }
 
     @State private var page: Page
-    @AppStorage(CmuxSpinnerStyle.switchKey) private var switchValue: String = ""
     private let showsPicker: Bool
 
-    public init(page: Page = .sizes, showsPicker: Bool = true) {
+    public init(page: Page = .roles, showsPicker: Bool = true) {
         _page = State(initialValue: page)
         self.showsPicker = showsPicker
     }
 
-    /// The page a launch argument names (`sizes`, `context`, `context:dots`).
+    /// The page a launch argument names (`sizes`, `roles`).
     public static func page(argument: String?) -> Page {
-        guard let argument else { return .sizes }
-        let parts = argument.split(separator: ":").map(String.init)
-        guard parts.first == "context" else { return .sizes }
-        return .context(parts.count > 1 ? CmuxSpinnerStyle(rawValue: parts[1]) : nil)
+        argument == "sizes" ? .sizes : .roles
     }
-
-    private var current: CmuxSpinnerStyle { CmuxSpinnerStyle(switchValue: switchValue) }
 
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 if showsPicker {
-                    Picker(selection: Binding(get: { page == .sizes ? 0 : 1 }, set: { page = $0 == 0 ? .sizes : .context(nil) })) {
-                        Text(verbatim: "Sizes").tag(0)
-                        Text(verbatim: "In context").tag(1)
+                    Picker(selection: $page) {
+                        Text(verbatim: "Roles").tag(Page.roles)
+                        Text(verbatim: "Sizes").tag(Page.sizes)
                     } label: { EmptyView() }
                     .pickerStyle(.segmented)
                 }
                 switch page {
                 case .sizes: sizes
-                case .context(let style): SpinnerLabContexts(style: style ?? current)
+                case .roles: SpinnerLabRoles()
                 }
             }
             .padding(.horizontal, 16)
@@ -69,13 +62,8 @@ public struct SpinnerLab: View {
             }
             ForEach(CmuxSpinnerStyle.allCases, id: \.self) { style in
                 HStack(spacing: 0) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: style.title).font(.subheadline.weight(.semibold))
-                        if style == current {
-                            Text(verbatim: "ui.spinner").font(.caption2.monospaced()).foregroundStyle(.tint)
-                        }
-                    }
-                    .frame(width: 118, alignment: .leading)
+                    Text(verbatim: style.title).font(.subheadline.weight(.semibold))
+                        .frame(width: 118, alignment: .leading)
                     ForEach(CmuxSpinnerScale.allCases, id: \.self) { scale in
                         CmuxSpinner(scale, style: style).frame(maxWidth: .infinity)
                     }
@@ -101,7 +89,78 @@ public struct SpinnerLab: View {
     }
 }
 
-/// The lab as the app's root, for captures: `-cmux-mobile-spinner-lab sizes|context[:STYLE]`,
+/// Each role: what it waits for, its style (the `ui.spinner.<role>` switch's) and two others, each
+/// drawn in the role's usual place.
+struct SpinnerLabRoles: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            ForEach(CmuxSpinnerRole.allCases, id: \.self) { role in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(verbatim: role.title.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        // visible-only: three candidates, fixed
+                        ForEach(Self.candidates(role), id: \.self) { style in
+                            VStack(spacing: 6) {
+                                SpinnerLabSample(role: role, style: style)
+                                    .frame(maxWidth: .infinity, minHeight: 64)
+                                    .background(Color(uiColor: .secondarySystemGroupedBackground),
+                                                in: .rect(cornerRadius: 12, style: .continuous))
+                                Text(verbatim: style == role.standard ? "\(style.title) ✓" : style.title)
+                                    .font(.caption2.weight(style == role.standard ? .semibold : .regular))
+                                    .foregroundStyle(style == role.standard ? .primary : .secondary)
+                            }
+                        }
+                    }
+                }
+                .accessibilityIdentifier("spinnerLab.role.\(role.rawValue)")
+            }
+        }
+    }
+
+    /// The role's style first, then the two others worth weighing there.
+    static func candidates(_ role: CmuxSpinnerRole) -> [CmuxSpinnerStyle] {
+        let others: [CmuxSpinnerStyle] = switch role {
+        case .page, .inline: [.arc, .dots]
+        case .button, .connecting: [.spokes, .dots]
+        case .thinking: [.spokes, .arc]
+        }
+        return [role.standard] + others
+    }
+}
+
+/// One role's usual place, drawn with one style.
+private struct SpinnerLabSample: View {
+    let role: CmuxSpinnerRole
+    let style: CmuxSpinnerStyle
+
+    var body: some View {
+        switch role {
+        case .page:
+            CmuxSpinner(label: Text(verbatim: "Loading…").font(.caption), role: role, style: style)
+        case .inline:
+            HStack(spacing: 6) {
+                CmuxSpinner(.inline, role: role, style: style)
+                Text(verbatim: "Updating…").font(.caption).foregroundStyle(.secondary)
+            }
+        case .button:
+            CmuxSpinner(.inline, tint: CmuxMobileTheme.standard.colors.neutralOnAccent.color, role: role, style: style)
+                .frame(width: 72, height: 36)
+                .background(CmuxMobileTheme.standard.colors.neutralAccent.color, in: .capsule)
+        case .thinking:
+            HStack(spacing: 6) {
+                CmuxSpinner(size: 22, role: role, style: style)
+                Text(verbatim: "Thinking").font(.caption).foregroundStyle(.secondary)
+            }
+        case .connecting:
+            HStack(spacing: 6) {
+                CmuxSpinner(.inline, role: role, style: style)
+                Text(verbatim: "Connecting…").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// The lab as the app's root, for captures: `-cmux-mobile-spinner-lab sizes|roles`,
 /// `-cmux-mobile-gallery-appearance light|dark`.
 public struct SpinnerLabRoot: View {
     public static var isRequested: Bool {
@@ -130,108 +189,4 @@ public struct SpinnerLabRoot: View {
     }
 }
 
-/// One style in the app's places, each drawn with the parts its screen uses.
-struct SpinnerLabContexts: View {
-    let style: CmuxSpinnerStyle
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text(verbatim: style.title).font(.title3.weight(.semibold))
-            place("Terminal attaching") { terminal }
-            place("Chat loading") { chat }
-            place("List paging footer") { footer }
-            place("Button loading") { buttons }
-        }
-    }
-
-    private func place(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(verbatim: title.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-            content()
-        }
-    }
-
-    /// The terminal page before its Mac attaches: the last rows, one quiet line by the composer, and
-    /// the send button waiting on an upload.
-    private var terminal: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: "~/cmux on feat-cmux-next").foregroundStyle(.green.opacity(0.85))
-                Text(verbatim: "$ cargo test -p cmux-terminal").foregroundStyle(.white.opacity(0.9))
-                Text(verbatim: "   Compiling cmux-terminal v0.1.0").foregroundStyle(.white.opacity(0.55))
-            }
-            .font(.system(size: 12, design: .monospaced))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            HStack(spacing: 8) {
-                CmuxSpinner(.inline, tint: .white.opacity(0.6), style: style)
-                Text(verbatim: "Attaching to Studio Mac…").font(.footnote).foregroundStyle(.white.opacity(0.6))
-                Spacer()
-                CmuxSpinner(.inline, tint: .black, style: style)
-                    .frame(width: 32, height: 32)
-                    .background(.white, in: .circle)
-            }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 10)
-        }
-        .background(Color.black, in: .rect(cornerRadius: 14, style: .continuous))
-        .environment(\.colorScheme, .dark)
-    }
-
-    /// An existing chat's history on its way (AgentChatLoadingState): the spinner and what it waits for.
-    private var chat: some View {
-        VStack(spacing: 12) {
-            CmuxSpinner(style: style)
-            Text(verbatim: "Loading this chat from Studio Mac…").font(.subheadline).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 120)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 14, style: .continuous))
-    }
-
-    /// The last rows of a list and its edge reading the next page (PagedList's edge: a small spinner).
-    private var footer: some View {
-        VStack(spacing: 0) {
-            ForEach(["Fix pricing page", "Ship the iOS spinner"], id: \.self) { title in
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: title).font(.body)
-                        Text(verbatim: "Claude · 2 min ago").font(.footnote).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                Divider().padding(.leading, 14)
-            }
-            CmuxSpinner(style: style)
-                .controlSize(.small)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-        }
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 14, style: .continuous))
-    }
-
-    /// A primary capsule waiting (PrimaryCapsule's loading label) and a secondary chip busy beside it.
-    private var buttons: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                Text(verbatim: "Continue").opacity(0)
-                CmuxSpinner(tint: CmuxMobileTheme.standard.colors.neutralOnAccent.color, style: style)
-            }
-            .font(.body.weight(.semibold))
-            .frame(maxWidth: .infinity)
-            .frame(height: 52)
-            .background(CmuxMobileTheme.standard.colors.neutralAccent.color, in: .capsule)
-            HStack(spacing: 8) {
-                CmuxSpinner(.inline, tint: Color(uiColor: .label), style: style)
-                Text(verbatim: "Saving")
-            }
-            .font(.subheadline.weight(.medium))
-            .padding(.horizontal, 16)
-            .frame(height: 40)
-            .background(Color(uiColor: .tertiarySystemFill), in: .capsule)
-        }
-    }
-}
 #endif

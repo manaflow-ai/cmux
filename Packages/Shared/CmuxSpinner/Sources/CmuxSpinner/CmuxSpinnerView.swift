@@ -2,7 +2,7 @@
 public import UIKit
 
 /// The spinner as a UIKit view, in place of `UIActivityIndicatorView`: the arc in the view's
-/// `tintColor` (secondary label ink unless set) and the `ui.spinner` switch's style (or ``style``),
+/// `tintColor` (secondary label ink unless set) and its ``role``'s style (or ``style``),
 /// moving while it is in a window and animating; under Reduce Motion it fades instead of moving. VoiceOver reads it as loading.
 public final class CmuxSpinnerView: UIView {
     private let spinnerLayer = CmuxSpinnerLayer()
@@ -27,15 +27,24 @@ public final class CmuxSpinnerView: UIView {
         didSet { invalidateIntrinsicContentSize() }
     }
 
-    /// The style it draws; nil follows the `ui.spinner` switch, read each time it starts (a SwiftUI
-    /// host sets it from the switch, so there a flip shows at once).
+    /// The style it draws; nil follows its ``role``'s DEV switches, read each time it starts (a SwiftUI
+    /// host sets it from the switches, so there a flip shows at once).
     public var style: CmuxSpinnerStyle? {
         didSet { if style != oldValue { applyStyle() } }
     }
 
-    /// - Parameter side: The spinner's side in points (20 is `UIActivityIndicatorView.medium`).
-    public init(side: CGFloat = 20, style: CmuxSpinnerStyle? = nil) {
+    /// What it waits for, which picks its style when ``style`` is nil.
+    public var role: CmuxSpinnerRole {
+        didSet { if role != oldValue { applyStyle() } }
+    }
+
+    /// - Parameters:
+    ///   - side: The spinner's side in points (20 is `UIActivityIndicatorView.medium`).
+    ///   - role: What it waits for (its style).
+    ///   - style: A fixed style; nil follows the role.
+    public init(side: CGFloat = 20, role: CmuxSpinnerRole = .inline, style: CmuxSpinnerStyle? = nil) {
         self.side = side
+        self.role = role
         self.style = style
         super.init(frame: CGRect(x: 0, y: 0, width: side, height: side))
         isUserInteractionEnabled = false
@@ -101,7 +110,7 @@ public final class CmuxSpinnerView: UIView {
     }
 
     private func applyStyle() {
-        spinnerLayer.spinnerStyle = style ?? .current()
+        spinnerLayer.spinnerStyle = style ?? .current(for: role)
     }
 
     private func update() {
@@ -145,15 +154,23 @@ public final class CmuxSpinnerView: NSView {
         didSet { invalidateIntrinsicContentSize() }
     }
 
-    /// The style it draws; nil follows the `ui.spinner` switch, read each time it starts (a SwiftUI
-    /// host sets it from the switch, so there a flip shows at once).
+    /// The style it draws; nil follows its ``role`` (on the Mac, the classic arc).
     public var style: CmuxSpinnerStyle? {
         didSet { if style != oldValue { applyStyle() } }
     }
 
-    /// - Parameter side: The spinner's side in points (16 is a small `NSProgressIndicator`).
-    public init(side: CGFloat = 16, style: CmuxSpinnerStyle? = nil) {
+    /// What it waits for, which picks its style when ``style`` is nil.
+    public var role: CmuxSpinnerRole {
+        didSet { if role != oldValue { applyStyle() } }
+    }
+
+    /// - Parameters:
+    ///   - side: The spinner's side in points (16 is a small `NSProgressIndicator`).
+    ///   - role: What it waits for (its style).
+    ///   - style: A fixed style; nil follows the role.
+    public init(side: CGFloat = 16, role: CmuxSpinnerRole = .inline, style: CmuxSpinnerStyle? = nil) {
         self.side = side
+        self.role = role
         self.style = style
         super.init(frame: NSRect(x: 0, y: 0, width: side, height: side))
         wantsLayer = true
@@ -211,7 +228,7 @@ public final class CmuxSpinnerView: NSView {
     }
 
     private func applyStyle() {
-        spinnerLayer.spinnerStyle = style ?? .current()
+        spinnerLayer.spinnerStyle = style ?? .current(for: role)
     }
 
     private func update() {

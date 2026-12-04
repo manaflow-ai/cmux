@@ -146,7 +146,7 @@ public struct MobilePlansView: View {
                 .accessibilityIdentifier("BillingOffersUnavailable")
             } else {
                 Section {
-                    CmuxSpinner(.small)
+                    CmuxSpinner(.small, role: .page)
                         .frame(maxWidth: .infinity)
                 }
                 .accessibilityIdentifier("BillingOffersLoading")

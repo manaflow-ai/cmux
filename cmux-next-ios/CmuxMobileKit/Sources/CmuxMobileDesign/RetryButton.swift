@@ -57,7 +57,7 @@ public struct RetryButton: View {
                 .opacity(isRetrying ? 0 : 1)
                 .overlay {
                     if isRetrying {
-                        CmuxSpinner(tint: Color(uiColor: .label))
+                        CmuxSpinner(tint: Color(uiColor: .label), role: .button)
                             .controlSize(.small)
                             .transition(.opacity.combined(with: .scale(scale: 0.6)))
                             .accessibilityHidden(true)

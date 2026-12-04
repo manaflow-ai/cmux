@@ -35,6 +35,9 @@ struct TerminalComposer: View {
                 // The connection's one quiet line, after 10 s of an outage; the
                 // page keeps its last frame meanwhile (no pill over it).
                 HStack(spacing: 6) {
+                    if model.connectionState.isReaching {
+                        CmuxSpinner(.inline, role: .connecting)
+                    }
                     Text(verbatim: line)
                     if let retry = model.reconnect {
                         Text(verbatim: "·").accessibilityHidden(true)
@@ -210,7 +213,7 @@ struct TerminalComposer: View {
         } label: {
             ZStack {
                 if model.isUploading {
-                    CmuxSpinner(tint: Color.cmuxMobileOnAccent).controlSize(.small)
+                    CmuxSpinner(tint: Color.cmuxMobileOnAccent, role: .button).controlSize(.small)
                 } else {
                     Image(systemName: failed ? "exclamationmark" : "arrow.up")
                         .font(.system(size: 15, weight: .bold))

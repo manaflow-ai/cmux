@@ -191,18 +191,16 @@ public final class CmuxSpinnerLayer: CALayer {
             let length = side * Self.spokeLength
             replicator.frame = local
             replicator.instanceCount = Self.spokeCount
+            // The first spoke (the head, full ink) points to the top of the screen; each next one
+            // sits a step counterclockwise, fainter: the trail behind a head that steps clockwise.
             #if os(macOS)
-            let step = -2 * CGFloat.pi / CGFloat(Self.spokeCount)
-            #else
             let step = 2 * CGFloat.pi / CGFloat(Self.spokeCount)
+            let y = side - length
+            #else
+            let step = -2 * CGFloat.pi / CGFloat(Self.spokeCount)
+            let y: CGFloat = 0
             #endif
             replicator.instanceTransform = CATransform3DMakeRotation(step, 0, 0, 1)
-            // The first spoke points to the top of the screen (y-down on iOS, y-up on macOS).
-            #if os(macOS)
-            let y = side - w / 2 - length
-            #else
-            let y = w / 2
-            #endif
             spoke.frame = CGRect(x: (side - w) / 2, y: y, width: w, height: length)
             spoke.path = CGPath(roundedRect: CGRect(x: 0, y: 0, width: w, height: length),
                                 cornerWidth: w / 2, cornerHeight: w / 2, transform: nil)
@@ -216,9 +214,10 @@ public final class CmuxSpinnerLayer: CALayer {
     static let trackOpacity: CGFloat = 0.16
     /// The dots' gap, in dot widths.
     static let dotGapRatio: CGFloat = 0.75
-    /// Spokes round the circle, and each spoke's length as a share of the side.
+    /// Spokes round the circle, and each spoke's length as a share of the side (ListRefreshIndicator's
+    /// wheel: 8 ticks from 20% to 44% of the side, round-capped).
     static let spokeCount = 8
-    static let spokeLength: CGFloat = 0.28
+    static let spokeLength: CGFloat = 0.36
 
     struct Geometry: Equatable {
         /// Stroke width (classic, arc, chevron) or spoke width.
@@ -234,7 +233,7 @@ public final class CmuxSpinnerLayer: CALayer {
         case .arc: Geometry(line: max(1.25, side / 11), dot: 0)
         case .chevron: Geometry(line: max(1.2, side / 13), dot: 0)
         case .dots: Geometry(line: 0, dot: max(2.5, side * 0.2))
-        case .spokes: Geometry(line: max(1.5, side * 0.09), dot: 0)
+        case .spokes: Geometry(line: max(1.5, side * 0.123), dot: 0)
         }
     }
 
@@ -313,7 +312,7 @@ public final class CmuxSpinnerLayer: CALayer {
             guard let layer else { continue }
             add(animation, to: layer, key: key, cycle: animation.duration * (animation.autoreverses ? 2 : 1), now: now)
         }
-        if let replicator = parts.replicator {
+        if spinnerStyle == .dots, let replicator = parts.replicator {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             replicator.instanceDelay = Self.instanceDelay(style: spinnerStyle, period: period)
@@ -386,14 +385,20 @@ public final class CmuxSpinnerLayer: CALayer {
             group.isRemovedOnCompletion = false
             return [(.instance, "cmux.spinner.dots", group)]
         case .spokes:
-            // Each spoke lights and fades over one period; the next lights 1/8 period later, clockwise.
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 1
-            fade.toValue = 0.18
-            fade.duration = seconds
-            fade.repeatCount = .infinity
-            fade.isRemovedOnCompletion = false
-            return [(.instance, "cmux.spinner.spokes", fade)]
+            // The wheel, its head darkest, steps one spoke clockwise at a time, a turn a second (half
+            // the period), as UIActivityIndicatorView and the list's refresh wheel do.
+            #if os(macOS)
+            let sign: CGFloat = -1
+            #else
+            let sign: CGFloat = 1
+            #endif
+            let step = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+            step.values = (0 ... spokeCount).map { sign * CGFloat($0) / CGFloat(spokeCount) * 2 * .pi }
+            step.calculationMode = .discrete
+            step.duration = seconds / 2
+            step.repeatCount = .infinity
+            step.isRemovedOnCompletion = false
+            return [(.spin, "cmux.spinner.spokes", step)]
         }
     }
 
@@ -401,7 +406,6 @@ public final class CmuxSpinnerLayer: CALayer {
     static func instanceDelay(style: CmuxSpinnerStyle, period: CmuxSpinnerPeriod) -> CFTimeInterval {
         switch style {
         case .dots: period.seconds * 0.7 / 6
-        case .spokes: period.seconds / CFTimeInterval(spokeCount)
         default: 0
         }
     }
@@ -452,7 +456,8 @@ public final class CmuxSpinnerLayer: CALayer {
         var alphaOffset: Float = 0
     }
 
-    /// Each style at rest: a part arc, the dots and spokes in a falling ramp of ink.
+    /// Each style at rest: a part arc, the dots and spokes in a falling ramp of ink (the spokes' is
+    /// the wheel itself, which keeps it while it steps).
     static func rest(style: CmuxSpinnerStyle) -> Rest {
         switch style {
         case .classic: Rest(start: 0, end: arcLength)
@@ -461,7 +466,7 @@ public final class CmuxSpinnerLayer: CALayer {
         // A replicator's alpha offset adds to each later instance's alpha, clamped to 0...1: the
         // first instance is full ink and the rest fall from it.
         case .dots: Rest(instanceOpacity: 1, alphaOffset: -0.3)
-        case .spokes: Rest(instanceOpacity: 1, alphaOffset: -0.82 / Float(spokeCount - 1))
+        case .spokes: Rest(instanceOpacity: 1, alphaOffset: -0.12)
         }
     }
 

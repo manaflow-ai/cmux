@@ -36,10 +36,11 @@ struct CmuxSpinnerStill: View {
             case .spokes:
                 // visible-only: eight spokes, fixed
                 ForEach(0..<CmuxSpinnerLayer.spokeCount, id: \.self) { i in
+                    // The head at the top, each next spoke a step counterclockwise and fainter.
                     Capsule().fill(ink)
                         .frame(width: g.line, height: side * CmuxSpinnerLayer.spokeLength)
-                        .offset(y: -(side / 2 - g.line / 2 - side * CmuxSpinnerLayer.spokeLength / 2))
-                        .rotationEffect(.degrees(Double(i) * 360 / Double(CmuxSpinnerLayer.spokeCount)))
+                        .offset(y: -(side / 2 - side * CmuxSpinnerLayer.spokeLength / 2))
+                        .rotationEffect(.degrees(-Double(i) * 360 / Double(CmuxSpinnerLayer.spokeCount)))
                         .opacity(Double(rest.instanceOpacity * max(0, min(1, 1 + Float(i) * rest.alphaOffset))))
                 }
             }

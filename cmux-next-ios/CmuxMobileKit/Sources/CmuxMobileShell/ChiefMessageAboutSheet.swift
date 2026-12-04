@@ -61,7 +61,7 @@ struct ChiefMessageAboutSheet: View {
                 }
             }
         }
-        .overlay { if sending { CmuxSpinner().controlSize(.large) } }
+        .overlay { if sending { CmuxSpinner(role: .page).controlSize(.large) } }
         .interactiveDismissDisabled(sending)
         .presentationDetents([.medium, .large])
         .onAppear { focused = true }
