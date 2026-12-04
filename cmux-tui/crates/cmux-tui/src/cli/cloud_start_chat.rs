@@ -2490,7 +2490,8 @@ fn wait_turn(
             if slice == 0 {
                 return wait_timeout(request, machine_id, session, Some(baseline), answer);
             }
-            let poll = format!("{GUEST_PRELUDE}{}", turn_wait_script(session, slice, seen, baseline));
+            let poll =
+                format!("{GUEST_PRELUDE}{}", turn_wait_script(session, slice, seen, baseline));
             match exec(runner, machine_id, &poll) {
                 Ok(stdout) => sections(&stdout),
                 Err(error)
@@ -2654,7 +2655,8 @@ fn sent_turn_wait_script(session: &str) -> String {
 /// ([`turn_wait_script`]): `@@started` then says `seen` and `@@startedexit` 0, as a start wait that resolved.
 fn start_then_end_script(session: &str, first: &str, after: Option<u64>) -> String {
     let sid = shell_quote(session);
-    let wait_start = format!("o=$(\"$c\" acp wait {sid} --timeout {first} --until running 2>/dev/null)");
+    let wait_start =
+        format!("o=$(\"$c\" acp wait {sid} --timeout {first} --until running 2>/dev/null)");
     let wait_start = match after {
         // Any `seq` past `after` in the newest turn (its own is one of them): a nested one only makes this read
         // skip the start wait, and the read after it waits again.

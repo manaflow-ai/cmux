@@ -246,7 +246,11 @@ fn a_wait_for_the_start_is_known_by_what_it_printed_or_its_timeout() {
 /// and whose `acp wait --until running` blocks `start_wait_s` seconds before it times out (exit 3), as the
 /// machine's does when no turn starts. Answers the stand-in's log of its calls, the stdout and the wall time.
 #[cfg(unix)]
-fn run_wait_read(script: &str, newest: Option<u64>, start_wait_s: u64) -> (String, String, Duration) {
+fn run_wait_read(
+    script: &str,
+    newest: Option<u64>,
+    start_wait_s: u64,
+) -> (String, String, Duration) {
     use std::os::unix::fs::PermissionsExt as _;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().display().to_string();
