@@ -503,8 +503,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         } else {
             BenchSpans.measure("switch.view") { _ = view.show(content?.view, tab: key) }
         }
-        // Strip and content in one transaction (L4): after the show, the cell waits for the hold that the show took.
-        if view.stripView.window != nil { BenchSpans.measure("switch.strip") { view.stripView.syncFromModel(contentWaits: content.map { view.paintHold.waits(for: $0.view) } == true) } }
+        if view.stripView.window != nil { BenchSpans.measure("switch.strip") { view.stripView.syncFromModel(contentWaits: content.map { view.paintHold.waits(for: $0.view) } == true) } } // L4: the cell waits for the show's hold
         DebugTabSwitch.mark(self, "stripSync")
         morph?.run(in: view); showTerminalHistoryLink(in: content) // the morph once the next row is in the pane
         dropGuestTerminal(keeping: key) // after its view left the pane

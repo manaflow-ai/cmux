@@ -34,7 +34,7 @@ public final class AgentPaneNewTabFrame {
     /// WebKit snapshot is pixels). One takes its area's pixels x 4 bytes: a 1200x760 pt area at 2x is 2400 x 1520 x 4 =
     /// 14.6 MB; the worst case, a 6K display at 2x (a 3008x1692 pt window, its pane area about 6016x3300 px), is about
     /// 79 MB, four 318 MB. They go at a memory warning (``dropAll()``, from the spare pool's pressure state), with
-    /// their window (``init()``'s observer of window closes) and at every content change.
+    /// their window (``windowClosed(_:)``) and at every content change.
     static let sizes = 4
 
     /// What a picture was drawn with besides its pane's size, appearance and content: the screen's backing scale (a picture
@@ -59,18 +59,7 @@ public final class AgentPaneNewTabFrame {
         }
     }
 
-    /// Each window's close drops the pictures taken in it.
-    private var windowCloses: (any NSObjectProtocol)?
-
-    public init() {
-        windowCloses = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] note in
-            guard let window = note.object as? NSWindow else { return }
-            let closed = ObjectIdentifier(window)
-            MainActor.assumeIsolated { // main-proof: observer on queue: .main
-                self?.frames.removeAll { $0.window == closed }
-            }
-        }
-    }
+    public init() {}
 
     /// The frame drawn at `size` and `appearance`, with today's content. None for a pane not laid out yet (a zero
     /// size): it has no size to pick a frame by, and the newest frame of any size drew a split pane's page top-left
@@ -144,6 +133,11 @@ public final class AgentPaneNewTabFrame {
     /// Drops every picture: the app's memory level is not normal (the spare pool's pressure state).
     public func dropAll() {
         frames = []
+    }
+
+    /// Drops the pictures taken in `window`, which closes.
+    public func windowClosed(_ window: NSWindow) {
+        frames.removeAll { $0.window == ObjectIdentifier(window) }
     }
 
     /// What one page draws: the chat list and model it last drew, and how many answers it got.
