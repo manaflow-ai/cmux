@@ -109,13 +109,18 @@ function ghScript() {
 # cloud-ts: runs the real gh with a fresh token for the repo, for this one process.
 self_dir=$(cd "$(dirname "$0")" && pwd)
 real=
+rest=
 old_ifs=$IFS
 IFS=:
 for d in $PATH; do
   [ "$d" = "$self_dir" ] && continue
-  if [ -x "$d/gh" ]; then real="$d/gh"; break; fi
+  rest="\${rest:+$rest:}$d"
+  if [ -z "$real" ] && [ -x "$d/gh" ]; then real="$d/gh"; fi
 done
 IFS=$old_ifs
+# What runs next never finds this wrapper again (a gh that is itself a wrapper runs "gh" from PATH).
+PATH=$rest
+export PATH
 if [ -z "$real" ]; then
   echo "cloud-ts: gh is not installed on this machine" >&2
   exit 127
@@ -151,6 +156,20 @@ exec "$real" "$@"
 }
 
 /**
+ * The GitHub git talks to: github.com, or the control plane's own (CLOUD_TS_GITHUB_WEB_URL,
+ * which it passes to its machines when it is not github.com: GitHub Enterprise, or a test's).
+ */
+export function githubOrigin(env: Record<string, string | undefined> = process.env): { origin: string; protocol: string; host: string } {
+  let u: URL;
+  try {
+    u = new URL(env.CLOUD_TS_GITHUB_WEB_URL || "https://github.com");
+  } catch {
+    u = new URL("https://github.com");
+  }
+  return { origin: u.origin, protocol: u.protocol.replace(/:$/, ""), host: u.host.toLowerCase() };
+}
+
+/**
  * Writes the two scripts under `home` and points `env` (this process's environment) at
  * them. Safe to call again. Returns the paths.
  */
@@ -173,8 +192,8 @@ export function installGithubWiring(home: string, env: Record<string, string | u
   const already = Array.from({ length: n }, (_, i) => env[`GIT_CONFIG_VALUE_${i}`]).includes(helper);
   if (!already) {
     for (const [k, v] of [
-      ["credential.https://github.com.helper", helper],
-      ["credential.https://github.com.useHttpPath", "true"],
+      [`credential.${githubOrigin(env).origin}.helper`, helper],
+      [`credential.${githubOrigin(env).origin}.useHttpPath`, "true"],
       ["credential.helper", `${helper} --hosts`],
     ] as const) {
       env[`GIT_CONFIG_KEY_${n}`] = k;
@@ -281,7 +300,8 @@ class GithubExt implements MachineExt {
         .filter(([k, v]) => k && v !== undefined)
         .map(([k, v]) => [k, v!] as const),
     );
-    if (attrs.get("protocol") !== "https" || attrs.get("host") !== "github.com") return "";
+    const gh = githubOrigin();
+    if (attrs.get("protocol") !== gh.protocol || attrs.get("host")?.toLowerCase() !== gh.host) return "";
     const repo = parseRepoPath(attrs.get("path"));
     if (op === "erase") {
       // git says the credential was refused: never hand that one out again.
@@ -310,7 +330,7 @@ class GithubExt implements MachineExt {
   /** git's question for a host other than github.com: the synced account gh has for it. */
   private hostCredential(input: string): string {
     const host = /^host=(.*)$/m.exec(input)?.[1]?.toLowerCase();
-    if (/^protocol=(.*)$/m.exec(input)?.[1] !== "https" || !host || host === "github.com") return "";
+    if (/^protocol=(.*)$/m.exec(input)?.[1] !== "https" || !host || host === githubOrigin().host) return "";
     const list = this.current().filter((a) => a.host === host);
     const a = list.find((x) => x.active) ?? list[0];
     return a ? `username=${a.user}\npassword=${a.token}\n` : "";

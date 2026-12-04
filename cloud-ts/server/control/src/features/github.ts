@@ -575,7 +575,10 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
       const t = d.threadId ? ctx.control.getThread(d.threadId) : undefined;
       if (t) {
         const res = await setLogin(t.sessionId, r.access_token);
-        if (t.machineId) ctx.sendToMachine(t.machineId, { op: "ext", ns: GITHUB_NS, type: "forget", body: { sessionId: t.sessionId } });
+        if (t.machineId && !res.rejected) {
+          ctx.sendToMachine(t.machineId, { op: "ext", ns: GITHUB_NS, type: "forget", body: { sessionId: t.sessionId, keepAccounts: true } });
+          pushAccounts(t.sessionId, t.machineId);
+        }
         d.user = res.user;
         d.state = res.rejected ? "denied" : "done";
       } else {
@@ -814,6 +817,9 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
     },
 
     routes: () => routes,
+
+    // A GitHub other than github.com (Enterprise, or a test's): the machine's git helper answers for it.
+    machineEnv: (): Record<string, string> => (cfg && cfg.web !== "https://github.com" ? { CLOUD_TS_GITHUB_WEB_URL: cfg.web } : {}),
 
     async beforeSessionStart({ thread, machine, req }) {
       const g = (req as CreateThreadRequest & GithubThreadOptions).github;

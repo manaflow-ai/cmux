@@ -1,11 +1,20 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { API, ENV, MIN, PKCS1_PEM, WEB, fakeGithub, keys } from "./fake-github.ts";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { API, ENV, MIN, PKCS1_PEM, WEB, fakeGitHost, fakeGithub, keys } from "./fake-github.ts";
+import { git, makeRepo } from "./repo-fixture.ts";
+import { machinesLifecycleFeature } from "../server/control/src/features/machines-lifecycle.ts";
+import { repos } from "../server/control/src/features/repos.ts";
 import type { CreateThreadRequest, MachineInfo, ThreadInfo, ToMachine } from "@cloud-ts/protocol";
 import { githubPaths, installGithubWiring } from "../apps/machine/src/ext/github.ts";
 import { removeDir, tempDir } from "./tmp.ts";
 import {
   GITHUB_NS,
+  type GithubConnectResponse,
+  type GithubDevicePoll,
+  type GithubDeviceStart,
   type GithubMachineStatus,
+  type GithubRepoStatus,
   type GithubReposResponse,
   type GithubStatus,
   type GithubThreadOptions,
@@ -227,6 +236,86 @@ describe("github feature", () => {
     expect(h.sent.at(-1)!.m).toEqual({ op: "ext", ns: GITHUB_NS, type: "accounts", body: { sessionId: t.sessionId, accounts: [{ host: "github.com", user: "octocat", token: "ghp_person", active: true }] } });
   });
 
+  test("every gh account of the computer: the active github.com one is git's login, the machine gets them all, no answer shows a token", async () => {
+    const h = harness();
+    const t = h.thread("acc", { repo: { owner: "elsewhere", name: "mine" } });
+    const accounts = [
+      { host: "github.com", user: "alt", token: "ghp_alt", active: false },
+      { host: "github.com", user: "octocat", token: "ghp_person", active: true },
+      { host: "ghe.example.test", user: "carol", token: "ghp_carol", active: true },
+      { host: "bad host", user: "x", token: "t", active: true }, // dropped: not a host gh would write
+    ];
+    const put = await h.call<GithubThreadStatus>("PUT /v1/github/threads/:id/login", { params: { id: "acc" }, body: { accounts } });
+    expect(put.body).toEqual({
+      githubLogin: "carried",
+      githubUser: "octocat",
+      repo: "elsewhere/mine",
+      source: "login",
+      needs: null,
+      accounts: [
+        { host: "github.com", user: "alt", active: false },
+        { host: "github.com", user: "octocat", active: true },
+        { host: "ghe.example.test", user: "carol", active: true },
+      ],
+    });
+    expect(JSON.stringify(put.body)).not.toContain("ghp_");
+    expect(await h.feature.credentialFor({ teamId: "t1", repo: "elsewhere/mine", sessionId: t.sessionId })).toMatchObject({ token: "ghp_person", source: "login" });
+    expect(h.sent.at(-1)!.m).toEqual({ op: "ext", ns: GITHUB_NS, type: "accounts", body: { sessionId: t.sessionId, accounts: accounts.slice(0, 3) } });
+    // At the start: the accounts leave the request too, and reach the machine.
+    const s2 = h.thread("acc2");
+    const req: CreateThreadRequest & GithubThreadOptions = { agent: "echo", github: { token: "ghp_person", accounts } };
+    await h.feature.beforeSessionStart!({ thread: s2, machine: h.ctx.control.getMachine("m1")!, req }, h.ctx);
+    expect(req.github).toEqual({} as never);
+    expect(h.sent.at(-1)!.m).toMatchObject({ type: "accounts", body: { sessionId: s2.sessionId } });
+    // Forgotten: the machine is told to delete them.
+    await h.call("DELETE /v1/github/threads/:id/login", { params: { id: "acc" } });
+    expect(h.sent.at(-1)!.m).toEqual({ op: "ext", ns: GITHUB_NS, type: "forget", body: { sessionId: t.sessionId } });
+  });
+
+  test("a repo's status for the picker: ready, not granted, not installed, pending approval; Connect for a repo opens the right page", async () => {
+    const h = harness();
+    const st = async (repo: string) => (await h.call<GithubRepoStatus>("GET /v1/github/repos/:owner/:name/status", { params: { owner: repo.split("/")[0]!, name: repo.split("/")[1]! } })).body;
+    expect(await st("acme/app")).toMatchObject({ state: "not_connected" });
+    // A member asked an organization owner: nothing is installed yet, and the team is told it waits on the owner.
+    const c = await h.call<{ state: string }>("POST /v1/github/connect");
+    const req = await h.call<{ result: string }>("GET /v1/github/callback", { url: `http://cloud.test/v1/github/callback?setup_action=request&state=${c.body.state}` });
+    expect(req.body.result).toBe("requested");
+    expect((await h.call<GithubStatus>("GET /v1/github/status")).body.pendingApproval).toBe(true);
+    expect(await st("acme/app")).toMatchObject({ state: "pending_approval" });
+    // The owner approved (GitHub returns with the same state).
+    await h.call("GET /v1/github/callback", { url: `http://cloud.test/v1/github/callback?installation_id=101&setup_action=install&state=${c.body.state}` });
+    expect((await h.call<GithubStatus>("GET /v1/github/status")).body.pendingApproval).toBe(false);
+    expect(await st("acme/app")).toEqual({ repo: "acme/app", state: "ready", source: "app", installationId: 101, url: null });
+    expect(await st("acme/billing")).toEqual({ repo: "acme/billing", state: "not_granted", source: null, installationId: 101, url: `${WEB}/organizations/acme/settings/installations/101` });
+    expect(await st("elsewhere/mine")).toMatchObject({ state: "not_installed", installationId: null });
+    expect((await h.call("GET /v1/github/repos/:owner/:name/status", { params: { owner: "a b", name: "c" } })).status).toBe(400);
+    // Connect for a repo: the owner's installation's configure page, or GitHub's install page.
+    expect((await h.call<GithubConnectResponse>("POST /v1/github/connect", { body: { repo: "github:acme/billing" } })).body).toMatchObject({ kind: "configure", url: `${WEB}/organizations/acme/settings/installations/101` });
+    expect((await h.call<GithubConnectResponse>("POST /v1/github/connect", { body: { repo: "elsewhere/mine" } })).body.url).toStartWith(`${WEB}/apps/cmux-cloud-test/installations/new?state=`);
+    // The machine's refusal names why, for the chat's Connect GitHub card.
+    await expect(h.feature.credentialFor({ teamId: "t1", repo: "acme/billing" })).rejects.toMatchObject({ code: "no_access", detail: "repo_not_granted" });
+    await expect(h.feature.credentialFor({ teamId: "t1", repo: "elsewhere/mine" })).rejects.toMatchObject({ code: "no_access", detail: "owner_not_installed" });
+  });
+
+  test("device sign-in, relayed: the code to type, pending, then the login is carried for the thread", async () => {
+    const h = harness({ ...ENV, CLOUD_TS_GITHUB_APP_CLIENT_ID: "Iv1.client" });
+    expect((await harness().call("POST /v1/github/device", { body: {} })).status).toBe(503); // no client id: not set up
+    const t = h.thread("dev", { repo: { owner: "elsewhere", name: "mine" } });
+    const start = await h.call<GithubDeviceStart>("POST /v1/github/device", { body: { threadId: "dev" } });
+    expect(start.body).toMatchObject({ userCode: "WDJB-MJHT", verificationUri: `${WEB}/login/device`, expiresIn: 900, interval: 5 });
+    const poll = () => h.call<GithubDevicePoll>("GET /v1/github/device/:pollId", { params: { pollId: start.body.pollId } });
+    expect((await poll()).body).toEqual({ state: "pending" });
+    const polls = h.gh.count("POST /login/oauth/access_token");
+    expect((await poll()).body).toEqual({ state: "pending" }); // within the interval: GitHub is not asked
+    expect(h.gh.count("POST /login/oauth/access_token")).toBe(polls);
+    h.gh.device.state = "approved";
+    h.advance(5_000);
+    expect((await poll()).body).toEqual({ state: "done", user: "octocat" });
+    expect((await h.call<GithubThreadStatus>("GET /v1/github/threads/:id", { params: { id: "dev" } })).body).toMatchObject({ githubLogin: "carried", githubUser: "octocat", source: "login" });
+    expect(h.sent.at(-1)!.m).toMatchObject({ type: "accounts", body: { sessionId: t.sessionId } });
+    expect((await h.call("GET /v1/github/device/:pollId", { params: { pollId: start.body.pollId }, team: "t2" })).status).toBe(404);
+  });
+
   test("beforeSessionStart: the env contract, and the token leaves the request", async () => {
     const h = harness();
     await h.connect(101);
@@ -335,7 +424,8 @@ describe("github on the machine", () => {
     const r = await app.control.exec(thread.machineId!, ["/bin/sh", "-c", `${ISOLATE} ${script}`]);
     return { ...r, out: r.stdout.trim() };
   };
-  const fill = (repo: string, pre = "") => sh(`${pre} printf 'protocol=https\\nhost=github.com\\npath=${repo}.git\\n\\n' | git credential fill`);
+  // The control plane's GitHub is the fake's (WEB), which it passes to its machines.
+  const fill = (repo: string, pre = "") => sh(`${pre} printf 'protocol=https\\nhost=${new URL(WEB).host}\\npath=${repo}.git\\n\\n' | git credential fill`);
   const password = (stdout: string) => /^password=(.*)$/m.exec(stdout)?.[1];
 
   beforeAll(async () => {
@@ -377,7 +467,7 @@ describe("github on the machine", () => {
     const s = await app.control.ctx.requestMachine<GithubMachineStatus>(thread.machineId!, GITHUB_NS, "status");
     expect(s.installed).toBe(true);
     expect((await sh('echo "$PATH"')).out.startsWith(`${s.binDir}:`)).toBe(true);
-    expect((await sh("git config --get-all credential.https://github.com.helper")).out).toBe(`${s.binDir}/git-credential-cloud-ts`);
+    expect((await sh(`git config --get-all credential.${WEB}.helper`)).out).toBe(`${s.binDir}/git-credential-cloud-ts`);
   });
 
   test("git gets an App token for the repo it asks about, with no session", async () => {
@@ -433,4 +523,186 @@ describe("github on the machine", () => {
     expect(r).toEqual({ githubLogin: "not_carried", githubUser: null, repo: "acme/app", source: "app", needs: null });
     expect(password((await fill("acme/app", pre)).stdout)).toStartWith("ghs_101_app_");
   });
+});
+
+// ---------- the person's gh accounts and a private git host, on a local machine ----------
+
+describe("gh accounts and git through the helper, on the machine", () => {
+  const dataDir = tempDir("gh-acc");
+  const hostRoot = tempDir("gh-host");
+  const gh = fakeGithub(Date.now);
+  // Private repos: only the person's own token (for acme/app, where octocat can push) or an App token of installation 101.
+  const host = fakeGitHost(hostRoot, (repo, password) => password.startsWith(`ghs_101_${repo.split("/")[1]}_`) || (repo === "acme/app" && password === "ghp_person"));
+  const ACCOUNTS = [
+    { host: "github.com", user: "alt", token: "ghp_alt", active: false },
+    { host: "github.com", user: "octocat", token: "ghp_person", active: true },
+    { host: "ghe.example.test", user: "carol", token: "ghp_carol", active: true },
+  ];
+  let app: Awaited<ReturnType<typeof start>>;
+  let thread: ThreadInfo;
+  let home: string;
+  const sh = async (script: string, cwd = "") => {
+    // The developer's own git setup must not answer; the machine's own gh folder (GH_CONFIG_DIR) is kept.
+    const pre = "unset GH_TOKEN GITHUB_TOKEN GH_REPO; export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0;";
+    const r = await app.control.exec(thread.machineId!, ["/bin/sh", "-c", `${pre} ${cwd ? `cd "${cwd}" &&` : ""} ${script}`]);
+    return { ...r, out: r.stdout.trim() };
+  };
+  const ghConfig = () => join(home, ".config", "gh");
+
+  beforeAll(async () => {
+    for (const name of ["app", "lib"]) {
+      const src = makeRepo(join(hostRoot, "src"), "acme", name);
+      git(hostRoot, "clone", "-q", "--bare", src.dir, join(hostRoot, "acme", `${name}.git`));
+    }
+    app = await start({
+      port: 0,
+      dataDir,
+      pool: {},
+      warmAgents: "",
+      idlePauseMs: 0,
+      development: false,
+      features: [githubFeature({ fetch: gh.fetch }), machinesLifecycleFeature, repos],
+      // The control plane's GitHub is the fake git host; its API is the fake GitHub.
+      env: { ...process.env, ...ENV, CLOUD_TS_GITHUB_WEB_URL: host.url, CLOUD_TS_REPO_URL_TEMPLATE: `${host.url}/{owner}/{name}.git` },
+    });
+    const c = (await fetch(`${app.url}/v1/github/connect`, { method: "POST" }).then((r) => r.json())) as { state: string };
+    await fetch(`${app.url}/v1/github/callback?installation_id=101&setup_action=install&state=${c.state}`, { headers: { accept: "application/json" } });
+    const body: CreateThreadRequest & GithubThreadOptions = {
+      agent: "echo",
+      prompt: "Reply with exactly: ok",
+      repo: { owner: "acme", name: "app", ref: "main" },
+      github: { token: "ghp_person", accounts: ACCOUNTS },
+    };
+    const r = (await fetch(`${app.url}/v1/threads`, { method: "POST", body: JSON.stringify(body) }).then((x) => x.json())) as { thread: ThreadInfo };
+    const end = Date.now() + 30_000;
+    while (app.control.getThread(r.thread.id)!.marks.turn_end === undefined) {
+      if (Date.now() > end) throw new Error("the thread did not start");
+      await Bun.sleep(5);
+    }
+    thread = app.control.getThread(r.thread.id)!;
+    home = (await sh('echo "$CLOUD_TS_HOME"')).out;
+  }, 60_000);
+  afterAll(() => {
+    app?.stop();
+    host.stop();
+    removeDir(dataDir, hostRoot);
+  }, 60_000);
+
+  test("the private repo is cloned at the start with the person's login, on its branch, with no token in the checkout", async () => {
+    const dir = join(home, "repos", "acme", "app");
+    expect((await sh("git rev-parse --abbrev-ref HEAD", dir)).out).toBe("main");
+    expect((await sh("git remote get-url origin", dir)).out).toBe(`${host.url}/acme/app.git`);
+    expect(readFileSync(join(dir, ".git", "config"), "utf8")).not.toContain("ghp_");
+    expect(host.seen.find((x) => x.repo === "acme/app")?.password).toBe("ghp_person");
+  }, 60_000);
+
+  test("gh on the machine has every account of the computer, the active one active, in the machine user's own gh folder", async () => {
+    const s = await app.control.ctx.requestMachine<GithubMachineStatus>(thread.machineId!, GITHUB_NS, "status");
+    expect(s.ghConfigDir).toBe(ghConfig());
+    expect(s.accounts).toEqual(ACCOUNTS.map(({ host, user, active }) => ({ host, user, active })));
+    expect((await sh('echo "$GH_CONFIG_DIR"')).out).toBe(ghConfig());
+    expect(statSync(join(ghConfig(), "hosts.yml")).mode & 0o777).toBe(0o600);
+    if (!Bun.which("gh")) return; // the real gh reads it below
+    expect((await sh("gh auth token --hostname github.com")).out).toBe("ghp_person");
+    expect((await sh("gh auth token --hostname github.com --user alt")).out).toBe("ghp_alt");
+    expect((await sh("gh auth token --hostname ghe.example.test")).out).toBe("ghp_carol");
+  }, 60_000);
+
+  test("git push from the clone goes through the helper with the person's login; another repo gets an App token; another host its synced account", async () => {
+    const dir = join(home, "repos", "acme", "app");
+    const before = host.seen.length;
+    const push = await sh("git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m work && git push -q origin HEAD:refs/heads/feature 2>&1", dir);
+    expect(push.code).toBe(0);
+    expect(host.seen.slice(before).filter((x) => x.service === "git-receive-pack").map((x) => x.password)).toContain("ghp_person");
+    expect(git(hostRoot, "--git-dir", join(hostRoot, "acme", "app.git"), "rev-parse", "--verify", "refs/heads/feature")).toMatch(/^[0-9a-f]{40}$/);
+    // Outside the session's folder: the App's token for that one repo.
+    const ls = await sh(`git ls-remote ${host.url}/acme/lib.git`, "/tmp");
+    expect(ls.code).toBe(0);
+    expect(host.seen.at(-1)).toMatchObject({ repo: "acme/lib", password: expect.stringMatching(/^ghs_101_lib_/) });
+    // GitHub Enterprise: the synced account for that host.
+    const fill = await sh("printf 'protocol=https\\nhost=ghe.example.test\\npath=o/r.git\\n\\n' | git credential fill");
+    expect(fill.out).toContain("username=carol\npassword=ghp_carol");
+  }, 60_000);
+
+  test("a repo nobody covers fails with the line the chat's Connect GitHub card reads", async () => {
+    const r = await sh(`git ls-remote ${host.url}/elsewhere/secret.git`, "/tmp");
+    expect(r.code).not.toBe(0);
+    expect(r.stderr).toContain("cmux github credential: elsewhere/secret: policy.denied:");
+    expect(r.stderr).toContain("`cmux accounts github-connect`");
+    expect(r.stderr).toContain("[policy.denied owner_not_connected]");
+  }, 60_000);
+
+  test("a snapshot holds no token; the accounts come back after it", async () => {
+    const r = await fetch(`${app.url}/v1/machines/${thread.machineId}/snapshot`, { method: "POST", body: "{}" });
+    expect(r.status).toBe(200);
+    const { snapshotId } = (await r.json()) as { snapshotId: string };
+    const snap = join(dataDir, "machines", "_snapshots", snapshotId);
+    expect(existsSync(snap)).toBe(true);
+    const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : e.isFile() ? [join(dir, e.name)] : []));
+    for (const f of files(snap)) expect(readFileSync(f, "latin1").includes("ghp_")).toBe(false);
+    for (let i = 0; i < 400 && !existsSync(join(ghConfig(), "hosts.yml")); i++) await Bun.sleep(5);
+    expect(readFileSync(join(ghConfig(), "hosts.yml"), "utf8")).toContain("ghp_carol");
+  }, 60_000);
+
+  test("the token is in no database row; forgetting the login deletes the accounts from the machine", async () => {
+    const dump = JSON.stringify([app.sql.all("SELECT * FROM threads"), app.sql.all("SELECT * FROM events")]);
+    expect(dump).not.toContain("ghp_");
+    const st = (await fetch(`${app.url}/v1/github/threads/${thread.id}`).then((x) => x.json())) as GithubThreadStatus;
+    expect(st.accounts).toHaveLength(3);
+    expect(JSON.stringify(st)).not.toContain("ghp_");
+    await fetch(`${app.url}/v1/github/threads/${thread.id}/login`, { method: "DELETE" });
+    for (let i = 0; i < 400 && existsSync(join(ghConfig(), "hosts.yml")); i++) await Bun.sleep(5);
+    expect(existsSync(join(ghConfig(), "hosts.yml"))).toBe(false);
+    // (A local machine shares this computer's keychain, so gh may still find a token of its own there; never the synced one.)
+    if (Bun.which("gh")) expect((await sh("gh auth token --hostname github.com --user octocat 2>/dev/null | grep -c ghp_person")).out).toBe("0");
+  }, 60_000);
+});
+
+// ---------- the bridge reads every gh account of this computer ----------
+
+describe("the bridge's gh accounts", () => {
+  test("every host and user gh lists, with the active one; an older gh gives the active github.com token", async () => {
+    const { ghAccounts, activeToken } = await import("../apps/cmux-bridge/src/github.ts");
+    const dir = tempDir("gh-bridge");
+    const fake = join(dir, "gh");
+    const status = JSON.stringify({
+      hosts: {
+        "github.com": [
+          { state: "success", active: true, host: "github.com", login: "octocat" },
+          { state: "error", active: false, host: "github.com", login: "alt" },
+        ],
+        "ghe.example.test": [{ state: "success", active: true, host: "ghe.example.test", login: "carol" }],
+      },
+    });
+    await Bun.write(
+      fake,
+      `#!/bin/sh
+[ -n "$GH_TOKEN" ] && { echo "leaked" ; exit 1; }
+if [ "$1 $2 $3" = "auth status --json" ]; then [ -f "${dir}/old" ] && exit 1; echo '${status}'; exit 0; fi
+if [ "$1 $2" = "auth token" ]; then
+  case "$4 $6" in
+    "github.com octocat"|"github.com ") echo ghp_person ;;
+    "github.com alt") echo ghp_alt ;;
+    "ghe.example.test carol") echo ghp_carol ;;
+    *) exit 1 ;;
+  esac
+  exit 0
+fi
+exit 1
+`,
+    );
+    Bun.spawnSync(["chmod", "+x", fake]);
+    const env = { PATH: process.env.PATH, CMUX_CLOUD_V2_GH: fake, GH_TOKEN: "from-an-agent" };
+    Bun.spawnSync([fake, "--version"], { timeout: 60_000 }); // macOS checks a new executable once, which can take seconds
+    const all = ghAccounts(env)!;
+    expect(all).toEqual([
+      { host: "github.com", user: "octocat", token: "ghp_person", active: true },
+      { host: "github.com", user: "alt", token: "ghp_alt", active: false },
+      { host: "ghe.example.test", user: "carol", token: "ghp_carol", active: true },
+    ]);
+    expect(activeToken(all)).toBe("ghp_person");
+    await Bun.write(join(dir, "old"), "");
+    expect(ghAccounts(env)).toEqual([{ host: "github.com", user: "", token: "ghp_person", active: true }]);
+    removeDir(dir);
+  }, 90_000);
 });
