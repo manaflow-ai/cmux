@@ -63,6 +63,7 @@ mod app_build;
 mod copy;
 pub(in crate::cli) mod cu_upgrade;
 mod daemon_updates;
+mod health;
 mod helper;
 mod live;
 mod replaced;
@@ -241,43 +242,31 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
 /// Runs `command`.
 pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
     let messages = messages();
-    if *command == Command::Help {
-        println!("{}", messages.usage);
-        return 0;
-    }
-    if let Command::Try { target, dry_run, app } = command {
-        return run_try(global, target, *dry_run, app.as_deref(), false, false, None);
-    }
-    if let Command::Channel { dry_run, app } = command {
-        return run_channel(global, *dry_run, app.as_deref());
-    }
-    if let Command::Copy { source, from, action, dry_run } = command {
-        return copy::run(global, source, from.as_deref(), *action, *dry_run);
-    }
-    if let Command::Link { link, dry_run } = command {
-        return share::open_link(global, link, *dry_run);
-    }
-    if let Command::Swap { spec } = command {
-        return app_build::run_swap(spec);
-    }
-    if let Command::Tip(action) = command {
-        return tip::run(global, action);
-    }
-    // `status` and `undo` read the store of the app this CLI belongs to.
-    let (app, _) = find_app(global, None);
-    let Some(store) = store_for(app.as_deref()) else {
-        return failure("try.no_state", messages.no_state, global.output);
-    };
     match command {
-        Command::Undo { dry_run } => undo(global, &store, *dry_run),
-        Command::Help
-        | Command::Try { .. }
-        | Command::Channel { .. }
-        | Command::Copy { .. }
-        | Command::Link { .. }
-        | Command::Swap { .. }
-        | Command::Tip(_)
-        | Command::Status => status(global, &store),
+        Command::Help => {
+            println!("{}", messages.usage);
+            0
+        }
+        Command::Try { target, dry_run, app } => {
+            run_try(global, target, *dry_run, app.as_deref(), false, false, None)
+        }
+        Command::Channel { dry_run, app } => run_channel(global, *dry_run, app.as_deref()),
+        Command::Copy { source, from, action, dry_run } => {
+            copy::run(global, source, from.as_deref(), *action, *dry_run)
+        }
+        Command::Link { link, dry_run } => share::open_link(global, link, *dry_run),
+        Command::Swap { spec } => app_build::run_swap(spec),
+        Command::Tip(action) => tip::run(global, action),
+        Command::Undo { .. } | Command::Status => {
+            let (app, _) = find_app(global, None);
+            let Some(store) = store_for(app.as_deref()) else {
+                return failure("try.no_state", messages.no_state, global.output);
+            };
+            match command {
+                Command::Undo { dry_run } => undo(global, &store, *dry_run),
+                _ => status(global, &store),
+            }
+        }
     }
 }
 
@@ -1106,8 +1095,7 @@ fn run_try(
         }
         Plan::Live { files, helper, .. } => {
             let daemon = app_daemon(&app);
-            // The nightly-live channel into a Team-signed app (its own bin/cmux runs this, from the
-            // daemon updater) takes the tree's Team-signed set and checks each file's Team ID.
+            let probe = health::probe_for_app(stream.as_mut());
             let team = live_only && cmux_link::app_caller::signed_app_build();
             let result =
                 if team { team_files(files, &live, &base) } else { Ok(files) }.and_then(|files| {
@@ -1122,6 +1110,15 @@ fn run_try(
                         &|path| if team { same_team(path) } else { Ok(()) },
                     )
                 });
+            let result = health::finish_live(
+                &app,
+                result,
+                store,
+                &daemon,
+                probe.as_ref(),
+                &mut phases,
+                &mut receipt,
+            );
             finish(global, store, receipt, result, phases, started, &commit, &app, changed_out)
         }
     }
@@ -1318,8 +1315,8 @@ fn finish(
             .replace("{seconds}", &seconds),
     };
     println!("{line}");
-    if let Some(helper_line) = helper_line {
-        println!("{helper_line}");
+    for extra in helper_line.into_iter().chain(health::human_line(&receipt)) {
+        println!("{extra}");
     }
     0
 }
