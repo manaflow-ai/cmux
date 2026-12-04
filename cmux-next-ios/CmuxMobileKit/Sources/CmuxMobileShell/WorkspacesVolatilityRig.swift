@@ -459,8 +459,9 @@ final class WorkspacesVolatilityRig: NSObject {
     private var behind: [String: Face?] = [:]
     /// The store's look of the rows on screen, as of `storeRevision` (one scan of the store per revision).
     private var storeFaces: [String: Face] = [:]
-    /// The store's sidebar index of the rows on screen (with `storeFaces`).
-    private var storeIndex: [String: Int] = [:]
+    /// The store's Mac and sidebar index of the rows on screen (with `storeFaces`); a row whose Mac
+    /// told no sidebar order (the stress mock's) has none.
+    private var storeIndex: [String: SidebarPlace] = [:]
     private var storeRevision = -1
     private var orderWasOff = false
     private var lastStep: CGFloat?
@@ -557,7 +558,7 @@ final class WorkspacesVolatilityRig: NSObject {
             storeIndex = [:]
             for workspace in store.workspaces where ids.contains(workspace.id) {
                 storeFaces[workspace.id] = Face(workspace)
-                if let index = workspace.sidebarIndex { storeIndex[workspace.id] = index }
+                if let index = workspace.sidebarIndex { storeIndex[workspace.id] = SidebarPlace(mac: workspace.macID, index: index) }
             }
         }
         var stale = 0
@@ -598,27 +599,42 @@ final class WorkspacesVolatilityRig: NSObject {
         }
     }
 
+    /// Where a row sits in its Mac's sidebar. The list keeps each Mac's rows together, Macs in id
+    /// order (`WorkspaceInbox.isNewer`).
+    struct SidebarPlace: Comparable {
+        var mac: String
+        var index: Int
+        static func < (a: Self, b: Self) -> Bool { (a.mac, a.index) < (b.mac, b.index) }
+    }
+
     /// Order accuracy: the rows on screen below Needs You (the `recent` section) must be in the Mac's
-    /// sidebar order, as the store has it now, and every one must still be on the Mac. One frame of
-    /// grace, as for values (a publish that lands mid-frame shows on the next).
+    /// sidebar order, as the store has it now, and every one must still be on the Mac. Rows whose Mac
+    /// told no order (the stress mock's: newest first) have no order to check. One frame of grace, as
+    /// for values (a publish that lands mid-frame shows on the next).
     private func measureOrder(_ list: UICollectionView) {
         guard let source = list.dataSource as? UICollectionViewDiffableDataSource<String, String> else { return }
-        var last = -1
+        var last: SidebarPlace?
         var off = false
         var any = false
         for path in list.indexPathsForVisibleItems.sorted() {
             guard source.sectionIdentifier(for: path.section) == "recent",
                   let item = source.itemIdentifier(for: path), item.hasPrefix("ws.") else { continue }
+            let id = String(item.dropFirst(3))
+            guard let place = storeIndex[id] else {
+                if visible.contains(id), storeFaces[id] == nil {
+                    // Drawn, but the Mac closed it.
+                    any = true
+                    off = true
+                    break
+                }
+                continue
+            }
             any = true
-            guard let index = storeIndex[String(item.dropFirst(3))] else {
+            if let last, place < last {
                 off = true
                 break
             }
-            if index < last {
-                off = true
-                break
-            }
-            last = index
+            last = place
         }
         guard any else { return }
         let counted = off && orderWasOff
