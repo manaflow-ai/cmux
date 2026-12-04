@@ -449,7 +449,10 @@ public final class StartingAgentSource: AgentSessionSource {
 
 /// A chat this phone opened before its Mac made it (a pick in the paged strip's New Tab menu): a
 /// new chat, ready to type. A prompt sent now waits in the chat's queue and goes to the Mac's chat
-/// once it exists (`onPrompt` hands it over; the screen sends it there).
+/// once it exists (`onPrompt` hands it over; the screen sends it there). If the Mac does not make
+/// the chat, the waiting prompts come back to the composer with the Mac's reason
+/// (``giveBack(reason:)``), as a failed start on the Mac's New Tab page keeps its draft: never a
+/// queue that waits for good (I17).
 @MainActor
 public final class PendingTabAgentSource: AgentSessionSource {
     public let summary: AgentSessionSummary
@@ -457,6 +460,8 @@ public final class PendingTabAgentSource: AgentSessionSource {
     public var onPrompt: (@MainActor (_ text: String, _ attachments: [AgentAttachment]) -> Void)?
     private var continuations: [AsyncStream<AgentSessionEvent>.Continuation] = []
     private var queued = 0
+    /// The prompts waiting for the Mac's chat, in order.
+    private var held: [(text: String, attachments: [AgentAttachment], promptID: String)] = []
 
     public init(summary: AgentSessionSummary) {
         self.summary = summary
@@ -478,10 +483,29 @@ public final class PendingTabAgentSource: AgentSessionSource {
 
     public func send(_ intent: AgentClientIntent) {
         guard case .prompt(let text, let attachments, _, let promptID, _) = intent else { return }
-        onPrompt?(text, attachments)
+        held.append((text, attachments, promptID))
         let event = AgentSessionEvent.queued(text: text, promptId: promptID, position: queued)
         queued += 1
         for continuation in continuations { continuation.yield(event) }
+        onPrompt?(text, attachments)
+    }
+
+    /// The Mac did not make the chat: each waiting prompt leaves the queue and comes back to the
+    /// composer, with `reason` on the chat's one line over it (Send asks again).
+    public func giveBack(reason: String) {
+        let prompts = held
+        held = []
+        queued = 0
+        for prompt in prompts {
+            // The chat takes a queued prompt for one its Mac has, and ignores a "not sent" for it.
+            // This one never left the phone: it comes back under a new id.
+            let again = UUID().uuidString.lowercased()
+            for continuation in continuations {
+                continuation.yield(.dequeued(promptId: prompt.promptID))
+                continuation.yield(.promptNotSent(text: prompt.text, attachments: prompt.attachments,
+                                                  promptID: again, reason: reason))
+            }
+        }
     }
 }
 

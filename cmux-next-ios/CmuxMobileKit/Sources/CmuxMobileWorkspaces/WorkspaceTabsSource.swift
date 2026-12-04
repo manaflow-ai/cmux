@@ -60,8 +60,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
     @ObservationIgnored var newTabViewIDs: [String: String] = [:]
     /// The Mac's tab id to the tab it was picked over, until the Mac lists it in a pane.
     @ObservationIgnored var newTabPanes: [String: String] = [:]
-    /// Local tabs the Mac refused, with why: the tab shows Try Again (observed).
-    var newTabNowFailures: [String: String] = [:]
+    /// The Mac's reason for refusing a local tab (+NewTabNow), read once by `askMac`. Never drawn
+    /// over the tab: a chat shows it on its line over the composer when a send comes back (I17).
+    @ObservationIgnored var newTabNowRefusals: [String: String] = [:]
     /// A browser tab opened here whose address field opens for typing once it shows.
     @ObservationIgnored var addressEditingRequest: String?
     /// Mac tabs logged as hidden until their answer (once each).
@@ -943,12 +944,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
     public var openedTab: TabsKitTab.ID?
 
     /// Asks the Mac for the tab and waits for it. Nothing is added here before the Mac
-    /// answers; a refusal shows a toast and changes nothing.
-    /// `provisional`: the local tab (+NewTabNow) the Mac's tab takes over; a refusal shows on it,
-    /// not as a toast.
+    /// answers; a refusal changes nothing and draws no card, alert or toast (Aziz, I37). The Mac's
+    /// reason goes to the log.
+    /// `provisional`: the local tab (+NewTabNow) the Mac's tab takes over; the reason is kept for
+    /// it (`newTabNowRefusals`), and a chat says it when a send comes back to its composer.
     func requestTab(_ option: TabsKitNewTabOption, openingAs provisional: String? = nil) async -> TabsKitTab.ID? {
         func refuse(_ text: String) {
-            if let provisional { newTabNowFailures[provisional] = text } else { show(text) }
+            tabsLog.error("tab request \(option.id, privacy: .public) refused on \(self.macName, privacy: .public): \(text, privacy: .public)")
+            if let provisional { newTabNowRefusals[provisional] = text }
         }
         guard let workspace = store.workspace(id: workspaceID) else {
             refuse("This workspace is no longer on \(macName).")
@@ -973,19 +976,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
             // and first output follow in the terminal log).
             tabsLog.notice("new tab \(tab.id, privacy: .public) (\(option.id, privacy: .public)) listed by the Mac \(Int((Self.uptime - asked) * 1000), privacy: .public) ms after the pick")
         } catch let error as WorkspaceCreationError where error.isForPerson {
-            tabsLog.error("tab request refused on \(self.macName, privacy: .public): \(error.message, privacy: .public)")
             refuse(named(error.message))
-            CmuxMobileTheme.standard.haptics.error()
+            if provisional == nil { CmuxMobileTheme.standard.haptics.error() }
             return nil
         } catch {
-            let notice = TabNotice(action: .open(optionTitle: option.title), macName: macName, reason: Self.message(error))
-            if provisional != nil {
-                tabsLog.error("tab request refused on \(self.macName, privacy: .public): \(notice.detail, privacy: .public)")
-                refuse(notice.text)
-            } else {
-                show(notice)
-            }
-            CmuxMobileTheme.standard.haptics.error()
+            // Words for no person (a transport or daemon line): the log has them; the chat's line
+            // says only that the Mac didn't start it (`askMac`'s plain line).
+            tabsLog.error("tab request \(option.id, privacy: .public) failed on \(self.macName, privacy: .public): \(Self.message(error), privacy: .public)")
+            if provisional == nil { CmuxMobileTheme.standard.haptics.error() }
             return nil
         }
         // The mock keeps tabs in its own store; a live Mac's list already has it.

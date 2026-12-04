@@ -113,8 +113,8 @@ import SwiftUI
         let id = await source.requestTab(source.newTabOptions.first { $0.id == "terminal" }!)
         #expect(id == nil)
         #expect(source.tabs.count == 3)
-        #expect(source.toastText?.hasPrefix("Couldn't open a terminal on") == true)
-        #expect(source.toastText?.contains("no pane") == false)
+        // No toast (Aziz, I37: no card, alert or toast for a refused new tab); the reason is logged.
+        #expect(source.toastText == nil)
     }
 
     /// User report (build 38484): + then New Claude Chat made the grid reflow around a
@@ -137,7 +137,8 @@ import SwiftUI
         #expect(source.pendingTabTitle == nil)
         #expect(source.openedTab == nil)
         #expect(source.tabs.map { [$0.id, $0.title, $0.subtitle ?? ""] } == before)
-        #expect(source.toastText?.hasSuffix("doesn't allow agent chats in this folder from your iPhone.") == true)
+        // No toast (Aziz, I37: no raw "cwd is refused…" line, no card, alert or toast).
+        #expect(source.toastText == nil)
     }
 
     /// User report 2026-10-14: GUI sessions must open model-agnostic, as the Mac's New Agent
