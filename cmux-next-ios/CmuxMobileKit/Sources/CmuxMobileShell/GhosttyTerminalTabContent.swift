@@ -304,7 +304,8 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         model.hostMacID = workspace.macID
         model.reconnect = { [weak self, weak session] in
             self?.reconnect?(workspace.macID)
-            (session as? DaemonTerminalSession)?.reconnect()
+            // The person's Retry: an attach still waiting on a silent link is dropped for a new one.
+            (session as? DaemonTerminalSession)?.retryNow()
             self?.liveDataChanged()
         }
         model.uploader = live == nil ? nil : uploaderProvider?(tab, workspace.macID)
@@ -363,6 +364,19 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// placeholder's in place (`slots`), and what was typed goes to it.
     func rebind(from provisionalID: String, to tab: WorkspaceTab, in workspace: Workspace) {
         let id = tab.id
+        // The Mac's tab can have a host of its own already: the list shows the Mac's tab as soon as
+        // the local one stops waiting, and its card is prepared then, on the Mac's session. The
+        // local tab's page is the one on screen, so that host goes and the local host takes the id.
+        // Kept, the local host stood under an id marked live: its "Connecting…" page was never
+        // offered the Mac's session, nothing attached, and Retry had nothing to retry (Aziz,
+        // 2026-12-03: "why can't I connect to a terminal from my build rn").
+        if provisionalID != id, hosts[provisionalID] != nil, let early = hosts.removeValue(forKey: id) {
+            early.model.session.stop()
+            liveTabs.remove(id)
+            stopWatching(id)
+            cardViews[id] = nil
+            warmLog.info("terminal tab \(id, privacy: .public) had a host before its local tab \(provisionalID, privacy: .public) took it over: dropped")
+        }
         guard provisionalID != id, let host = hosts.removeValue(forKey: provisionalID) else { return }
         hosts[id] = host
         if let key = hostFrameKeys.removeValue(forKey: provisionalID) { hostFrameKeys[id] = key }
@@ -388,7 +402,10 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             self?.drafts?.save(model.draftToKeep, for: draftKey)
         }
         // Not live yet: the next host lookup offers it the Mac's session (none in mock mode, where
-        // the scripted shell it already runs stays).
+        // the scripted shell it already runs stays). A Mac tree that does not list the tab yet
+        // leaves it a placeholder under the Mac's id, offered its session on each live-data change.
+        upgrade.built(tabID: id, workspaceID: workspace.id, live: false)
+        placeholderTabs[id] = (tab, workspace)
         _ = self.host(for: tab, in: workspace)
     }
 
@@ -461,6 +478,12 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         // A web link that opens on the Mac opens beside the terminal, in this workspace (the Mac's
         // Cmd-click); a public page opens on this iPhone (TerminalLinkRoute).
         host.model.linkOpener = context.openLink
+        // The Mac says the shell ended: its words by the composer, no card over the screen.
+        // Set only on a change: a set of an observed property during the body asks for another pass.
+        if host.model.shellEnded != context.shellEnded || (host.model.restartShell == nil) != (context.restartShell == nil) {
+            host.model.restartShell = context.restartShell
+            host.model.shellEnded = context.shellEnded
+        }
         return AnyView(TerminalTabSlotPage(slot: slot, insets: context.safeAreaInsets, isInteractive: context.isInteractive))
     }
 
@@ -641,6 +664,12 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         hosts[tab.id]?.prepareCard()
     }
 
+    func refreshCardStill(for tab: WorkspaceTab) {
+        // Only a page still in a window has a frame to copy; one off screen keeps its still.
+        guard let model = hosts[tab.id]?.model, model.canCaptureCard, model.cardIsBehind else { return }
+        model.refreshCardSnapshot()
+    }
+
     func overviewWillAppear(inactive tabs: [WorkspaceTab]) {
         // A tab whose card was never built has no host yet: its card asks
         // when the grid builds it.
@@ -791,6 +820,9 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// drive the tab through it.
     func model(forTabID id: String) -> TerminalModel? { hosts[id]?.model }
 
+    /// The model a tab's page and card show (its slot's host; tests).
+    func shownModel(forTabID id: String) -> TerminalModel? { slots[id]?.host.model }
+
     /// Cooled tabs' last frames held in memory, and their pixel bytes (tests).
     var framesHeldInMemory: Int { lastFrames.count }
     var frameBytesHeldInMemory: Int {
@@ -855,9 +887,10 @@ struct TerminalTabSlotCard: View {
     let slot: TerminalTabSlot
     let insets: EdgeInsets
     @Environment(\.workspaceTabCardInsets) private var pageInsets
+    @Environment(\.workspaceTabCardPrefersFrame) private var prefersFrame
 
     var body: some View {
-        TerminalTabCard(model: slot.host.model, insets: pageInsets ?? insets)
+        TerminalTabCard(model: slot.host.model, insets: pageInsets ?? insets, prefersFrame: prefersFrame)
             .id(ObjectIdentifier(slot.host))
     }
 }

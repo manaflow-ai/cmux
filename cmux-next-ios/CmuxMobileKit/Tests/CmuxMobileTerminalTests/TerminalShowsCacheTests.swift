@@ -77,5 +77,22 @@ import UIKit
         }
         #expect(TerminalConnectionState.attached.quietLine == nil)
     }
+
+    /// Aziz, 2026-12-03: "get rid of this shell completed completely, I should never see this".
+    /// A shell the Mac says ended reads as the Mac's status line does, at once ("Process exited"),
+    /// by the composer: no card, no 10 s wait. Restarted, the line goes.
+    @Test func anEndedShellSaysProcessExitedAtOnceInTheMacsWords() {
+        let model = makeModel()
+        model.ingest(.connection(.attached))
+        #expect(model.connectionLine == nil)
+        model.shellEnded = true
+        #expect(model.connectionLine == "Process exited")
+        // Its line stays the Mac's while the link is down too: never "Reconnecting…" for a shell that ended.
+        model.ingest(.connection(.reattaching(mac: "Mac Studio")))
+        #expect(model.connectionLine == "Process exited")
+        model.shellEnded = false
+        model.ingest(.connection(.attached))
+        #expect(model.connectionLine == nil)
+    }
 }
 #endif
