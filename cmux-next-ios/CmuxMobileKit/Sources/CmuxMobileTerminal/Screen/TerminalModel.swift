@@ -153,6 +153,9 @@ public final class TerminalModel {
 
     /// The page drew output since its card snapshot (`TerminalCardLiveRefresh`).
     public var cardIsBehind: Bool { lastDrawnOutput > cardSnapshotAt }
+    /// The card was taken in the last 0.3 s and the page drew nothing since (the grid's zoom took it
+    /// as the page left): the page's leave takes no second one.
+    var cardIsFresh: Bool { !cardIsBehind && CACurrentMediaTime() - cardSnapshotAt < 0.3 }
 
     /// The page is in a window, so its presented frame can be copied for the card.
     public var canCaptureCard: Bool { controller?.viewIfLoaded?.window != nil }
@@ -557,6 +560,14 @@ public final class TerminalModel {
     /// with no presented frame keeps the card as it is.
     public func refreshCardSnapshot() {
         guard let capture = controller?.capture(hidingCursor: false), capture.surface != nil || capture.fallback != nil else { return }
+        takeCard(capture)
+    }
+
+    /// The card from `capture` (the frame copied on the main thread): composed and checked for a
+    /// blank frame off the main thread, then put on the card unless a newer card came first. The
+    /// render on the main thread held it 739 ms as a terminal page left the screen (improve-loop,
+    /// 2026-12-04: CIContext building its pipeline in `viewWillDisappear`).
+    func takeCard(_ capture: TerminalPageCapture) {
         cardRenders += 1
         let serial = cardRenders
         cardSnapshotAt = CACurrentMediaTime()

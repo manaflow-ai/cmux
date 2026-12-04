@@ -157,6 +157,8 @@ struct PagedTabStrip: View {
     /// The active chip's place in `shown` (nil while the active tab is not on screen yet).
     private var activeSlot: Int? { shown.firstIndex { $0.id == activeID } }
     private var activeIndex: Int { activeSlot ?? 0 }
+    /// The active chip's pane (`StripEntry.group`), for the strip's accessibility value.
+    private var activePane: String { activeSlot.flatMap { shown[$0].group } ?? "-" }
 
     private var paging: StripPaging {
         let m = theme.metrics
@@ -270,8 +272,10 @@ struct PagedTabStrip: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tabs.strip")
         // The last drag or tap, and where the row rests: `centered` when its offset puts the active
-        // chip in the middle of the screen (UI tests read it; chip frames can trail the row on iOS 27.2).
+        // chip in the middle of the screen (UI tests read it; chip frames can trail the row on iOS 27.2),
+        // and the active tab's pane.
         .accessibilityValue("\(trace); \(abs(x - p.offset(activeIndex)) < 0.5 ? "centered" : "off") \(activeIndex) of \(shown.count)"
+                            + "; in \(activePane)"
                             + (quick.map { "; quick \($0.mode.rawValue): \($0.state.trace)" } ?? ""))
     }
 

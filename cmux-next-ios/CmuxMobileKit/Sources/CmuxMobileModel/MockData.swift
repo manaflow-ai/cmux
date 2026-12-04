@@ -207,6 +207,22 @@ extension AppStore {
             WorkspaceLayout.Pane(id: 3, tabIDs: ["t-strip-tests", "t-strip-git"], activeTabID: "t-strip-tests"),
         ], root: .split(id: 9, axis: .horizontal, ratio: 0.5, first: .pane(1),
                         second: .split(id: 10, axis: .vertical, ratio: 0.5, first: .pane(2), second: .pane(3))))])
+        // CMUX_MOBILE_MOCK_STRIP_PANES=1 or 2: the same nine tabs in one pane, or in two (the first
+        // pane's six, then server, tests and git), for the strip's 1, 2 and 3 pane captures.
+        let ids = workspace.tabs.map(\.id)
+        switch ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_STRIP_PANES"] {
+        case "1":
+            workspace.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: [
+                WorkspaceLayout.Pane(id: 1, tabIDs: ids, activeTabID: ids[0], isFocused: true),
+            ], root: .pane(1))])
+        case "2":
+            workspace.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: [
+                WorkspaceLayout.Pane(id: 1, tabIDs: Array(ids[..<6]), activeTabID: ids[0], isFocused: true),
+                WorkspaceLayout.Pane(id: 2, tabIDs: Array(ids[6...]), activeTabID: ids[6]),
+            ], root: .split(id: 9, axis: .horizontal, ratio: 0.5, first: .pane(1), second: .pane(2)))])
+        default:
+            break
+        }
         // CMUX_MOBILE_MOCK_STRIP_TABS=N: one pane of N generated tabs instead (the quick slide's
         // captures: 3, 12, 40), `t-strip-g0` ... `t-strip-g<N-1>`, the last titled "Last tab". One
         // pane: the strip lists every pane's tabs, and its last tab is the pane's.

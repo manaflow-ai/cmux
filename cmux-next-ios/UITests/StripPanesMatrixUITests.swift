@@ -1,0 +1,174 @@
+import XCTest
+
+/// Horizontal tabs list every tab of the workspace, not just the active pane's (Aziz, 2026-12-04:
+/// "make sure horizontal tabs cover every tab in a workspace rather than every tab in a pane").
+/// The same nine tabs laid out in one, two and three panes (`CMUX_MOBILE_MOCK_STRIP_PANES`), with
+/// the quick slide off (the strip alone at the top) and as the dock, light and dark. In each: the
+/// row holds all nine tabs and New Tab in the workspace's order; a swipe off the first pane's last
+/// tab lands on the next pane's first; a tap on a chip of another pane opens that tab in its pane
+/// (the strip's value names the active tab's pane); and in the dock, a hold slid onto the last
+/// pane's last tab lands there. The device is the fleet step's (`device=`).
+final class StripPanesMatrixUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = true
+    }
+
+    @MainActor func testPanes1OffLight() throws { try run(panes: 1, quickSlide: "off", appearance: "light") }
+    @MainActor func testPanes1OffDark() throws { try run(panes: 1, quickSlide: "off", appearance: "dark") }
+    @MainActor func testPanes1DockLight() throws { try run(panes: 1, quickSlide: "dock", appearance: "light") }
+    @MainActor func testPanes1DockDark() throws { try run(panes: 1, quickSlide: "dock", appearance: "dark") }
+    @MainActor func testPanes2OffLight() throws { try run(panes: 2, quickSlide: "off", appearance: "light") }
+    @MainActor func testPanes2OffDark() throws { try run(panes: 2, quickSlide: "off", appearance: "dark") }
+    @MainActor func testPanes2DockLight() throws { try run(panes: 2, quickSlide: "dock", appearance: "light") }
+    @MainActor func testPanes2DockDark() throws { try run(panes: 2, quickSlide: "dock", appearance: "dark") }
+    @MainActor func testPanes3OffLight() throws { try run(panes: 3, quickSlide: "off", appearance: "light") }
+    @MainActor func testPanes3OffDark() throws { try run(panes: 3, quickSlide: "off", appearance: "dark") }
+    @MainActor func testPanes3DockLight() throws { try run(panes: 3, quickSlide: "dock", appearance: "light") }
+    @MainActor func testPanes3DockDark() throws { try run(panes: 3, quickSlide: "dock", appearance: "dark") }
+
+    /// The workspace's nine tabs in its order, whatever the panes.
+    private static let order = ["t-strip-wellbeing", "t-strip-ho", "t-strip-greeting", "t-strip-zsh", "t-strip-docs",
+                                "t-strip-long", "t-strip-solo", "t-strip-tests", "t-strip-git"]
+
+    /// The pane each tab is in, for `panes` panes: the first six tabs, then server, then tests and git.
+    private static func pane(of id: String, panes: Int) -> String {
+        let i = order.firstIndex(of: id) ?? 0
+        switch panes {
+        case 1: return "pane-1"
+        case 2: return i < 6 ? "pane-1" : "pane-2"
+        default: return i < 6 ? "pane-1" : i == 6 ? "pane-2" : "pane-3"
+        }
+    }
+
+    @MainActor
+    private func run(panes n: Int, quickSlide q: String, appearance a: String) throws {
+        let name = "p\(n)-\(q)-\(a)"
+        let app = open(panes: n, quickSlide: q, appearance: a)
+        let strip = app.descendants(matching: .any)["tabs.strip"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 15), "strip\n\(app.debugDescription)")
+        pause(1.0)
+        print("CMUX_MATRIX \(name) rest \(strip.value as? String ?? "-")")
+        shot(app, "\(name)-1-rest")
+
+        // Every tab of the workspace, in its order, and New Tab.
+        XCTAssertEqual(rowCount(strip), 10, "\(name): nine tabs of \(n) pane(s) and New Tab: \(strip.value ?? "-")")
+        let drawn = chipIDs(app)
+        XCTAssertEqual(drawn.first, Self.order[0], "\(name): the row starts at the workspace's first tab: \(drawn)")
+        XCTAssertTrue(isRun(drawn, of: Self.order), "\(name): the drawn chips \(drawn) are a run of \(Self.order)")
+        assertActive(app, strip, "t-strip-wellbeing", panes: n, name)
+
+        // Swipe through the first pane, then off its last tab onto the next tab of the workspace.
+        let center = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY))
+        for id in Self.order[1...6] {
+            fling(center)
+            pause(0.9)
+            assertActive(app, strip, id, panes: n, "\(name): a swipe pages one tab")
+        }
+        print("CMUX_MATRIX \(name) swiped \(strip.value as? String ?? "-")")
+        shot(app, "\(name)-2-swiped-to-server")
+
+        // A tap on a chip to the right (the last pane's), then on one to the left (the first pane's).
+        tapChip(app, "t-strip-tests")
+        pause(1.0)
+        print("CMUX_MATRIX \(name) tapped-tests \(strip.value as? String ?? "-")")
+        shot(app, "\(name)-3-tapped-tests")
+        assertActive(app, strip, "t-strip-tests", panes: n, "\(name): a tapped chip opens its tab")
+        tapChip(app, "t-strip-solo")
+        pause(1.0)
+        tapChip(app, "t-strip-long")
+        pause(1.0)
+        print("CMUX_MATRIX \(name) tapped-long \(strip.value as? String ?? "-")")
+        shot(app, "\(name)-4-tapped-back-to-first-pane")
+        assertActive(app, strip, "t-strip-long", panes: n, "\(name): a tapped chip to the left opens its tab")
+
+        guard q == "dock" else { return }
+        // The dock: hold the strip, slide onto the last tab (git), lift.
+        let entries: CGFloat = 10
+        let cell = (app.frame.width - 32) / entries
+        let x = 16 + (8 + 0.5) * cell
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        print("CMUX_MATRIX \(name) dock-hold t=\(String(format: "%.3f", Date().timeIntervalSince1970))")
+        center.press(forDuration: 0.7, thenDragTo: origin.withOffset(CGVector(dx: x, dy: strip.frame.midY)),
+                     withVelocity: 400, thenHoldForDuration: 1.0)
+        pause(1.2)
+        print("CMUX_MATRIX \(name) dock-landed \(strip.value as? String ?? "-")")
+        shot(app, "\(name)-5-dock-to-git")
+        assertActive(app, strip, "t-strip-git", panes: n, "\(name): the dock lands on the last pane's last tab")
+    }
+
+    // MARK: Helpers
+
+    @MainActor
+    private func open(panes: Int, quickSlide: String, appearance: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP_PANES"] = "\(panes)"
+        app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
+                                "-cmuxMobile.settings.appearance", appearance,
+                                "-cmuxMobile.settings.horizontalTabs", "<true/>",
+                                "-devswitch.tabs.quickSlide", quickSlide]
+        app.launch()
+        app.passFirstRunSetup()
+        let row = app.buttons["workspace.row.ws-strip"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
+        row.tap()
+        _ = app.descendants(matching: .any)["workspace.ws-strip"].waitForExistence(timeout: 15)
+        return app
+    }
+
+    /// The active chip is `id`, and the strip says its tab is in the pane the layout puts it in.
+    private func assertActive(_ app: XCUIApplication, _ strip: XCUIElement, _ id: String, panes: Int, _ message: String) {
+        let active = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
+            .first { $0.isSelected }?.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "")
+        XCTAssertEqual(active, id, message)
+        let value = strip.value as? String ?? ""
+        let pane = Self.pane(of: id, panes: panes)
+        XCTAssertTrue(value.contains("; in \(pane)"), "\(message): \(id) is in \(pane): \(value)")
+    }
+
+    /// A quick flick left: one page on.
+    private func fling(_ center: XCUICoordinate) {
+        center.press(forDuration: 0.02, thenDragTo: center.withOffset(CGVector(dx: -120, dy: 0)),
+                     withVelocity: 2000, thenHoldForDuration: 0)
+    }
+
+    /// Taps chip `id` where it shows, its visible part (it may sit partly under the strip's fade).
+    private func tapChip(_ app: XCUIApplication, _ id: String) {
+        let chip = app.buttons["tabs.strip.chip.\(id)"]
+        guard chip.waitForExistence(timeout: 3) else { return XCTFail("chip \(id) missing") }
+        let f = chip.frame
+        let x = f.midX > app.frame.midX ? f.minX + min(24, f.width * 0.3) : f.maxX - min(24, f.width * 0.3)
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: f.midY)).tap()
+    }
+
+    private func chipIDs(_ app: XCUIApplication) -> [String] {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
+            .map { $0.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "") }
+    }
+
+    private func isRun(_ ids: [String], of row: [String]) -> Bool {
+        guard !ids.isEmpty, ids.count <= row.count else { return false }
+        return (0...(row.count - ids.count)).contains { Array(row[$0..<($0 + ids.count)]) == ids }
+    }
+
+    /// How many chips the row has (New Tab included), from the strip's value ("... 3 of 10; ...").
+    private func rowCount(_ strip: XCUIElement) -> Int? {
+        let value = strip.value as? String ?? ""
+        guard let range = value.range(of: #" of (\d+)"#, options: .regularExpression) else { return nil }
+        return Int(value[range].dropFirst(4))
+    }
+
+    private func pause(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    @MainActor
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        print("CMUX_MATRIX_SHOT \(name) t=\(String(format: "%.3f", Date().timeIntervalSince1970))")
+        let a = XCTAttachment(screenshot: app.screenshot())
+        a.name = "matrix-\(name)"
+        a.lifetime = .keepAlways
+        add(a)
+    }
+}
