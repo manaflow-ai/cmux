@@ -114,24 +114,27 @@ enum TurnRowBuilder {
 public struct ToolWording: Sendable {
     public init() {}
 
+    /// The row's verb and its object. A call that failed never reads as done ("Couldn't edit",
+    /// not "Edited", over the failure's red sign: I35 audit); a failed command keeps "Failed".
     public func verb(_ call: ACPToolCall) -> (verb: String, object: String?) {
         let running = call.isRunning
+        func done(_ verb: String, failed: String) -> String { call.isFailed ? failed : verb }
         switch call.kind {
         case .read:
-            return (running ? "Reading" : "Read", call.locations.first.map { ($0.path as NSString).lastPathComponent } ?? strip(call.title, "Read "))
+            return (running ? "Reading" : done("Read", failed: "Couldn't read"), call.locations.first.map { ($0.path as NSString).lastPathComponent } ?? strip(call.title, "Read "))
         case .edit, .fileChange:
-            return (running ? "Editing" : "Edited", call.locations.first.map { ($0.path as NSString).lastPathComponent } ?? strip(call.title, "Edit "))
+            return (running ? "Editing" : done("Edited", failed: "Couldn't edit"), call.locations.first.map { ($0.path as NSString).lastPathComponent } ?? strip(call.title, "Edit "))
         case .delete:
-            return (running ? "Deleting" : "Deleted", call.locations.first.map { ($0.path as NSString).lastPathComponent })
+            return (running ? "Deleting" : done("Deleted", failed: "Couldn't delete"), call.locations.first.map { ($0.path as NSString).lastPathComponent })
         case .move:
-            return (running ? "Moving" : "Moved", call.locations.first.map { ($0.path as NSString).lastPathComponent })
+            return (running ? "Moving" : done("Moved", failed: "Couldn't move"), call.locations.first.map { ($0.path as NSString).lastPathComponent })
         case .search:
-            return (running ? "Searching for" : "Searched for", call.rawInput?["pattern"]?.stringValue ?? strip(call.title, "Search "))
+            return (running ? "Searching for" : done("Searched for", failed: "Couldn't search for"), call.rawInput?["pattern"]?.stringValue ?? strip(call.title, "Search "))
         case .execute:
             let verb = call.status == .pending ? "Run" : (running ? "Running" : (call.isFailed ? "Failed" : "Ran"))
             return (verb, call.command ?? call.title)
         case .fetch:
-            return (running ? "Fetching" : "Fetched", call.title)
+            return (running ? "Fetching" : done("Fetched", failed: "Couldn't fetch"), call.title)
         case .think:
             return ("Thought", nil)
         case .switchMode:
