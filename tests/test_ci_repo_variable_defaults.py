@@ -120,9 +120,14 @@ def workflow_files() -> list[Path]:
     return sorted(WORKFLOWS.glob("*.y*ml"))
 
 
+# A literal fallback: one quoted label, or a literal label array (`fromJSON('["cmux-linux","cmux-has-netem"]')`,
+# a Docker job's pool label plus a capability label, cmux#73705). Neither reads a variable.
+LITERAL_DEFAULT = r"(?:'[^']+'|fromJSON\('\[\s*\"[\w.-]+\"(?:\s*,\s*\"[\w.-]+\")*\s*\]'\))"
+
+
 def follows_with_literal_default(text: str, end: int) -> bool:
     """True when `... || 'literal'` immediately follows the variable read."""
-    return re.match(r"\s*\|\|\s*'[^']+'", text[end:]) is not None
+    return re.match(r"\s*\|\|\s*" + LITERAL_DEFAULT, text[end:]) is not None
 
 
 def is_comparison(text: str, end: int) -> bool:
@@ -140,7 +145,7 @@ def default_chain_reaches_literal(text: str, end: int) -> bool:
     while True:
         chained = re.match(r"\s*\|\|\s*vars\.[A-Z0-9_]+", rest)
         if chained is None:
-            return re.match(r"\s*\|\|\s*'[^']+'", rest) is not None
+            return re.match(r"\s*\|\|\s*" + LITERAL_DEFAULT, rest) is not None
         rest = rest[chained.end():]
 
 

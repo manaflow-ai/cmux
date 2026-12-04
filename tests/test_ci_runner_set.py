@@ -37,12 +37,15 @@ LIVE = re.compile(r"^(?:vars|needs|matrix)\.|^fromJSON\(.*\b(?:vars|needs|matrix
 # literal after it (Fast checks' `runner`), an empty input means the literal.
 INPUT = re.compile(r"^inputs\.[A-Za-z0-9_-]+$")
 # The persistent Linux pool's label (cmux-linux): a runner group, not one size, so naming it
-# literally is reading the pool. Only this exact label; any other literal still fails.
-POOL_LABELS = frozenset({"'cmux-linux'"})
+# literally is reading the pool. Only these exact labels; any other literal still fails. cmux-lane-host-linux
+# is the same kind of group: the warm lane-host runners on every owned box (ci-guards' python-only jobs, cmux#71832).
+POOL_LABELS = frozenset({"'cmux-linux'", "'cmux-lane-host-linux'"})
 POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*\)\.([A-Za-z0-9_]+)")
 
 # workflow file -> (why it is not on a pool yet, its jobs that still name only literals)
 PINNED: dict[str, tuple[str, set[str]]] = {
+    'rfd0135-gates.yml': ('one acpmux rustc outgrows a shared pool slot: the one-job cmux-gcp-highmem-jit-x64, never a pool a variable can move (cmux#73949)',
+     {'gates'}),
     'classic-pr-build.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
      {'app-compile-fleet'}),
     'fleet-compile-check.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',

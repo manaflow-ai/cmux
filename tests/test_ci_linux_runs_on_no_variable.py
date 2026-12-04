@@ -7,7 +7,8 @@ tools/fleet-reconcilers/now_linux_pickers.py (NOW's linux_pickers); this mirrors
 sees the count before NOW does:
 
 - the fork branch (`github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' ||`) is set aside;
-- the overflow switch tail `|| vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}` is the one sanctioned
+- the overflow switch tail `|| vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}` (or a literal label array
+  starting with cmux-linux, `fromJSON('["cmux-linux","cmux-has-netem"]')`) is the one sanctioned
   variable (docs/design/ci-v2.md "Blacksmith is a switch, not a route");
 - `fromJSON(inputs.X)` reads a workflow input, not a variable;
 - a value naming only macOS labels is not Linux;
@@ -32,7 +33,10 @@ MAC = re.compile(r"macos|mini|xcode|ios|glaeda-nightly|windows|cmux-mac", re.I)
 LINUX = re.compile(r"linux|ubuntu|cmux-gcp|blacksmith-\d+vcpu-ubuntu", re.I)
 # fromJSON(github.X ...) reads the event (ci-cloud-overflow-probe.yml), not a variable either.
 VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs|github)\.)", re.I)
-OVERFLOW_SWITCH = re.compile(r"\|\|\s*vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'\s*}}\s*$")
+# Its fallback may be the pool label with capability labels as a literal array (a Docker job's
+# `fromJSON('["cmux-linux","cmux-has-netem"]')`, cmux#73705): still cmux-linux, still no variable.
+OVERFLOW_SWITCH = re.compile(r"\|\|\s*vars\.CI_OVERFLOW_LINUX\s*\|\|\s*"
+                             r"(?:'cmux-linux'|fromJSON\('\[\s*\"cmux-linux\"(?:\s*,\s*\"[\w.-]+\")*\s*\]'\))\s*}}\s*$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
 MATRIX_REF = re.compile(r"\bmatrix\.([A-Za-z_][\w-]*)")
