@@ -102,9 +102,10 @@ pub(super) async fn run(input: &[u8]) -> Value {
         },
         Err(()) => return failed("mint", None),
     };
-    let (Some(access), Some(refresh)) =
-        (minted["access_token"].as_str(), minted["refresh_token"].as_str())
-    else {
+    let (Some(access), Some(refresh)) = (
+        minted.get("access_token").and_then(Value::as_str),
+        minted.get("refresh_token").and_then(Value::as_str),
+    ) else {
         return failed("mint", None);
     };
     // Traded for the web's cookies: no bearer, the native markers, the form body.

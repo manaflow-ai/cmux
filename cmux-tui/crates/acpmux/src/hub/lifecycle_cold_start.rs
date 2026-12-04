@@ -125,10 +125,12 @@ impl Hub {
         self.ready_to_start(session, stops).await?;
         let meta = session.meta();
         // Its requests say interactive (the person's chat, a coordinator) or background
-        // (subrouter_priority.rs), so the gateways keep a share for the chats Leo talks to.
-        let for_person = super::host_level::made_for_a_person(
+        // (subrouter_priority.rs), so the gateways keep a share for the chats Leo talks to. A chat
+        // opened in the app for the person is theirs here too (`host_level.rs`).
+        let for_person = super::host_level::starts_as_persons(
             meta.created_by.as_ref(),
             session.person.load(std::sync::atomic::Ordering::SeqCst),
+            meta.opened_for_person,
         );
         // A lane started while a coordinator waits on it asks at the coordinator's class
         // (`wait_edges.rs`).
@@ -427,10 +429,9 @@ impl Hub {
                     .as_ref()
                     .and_then(crate::agent_credentials::AgentCredential::key_provider)
                     .is_some_and(|provider| crate::recovery::start_connection_key(&mut e, provider))
+                    && crate::recovery::start_sign_in(&mut e, &meta.harness)
                 {
-                    if crate::recovery::start_sign_in(&mut e, &meta.harness) {
-                        self.record_probe_error(&meta.harness, e.message.clone()).await;
-                    }
+                    self.record_probe_error(&meta.harness, e.message.clone()).await;
                 }
                 return Err(e);
             }
@@ -688,10 +689,9 @@ impl Hub {
                         .is_some_and(|provider| {
                             crate::recovery::start_connection_key(&mut e, provider)
                         })
+                        && crate::recovery::start_sign_in(&mut e, &meta.harness)
                     {
-                        if crate::recovery::start_sign_in(&mut e, &meta.harness) {
-                            self.record_probe_error(&meta.harness, e.message.clone()).await;
-                        }
+                        self.record_probe_error(&meta.harness, e.message.clone()).await;
                     }
                     return Err(e);
                 }
@@ -787,7 +787,7 @@ impl Hub {
             };
             let _synthetic_guard = (wire_standin.is_some()
                 && mode == super::start_mode::SYNTHETIC_FULL_ACCESS_ID)
-            .then(|| session.begin_synthetic_full_access());
+                .then(|| session.begin_synthetic_full_access());
             let wire = wire_standin.as_deref().unwrap_or(mode);
             if let Err(e) = child
                 .request(method::SESSION_SET_MODE, json!({"sessionId": sid, "modeId": wire}))

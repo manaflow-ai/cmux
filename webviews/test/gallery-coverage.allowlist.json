@@ -207,7 +207,6 @@
   ],
   "pages": [
     "cmux.certificate",
-    "cmux.cookie-import",
     "cmux.server-cards",
     "cmux.setup-card",
     "cmux.site-data",

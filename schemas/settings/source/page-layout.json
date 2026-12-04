@@ -70,7 +70,7 @@
     "rooms": ["space.new", "space.switch", "space.rename", "space.setTheme", "space.clearTheme", "palette.openCmuxSettingsFile"],
     "machines": ["device.add", "remote.connect", "newCloudMachine", "palette.auth.signIn"],
     "advanced": ["reloadConfiguration", "liveSwift.start", "liveSwift.stop"],
-    "development": []
+    "development": ["openDebugSettings"]
   },
   "sidebar_sections": [
     {
@@ -333,7 +333,7 @@
           "note": "How the agent chat looks and reads. Agents keeps what the agents may do.",
           "groups": [
             {"title": {"key": "settings.pageGroup.transcript", "text": "Transcript"}, "note": "Unread Banner is here, not in Chat Layout, so Chat Layout stays under max_rows_per_card.", "keys": [
-              "agentPane.display.detail", "agentPane.display.sendPop", "agentPane.display.sendScrollsToTop", "agentPane.display.compactShortTurns",
+              "agentPane.display.transcriptLook", "agentPane.display.detail", "agentPane.display.sendPop", "agentPane.display.sendScrollsToTop", "agentPane.display.compactShortTurns",
               "agentPane.display.statusVerbs.mode", "agentPane.display.statusVerbs.custom", "agentPane.display.liveLineTokens",
               "agentPane.display.streaming",
               "agentPane.needsYou.enabled", "agentPane.display.finishSound", "agentPane.showMachineLoadWarnings",
@@ -351,7 +351,8 @@
               "agentPane.display.layout.messages",
               "agentPane.display.layout.composer",
               "agentPane.display.layout.header",
-              "agentPane.display.changesPill"
+              "agentPane.display.changesPill",
+              "agentPane.display.framesPreview"
             ]},
             {"title": {"key": "settings.pageGroup.senderIconsRail", "text": "Sender Icons and Prompt Rail"}, "note": "Out of Chat Layout so it stays under max_rows_per_card.", "keys": [
               "agentPane.display.senderIcon.lead", "agentPane.display.senderIcon.badge", "agentPane.display.senderIcon.corner", "agentPane.display.rail.side", "agentPane.display.rail.show", "agentPane.display.rail.control"

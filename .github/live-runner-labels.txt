@@ -14,8 +14,14 @@ cmux-gcp-repair-jit-x64
 cmux-gcp-secret-jit-x64
 cmux-has-netem
 cmux-lane-host-linux
+cmux-lawrence-2
 cmux-linux
 cmux-mac
+cmux-macos-vm-1
+cmux-macos-vm-2
+cmux-macos-vm-3
+cmux-macos-vm-4
+cmux-macos-vm-5
 cmux-owned-build-x64
 glaeda-nightly-only-m4pro
 glaeda-trusted-next-compile-guest

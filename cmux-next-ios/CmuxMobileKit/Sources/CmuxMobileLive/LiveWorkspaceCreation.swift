@@ -26,8 +26,10 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     var taskSessions: [String: (session: String, cwd: String)] = [:]
     /// Each workspace's newest Mark as Read / Unread: an older read stops once a newer one is made.
     var readMarks: [String: Int] = [:]
-    /// The daemon client whose Mac refused `close-tabs` (an older phone lane): it closes the old way.
-    var closeTabsRefusedBy: ObjectIdentifier?
+    /// What a new agent tab the phone opened unbound starts with on its first send (the picks
+    /// of New Agent Chat With…, the folder New Agent Chat chose), by tab id; taken by
+    /// ``startAppTab(tabID:macID:harness:cwd:)``.
+    var pendingTabStarts: [String: (start: AgentChatStart, cwd: String?)] = [:]
 
     /// Whether a Mac streams browser tabs: it said `browser-stream-v1`. A Mac that
     /// has not answered yet keeps the option (an older Mac's refusal then reads plainly).
@@ -82,6 +84,11 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         }
         guard !Self.isHomeOrAbove(cwd) else {
             throw WorkspaceCreationError("Agent chats start in a project folder, not the home folder. Pick a project folder.", isForPerson: true)
+        }
+        // A plain New Agent Chat opens at once on a Mac that starts a tab's chat from its first
+        // message: the tab is made unbound, and the chat's first send starts it there.
+        if request.task == nil, supportsAppTabStart(on: request.macID) {
+            return try await createUnboundChatWorkspace(start, cwd: cwd, placeholder: placeholder, client: client)
         }
         let (harness, session) = try await startAgentSession(start, cwd: cwd, macID: request.macID)
         do {
@@ -240,6 +247,13 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         guard let directory = directory?.trimmingCharacters(in: .whitespacesAndNewlines), !directory.isEmpty else { return nil }
         if known.contains(directory) { return directory }
         return known.sorted().first { DaemonTree.abbreviated($0) == directory }
+    }
+
+    /// `directory` when it is an absolute folder (`/…`, no `..` part), else nil.
+    nonisolated static func absoluteFolder(_ directory: String?) -> String? {
+        guard let directory = directory?.trimmingCharacters(in: .whitespacesAndNewlines), directory.hasPrefix("/"),
+              !directory.split(separator: "/").contains("..") else { return nil }
+        return directory
     }
 
     /// The line the new terminal runs for `directory` ("~/x" or "/x"): `cd` to it, then a
@@ -433,6 +447,16 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
                 reply = try await client.request("new-tab", params: ["pane": pane])
             case .browser:
                 reply = try await client.request("new-browser-tab", params: ["url": "about:blank", "pane": pane])
+            case .agent(let start) where supportsAppTabStart(on: workspace.macID):
+                // The tab opens at once, unbound, as the Mac's New Tab does; its first message
+                // starts the chat (``startAppTab``) with these picks.
+                var agent: [String: Any] = [:]
+                if let harness = start.harness, !harness.isEmpty { agent["harness"] = harness }
+                reply = try await client.request("new-conversation-tab", params: ["pane": pane, "agent_session": agent])
+                if let surface = ((try? WorkspaceSync.check(reply))?["data"] as? [String: Any])?["surface"] as? Int {
+                    let cwd = workspace.tabs.lazy.compactMap { self.sync.tree?.directories[$0.id] }.first
+                    pendingTabStarts[DaemonTree.tabID(surface: surface)] = (start, cwd)
+                }
             case .agent(let start):
                 let (harness, session) = try await startAgentSession(start, in: workspace)
                 reply = try await client.request("new-conversation-tab", params: [
@@ -455,23 +479,53 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         }
     }
 
-    /// The new chat's acpmux session, in the folder of the workspace's
-    /// terminal on the Mac: the harness the start names, else the Mac's default
-    /// agent (or the first one a phone may start); then its model, when one was
-    /// chosen, with `session/set_model` as the Mac's New Tab page does.
+    /// The new chat's acpmux session, in the folder the Mac gives the workspace's new chats
+    /// (``macStartFolder(of:)``): the harness the start names, else the Mac's default agent (or
+    /// the first one a phone may start); then its model, when one was chosen, with
+    /// `session/set_model` as the Mac's New Tab page does. A Mac whose daemon predates that
+    /// answer: a terminal tab's folder, as before; with none, the person is told to update cmux
+    /// on the Mac (never to open a terminal tab first).
     private func startAgentSession(_ start: AgentChatStart, in workspace: Workspace) async throws -> (harness: String, session: String) {
         guard let acpmux, acpmux.isReady else { throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true) }
+        if let cwd = await macStartFolder(of: workspace) {
+            return try await startAgentSession(start, cwd: cwd, macID: workspace.macID)
+        }
         let directories = sync.tree?.directories ?? [:]
         guard let cwd = workspace.tabs.lazy.compactMap({ directories[$0.id] }).first else {
-            throw WorkspaceCreationError("This workspace has no folder on the Mac. Open a terminal tab first.", isForPerson: true)
+            throw WorkspaceCreationError(Self.startFolderUpdate, isForPerson: true)
         }
         guard !Self.isHomeOrAbove(cwd) else {
-            // retry-prompt-ok: the person must open the workspace in a project folder on the Mac
-            // first; the phone can't see that step happen, so the person starts the chat again.
             throw WorkspaceCreationError("Open this workspace in a project folder, then try again.",
                                          isForPerson: true)
         }
         return try await startAgentSession(start, cwd: cwd, macID: workspace.macID)
+    }
+
+    /// Where a new chat of `workspace` starts, by the Mac's own answer (`workspace.agent_start.get`,
+    /// cmux-tui-core `state/agent_start.rs`), the one its New Agent Chat reads: the workspace's
+    /// chosen folder, else a terminal tab's project folder, else the workspace's own private
+    /// folder, which acpmux makes for the chat (I17). The phone never decides it. Nil when the
+    /// Mac gives no answer (an older daemon or phone link).
+    func macStartFolder(of workspace: Workspace) async -> String? {
+        guard let resource = workspace.resourceID, let client = sync.daemon else { return nil }
+        do {
+            let line = try await client.resourceRequest("workspace.agent_start.get", params: ["workspace": resource],
+                                                        deadline: .seconds(10))
+            return Self.startFolder(answer: try WorkspaceSync.checkResource(line))
+        } catch {
+            creationLog.error("workspace.agent_start.get: \(String(describing: error), privacy: .public)")
+            return nil
+        }
+    }
+
+    /// An older Mac gives no folder to a workspace without one (its daemon or phone link predates
+    /// `workspace.agent_start.get` on the phone's lane).
+    nonisolated static let startFolderUpdate = "Update cmux on this Mac to start chats in this workspace from your iPhone."
+
+    /// The folder of a `workspace.agent_start.get` response (`result.cwd`, absolute), else nil.
+    nonisolated static func startFolder(answer response: [String: Any]) -> String? {
+        guard let cwd = (response["result"] as? [String: Any])?["cwd"] as? String, cwd.hasPrefix("/") else { return nil }
+        return cwd
     }
 
     /// The new chat's acpmux session in `cwd` (an absolute folder on the Mac).
@@ -556,12 +610,9 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     /// the cmux model service on the Mac (its local router) is not running or not signed in.
     /// Said plainly, without the Mac's command line.
     nonisolated static func routeUnavailable(_ detail: String) -> String {
-        // retry-prompt-ok: a step on the Mac (open or reopen cmux) the phone can't see; the
-        // person starts the agent again, or picks another.
         if detail.contains("not connected") {
             return "cmux's model service isn't signed in on the Mac. Open cmux on the Mac, then try again, or choose another agent."
         }
-        // retry-prompt-ok: as above, a Mac-side step the phone can't watch for.
         return "cmux's model service isn't running on the Mac. Quit and reopen cmux on the Mac, then try again, or choose another agent."
     }
 
@@ -587,15 +638,13 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         return parts.first == "Users" && parts.count <= 2 && parts.last != "Shared"
     }
 
-    /// Close Tab in one round trip: `close-tabs` closes the tab and, with `end_terminals`, ends
-    /// its terminal in one daemon commit (`batch-close-v1`), the Mac's own Close Tab. The phone
-    /// has no undo and its close question says the program stops, so the terminal ends at once
-    /// (T-TABS-08, V5-5), unless another tab still shows it or it is another machine's
-    /// (`terminalsEndedByClosing` is empty: `end_terminals` stays off). The tab list refreshes
-    /// off the close's path: the daemon's `treeChanged` and a fresh list follow it.
-    ///
-    /// A Mac whose phone lane predates `close-tabs` refuses it; that client then gets the old
-    /// three round trips (`legacyClose`): `close-surface`, `close-terminal`, a fresh list.
+    /// `close-surface` on the Mac, then `close-terminal` for the tab's own
+    /// terminal, then a fresh list. `close-surface` only detaches a terminal
+    /// (the daemon reaps a tab-less one after its grace period, so the Mac
+    /// listed it running 50 s after the close, V5-5); the phone has no undo
+    /// and its close question says the program stops, so the terminal ends
+    /// at once (T-TABS-08), unless another tab still shows it. A refused
+    /// `close-terminal` leaves the reap to the daemon: the tab is closed.
     public func closeTab(_ tab: WorkspaceTab, in workspace: Workspace) async throws {
         guard canManage(on: workspace.macID), let client = sync.daemon else {
             throw WorkspaceCreationError("Not connected")
@@ -605,46 +654,12 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         }
         let terminals = sync.tree?.terminalsEndedByClosing([tab.id]) ?? []
         do {
-            if closeTabsRefusedBy != ObjectIdentifier(client) {
-                do {
-                    try WorkspaceSync.check(await client.request("close-tabs", params: Self.closeTabsParams(
-                        surface: surface, endTerminals: !terminals.isEmpty, traceID: PhoneTrace.traceID)))
-                    let sync = sync
-                    Task { _ = try? await sync.listNow() }
-                    return
-                } catch let error as DaemonReplyError where Self.laneRefusedCloseTabs(error) {
-                    closeTabsRefusedBy = ObjectIdentifier(client)
-                }
-            }
-            try await legacyClose(surface: surface, terminals: terminals, on: client)
+            try WorkspaceSync.check(await client.request("close-surface", params: ["surface": surface]))
+            await end(terminals, on: client)
+            _ = try? await sync.listNow()
         } catch let error as DaemonReplyError {
             throw WorkspaceCreationError(error.message)
         }
-    }
-
-    /// `close-tabs` of one tab, with the action's trace id (`_meta`, PhoneTrace) when it has one.
-    /// Built from Sendable inputs only, so the dictionary is a fresh region the caller can send.
-    nonisolated static func closeTabsParams(surface: Int, endTerminals: Bool, traceID: String?) -> sending [String: Any] {
-        var params: [String: Any] = ["surfaces": [surface], "end_terminals": endTerminals]
-        if let traceID { params["_meta"] = ["traceId": traceID] }
-        return params
-    }
-
-    /// Whether the Mac's phone lane refused `close-tabs` itself (a lane that predates it: the
-    /// command, or its `_meta`, "is not available to a phone" / "does not take ... from a phone"),
-    /// so the old close still works there. The daemon's own refusals (a stale tab) are not.
-    nonisolated static func laneRefusedCloseTabs(_ error: DaemonReplyError) -> Bool {
-        let message = error.message
-        return message.contains("close-tabs is not available") || message.contains("does not take")
-            || message.contains("_meta")
-    }
-
-    /// The close before `close-tabs`: `close-surface`, then `close-terminal` for the tab's own
-    /// terminal, then a fresh list. A refused `close-terminal` leaves the reap to the daemon.
-    func legacyClose(surface: Int, terminals: [DaemonTree.TerminalRef], on client: DaemonClient) async throws {
-        try WorkspaceSync.check(await client.request("close-surface", params: ["surface": surface]))
-        await end(terminals, on: client)
-        _ = try? await sync.listNow()
     }
 
     /// `close-terminal` for each terminal a phone close ended (`terminalsEndedByClosing`),
@@ -1337,6 +1352,153 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         do {
             try WorkspaceSync.check(await client.request(cmd, params: params))
             _ = try? await sync.listNow()
+        } catch let error as DaemonReplyError {
+            throw WorkspaceCreationError(error.message)
+        }
+    }
+}
+
+// MARK: An agent tab's chat started from the phone
+
+/// What `agent-session-start` on an unbound agent tab came to.
+public enum AppTabStartResult: Equatable, Sendable {
+    /// The Mac started the chat and bound it to the tab (or another client already had).
+    case bound(session: String)
+    /// The folder waits for the person's trust answer before an agent may start there.
+    case untrusted(cwd: String)
+    /// The folder is the home folder itself: the Mac's own question ("Start in your home
+    /// folder?") comes first; a yes starts again with `home_confirmed`.
+    case homeUnconfirmed(cwd: String)
+    /// The Mac's cmux is older: it starts a tab's chat only from its own first message.
+    case unsupported
+    /// The Mac is not reachable now: the start waits for it.
+    case offline
+}
+
+extension LiveWorkspaceCreationBackend {
+    /// The Mac's capability for `agent-session-start` on its own (`install:`) agent tabs, from any
+    /// client (cmux-mobile-host fills in the tab host).
+    nonisolated static let appTabStartCapability = "agent-session-start-app-tab-v1"
+
+    /// Whether this Mac starts an unbound agent tab's chat from the phone's first message.
+    public func supportsAppTabStart(on macID: String) -> Bool {
+        capabilities(macID)?.contains(Self.appTabStartCapability) == true
+    }
+
+    /// Whether this Mac may start a tab's chat from the phone: it said so, or has not said yet (the
+    /// start then finds out; an older Mac answers that it does not).
+    public func mayStartAppTab(on macID: String) -> Bool {
+        capabilities(macID).map { $0.contains(Self.appTabStartCapability) } ?? true
+    }
+
+    /// The first message of an agent tab no one has sent in yet: the Mac's daemon starts the
+    /// chat in the tab's folder with its agent and binds it to the tab, all at once
+    /// (`agent-session-start`). The tab's own picks (``pendingTabStarts``) come first; `harness`
+    /// and `cwd` are what the phone knows of the tab otherwise.
+    public func startAppTab(tabID: String, macID: String, harness: String?, cwd: String?,
+                            homeConfirmed: Bool = false) async throws -> AppTabStartResult {
+        guard canManage(on: macID), let client = sync.daemon, let surface = sync.tree?.surfaces[tabID] else { return .offline }
+        if let capabilities = capabilities(macID), !capabilities.contains(Self.appTabStartCapability) { return .unsupported }
+        let pending = pendingTabStarts[tabID]
+        let folder = pending?.cwd ?? Self.absoluteFolder(cwd) ?? sync.tree?.directories[tabID]
+        let params = Self.appTabStartParams(surface: surface, harness: pending?.start.harness ?? harness,
+                                            model: pending?.start.model, cwd: folder, homeConfirmed: homeConfirmed)
+        let reply: Data
+        do {
+            reply = try await client.request("agent-session-start", params: params)
+        } catch {
+            // The link dropped under the request: the start waits for the Mac and asks again
+            // (the daemon binds a tab once, so a start that did land answers `bound`).
+            return .offline
+        }
+        let result = try Self.appTabStartResult(reply, cwd: folder, bound: sync.tree?.agentTabs[tabID]?.session)
+        if case .bound(let session) = result {
+            pendingTabStarts[tabID] = nil
+            if let start = pending?.start, start.effort != nil || start.mode != nil || !start.options.isEmpty,
+               let acpmux, let catalog = try? await agentCatalog(on: macID, models: false),
+               let (choice, _) = catalog.resolve(start, folder: folder ?? "") {
+                await Self.applyStartSettings(start, to: session, choice: choice) { method, params in
+                    _ = try await acpmux.request(method, params, timeout: .seconds(20))
+                }
+            }
+            acpmux?.noteStartedHere(session)
+        }
+        return result
+    }
+
+    nonisolated static func appTabStartParams(surface: Int, harness: String?, model: String?, cwd: String?,
+                                              homeConfirmed: Bool = false) -> [String: Any] {
+        var params: [String: Any] = ["surface": surface]
+        if let harness, !harness.isEmpty { params["harness"] = harness }
+        if let model, !model.isEmpty { params["model"] = model }
+        // No folder: the daemon picks the tab's own (its workspace's agent folder, first terminal
+        // folder, or the agent home), as the Mac's first send does.
+        if let cwd, cwd.hasPrefix("/") { params["cwd"] = cwd }
+        // Only after the person answered "Start in your home folder?" with yes, as on the Mac.
+        if homeConfirmed { params["home_confirmed"] = true }
+        return params
+    }
+
+    /// The daemon's answer to `agent-session-start`. `bound`: the session the Mac's tree lists
+    /// for the tab now, for a refusal that says another client bound it first.
+    nonisolated static func appTabStartResult(_ reply: Data, cwd: String?, bound: String?) throws -> AppTabStartResult {
+        let object = (try? JSONSerialization.jsonObject(with: reply) as? [String: Any]) ?? [:]
+        let data = object["data"] as? [String: Any]
+        if object["ok"] as? Bool == true {
+            guard let session = data?["session"] as? String, !session.isEmpty else {
+                throw WorkspaceCreationError("The Mac didn't start the chat", isForPerson: true)
+            }
+            return .bound(session: session)
+        }
+        switch object["error_code"] as? String {
+        case "agent_session.bound":
+            if let session = data?["session"] as? String ?? bound, !session.isEmpty { return .bound(session: session) }
+            throw WorkspaceCreationError("This chat started elsewhere. It opens here in a moment.", isForPerson: true)
+        case "agent_session.untrusted_folder":
+            return .untrusted(cwd: data?["cwd"] as? String ?? cwd ?? "")
+        case "agent_session.home_unconfirmed":
+            return .homeUnconfirmed(cwd: data?["cwd"] as? String ?? cwd ?? "")
+        case "agent_session.above_home":
+            // The Mac's own words ("Chats can't start in /Users"): the draft comes back.
+            let folder = data?["cwd"] as? String ?? cwd ?? "/"
+            throw WorkspaceCreationError(AgentStartCopy.aboveHome(folder), isForPerson: true)
+        case "forbidden", "unknown_command", "unknown_cmd":
+            // A cmux-mobile-host or daemon that does not take the start from a phone.
+            return .unsupported
+        default:
+            let message = object["error"] as? String ?? (object["error"] as? [String: Any])?["message"] as? String
+            throw WorkspaceCreationError(message.map { "The Mac didn't start the chat: \($0)" } ?? "The Mac didn't start the chat",
+                                         isForPerson: true)
+        }
+    }
+
+    /// New Agent Chat in a folder on a Mac that starts a tab's chat from its first message: an
+    /// empty workspace and its unbound chat tab, at once; the chat's first send starts it in `cwd`.
+    func createUnboundChatWorkspace(_ start: AgentChatStart, cwd: String, placeholder: Workspace,
+                                    client: DaemonClient) async throws -> Workspace {
+        do {
+            let created = try WorkspaceSync.check(await client.request("create-workspace", params: ["name": placeholder.title]))
+            let data = created["data"] as? [String: Any] ?? created
+            guard let id = data["workspace"] as? Int, let key = data["key"] as? String else {
+                throw WorkspaceCreationError("The Mac didn't say which workspace it created")
+            }
+            var agent: [String: Any] = [:]
+            if let harness = start.harness, !harness.isEmpty { agent["harness"] = harness }
+            let tab: [String: Any]
+            do {
+                tab = try WorkspaceSync.check(await client.request("new-conversation-tab", params: ["workspace": id, "agent_session": agent]))
+            } catch {
+                // An empty workspace is never left behind.
+                _ = try? await client.request("close-workspace", params: ["key": key])
+                throw error
+            }
+            if let surface = (tab["data"] as? [String: Any])?["surface"] as? Int {
+                pendingTabStarts[DaemonTree.tabID(surface: surface)] = (start, cwd)
+            }
+            for _ in 0..<2 {
+                if let workspace = try await sync.listNow().workspaces.first(where: { $0.id == key }) { return workspace }
+            }
+            throw WorkspaceCreationError("The new workspace didn't appear on the Mac")
         } catch let error as DaemonReplyError {
             throw WorkspaceCreationError(error.message)
         }

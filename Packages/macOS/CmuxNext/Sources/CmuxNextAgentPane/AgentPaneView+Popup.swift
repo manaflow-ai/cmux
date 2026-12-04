@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 import CmuxNextDesign
 import CmuxNextWakeups
 import Foundation
@@ -50,12 +50,14 @@ extension AgentPaneView {
     func popCustomizationsMenu(at point: CGPoint) -> Bool {
         guard let shown = Self.menuBarSubmenu(NSUserInterfaceItemIdentifier("cmux.menu.customizations"),
                                               in: NSApp.mainMenu) else { return false }
-        let local = CGPoint(x: point.x * webView.pageZoom, y: point.y * webView.pageZoom)
-        MainDelivery().later { [weak webView] in
+        let anchorView: NSView = page?.focusView ?? webView
+        let zoom: CGFloat = page.map { CGFloat($0.pageZoom) } ?? webView.pageZoom
+        let local = CGPoint(x: point.x * zoom, y: point.y * zoom)
+        MainDelivery().later { [weak anchorView] in
             // A view in no window cannot anchor a menu (AppKit raises).
-            guard let webView, webView.window != nil else { return }
-            let at = webView.isFlipped ? local : CGPoint(x: local.x, y: webView.bounds.height - local.y)
-            shown.popUpAtPointer(at, in: webView)
+            guard let anchorView, anchorView.window != nil else { return }
+            let at = anchorView.isFlipped ? local : CGPoint(x: local.x, y: anchorView.bounds.height - local.y)
+            shown.popUpAtPointer(at, in: anchorView)
         }
         return true
     }
@@ -84,6 +86,14 @@ extension AgentPaneView {
             _ = self.toolbarMenuPresenter.present(button, context: context, anchor: anchor)
         }
         return true
+    }
+
+    /// Opens a New Tab bar menu (Extensions, Browser Profile, More) under `anchor`, a button of the native bar
+    /// over the page (``AgentPaneTopBar``). False when the page has no menu context (not a New Tab page).
+    @discardableResult
+    public func presentNewTabToolbarMenu(_ button: AgentPaneNewTabToolbarButton, anchor: NSView) -> Bool {
+        guard anchor.window != nil, let context = model.onNewTabToolbarMenu?() else { return false }
+        return toolbarMenuPresenter.present(button, context: context, anchor: anchor)
     }
 
     private static func menuBarSubmenu(_ id: NSUserInterfaceItemIdentifier, in menu: NSMenu?) -> NSMenu? {

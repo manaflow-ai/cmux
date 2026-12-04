@@ -161,8 +161,8 @@ final class PaneController: SurfacePresenter, PresentablePane {
         services.closeGoneLocalTabs(in: daemon.store)
         currentTabKey = nil
         DebugTabSwitch.forget(self)
-        view.dropParked()
-        view.detachContent()
+        view.dropParked(keepsClosed: true)
+        view.detachContent(keepsClosed: true)
         view.browserChrome.drop()
         services.surfaceInvariant.noteChange()
     }
@@ -326,7 +326,9 @@ final class PaneController: SurfacePresenter, PresentablePane {
                 // The room's browser profile, not the room: a room switch wakes no tab item (space-switch-fast).
                 item.profileBadge = state.map { services.browserProfiles.tabBadge(for: tab, workspaceID: ownWorkspace?.id, roomBrowserProfile: $0.roomBrowserProfileID) }
                     ?? services.browserProfiles.tabBadge(for: tab, workspaceID: ownWorkspace?.id, room: nil)
-                if services.cache.pageRequests.titleAttention.marks(tab, selected: stripSelection == tab.id, in: services.cache) { item.isUnread = true }
+                let cache = services.cache, requests = cache.pageRequests, loading = { cache.existingBrowser(tab.id)?.tab.state.isLoading == true }
+                if requests.titleAttention.marks(tab.id, url: tab.url, title: tab.titleText, selected: stripSelection == tab.id, loading: loading) { item.isUnread = true }
+                if let link = requests.linkTitles.title(for: tab.url, showing: item.title, untitled: Strings.untitledBrowser), loading() { item.title = link }
             }
             browserIcon(key: tab.id, recordFavicon: incognito ? nil : tab.faviconURL, recordURL: tab.url, known: (tab, incognito)).apply(to: &item)
             item.audio = BrowserTabAudio.badge(services.cache.existingBrowser(tab.id)?.tab.state)
@@ -453,7 +455,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         guard !isSuspended else { return } // `resume`'s apply shows the selection then
         // A stale strip takes its record first, as `select` does: its selection can name a tab the record dropped (a new chat's provisional tab, just replaced), and showing that hid the chat until the strip's apply a turn later (SPLIT OPEN CHAT).
         if stripIsStale, workspace?.isApplying != true { syncStripFromStore(); services.presentation.cancel(self); if stripIsStale { return } } // this call shows it: a show that apply queued would stay in a draining scheduler; still stale: the layout removed this pane
-        let key = stripModel.selectedID?.rawValue, shownBefore = currentTabKey
+        let key = stripModel.selectedID?.rawValue, shownBefore = currentTabKey, rowBefore = AgentPaneView.omnibarRow(of: view.content) // the omnibar row that shows now, for the morph to the next one
         // Before withdrawing this pane or rebinding Chromium's window: the source may still need
         // the moving view while its cold replacement waits for the shared presentation budget.
         if let key, key != takesHere, !(isGuestView && pane.tabs.first(where: { $0.id == key })?.kind == .pty),
@@ -484,16 +486,26 @@ final class PaneController: SurfacePresenter, PresentablePane {
             (entry.tab as? CEFTab)?.willShow(inPane: BrowserPaneID(rawValue: "pane-\(state.map { String(describing: $0.id) } ?? "-")-\(paneKey)")) // its pane's Chromium window
             _ = BenchSpans.measure("switch.bindChrome") { view.browserChrome.bind(entry.tab, state: entry.state) }
         }
-        DebugTabSwitch.mark(self, "content")
-        if let content { DebugTabSwitch.kind(self, content.kind.rawValue) }
+        let morph = AgentPaneView.showOmnibarRow(content, key: key, after: rowBefore, machine: daemon.machineID, services: services) // a New Tab page shows a browser tab's own omnibar row; between the two, the row morphs
+        DebugTabSwitch.mark(self, "content"); if let content { DebugTabSwitch.kind(self, content.kind.rawValue) }
         currentTabKey = key
         services.themes.applyPaneBackground(self, waitsForTerminal: content == nil && showsLiveTerminal) // a tab's own tint (no work while nothing is set)
         if let key, content != nil, !ownsView { BenchSpans.measure("switch.present") { services.cache.present(key, by: self, presence: presence) } }
         DebugTabSwitch.mark(self, "reveal")
         if view.stripView.window != nil { BenchSpans.measure("switch.strip") { view.stripView.syncFromModel() } } // strip + content: one transaction (L4)
         DebugTabSwitch.mark(self, "stripSync")
-        BenchSpans.measure("switch.view") { _ = view.show(content?.view) }
-        showTerminalHistoryLink(in: content)
+        // A new browser tab whose page follows the key's frame (a stand-in, `TabContentCache.browser(for:)`) in a pane
+        // that shows its one browser chrome: the chrome stays, toolbar row and all, with an empty address and no page,
+        // until the page binds a frame later (Chrome's model: the toolbar is the window's). Showing no content there made
+        // a burst of new tabs show the pane bare (in-tree sweep D8: 28-34 frames without the omnibar row).
+        let awaitsPage = content == nil && key.map { services.cache.pendingBrowsers.contains($0) } == true
+            && view.hostsContent && view.browserChrome.chrome.map { view.content === $0 } == true
+        if awaitsPage {
+            view.browserChrome.chrome?.awaitNewTab()
+        } else {
+            BenchSpans.measure("switch.view") { _ = view.show(content?.view) }
+        }
+        morph?.run(in: view); showTerminalHistoryLink(in: content) // the morph once the next row is in the pane
         dropGuestTerminal(keeping: key) // after its view left the pane
         syncGuestTerminal()
         if shownBefore != key { stoppedDrawing(shownBefore) }

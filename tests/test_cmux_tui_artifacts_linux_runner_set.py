@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import itertools
+import json
 import re
 import sys
 import unittest
@@ -14,7 +15,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 
-from blacksmith_linux_sizes import failover_label, size_label  # noqa: E402
+from blacksmith_linux_sizes import RUNNERS, failover_label, size_label  # noqa: E402
 from runs_on_labels import pool_members, resolve_labels, without_fork_branch  # noqa: E402
 import workflow_jobs  # noqa: E402
 
@@ -61,6 +62,7 @@ DARWIN_CROSS = "darwin-cross-pool"
 DARWIN_CROSS_HOST = "cmux-gcp-lane-build-x64"
 # The remaining nightly publication jobs take this label on their first attempt.
 NIGHTLY = "cmux-gcp-nightly-x64"
+NIGHTLY_COMPILER = "cmux-owned-build-x64-64vcpu"
 # The JIT-only nightly label (#47905): one job per VM, holding the nightly's App keys; it serves nightly runs only,
 # so no job of this workflow takes it (#48109; cmux-next.yml's push control jobs left it too:
 # tests/test_cmux_next_push_roots_on_nightly_jit.py).
@@ -80,7 +82,9 @@ NIGHTLY_TREE_JOBS = ("publish", "publish-tree", "mark-tree-commits")
 # RFD 0021 route by need: the essential nightly controls take the same attempt-1 pin, so no essential nightly job
 # shares a label with PR lanes (no PR job may ask for it: tests/test_ci_nightly_labels_reserved.py).
 NIGHTLY_CONTROL_JOBS = ("reject-untrusted-pin-ref", "push-gate", "tree-preflight", "tree-owner-wait",
-                        "darwin-fallback-plan", "verify-publish", "adopt-commit-manifest", "verify-cdn-publication")
+                        "darwin-fallback-plan", "verify-publish", "adopt-commit-manifest", "verify-cdn-publication",
+                        # #72187: a compile red ends the Linux legs' wait, and a lost leg's retry plan, on the same pin.
+                        "stop-linux-legs-on-compile-red", "linux-retry-plan")
 NIGHTLY_PINNED_JOBS = NIGHTLY_TREE_JOBS + NIGHTLY_CONTROL_JOBS
 NIGHTLY_ARM = "github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || "
 # cmux_next_ daemon tests: a nightly rerun leaves the pool that failed it (#64136), and the push that saves the test
@@ -118,6 +122,11 @@ TRUSTED_RUNNER_VALUES = ("", "ubuntu-24.04", "blacksmith-4vcpu-ubuntu-2404")
 # job takes a preflight-sized runner, whether a lane-branch push is superseded. It reads the
 # one-minute control pool, RUNNER_POOLS.linux_2 (tests/test_cmux_tui_superseded_gate.py pins it).
 HOSTED_GATE_JOBS = ("push-gate",)
+# Mac jobs of this workflow, as .github/runners.json `macos_jobs` declares them. compile-check-fleet (#72187, #72981)
+# holds the gateway Mac; only its fork branch names ubuntu-24.04, which a manaflow-ai run never takes, so it is no
+# Linux route and has no Blacksmith Linux size.
+MAC_JOBS = frozenset(key.split("#", 1)[1] for key in json.loads(RUNNERS.read_text(encoding="utf-8"))["macos_jobs"]
+                     if key.startswith(f"{WORKFLOW.name}#"))
 
 
 def linux_routes() -> list[tuple[str, str]]:
@@ -128,7 +137,7 @@ def linux_routes() -> list[tuple[str, str]]:
         cells = workflow_jobs.runs_on_cells(job)
         if cells is None:
             raise AssertionError(f"{WORKFLOW.name}#{name}: runs-on has a matrix value nothing resolves")
-        if name in HOSTED_GATE_JOBS:
+        if name in HOSTED_GATE_JOBS or name in MAC_JOBS:
             continue
         routes.extend((name, runs_on) for runs_on in cells if "ubuntu" in runs_on)
     return routes
@@ -160,6 +169,15 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
         for job in ("build", "build-linux"):
             with self.subTest(job=job):
                 self.assertEqual(jobs[job]["with"]["linux_runner"], "cmux-linux")
+
+    def test_nightly_compiler_label_is_not_a_control_or_publish_route(self) -> None:
+        jobs = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        self.assertIn(NIGHTLY_COMPILER, jobs["tree-preflight"]["outputs"]["nightly_build_runner"])
+        for name in NIGHTLY_PINNED_JOBS:
+            with self.subTest(job=name):
+                runner = jobs[name]["runs-on"]
+                self.assertNotIn(NIGHTLY_COMPILER, runner)
+                self.assertNotIn("nightly_build_runner", runner)
 
     def test_package_jobs_keep_their_fork_routes(self) -> None:
         package = WORKFLOW.with_name("cmux-tui-build-package.yml")

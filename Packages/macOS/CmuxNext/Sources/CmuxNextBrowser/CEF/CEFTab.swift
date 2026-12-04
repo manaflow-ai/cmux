@@ -15,7 +15,11 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     public let id: BrowserTabID
     public let engineKind: BrowserEngineKind = .cef
     public let profileID: BrowserProfileID
-    public let presentation: BrowserPresentation = .childWindow
+    /// `.inTree` while in-tree pages are on (decided at launch for the process), else `.childWindow`; a page the fork
+    /// refused twice went back to its own window (``CEFInTreeHosting/fellBack``) and is `.childWindow` too.
+    public var presentation: BrowserPresentation {
+        InTreePages.shared.isActive && host.hostView.inTree.isAllowed && !host.hostView.inTree.fellBack ? .inTree : .childWindow
+    }
 
     public var state: BrowserTabState { machine.state }
     public internal(set) var favicon: NSImage?
@@ -265,6 +269,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     @ObservationIgnored var firstCommittedURL: URL?
     /// An adopted page's one commit check (`CEFPaneHost.adoptPlaceholder`): its deadline, which the first commit cancels.
     @ObservationIgnored var adoptedCommitCheck: DemandTimer?
+    /// The address this tab showed from its adoption (``startsAdoptedLoad(to:)``) until a document commits.
+    @ObservationIgnored var adoptedAddress: URL?
     /// The first address the tab was asked to load, before any redirect: the page the app opened it for
     /// (``BrowserExternalApps/noteFlowPage(_:)``), which a redirect may never commit.
     @ObservationIgnored var firstRequestedURL: URL?
@@ -535,6 +541,12 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         runtime.arriving.ended(id)
         host.lifecycleTrace.record(id, "ready-for-keys")
         reportLaunchMark(CEFLaunchMarks.inputReady)
+        // In tree, an ask whose grant left the keyboard on no view of this page is kept (`grantFocus`): the document
+        // drew, so its view is in the container now. A grant that lands reports the page ready itself.
+        if pendingFocus, presentation == .inTree {
+            grantPendingFocusIfShown()
+            if !pendingFocus { return }
+        }
         onReadyForKeys?()
     }
 
@@ -551,6 +563,29 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         let id = makeNavigationID()
         navigation = id
         machine.apply(.started(id, url: url))
+    }
+
+    /// A background tab Chromium made for a page's link or window.open (`CEFPaneHost.adoptChromiumTab`) shows where
+    /// it goes and loads from its adoption, before Chromium's first load event names it: Chromium is on its way
+    /// there. Only a web address (an about:, data: or javascript: target may report no load). Chromium's own load
+    /// events carry it from there; a tab that already reported a load keeps it. Until a document commits, the address
+    /// follows Chromium's visible entry (``withdrawsAdoptedAddress(loading:visible:)``).
+    func startsAdoptedLoad(to url: URL) {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), !isClosed, state.url == nil, !state.isLoading else { return }
+        let id = makeNavigationID()
+        navigation = id
+        adoptedAddress = url
+        machine.apply(.started(id, url: url))
+    }
+
+    /// Chromium's rule for a page-opened tab's address before its first commit (`GetVisibleEntry`): it shows the
+    /// pending address only while the opener has not touched the new window's empty document. A load state that no
+    /// longer shows it, or a load that ends with no document, takes the adopted address back, so an opener that
+    /// writes into the window and stops its load never shows its content under the address it asked for.
+    func withdrawsAdoptedAddress(loading: Bool, visible: String) {
+        guard adoptedAddress != nil, !loading || visible.isEmpty else { return }
+        adoptedAddress = nil
+        machine.apply(.pendingAddressWithdrawn)
     }
 
     /// The placeholder hands its browser to the page that takes it (`CEFPaneHost.adoptPlaceholder`): this tab

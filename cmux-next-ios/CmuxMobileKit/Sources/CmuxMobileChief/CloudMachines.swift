@@ -1,20 +1,20 @@
 import CmuxMobileDesign
-import Foundation
 import CmuxMobileModel
+import Foundation
 import Observation
 
 /// One of the account's Cloud machines as the phone's Cloud Machines page shows it (the Mac's
 /// Machines section, Cloud rows): a `cloud.machine.list` item (backend/packages/protocol
 /// `CloudMachine`).
-public struct CloudMachine: Codable, Identifiable, Hashable, Sendable {
-    public enum Status: String, Codable, Hashable, Sendable {
+public struct CloudMachine: Identifiable, Hashable, Sendable {
+    public enum Status: String, Hashable, Sendable {
         case provisioning, starting, running, pausing, paused, deleting, failed
 
         /// A change is under way; the next list settles it.
         public var isTransition: Bool { [.provisioning, .starting, .pausing, .deleting].contains(self) }
     }
 
-    public struct Size: Codable, Hashable, Sendable {
+    public struct Size: Hashable, Sendable {
         public var cpu: Int?
         public var memoryMB: Int?
         public var diskMB: Int?
@@ -139,7 +139,7 @@ public struct CloudMachine: Codable, Identifiable, Hashable, Sendable {
 }
 
 /// A snapshot of a Cloud machine (`cloud.snapshot.list`), or an archive of a deleted one.
-public struct CloudMachineSnapshot: Codable, Identifiable, Hashable, Sendable {
+public struct CloudMachineSnapshot: Identifiable, Hashable, Sendable {
     public var id: String
     public var machine: String
     public var name: String?
@@ -156,11 +156,7 @@ public struct CloudMachineSnapshot: Codable, Identifiable, Hashable, Sendable {
     public static func list(_ value: Data) -> [CloudMachineSnapshot] {
         guard let root = (try? JSONSerialization.jsonObject(with: value)) as? [String: Any],
               let items = root["snapshots"] as? [[String: Any]] else { return [] }
-        return parse(items)
-    }
-
-    static func parse(_ items: [[String: Any]]) -> [CloudMachineSnapshot] {
-        items.compactMap { item in
+        return items.compactMap { item in
             guard let id = item["id"] as? String, let machine = item["machine"] as? String else { return nil }
             let archive = item["archive_of"] as? [String: Any]
             return CloudMachineSnapshot(id: id, machine: machine, name: item["name"] as? String,
@@ -174,7 +170,7 @@ public struct CloudMachineSnapshot: Codable, Identifiable, Hashable, Sendable {
 }
 
 /// The team's Cloud plan (`cloud.plan.get`): its limits, the sizes it allows and this period's use.
-public struct CloudMachinePlan: Codable, Hashable, Sendable {
+public struct CloudMachinePlan: Hashable, Sendable {
     public var planID: String
     public var maxActive: Int
     public var maxSaved: Int
@@ -228,6 +224,8 @@ public final class CloudMachinesModel {
     public var showsDetail = false
     /// The last action's refusal, for an alert.
     public var failure: String?
+    /// The last action's note ("Waiting for your approval in the Feed.").
+    public var notice: String?
     /// A refresh that could not reach cmux Cloud while the page keeps its rows: said only once the
     /// outage has lasted ``QuietStatusGate/threshold`` (Leo, 2026-11-16: "obviously if it isn't
     /// interactive im not connected"). A refusal the person must act on stays in ``failure``, at once.
@@ -237,39 +235,21 @@ public final class CloudMachinesModel {
     /// only past the hold.
     public var shownFailure: String? { failure ?? (unreachedQuiet.isShown ? unreached : nil) }
     public func dismissFailure() { failure = nil; unreached = nil }
-    /// The last action's note ("Waiting for your approval in the Feed.").
-    public var notice: String?
 
     @ObservationIgnored private let account: @MainActor () -> AccountCloud?
-    @ObservationIgnored private let cache: LastKnownList?
-    @ObservationIgnored private var refreshID = 0
     @ObservationIgnored var newKey: () -> String = { UUID().uuidString.lowercased() }
+    /// Whether the Feed shows (`FeedGate`; tests set it, as `LiveFeed.cardsOverride`): an approval
+    /// waits there, else at the Mac app's.
+    @ObservationIgnored var feedShown: @MainActor () -> Bool = { FeedGate.isEnabled() }
     /// The DEBUG gallery's fixed page: it never reads the service.
     @ObservationIgnored var skipsLoad = false
 
-    public init(cache: LastKnownList? = nil, account: @escaping @MainActor () -> AccountCloud?) {
+    public init(account: @escaping @MainActor () -> AccountCloud?) {
         self.account = account
-        self.cache = cache
-        restoreCache()
     }
 
     public static func live(_ sources: ChiefSources = .shared) -> CloudMachinesModel {
-        let source = sources.personalListSource("cloud-machines")
-        return CloudMachinesModel(cache: source.cache, account: source.account)
-    }
-
-    private struct Cached: Codable, Sendable {
-        var machines: [CloudMachine]
-        var snapshots: [CloudMachineSnapshot]
-        var plan: CloudMachinePlan?
-    }
-
-    private func restoreCache() {
-        guard let saved = cache?.read(Cached.self) else { return }
-        machines = saved.machines
-        snapshots = saved.snapshots
-        plan = saved.plan
-        phase = .loaded
+        CloudMachinesModel { [weak sources] in sources?.account }
     }
 
     public var canAct: Bool { busyID == nil && account() != nil }
@@ -285,10 +265,8 @@ public final class CloudMachinesModel {
         return machines.sorted { (rank($0.status), -($0.createdAt?.timeIntervalSince1970 ?? 0)) < (rank($1.status), -($1.createdAt?.timeIntervalSince1970 ?? 0)) }
     }
 
-    public func load(reportFailure: Bool = false) async {
+    public func load() async {
         if skipsLoad { return }
-        refreshID += 1
-        let current = refreshID
         guard let account = account() else {
             phase = .failed(String(localized: "Sign in to cmux to see your Cloud machines."))
             return
@@ -304,33 +282,26 @@ public final class CloudMachinesModel {
                 var params: [String: any Sendable] = ["limit": 100]
                 if let cursor { params["cursor"] = cursor }
                 let page = try await account.read("cloud.machine.list", params: params)
-                rows += try AccountCloud.listItems("machines", in: page).compactMap(CloudMachine.parse)
+                rows += CloudMachine.list(page)
                 cursor = ((try? JSONSerialization.jsonObject(with: page)) as? [String: Any])?["next_cursor"] as? String
             } while cursor != nil && rows.count < 1000
-            let nextPlan = (try? await planned).flatMap(CloudMachinePlan.parse)
-            let nextSnapshots = (try? await saved).flatMap { value in
-                (try? AccountCloud.listItems("snapshots", in: value)).map { CloudMachineSnapshot.parse($0) }
-            }
-            guard current == refreshID, self.account() != nil, !Task.isCancelled else { return }
             machines = rows
-            if let nextPlan { plan = nextPlan }
-            if let nextSnapshots { snapshots = nextSnapshots }
+            // A plan or snapshot read that fails keeps the list (the page hides what it lacks).
+            plan = (try? await planned).flatMap(CloudMachinePlan.parse) ?? plan
+            if let value = try? await saved { snapshots = CloudMachineSnapshot.list(value) }
             phase = .loaded
-            cache?.save(Cached(machines: machines, snapshots: snapshots, plan: plan))
             unreached = nil
             unreachedQuiet.update(down: false)
         } catch is CancellationError {
-            guard current == refreshID, self.account() != nil else { return }
             phase = before
         } catch {
-            guard current == refreshID, self.account() != nil else { return }
             let message = Self.message(error)
-            if phase != .loaded {
+            if machines.isEmpty {
                 phase = .failed(message)
-            } else if AccountCloud.isUnreachable(error), CmuxMobilePreferences.quietCloudConnect() {
+            } else if AccountCloud.isUnreachable(error) {
                 unreached = message
                 unreachedQuiet.update(down: true)
-            } else if reportFailure {
+            } else {
                 failure = message
             }
         }
@@ -456,7 +427,9 @@ public final class CloudMachinesModel {
             restore()
         } catch let failure as AccountCloud.Failure where failure.code == "approval.pending" {
             restore()
-            notice = String(localized: "Approve it in your Feed to finish.")
+            // The request waits in the Feed; while it is hidden (FeedGate), at the Mac app's.
+            notice = feedShown() ? String(localized: "Approve it in your Feed to finish.")
+                : String(localized: "Approve it in cmux on your Mac to finish.")
         } catch {
             restore()
             failure = Self.message(error)
@@ -474,10 +447,8 @@ public final class CloudMachinesModel {
         case "cloud.size.grow_only": return String(localized: "A machine can only grow.")
         case "cloud.spend_cap.reached": return String(localized: "Your team reached its spending cap.")
         case "cloud.member_budget.reached": return String(localized: "You reached your monthly Cloud budget.")
-        // retry-prompt-ok: a machine change is the person's write (costs, approvals); rate-limited, they choose to make it again
         case "cloud.rate_limited": return String(localized: "Too many changes at once. Try again in a minute.")
         case "approval.denied": return String(localized: "The request was denied.")
-        // retry-prompt-ok: the approval itself expired; asking again sends a new approval request, the person's choice
         case "approval.expired": return String(localized: "The approval expired. Try again.")
         default: return failure.description
         }

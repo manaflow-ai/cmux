@@ -293,6 +293,9 @@ export class SettingsStore {
   private themeColorsRequested = false;
   /** The last composed state and its inputs (getSnapshot returns it while they are equal). */
   private composed: { ui: UiState; cache: CacheView; state: SettingsState } | null = null;
+  /** The cache changed since `composed` was made: getSnapshot reads the cache again only then
+   * (every row's useSyncExternalStore calls it on every render, so the read stays O(1)). */
+  private cacheChanged = true;
   /** The newest revision a finished or running scope read is sure to show. */
   private covered = 0;
   /** Settings > Appearance's undo stack (appearanceHistory.ts): page state, never written. */
@@ -343,7 +346,12 @@ export class SettingsStore {
         new Map((await this.native("cmux.settings.theme.colors")).themes.map((theme) => [theme.name, theme])),
     });
     // Any cache change is a new page state.
-    this.unsubscribers.push(this.queryClient.getQueryCache().subscribe(() => this.emit()));
+    this.unsubscribers.push(
+      this.queryClient.getQueryCache().subscribe(() => {
+        this.cacheChanged = true;
+        this.emit();
+      }),
+    );
   }
 
   /** Subscribes to changes and the connection, then reads everything once. */
@@ -1495,8 +1503,10 @@ export class SettingsStore {
   /** The page's state; the same object until the UI state or a cached part changes, so
    * useSyncExternalStore subscribers render only on a real change. */
   getSnapshot = (): SettingsState => {
-    const cache = this.cacheView();
     const last = this.composed;
+    if (last && last.ui === this.ui && !this.cacheChanged) return last.state;
+    this.cacheChanged = false;
+    const cache = this.cacheView();
     if (
       last &&
       last.ui === this.ui &&
