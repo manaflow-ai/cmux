@@ -189,7 +189,8 @@ lane() {
     mkdir "$S/claims/$v" 2>/dev/null || continue   # another lane has it
     cp "$S/lanepids/$lane" "$S/claims/$v/pid" 2>/dev/null || true
     run_release "$lane" "$v" "$ref" "$disk" || true
-    rm -rf "$S/claims/$v"   # a later run of the same WORK runs it again
+    # The claim stays until this run ends: removed here, the other lane reached the same release in its own
+    # pass of the plan and ran it a second time (aws-m4pro-9, 26.2, 2026-12-04).
   done < <(plan)
 }
 
@@ -197,8 +198,21 @@ echo "sweep on $HOST (macOS $HOST_OS): $LANES lanes, suites $SUITES, fuzz $MINUT
 pids=()
 # Each lane's pid (bash 3.2 has no BASHPID): a claim and the pull lock name the lane that holds them.
 mkdir -p "$S/lanepids"
+# A claim whose lane is gone (an earlier run ended or was stopped) frees its release for this run; a live
+# lane's claim (another run on the same WORK) stays.
+for c in "$S"/claims/*; do
+  [[ -d "$c" ]] || continue
+  p=$(cat "$c/pid" 2>/dev/null || true)
+  [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null || rm -rf "$c"
+done
 for n in $(seq 1 "$LANES"); do
   lane "$n" >"$S/logs/lane-$n.log" 2>&1 & pids+=($!); echo "$!" >"$S/lanepids/$n"
 done
 wait "${pids[@]}"
+# This run's claims end with it, so a later run of the same WORK runs those releases again.
+for c in "$S"/claims/*; do
+  [[ -d "$c" ]] || continue
+  p=$(cat "$c/pid" 2>/dev/null || true)
+  for q in "${pids[@]}"; do [[ "$p" == "$q" ]] && rm -rf "$c"; done
+done
 "$0" status --work "$WORK"
