@@ -135,7 +135,7 @@ class ReleaseBuildTests(unittest.TestCase):
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(CACHE_TOOL)
         (self.script.parent / "lib").mkdir()
-        for lib in ("ios-sim-reduce-motion.sh", "ios-sim-appearance.sh"):
+        for lib in ("ios-sim-reduce-motion.sh", "ios-sim-appearance.sh", "ios-sim-keyboard.sh"):
             shutil.copyfile(SCRIPT.parent / "lib" / lib, self.script.parent / "lib" / lib)
         # The pinned XcodeGen fetch (fetch-xcodegen.sh, #58050) as a double: the fixture's xcodegen, no download.
         (self.script.parent / "fetch-xcodegen.sh").write_text(
@@ -392,7 +392,7 @@ class ReduceMotionTests(unittest.TestCase):
         return [c for c in self.calls.read_text().splitlines() if c.endswith(suffix)]
 
     def test_write_then_read_back_inside_the_simulator(self):
-        # A first read of 1: one write, one read, no pause, nothing on stderr (as before the retry).
+        # A first read of 1 that still reads 1 after the settle: one write, two reads, nothing on stderr.
         p = self.bash('v="$(sim_reduce_motion UDID1 /sims)"; echo "value=$v"')
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("value=1", p.stdout)
@@ -402,7 +402,26 @@ class ReduceMotionTests(unittest.TestCase):
             "simctl --set /sims " + self.WRITE,
             "simctl --set /sims spawn UDID1 notifyutil -p com.apple.accessibility.reduce.motion.status",
             "simctl --set /sims " + self.READ,
+            "sleep 5",
+            "simctl --set /sims " + self.READ,
         ])
+
+    def test_a_1_the_simulator_resets_after_boot_is_written_again(self):
+        # iOS 27.2 read back 1 at once, then reset the domain a few seconds after boot: the app launched
+        # with isReduceMotionEnabled=false. A 1 that is gone after the settle is a miss; the next write sticks.
+        p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }; echo "value=$v"',
+                      "1\n0\n1\n1")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("value=1", p.stdout)
+        self.assertEqual((len(self.calls_of(self.WRITE)), len(self.calls_of(self.READ))), (2, 4))
+        self.assertEqual(self.calls_of("sleep 5"), ["sleep 5", "sleep 5"])
+        self.assertIn("attempt 1 of 15: ReduceMotionEnabled read back '1, then 0 after 5 s'", p.stderr)
+        self.assertIn("read back 1 on attempt 2 of 15", p.stderr)
+        # A 1 that never stays fails, and says so.
+        self.calls.unlink()
+        p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }', "1\n0\n" * 15)
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertIn("last value: '1, then 0 after 5 s'", p.stderr)
 
     def test_a_late_1_passes_after_writing_again(self):
         # A just-made iPhone once read back 0 right after the write. Each attempt writes again,
@@ -412,17 +431,18 @@ class ReduceMotionTests(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("value=1", p.stdout)
         self.assertEqual(len(self.calls_of(self.WRITE)), 3)
-        self.assertEqual(len(self.calls_of(self.READ)), 3)
+        self.assertEqual(len(self.calls_of(self.READ)), 4)
         self.assertEqual(self.calls_of("sleep 2"), ["sleep 2", "sleep 2"])
+        self.assertEqual(self.calls_of("sleep 5"), ["sleep 5"])
         self.assertIn("read back 1 on attempt 3 of 15", p.stderr)
         # Each attempt that misses says what it read.
         self.assertIn("attempt 1 of 15: ReduceMotionEnabled read back '0'", p.stderr)
         self.assertIn("attempt 2 of 15: ReduceMotionEnabled read back '0'", p.stderr)
         self.assertNotIn("attempt 3 of 15: ReduceMotionEnabled read back", p.stderr)
-        # Each pause is followed by a fresh write, never by a bare re-read.
+        # Each pause between attempts is followed by a fresh write, never by a bare re-read.
         calls = self.calls.read_text().splitlines()
         for i, call in enumerate(calls):
-            if call.startswith("sleep "):
+            if call == "sleep 2":
                 self.assertTrue(calls[i + 1].endswith(self.WRITE), calls)
 
     def test_a_failed_write_is_tried_again_and_named_when_it_never_works(self):
@@ -431,7 +451,7 @@ class ReduceMotionTests(unittest.TestCase):
         p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }; echo "value=$v"',
                       write_fails=2)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertEqual((len(self.calls_of(self.WRITE)), len(self.calls_of(self.READ))), (3, 1))
+        self.assertEqual((len(self.calls_of(self.WRITE)), len(self.calls_of(self.READ))), (3, 2))
         self.assertIn("read back 1 on attempt 3 of 15", p.stderr)
         self.calls.unlink()
         p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }', write_fails=99)

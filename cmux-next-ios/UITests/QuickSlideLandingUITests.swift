@@ -49,7 +49,8 @@ final class QuickSlideLandingUITests: XCTestCase {
     @MainActor
     private func kinds(_ a: String, landing: String) throws {
         let app = open(appearance: a, tabs: 0, landing: landing)
-        let d = Dock(app: app, count: 7)
+        // The mock's three panes (six tabs, one, two) and New Tab: the dock lists every pane's tabs.
+        let d = Dock(app: app, count: 10)
         // The stills are drawn between gestures, nearest the active tab first.
         pause(2.0)
         let visits: [(Int, String, String)] = [
@@ -68,8 +69,8 @@ final class QuickSlideLandingUITests: XCTestCase {
             pause(0.6)
         }
         // New Tab: the strip glides to its chip and the chip's menu opens.
-        let name = "kinds-\(landing)-\(a)-6-new-tab"
-        d.press(from: app.frame.midX, to: d.x(6), name: name, hold: 0.6)
+        let name = "kinds-\(landing)-\(a)-9-new-tab"
+        d.press(from: app.frame.midX, to: d.x(9), name: name, hold: 0.6)
         XCTAssertTrue(app.descendants(matching: .any)["tabs.newTabMenu"].waitForExistence(timeout: 3), "the New Tab menu opens")
         shot(app, "land-\(name)-menu")
         attach("land-\(name)", d.value)
@@ -182,7 +183,7 @@ final class QuickSlideLandingUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
-        // 0: the mixed pane (agents, terminals, a browser page).
+        // 0: the mock's three panes (the first mixes agents, terminals and a browser page).
         if tabs > 0 { app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP_TABS"] = "\(tabs)" }
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", appearance,

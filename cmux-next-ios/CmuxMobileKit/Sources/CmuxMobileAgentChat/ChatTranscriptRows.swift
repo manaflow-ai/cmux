@@ -432,7 +432,8 @@ enum ChatNativeEligibility {
         // The native snippet draws its lines unwrapped; with "Wrap code and diff lines" on, the
         // SwiftUI snippet wraps them.
         case .edit: return !wrapCode
-        case .tool(let call): return isOpen("tool-\(call.id)") != true
+        // A call that returned images shows one at its closed row's edge (SwiftUI `ToolImageEdge`).
+        case .tool(let call): return isOpen("tool-\(call.id)") != true && !call.hasImages
         case .toolGroup(let calls, _): return isOpen("group-\(calls.first?.id ?? "")") != true
         case .thought: return isOpen("thought-\(row.id)") == nil
         default: return true

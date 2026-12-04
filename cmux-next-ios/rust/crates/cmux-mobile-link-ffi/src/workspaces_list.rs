@@ -24,6 +24,8 @@
 //!   [`upsert_rows`](WorkspacesListStore::upsert_rows),
 //!   [`remove_rows`](WorkspacesListStore::remove_rows),
 //!   [`set_fold`](WorkspacesListStore::set_fold),
+//!   [`fold`](WorkspacesListStore::fold) (a read, but it waits for a
+//!   `prepare` in progress),
 //!   [`set_view`](WorkspacesListStore::set_view), then
 //!   [`prepare`](WorkspacesListStore::prepare) once after a run of them (one
 //!   `prepare` per queue drain, not per call: a burst costs one plan).
@@ -32,8 +34,9 @@
 //!   [`take_frame`](WorkspacesListStore::take_frame), then
 //!   [`row`](WorkspacesListStore::row) / [`value`](WorkspacesListStore::value)
 //!   as cells are configured. These never wait on planning or on disk: they
-//!   take the frame mailbox's lock and the value table's read lock only.
-//! - `open` and `clear` may run on the ingest queue; `flush` blocks until
+//!   take the frame mailbox's lock and the value table's read lock only
+//!   (ingest write-locks the table only to insert a batch's finished values).
+//! - `open` and `clear` run on the ingest queue; `flush` blocks until
 //!   the disk caught up (sign-out, background task expiry).
 //!
 //! # Applying a frame
@@ -126,8 +129,15 @@
 //! cached, so nothing in Needs You until its link is live again. Every
 //! change is written behind, in batches, on a writer thread of its own, as
 //! versioned records: an older value never replaces a newer one, and a torn
-//! write loses only the last record. [`clear`](WorkspacesListStore::clear)
-//! (sign-out) empties memory and disk.
+//! write loses at most the batch it was writing. A write that fails (a full
+//! disk) leaves no torn bytes for later records to land behind: the writer's
+//! next batch rewrites the whole log from memory. A record too large to read
+//! back is written as a removal, so the disk never serves an older value in
+//! its place. [`clear`](WorkspacesListStore::clear) (sign-out) empties memory
+//! and disk, and the list empties on the next frame: a frame whose batch
+//! deletes every section on screen, applied like any other (the rows on
+//! screen keep their values until it is taken). Keys stay stable across
+//! `clear`.
 
 use std::sync::Arc;
 
@@ -522,6 +532,8 @@ impl WorkspacesListStore {
     }
 
     /// A group's fold on this phone (`None`: a group the list has not seen).
+    /// Ingest queue: it waits for a `prepare` in progress. A cell reads the
+    /// fold it draws from its row (`GroupHeader.folded`).
     pub fn fold(&self, mac: String, group: String) -> Option<bool> {
         self.store.fold(&mac, &group)
     }
@@ -588,7 +600,8 @@ impl WorkspacesListStore {
         self.store.flush();
     }
 
-    /// Sign-out: empties the store and its disk; the list shows nothing.
+    /// Sign-out: empties the store and its disk. The list empties on the
+    /// next frame (its batch deletes every section on screen). Ingest queue.
     pub fn clear(&self) {
         self.store.clear();
     }
