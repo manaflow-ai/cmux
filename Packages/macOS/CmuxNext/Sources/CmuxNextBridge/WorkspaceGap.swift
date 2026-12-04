@@ -58,7 +58,10 @@ public struct WorkspaceGap: Hashable, Sendable {
         guard let section = sections.first(where: { $0.id == section }) else { return nil }
         let nodes: [SidebarNode]
         if let group {
-            guard let found = section.nodes.lazy.compactMap(\.group).first(where: { $0.id == group }) else { return nil }
+            guard let found = section.nodes.lazy.compactMap({ node -> SidebarGroup? in
+                if case let .group(value) = node { return value }
+                return nil
+            }).first(where: { $0.id == group }) else { return nil }
             nodes = found.members.map { member in
                 switch member {
                 case let .workspace(workspace): .workspace(workspace)
