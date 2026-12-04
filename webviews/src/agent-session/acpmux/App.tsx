@@ -605,6 +605,7 @@ import {
   cloudV2Icon,
   cloudV2Sessions,
   cloudV2Summary,
+  cloudV2BrowserOpen,
   cloudV2Terminal,
   isCloudV2Chat,
 } from "./cloudV2";
@@ -9227,6 +9228,23 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const v2Terminal = id === HEADER_ACTIONS.terminal ? cloudV2Terminal(snapshot.summary) : undefined;
     if (v2Terminal) {
       ignoreFailure(callNative("tab.open", { kind: "terminal", text: v2Terminal, run: true }));
+      window.setTimeout(refreshTabState, 400);
+      return;
+    }
+    // A v2 chat whose machine has no shell to open yet opens none: this computer's would be the wrong one.
+    if (id === HEADER_ACTIONS.terminal && isCloudV2Chat(snapshot.summary)) {
+      notices.transient(t("runElsewhere.disconnected"));
+      return;
+    }
+    // Its Browser is the Cloud browser: a tab here whose localhost is the machine's (cloudV2.ts `cloudV2BrowserOpen`).
+    const v2Browser = id === HEADER_ACTIONS.browser ? cloudV2BrowserOpen(snapshot.summary, cloudV2Label) : undefined;
+    if (v2Browser === "starting") {
+      // Not connected yet: the machine is still starting, or the bridge has not named its route.
+      notices.transient(t("runElsewhere.disconnected"));
+      return;
+    }
+    if (v2Browser) {
+      ignoreFailure(callNative("tab.open", v2Browser));
       window.setTimeout(refreshTabState, 400);
       return;
     }

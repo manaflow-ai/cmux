@@ -140,7 +140,30 @@ export type CloudV2Meta = {
   status?: string;
   /// The command that opens the machine's shell in a terminal (`cmux-cloud-v2 term --session ID`).
   terminal?: string;
+  /// The Cloud browser's route: the proxy on this computer that reaches the machine's localhost
+  /// (cloud-ts/apps/cmux-bridge/src/browser.ts), once the thread has a machine.
+  browser?: CloudV2Browser;
 };
+
+/// A v2 machine's localhost as the app's Cloud browser tab reaches it (`tab.open`'s `machine`,
+/// CmuxNextAgentPane AgentPaneOpenTabMachine.swift).
+export type CloudV2Browser = {
+  machine: string;
+  host: "127.0.0.1";
+  port: number;
+  username: string;
+  password: string;
+};
+
+function browserRoute(value: unknown): CloudV2Browser | undefined {
+  const route = value as Partial<CloudV2Browser> | null | undefined;
+  if (!route || typeof route !== "object" || route.host !== "127.0.0.1") return undefined;
+  const { machine, port, username, password } = route;
+  if (typeof machine !== "string" || !machine || typeof username !== "string" || !username) return undefined;
+  if (typeof password !== "string" || password.length < 32) return undefined;
+  if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) return undefined;
+  return { machine, host: "127.0.0.1", port, username, password };
+}
 
 /// `_meta["cmux.cloud"]` of a v2 chat's update, or undefined for any other update.
 export function cloudV2Meta(meta: unknown): CloudV2Meta | undefined {
@@ -152,6 +175,8 @@ export function cloudV2Meta(meta: unknown): CloudV2Meta | undefined {
     const value = from[key];
     if (typeof value === "string" && value) out[key] = value;
   }
+  const browser = browserRoute(from.browser);
+  if (browser) out.browser = browser;
   return out;
 }
 
@@ -304,6 +329,29 @@ export function cloudV2PickerCatalog<M extends CatalogModel, H extends CatalogHa
 /// The command that opens a v2 chat's machine shell, once its thread has a machine; none for any other chat.
 export function cloudV2Terminal(summary: { harness?: string; cloudV2?: CloudV2Meta } | undefined): string | undefined {
   return isCloudV2Chat(summary) ? summary?.cloudV2?.terminal : undefined;
+}
+
+/// A v2 chat's Cloud browser, as `tab.open`'s params: a browser tab beside the chat whose localhost is the chat's
+/// machine (a dev server the agent started there opens at `localhost:PORT`), every other page loading from this
+/// computer. `"starting"` for a v2 chat whose machine has no route yet (the header says so and opens nothing: a
+/// plain browser's localhost would be this computer's); undefined for any other chat, whose Browser is the app's own.
+export function cloudV2BrowserOpen(
+  summary: { harness?: string; cloudV2?: CloudV2Meta } | undefined,
+  machineName: string,
+): { kind: "browser"; text: string; beside: true; machine: Record<string, unknown> } | "starting" | undefined {
+  if (!isCloudV2Chat(summary)) return undefined;
+  const route = summary?.cloudV2?.browser;
+  if (!route) return "starting";
+  return {
+    kind: "browser",
+    text: "",
+    beside: true,
+    machine: {
+      id: route.machine,
+      name: machineName,
+      proxy: { host: route.host, port: route.port, username: route.username, password: route.password },
+    },
+  };
 }
 
 /// Whether a v2 chat's thread still starts: its first turn runs and the bridge has not said the agent does. The

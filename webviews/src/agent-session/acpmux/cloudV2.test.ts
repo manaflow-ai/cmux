@@ -1,8 +1,18 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CloudStart, CloudStartAnswer } from "./cloudRun";
-import { CLOUD_V2_HARNESS, cloudV2Model, cloudV2On, cloudV2Start, cloudV2StartMode, type CloudV2Port } from "./cloudV2";
+import {
+  CLOUD_V2_HARNESS,
+  cloudV2BrowserOpen,
+  cloudV2Meta,
+  cloudV2Model,
+  cloudV2On,
+  cloudV2Start,
+  cloudV2StartMode,
+  type CloudV2Browser,
+  type CloudV2Port,
+} from "./cloudV2";
 
 type Opened = Parameters<CloudV2Port["open"]>;
 
@@ -168,4 +178,48 @@ test("on: a start that picked no mode goes in the mode the Mode chip showed, nev
   // An agent the page has no menu for, or no agent: the machine decides.
   expect(cloudV2StartMode(undefined)).toBeUndefined();
   expect(cloudV2StartMode("opus")).toBeUndefined();
+});
+
+describe("a v2 chat's Cloud browser", () => {
+  const route: CloudV2Browser = {
+    machine: "m_1",
+    host: "127.0.0.1",
+    port: 41000,
+    username: "v2-ab",
+    password: "s".repeat(64),
+  };
+
+  test("the bridge's route is read only when it is a local proxy with a full secret", () => {
+    expect(cloudV2Meta({ "cmux.cloud": { backend: "v2", browser: route } })?.browser).toEqual(route);
+    for (const bad of [
+      { ...route, host: "10.0.0.1" },
+      { ...route, port: 0 },
+      { ...route, port: 70000 },
+      { ...route, password: "short" },
+      { ...route, machine: "" },
+      null,
+    ])
+      expect(cloudV2Meta({ "cmux.cloud": { backend: "v2", browser: bad } })?.browser).toBeUndefined();
+  });
+
+  test("Browser opens a tab beside the chat that names the machine and its proxy", () => {
+    const open = cloudV2BrowserOpen({ harness: "cloud-v2", cloudV2: { browser: route } }, "Cloud");
+    expect(open).toEqual({
+      kind: "browser",
+      text: "",
+      beside: true,
+      machine: {
+        id: "m_1",
+        name: "Cloud",
+        proxy: { host: "127.0.0.1", port: 41000, username: "v2-ab", password: "s".repeat(64) },
+      },
+    });
+  });
+
+  test("a v2 chat with no route yet opens nothing; any other chat keeps the app's own Browser", () => {
+    expect(cloudV2BrowserOpen({ harness: "cloud-v2", cloudV2: {} }, "Cloud")).toBe("starting");
+    expect(cloudV2BrowserOpen({ harness: "cloud-v2" }, "Cloud")).toBe("starting");
+    expect(cloudV2BrowserOpen({ harness: "claude" }, "Cloud")).toBeUndefined();
+    expect(cloudV2BrowserOpen(undefined, "Cloud")).toBeUndefined();
+  });
 });
