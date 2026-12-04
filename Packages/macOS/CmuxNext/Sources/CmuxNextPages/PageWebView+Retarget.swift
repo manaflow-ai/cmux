@@ -49,8 +49,7 @@ extension PageWebView {
         } else {
             // A loaded document with a reload on its way in (a web update reloading the parked spare): the new
             // document would start parked and never be claimed, so Settings stayed blank (cmux#73974). Loading
-            // `target` only moves the outgoing document's fragment, so stop the reload and reload it claimed.
-            if loaded { webView.stopLoading() }
+            // `target` only moves the outgoing document's fragment; the reload below replaces the one in flight.
             noteLoadedClaim()
             loaded = false
             paintedUptime = nil
