@@ -488,10 +488,6 @@ fn each_verb_carries_its_arguments() {
         ["link", "start-chat", "preflight", "--local", "/Users/me/Projects"]
     );
     assert_eq!(preflight.timeout_seconds, Some(START_CHAT_PREFLIGHT_TIMEOUT_SECONDS));
-    // The composer's folder walk while the person types: the folder last, its own long bound.
-    let prewarm = call(json!({"verb": "project-prewarm", "local": "/Users/me/Projects"}));
-    assert_eq!(prewarm.args, ["link", "project", "prewarm", "/Users/me/Projects"]);
-    assert_eq!(prewarm.timeout_seconds, Some(PROJECT_PREWARM_TIMEOUT_SECONDS));
     // `cloud new-machine --environment`: the workspace ensure in that environment, keyed by the create's own key.
     let ensure = call(
         json!({"verb": "start-chat-ensure", "key": "k", "environment": "env_0123456789abcdef01234567", "platform": "https://p"}),

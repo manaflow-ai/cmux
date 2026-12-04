@@ -140,8 +140,7 @@ fn the_next_listing_does_not_walk_what_the_last_one_left_on_the_mac() {
     let head = head::list_head(&folder).unwrap();
     let budget = whole(&folder) - 40 * (ENTRY_BYTES + 11);
     let first =
-        build::build_hinted(&folder, false, &head.dirs, None, false, budget, Some(&store), true)
-            .unwrap();
+        build::build_hinted(&folder, false, &head.dirs, None, false, budget, Some(&store)).unwrap();
     let first_manifest = Manifest::decode(&first.snapshot.read_all().unwrap()).unwrap();
     let big = first_manifest.resolve("big").unwrap();
     assert_eq!(first_manifest.children(big).1.len(), 0);
@@ -152,8 +151,7 @@ fn the_next_listing_does_not_walk_what_the_last_one_left_on_the_mac() {
 
     write(&folder, "big/new-file.txt");
     let second =
-        build::build_hinted(&folder, false, &head.dirs, None, false, budget, Some(&store), true)
-            .unwrap();
+        build::build_hinted(&folder, false, &head.dirs, None, false, budget, Some(&store)).unwrap();
     let second_manifest = Manifest::decode(&second.snapshot.read_all().unwrap()).unwrap();
     let big = second_manifest.resolve("big").unwrap();
     assert_eq!(second_manifest.entry(big).unwrap().kind, Kind::Dir);
@@ -167,9 +165,14 @@ fn the_next_listing_does_not_walk_what_the_last_one_left_on_the_mac() {
     // The hint stays for the listing after.
     assert_eq!(store.load(&folder, budget), hinted);
 
-    // A fresh walk (the composer's prewarm) reads `big/` again and counts the new file.
-    build::build_fresh(&folder, budget, &store).unwrap();
-    assert_eq!(store.load(&folder, budget)[0].entries, 41);
+    // With hints off, the walk reads `big/` again and leaves it, new file and all.
+    let unhinted =
+        build::build_with_budget(&folder, false, &head.dirs, None, false, budget).unwrap();
+    let manifest = Manifest::decode(&unhinted.snapshot.read_all().unwrap()).unwrap();
+    let note_idx = manifest.resolve(left_note::NAME).unwrap();
+    let note = cmux_projection::link::Source::whole(&unhinted.catalog, note_idx);
+    let text = String::from_utf8(note.bytes.clone()).unwrap();
+    assert!(text.contains("- `big/`: 41 files and links"), "{text}");
 }
 
 /// A listing still past the budget with its hinted folders left leaves more, and remembers both.
@@ -187,8 +190,7 @@ fn a_listing_past_the_budget_with_its_hint_leaves_more_and_remembers_both() {
     };
     store.save(&folder, budget, &[only_deep]);
     let built =
-        build::build_hinted(&folder, false, &head.dirs, None, false, budget, Some(&store), true)
-            .unwrap();
+        build::build_hinted(&folder, false, &head.dirs, None, false, budget, Some(&store)).unwrap();
     let manifest = Manifest::decode(&built.snapshot.read_all().unwrap()).unwrap();
     for empty in ["big", "deep/one"] {
         let at = manifest.resolve(empty).unwrap();
@@ -218,14 +220,12 @@ fn a_hint_whose_folders_would_fit_is_forgotten() {
     store.save(&folder, budget, &[small]);
     // `big/` lists empty this once, unwalked; the whole listing would fit, so the hint goes.
     let second =
-        build::build_hinted(&folder, false, &head.dirs, None, false, budget, Some(&store), true)
-            .unwrap();
+        build::build_hinted(&folder, false, &head.dirs, None, false, budget, Some(&store)).unwrap();
     let manifest = Manifest::decode(&second.snapshot.read_all().unwrap()).unwrap();
     assert!(manifest.resolve("big/file-00.txt").is_none());
     assert!(store.load(&folder, budget).is_empty());
     let third =
-        build::build_hinted(&folder, false, &head.dirs, None, false, budget, Some(&store), true)
-            .unwrap();
+        build::build_hinted(&folder, false, &head.dirs, None, false, budget, Some(&store)).unwrap();
     let manifest = Manifest::decode(&third.snapshot.read_all().unwrap()).unwrap();
     assert!(manifest.resolve("big/file-00.txt").is_some());
     assert!(manifest.resolve(left_note::NAME).is_none());

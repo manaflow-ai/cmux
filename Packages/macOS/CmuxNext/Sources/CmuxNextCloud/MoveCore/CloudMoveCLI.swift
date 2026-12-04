@@ -249,19 +249,21 @@ public nonisolated struct CloudMoveCLI: Sendable {
         }
     }
 
-    /// ``startChatPreflight(local:)`` with its size: a pass that could not run is a pass with no size.
-    /// `link project prewarm FOLDER`: walks `local` for its Cloud projection ahead of a Send (cmux-tui
-    /// `project_fit_hint.rs`). Its answer is only for the log: a failed walk leaves the Send's own walk.
-    public func projectPrewarm(local: String) async {
-        struct Call: Encodable { var verb = "project-prewarm"; var local: String }
-        _ = try? await run(Call(local: local))
-    }
-
+    /// `cmux link start-chat preflight --local FOLDER` with its size: a pass that could not run is a pass with no size.
     public func startChatPreflightAnswer(local: String) async -> StartChatPreflight {
         struct Call: Encodable { var verb = "start-chat-preflight"; var local: String }
         guard let read = try? await run(Call(local: local), reading: "reservation"), let object = read.object,
               let answer = try? JSONSerialization.jsonObject(with: object) as? [String: Any] else { return .passed(bytes: nil, size: nil) }
         return StartChatPreflight(answer: answer)
+    }
+
+    /// `cmux link project prewarm FOLDER`: builds and caches the folder's full projection manifest
+    /// and catalog on disk under its single-flight lock while the person is composing, so Send's
+    /// extend finishes in seconds instead of walking the folder cold.
+    public func projectPrewarm(local: String, limit: Duration = .seconds(10 * 60)) async -> Bool {
+        let result = try? await ProcessRunner.run(executable: binary, arguments: ["link", "project", "prewarm", local],
+                                                  environment: nil, stdin: nil, timeout: limit, clock: ContinuousClock())
+        return result?.status == 0
     }
 
     /// The start's machine size for the folder `local` (``StartChatPreflight/size(folder:)``), its refusal thrown.

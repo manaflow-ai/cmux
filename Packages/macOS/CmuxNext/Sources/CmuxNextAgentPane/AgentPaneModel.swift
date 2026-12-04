@@ -143,9 +143,14 @@ public final class AgentPaneModel {
     @ObservationIgnored private var handoffSession: String?
     /// Shared web owns each compose's warm request; native only forwards it to Rust.
     @ObservationIgnored public var onCloudReservation: (@MainActor (AgentPaneCloudReservationRequest) async -> [String: Any])?
-    /// The composer's folder walked for its Cloud projection while the person types (`cmux link project prewarm`),
-    /// told the folder at each answered reserve; Rust skips a folder walked lately or walking now.
-    @ObservationIgnored public var onCloudFolderPrewarm: (@MainActor (String) -> Void)?
+    /// Called when the person picks or chooses a local folder on a composer with an active Cloud
+    /// reservation so the host can pre-warm that folder's projection cache and spare VM size.
+    @ObservationIgnored public var onCloudFolderChanged: (@MainActor (_ folder: String) -> Void)?
+    /// The local folder the person picked (`workspace.useFolder`) or chose (`workspace.chooseFolder`)
+    /// on this pane, if any.
+    public var composerFolder: String? { pickedFolder ?? chosenFolder }
+    /// Whether this pane currently holds an unsent Cloud compose reservation.
+    var hasActiveCloudReservation: Bool { cloudReservationComposeKey != nil && !cloudReservationSent }
     /// The one speculative Cloud lease this pane may own before its first chat. The page may
     /// retry the same compose key, but a second key must release the first one first.
     @ObservationIgnored private var cloudReservationComposeKey: String?
@@ -997,7 +1002,6 @@ public final class AgentPaneModel {
                 return AgentPaneReply.failure(code: "unavailable_now", message: "unavailable_now")
             }
             if reply["ok"] as? Bool != true, cloudReservationComposeKey == composeKey { cloudReservationComposeKey = nil }
-            if reply["ok"] as? Bool == true, let folder = terminalFolder { onCloudFolderPrewarm?(folder) } // the Send's projection then walks only what a machine takes
             return reply
         case .cloudEnvironment(let request):
             guard let onCloudEnvironment else { return Self.unsupported("cloud.environment.\(request.action)") }
