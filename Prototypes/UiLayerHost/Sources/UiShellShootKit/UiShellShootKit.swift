@@ -352,9 +352,12 @@ public enum UiShellShooter {
         })
     }
 
-    /// Runs `body` and gives the visible windows it opened, after one settle turn.
+    /// Runs `body` and gives the visible windows it opened, after one settle turn. A window counts when it was not
+    /// visible before `body`, not only when it is new: a scene that keeps its window and shows it again (tabs,
+    /// keycaps, toasts, sidebar-states, all-themes) opened nothing new on its second appearance, so every dark shot of
+    /// those scenes read "the scene opened no window" (shootsEveryScene, 5 of 7 dark shots, on every Mac).
     private static func open(_ body: @MainActor () -> Void) -> [NSWindow] {
-        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let before = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
         body()
         settle()
         return NSApp.windows.filter { $0.isVisible && !before.contains(ObjectIdentifier($0)) }
