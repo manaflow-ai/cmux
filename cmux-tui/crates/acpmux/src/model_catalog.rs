@@ -1,6 +1,5 @@
 //! ACP select options may contain groups; option values are opaque protocol ids.
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
 
 pub fn choices(option: &Value) -> Vec<(String, String)> {
     fn collect(option: &Value, out: &mut Vec<(String, String)>) {
@@ -23,7 +22,6 @@ pub fn choices(option: &Value) -> Vec<(String, String)> {
 
 /// The reasoning levels ACP `session/new` names in model ids, low to high.
 const EFFORT_SUFFIXES: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
-const FALLBACK_EFFORT_SUFFIXES: [&str; 5] = ["minimal", "low", "medium", "high", "xhigh"];
 
 /// Each model's reasoning levels, read from the agent's `models.availableModels` when it lists
 /// one id per level in place of the model itself (Antigravity 1.5.16: option `gemini-3.8-flash`,
@@ -33,82 +31,26 @@ const FALLBACK_EFFORT_SUFFIXES: [&str; 5] = ["minimal", "low", "medium", "high",
 pub fn variant_efforts(
     models: &[(String, String)],
     available: Option<&Value>,
-) -> HashMap<String, Vec<String>> {
-    let ids: HashSet<&str> = available
+) -> std::collections::HashMap<String, Vec<String>> {
+    let ids: std::collections::HashSet<&str> = available
         .and_then(|m| m.get("availableModels"))
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|m| m.get("modelId").and_then(Value::as_str))
         .collect();
-    let bases = models.iter().map(|(id, _)| id.as_str()).filter(|id| !ids.contains(id));
-    efforts_for_variants(bases, &ids, &EFFORT_SUFFIXES)
-}
-
-fn efforts_for_variants<'a>(
-    bases: impl Iterator<Item = &'a str>,
-    ids: &HashSet<&str>,
-    suffixes: &[&str],
-) -> HashMap<String, Vec<String>> {
-    bases
-        .filter_map(|id| {
-            let levels: Vec<String> = suffixes
+    models
+        .iter()
+        .filter(|(id, _)| !ids.contains(id.as_str()))
+        .filter_map(|(id, _)| {
+            let levels: Vec<String> = EFFORT_SUFFIXES
                 .iter()
                 .filter(|level| ids.contains(format!("{id}-{level}").as_str()))
                 .map(|level| (*level).to_owned())
                 .collect();
-            (!levels.is_empty()).then(|| (id.to_owned(), levels))
+            (!levels.is_empty()).then(|| (id.clone(), levels))
         })
         .collect()
-}
-
-/// Fold fallback ids when at least two distinct core levels share a base.
-/// Preserve `-none` and `-max` models such as `gpt-5.1-codex-max`.
-pub(crate) fn fold_variant_models(
-    models: &mut Vec<(String, String)>,
-) -> HashMap<String, Vec<String>> {
-    let ids: HashSet<_> = models.iter().map(|(id, _)| id.as_str()).collect();
-    let bases: HashSet<_> = ids
-        .iter()
-        .filter_map(|id| id.rsplit_once('-'))
-        .filter_map(|(base, level)| {
-            (!base.is_empty() && FALLBACK_EFFORT_SUFFIXES.contains(&level)).then_some(base)
-        })
-        .collect();
-    let mut efforts = efforts_for_variants(bases.into_iter(), &ids, &FALLBACK_EFFORT_SUFFIXES);
-    efforts.retain(|_, levels| levels.len() >= 2);
-    if efforts.is_empty() {
-        return efforts;
-    }
-    let named_bases: HashSet<_> =
-        efforts.keys().filter(|base| ids.contains(base.as_str())).cloned().collect();
-    let mut emitted = HashSet::new();
-    models.retain_mut(|(id, name)| {
-        let Some((base, level)) = id.rsplit_once('-') else { return true };
-        if !FALLBACK_EFFORT_SUFFIXES.contains(&level)
-            || !efforts.contains_key(base)
-            || efforts.contains_key(id)
-        {
-            return true;
-        }
-        if named_bases.contains(base) || !emitted.insert(base.to_owned()) {
-            return false;
-        }
-        *name = base_model_name(name, base, level);
-        *id = base.to_owned();
-        true
-    });
-    efforts
-}
-
-fn base_model_name(name: &str, id: &str, level: &str) -> String {
-    let lower = name.to_ascii_lowercase();
-    [format!(" ({level})"), format!(" {level}"), format!("-{level}")]
-        .iter()
-        .find_map(|suffix| lower.strip_suffix(suffix).and_then(|prefix| name.get(..prefix.len())))
-        .filter(|name| !name.is_empty())
-        .unwrap_or(id)
-        .to_owned()
 }
 
 /// The option ids that carry thinking effort, portable name first. Antigravity (`agy acp`)

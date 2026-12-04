@@ -262,10 +262,11 @@ impl ModelLists {
             }
             return None;
         }
+        // Only a report that lists `availableModels` says what the levels are: a resumed chat's
+        // answer without them keeps the known ones as they are, so a full report and a resumed
+        // one never swap a model's levels back and forth.
         if !replace_efforts && let Some(old) = old {
-            for (id, levels) in &old.efforts {
-                list.efforts.entry(id.clone()).or_insert_with(|| levels.clone());
-            }
+            list.efforts = old.efforts.clone();
         }
         let changed =
             old.is_none_or(|old| old.models != list.models || old.efforts != list.efforts);

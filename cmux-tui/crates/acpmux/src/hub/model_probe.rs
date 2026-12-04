@@ -119,11 +119,9 @@ impl Hub {
         }
         self.recheck_live_models(agent, &list);
         let reported = list.len();
+        // Fallback ids stay as the agent listed them: each is selectable as it is.
         let mut efforts = if from_model_option {
             crate::model_catalog::variant_efforts(&list, models)
-        } else if options.is_some_and(|opts| crate::model_catalog::effort_option_id(opts).is_some())
-        {
-            crate::model_catalog::fold_variant_models(&mut list)
         } else {
             Default::default()
         };

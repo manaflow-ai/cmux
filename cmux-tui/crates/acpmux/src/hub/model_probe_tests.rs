@@ -294,96 +294,32 @@ fn a_chat_model_option_upgrades_an_identical_fallback_on_disk() {
 }
 
 #[tokio::test]
-async fn a_fallback_with_an_effort_option_folds_core_level_siblings() {
-    let dir = tempfile::tempdir().unwrap();
-    let first = hub(&["acme-acp"]);
-    let available = json!({"availableModels": [
-        {"modelId": "gemini-4-neon-xhigh", "name": "Gemini 4 Neon (XHigh)"},
-        {"modelId": "gpt-5.1-codex", "name": "GPT-5.1 Codex"},
-        {"modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
-        {"modelId": "gpt-5.1-codex-low", "name": "GPT-5.1 Codex (Low)"},
-        {"modelId": "gpt-5.1-codex-high", "name": "GPT-5.1 Codex (High)"},
-        {"modelId": "gpt-5.1-codex-max", "name": "GPT-5.1 Codex Max"},
-        {"modelId": "gpt-oss-120b-medium", "name": "GPT-OSS 120B (Medium)"},
-    ]});
-    let profile = first.config.read().await.harnesses["acme"].clone();
-    let report = first.remember_models_from_with(
-        "acme",
-        Some(&json!([effort_option("effort", &["low", "high", "xhigh"])])),
-        Some(&available),
-        Some((None, None)),
-        first.model_lists.stamp(),
-    );
-    assert_eq!(report.reported, 7);
-    assert!(report.changed());
-    first.keep_probed_models_in(dir.path().to_path_buf(), "acme", &profile, report.changed()).await;
-    assert_eq!(
-        model_ids(&first).await,
-        ["gemini-4-neon", "gpt-5.1-codex", "gpt-5.1-codex-max", "gpt-oss-120b-medium"]
-    );
-    let catalog = first.models_catalog().await;
-    let neon = &catalog["harnesses"][0]["models"][0];
-    assert_eq!(neon["name"], "Gemini 4 Neon");
-    assert_eq!(neon["efforts"], json!(["high", "xhigh"]));
-    assert_eq!(catalog["harnesses"][0]["models"][1]["efforts"], json!(["low", "high"]));
-    assert_eq!(catalog["harnesses"][0]["models"][2]["efforts"], Value::Null);
-    assert_eq!(catalog["harnesses"][0]["models"][3]["efforts"], Value::Null);
-
-    let next = hub(&["acme-acp"]);
-    next.load_acp_cache_from(dir.path().to_path_buf()).await;
-    assert_eq!(next.models_catalog().await["harnesses"], catalog["harnesses"]);
-}
-
-#[tokio::test]
-async fn a_fallback_without_an_effort_option_keeps_each_id_selectable() {
-    let first = hub(&["codex-acp"]);
-    let profile = first.config.read().await.harnesses["acme"].clone();
-    let curated = super::super::models_view::curated_for(&first.catalog, "acme", &profile).unwrap();
-    let default = curated.default_model.unwrap();
-    let ids = [default.as_str(), "foo-low", "foo-high"];
-    let options = json!([{"id": "mode", "category": "mode", "currentValue": "default"}]);
-    assert!(first.remember_models_from(
-        "acme",
-        Some(&options),
-        Some(&listed(&ids)),
-        first.model_lists.stamp(),
-    ));
-    assert_eq!(first.reported_model_ids("acme"), ids);
-    let picker_ids = model_ids(&first).await;
-    for id in ["foo-low", "foo-high"] {
-        assert!(picker_ids.iter().any(|listed| listed == id), "{id}");
-        assert!(first.harness_offers("acme", &profile, id), "{id}");
+async fn a_fallback_keeps_each_id_selectable_with_or_without_an_effort_option() {
+    let mode = json!({"id": "mode", "category": "mode", "currentValue": "default"});
+    for options in [json!([mode]), json!([mode, effort_option("effort", &["low", "high"])])] {
+        let first = hub(&["codex-acp"]);
+        let profile = first.config.read().await.harnesses["acme"].clone();
+        let curated =
+            super::super::models_view::curated_for(&first.catalog, "acme", &profile).unwrap();
+        let default = curated.default_model.unwrap();
+        let ids = [default.as_str(), "foo-low", "foo-high"];
+        assert!(first.remember_models_from(
+            "acme",
+            Some(&options),
+            Some(&listed(&ids)),
+            first.model_lists.stamp(),
+        ));
+        // The agent lists no `foo`, so the ids are never folded into one: each is sent as listed.
+        assert_eq!(first.reported_model_ids("acme"), ids, "{options}");
+        let picker_ids = model_ids(&first).await;
+        for id in ["foo-low", "foo-high"] {
+            assert!(picker_ids.iter().any(|listed| listed == id), "{id}: {options}");
+            assert!(first.harness_offers("acme", &profile, id), "{id}: {options}");
+        }
+        assert!(!first.harness_offers("acme", &profile, "foo"), "{options}");
+        let efforts = first.model_lists.acp_list("acme").unwrap().efforts;
+        assert!(!efforts.contains_key("foo"), "{options}");
     }
-    assert!(!first.harness_offers("acme", &profile, "foo"));
-    assert!(first.model_lists.acp_list("acme").unwrap().efforts.is_empty());
-}
-
-#[test]
-fn fallback_levels_share_the_advertised_base_name() {
-    let mut models = [
-        ("model-max", "Model Max"),
-        ("model", "Model"),
-        ("model-minimal", "Model Minimal"),
-        ("model-low", "Model Low"),
-        ("model-none", "Model None"),
-        ("solo-max", "Solo Max"),
-        ("solo-max", "Solo Max"),
-    ]
-    .map(|(id, name)| (id.to_owned(), name.to_owned()))
-    .to_vec();
-    let efforts = crate::model_catalog::fold_variant_models(&mut models);
-    assert_eq!(
-        models,
-        [
-            ("model-max".to_owned(), "Model Max".to_owned()),
-            ("model".to_owned(), "Model".to_owned()),
-            ("model-none".to_owned(), "Model None".to_owned()),
-            ("solo-max".to_owned(), "Solo Max".to_owned()),
-            ("solo-max".to_owned(), "Solo Max".to_owned()),
-        ]
-    );
-    assert_eq!(efforts.len(), 1);
-    assert_eq!(efforts["model"], ["minimal", "low"]);
 }
 
 #[test]
@@ -583,6 +519,13 @@ async fn level_variants_in_the_model_list_become_each_models_efforts() {
     assert!(!hub.remember_models_from("acme", Some(&options), Some(&available), now));
     // A resumed chat's answer with no `availableModels` keeps the levels.
     hub.remember_models_from("acme", Some(&options), None, now);
+    assert_eq!(hub.model_lists.acp_list("acme").unwrap().efforts["gemini-3.8-flash"].len(), 3);
+    // Also when its effort option lists other levels for the current model: only a report that
+    // lists `availableModels` says what the levels are, so the rows do not flip back and forth.
+    let mut resumed = options.as_array().unwrap().clone();
+    resumed[0]["currentValue"] = json!("gemini-3.8-flash");
+    resumed.push(effort_option("thought_level", &["low", "medium", "high", "xhigh"]));
+    assert!(!hub.remember_models_from("acme", Some(&Value::Array(resumed)), None, now));
     assert_eq!(hub.model_lists.acp_list("acme").unwrap().efforts["gemini-3.8-flash"].len(), 3);
 }
 
