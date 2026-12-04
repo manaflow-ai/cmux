@@ -159,10 +159,18 @@ final class StripPanesMatrixUITests: XCTestCase {
         return frame.offsetBy(dx: app.frame.midX - active.midX, dy: 0)
     }
 
-    /// The chips drawn now, whatever their element type: the active chip carries its tab's menu, and
-    /// iOS 27.2 can type it a pop-up button where a query for buttons fails its snapshot.
-    private func chips(_ app: XCUIApplication) -> [XCUIElement] {
-        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
+    /// The chips drawn now, whatever their element type (the active chip carries its tab's menu, and
+    /// iOS 27.2 can type it a pop-up button where a query for buttons fails its snapshot), read from
+    /// one snapshot of the strip so a chip drawn in or out between two reads cannot fail the test.
+    private func chips(_ app: XCUIApplication) -> [XCUIElementSnapshot] {
+        guard let root = try? app.descendants(matching: .any)["tabs.strip"].snapshot() else { return [] }
+        var found: [XCUIElementSnapshot] = []
+        func walk(_ node: XCUIElementSnapshot) {
+            if node.identifier.hasPrefix("tabs.strip.chip.") { found.append(node) }
+            node.children.forEach(walk)
+        }
+        walk(root)
+        return found
     }
 
     private func chipIDs(_ app: XCUIApplication) -> [String] {

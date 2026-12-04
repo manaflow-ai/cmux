@@ -405,9 +405,19 @@ final class PagedTabStripUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: "tabs.strip.chip.\(id)").firstMatch
     }
 
-    /// The strip's chips drawn now whose identifiers start with `prefix`, in the row's order.
-    private func chips(_ app: XCUIApplication, _ prefix: String) -> [XCUIElement] {
-        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).allElementsBoundByIndex
+    /// The strip's chips drawn now whose identifiers start with `prefix`, in the row's order, read
+    /// from one snapshot of the strip: elements bound by index resolve again on every property read,
+    /// and a chip drawn in or out between two reads failed the test ("Failed to get matching
+    /// snapshot", iOS 27.2).
+    private func chips(_ app: XCUIApplication, _ prefix: String) -> [XCUIElementSnapshot] {
+        guard let root = try? app.descendants(matching: .any)["tabs.strip"].snapshot() else { return [] }
+        var found: [XCUIElementSnapshot] = []
+        func walk(_ node: XCUIElementSnapshot) {
+            if node.identifier.hasPrefix(prefix) { found.append(node) }
+            node.children.forEach(walk)
+        }
+        walk(root)
+        return found
     }
 
     /// How many chips the row has (New Tab included), from the strip's value ("... centered 3 of
