@@ -14,8 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import postcss from "postcss";
-import focusRingGate from "../scripts/postcss/focusRingGate.mjs";
-import splitHasLists from "../scripts/postcss/splitHasLists.mjs";
+import config from "../postcss.config.mjs";
 import { snapshotCss } from "../scripts/agent-pane/snapshotCss.mjs";
 import { withoutComments } from "../scripts/agent-pane/paneCssComments.mjs";
 
@@ -36,13 +35,11 @@ if (!built && process.env.CI) throw new Error(`agent-pane-styles: ${page} is not
 if (!built) console.warn("agent-pane-styles: skipping (run scripts/cmux-next/build-agent-pane-web.sh)");
 
 /** A source sheet as the page ships it: the build runs gate-css.mjs over the joined sheets (the
- * focus-ring gate, so each `:focus-visible` carries it, then splitHasLists, so a selector list with a
- * `:has(...)` ships as one rule per selector, #59968), then drops their comments
- * (scripts/agent-pane/paneCssComments.mjs). Same plugins, same order as gate-css.mjs. */
+ * focus-ring gate, so each `:focus-visible` carries it, the list-subject keys, then splitHasLists, so a
+ * selector list with a `:has(...)` ships as one rule per selector, #59968), then drops their comments
+ * (scripts/agent-pane/paneCssComments.mjs). The plugins are the config's, as in gate-css.mjs. */
 const shipped = (file: string) =>
-  withoutComments(
-    postcss([focusRingGate(), splitHasLists()]).process(fs.readFileSync(file, "utf8"), { from: undefined }).css,
-  );
+  withoutComments(postcss(config.plugins).process(fs.readFileSync(file, "utf8"), { from: undefined }).css);
 
 /** Trailing spaces are stripped from the page, and a sheet's own @import lines (the page inlines
  * the imported sheet before it), so compare without them. */
