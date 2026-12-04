@@ -42,6 +42,8 @@ public nonisolated struct CmuxToastLook: Hashable, Sendable {
     public var placement: CmuxToastPlacement = .bottomCenter
     /// How it arrives and leaves.
     public var entrance: CmuxToastEntrance = .rise
+    /// It takes the picked menu style's look when drawn (``CmuxToastStyle/matchesMenus``).
+    public var followsMenus = false
     /// A rounded surface's corner (``Corner``); a capsule's is always half its height.
     /// Leo 2026-11-24 00:34Z, on the "Option or Shift + drag selects text" hint: "it's a pill and i already told
     /// you guys to fix this." A one-line toast takes the card corner (12), never the 16 pt concentric one.

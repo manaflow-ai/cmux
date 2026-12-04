@@ -2,34 +2,78 @@
 import Foundation
 import Testing
 
-/// The offer to turn on an agent CLI's hooks: one toast per agent while it shows; Turn On runs the
-/// install, Never records the agent, Not Now keeps nothing so the next start asks again.
+/// The offer to turn on an agent CLI's hooks: one question for every agent waiting (never a stack of
+/// toasts of one kind); Turn On runs the installs, Never records the agents, Not Now keeps nothing so the
+/// next start asks again.
 @MainActor struct AgentResumeOffersTests {
     final class Log {
-        var shown: [String] = []
+        var shown: [[String]] = []
         var answers: [(AgentResumeOffers.Answer) -> Void] = []
         var installs: [String] = []
         var nevers: [String] = []
         var reports: [AgentResumeOffers.Outcome] = []
+        var reported: [[String]] = []
     }
 
     static func offers(_ log: Log, installRefusal: String? = nil) -> AgentResumeOffers {
         AgentResumeOffers(
             install: { agent in log.installs.append(agent); return installRefusal },
             never: { log.nevers.append($0) },
-            present: { offer, answer in log.shown.append(offer.agent); log.answers.append(answer) },
-            report: { _, outcome in log.reports.append(outcome) })
+            present: { offers, answer in log.shown.append(offers.map(\.agent)); log.answers.append(answer) },
+            report: { offers, outcome in log.reports.append(outcome); log.reported.append(offers.map(\.agent)) })
     }
 
     static let agy = AgentResumeOffers.Offer(agent: "antigravity", name: "Antigravity")
 
-    @Test func oneOfferPerAgentShowsAtATime() {
+    static let opencode = AgentResumeOffers.Offer(agent: "opencode", name: "OpenCode")
+    static let pi = AgentResumeOffers.Offer(agent: "pi", name: "Pi")
+
+    @Test func offersWhileOneShowsJoinItsQuestion() {
         let log = Log()
         let offers = Self.offers(log)
         offers.take(Self.agy)
-        offers.take(Self.agy)  // a second agy tab while the first offer shows
-        offers.take(.init(agent: "opencode", name: "OpenCode"))
-        #expect(log.shown == ["antigravity", "opencode"])
+        offers.take(Self.agy)  // a second agy tab while the question shows
+        offers.take(Self.opencode)
+        // One question, asked again with both agents (the toast replaces itself), never a second toast.
+        #expect(log.shown == [["antigravity"], ["antigravity", "opencode"]])
+        #expect(offers.asking.map(\.agent) == ["antigravity", "opencode"])
+    }
+
+    @Test func oneAnswerAnswersEveryAgentAndTheReplacedQuestionCountsForNothing() async {
+        let log = Log()
+        let offers = Self.offers(log)
+        offers.take(Self.opencode)
+        offers.take(Self.pi)
+        // The first question was replaced: its Not Now (its toast's dismissal) is ignored.
+        log.answers[0](.notNow)
+        #expect(offers.asking.map(\.agent) == ["opencode", "pi"])
+        log.answers[1](.turnOn)
+        #expect(offers.asking.isEmpty)
+        #expect(offers.answering == ["opencode", "pi"])
+        offers.take(Self.pi)  // pi starts again while its install runs: nothing asks
+        #expect(log.shown.count == 2)
+    }
+
+    @Test func turnOnForSeveralReportsTheOnesOnAndTheOnesRefusedApart() async {
+        let log = Log()
+        let offers = AgentResumeOffers(
+            install: { agent in log.installs.append(agent); return agent == "pi" ? "pi: a symlink is in the way" : nil },
+            never: { log.nevers.append($0) },
+            present: { offers, answer in log.shown.append(offers.map(\.agent)); log.answers.append(answer) },
+            report: { offers, outcome in log.reports.append(outcome); log.reported.append(offers.map(\.agent)) })
+        let outcome = await offers.answer(.turnOn, for: [Self.opencode, Self.pi, Self.agy])
+        #expect(log.installs == ["opencode", "pi", "antigravity"])
+        #expect(outcome == .failed("pi: a symlink is in the way"))
+        #expect(log.reported == [["opencode", "antigravity"], ["pi"]])
+        #expect(log.reports == [.turnedOn, .failed("pi: a symlink is in the way")])
+    }
+
+    @Test func neverForSeveralRecordsEveryAgent() async {
+        let log = Log()
+        let offers = Self.offers(log)
+        #expect(await offers.answer(.never, for: [Self.opencode, Self.pi]) == .neverAgain)
+        #expect(log.nevers == ["opencode", "pi"])
+        #expect(log.installs.isEmpty)
     }
 
     @Test func turnOnRunsTheInstallAndSaysItIsOn() async {
@@ -53,11 +97,11 @@ import Testing
                 return nil
             },
             never: { log.nevers.append($0) },
-            present: { offer, answer in log.shown.append(offer.agent); log.answers.append(answer) },
-            report: { _, outcome in log.reports.append(outcome) })
+            present: { offers, answer in log.shown.append(offers.map(\.agent)); log.answers.append(answer) },
+            report: { offers, outcome in log.reports.append(outcome); log.reported.append(offers.map(\.agent)) })
         offers.take(Self.agy)
         #expect(await offers.answer(.turnOn, for: Self.agy) == .turnedOn)
-        #expect(log.shown == ["antigravity"])
+        #expect(log.shown == [["antigravity"]])
         #expect(offers.showing.isEmpty)
     }
 
@@ -76,7 +120,7 @@ import Testing
         #expect(log.nevers.isEmpty && log.installs.isEmpty && log.reports.isEmpty)
         // Not Now: the next start of agy asks again.
         offers.take(Self.agy)
-        #expect(log.shown == ["antigravity", "antigravity"])
+        #expect(log.shown == [["antigravity"], ["antigravity"]])
         #expect(await offers.answer(.never, for: Self.agy) == .neverAgain)
         #expect(log.nevers == ["antigravity"])
         #expect(log.installs.isEmpty)

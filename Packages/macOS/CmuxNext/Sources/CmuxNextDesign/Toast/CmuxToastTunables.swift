@@ -48,6 +48,12 @@ public nonisolated struct CmuxToastTunables {
         help: "How far below its slot a new toast starts as it fades in. 0: it only fades.",
         default: 8, range: 0...40, step: 1, unit: .points, code: "CmuxToastTunables.rise")
 
+    /// How every toast arrives and leaves (``CmuxToastMotionRule``).
+    public static let motion = Tunable<CmuxToastMotionRule>.choice(
+        "toast.motion", section, "Motion",
+        help: "Like menus: a toast shows in one frame and leaves with the macOS menu fade (225 ms, opacity only). Each style's own: rise, pop or slide.",
+        default: .menus, code: "CmuxToastTunables.motion")
+
     public static let playgroundFocus = Tunable<CmuxToastPlaygroundFocus>.choice(
         "toast.playgroundFocus", section, "Playground shows",
         help: "Every style in the Toast Playground, or one alone. Applies the next time the playground opens.",
@@ -55,6 +61,6 @@ public nonisolated struct CmuxToastTunables {
 
     public static var all: [TunableDescriptor] {
         [durationScale.descriptor, minimumSeconds.descriptor, glass.descriptor,
-         padding.descriptor, buttonSpacing.descriptor, buttonRow.descriptor, messageWidth.descriptor, rise.descriptor, playgroundFocus.descriptor]
+         padding.descriptor, buttonSpacing.descriptor, buttonRow.descriptor, messageWidth.descriptor, rise.descriptor, motion.descriptor, playgroundFocus.descriptor]
     }
 }

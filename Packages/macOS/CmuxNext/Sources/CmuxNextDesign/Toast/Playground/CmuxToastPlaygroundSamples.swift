@@ -36,9 +36,20 @@ struct CmuxToastPlaygroundSamples {
                   secondaryAction: CmuxToast.Action(title: "Exit page"), duration: CmuxToast.untilClosed, tone: .warning),
     ]
 
-    /// What every light and dark sheet shows, in order: every kind, the in-place prompts, then the sidebar
-    /// refusal's three copies (#43233). The sheets and their test read this one list.
-    static let sheet: [CmuxToast] = kinds + inPlacePrompts + sidebarRefusals
+    /// One kind asked about twice (Lawrence, 2026-12-04, two resume toasts piled over a terminal): before, a
+    /// toast each; now one question for both (``AgentResumeOffers`` groups the offers that arrive while one shows).
+    static let grouped: [CmuxToast] = [
+        CmuxToast(id: "playground.resume.opencode", message: "Turn on resume for OpenCode?", action: CmuxToast.Action(title: "Turn On"),
+                  secondaryAction: CmuxToast.Action(title: "Never for OpenCode"), duration: CmuxToast.untilClosed),
+        CmuxToast(id: "playground.resume.pi", message: "Turn on resume for Pi?", action: CmuxToast.Action(title: "Turn On"),
+                  secondaryAction: CmuxToast.Action(title: "Never for Pi"), duration: CmuxToast.untilClosed),
+        CmuxToast(id: "playground.resume.grouped", message: "Turn on resume for OpenCode and Pi?", action: CmuxToast.Action(title: "Turn On"),
+                  secondaryAction: CmuxToast.Action(title: "Never for OpenCode and Pi"), duration: CmuxToast.untilClosed),
+    ]
+
+    /// What every light and dark sheet shows, in order: every kind, the in-place prompts, one kind asked twice
+    /// then grouped, then the sidebar refusal's three copies (#43233). The sheets and their test read this one list.
+    static let sheet: [CmuxToast] = kinds + inPlacePrompts + grouped + sidebarRefusals
 
     /// What Fire it shows, as real toasts in the window: a hint, an Undo and a prompt (the stack's three).
     static let fired: [CmuxToast] = [kinds[0], kinds[2], kinds[5]]

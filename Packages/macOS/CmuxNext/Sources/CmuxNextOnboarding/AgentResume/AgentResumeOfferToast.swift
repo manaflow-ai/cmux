@@ -16,40 +16,45 @@ extension AgentResumeOffers {
         self.init(
             install: { agent in await Self.install(agent, cli: await cli()) },
             never: { [weak settings] agent in if let settings { await Self.never(agent, in: settings) } },
-            present: { offer, answer in Self.present(offer, in: window(), answer: answer) },
-            report: { offer, outcome in Self.report(offer, outcome, in: window()) })
+            present: { offers, answer in Self.present(offers, in: window(), answer: answer) },
+            report: { offers, outcome in Self.report(offers, outcome, in: window()) })
     }
 
-    /// The offer as a toast: the question, why in its details, Turn On and Never for <name>.
-    static func toast(_ offer: Offer) -> CmuxToast {
-        CmuxToast(id: "agentResumeOffer.\(offer.agent)", kind: "agentResumeOffer", message: AgentResumeStrings.ask(offer.name),
-                  detail: AgentResumeStrings.why(offer.name), action: CmuxToast.Action(title: AgentResumeStrings.turnOn),
-                  secondaryAction: CmuxToast.Action(title: AgentResumeStrings.never(offer.name)),
-                  duration: .seconds(20), cause: .background)
+    /// The question as a toast: one for every agent waiting ("Turn on resume for OpenCode and Pi?"), why in its
+    /// details, Turn On and Never for <names>. One id for every offer, so a new agent replaces the question in
+    /// place instead of stacking a second toast.
+    static func toast(_ offers: [Offer]) -> CmuxToast {
+        let names = AgentResumeStrings.list(offers.map(\.name))
+        return CmuxToast(id: "agentResumeOffer", kind: "agentResumeOffer", message: AgentResumeStrings.ask(names),
+                         detail: offers.count == 1 ? AgentResumeStrings.why(names) : AgentResumeStrings.whyMany, action: CmuxToast.Action(title: AgentResumeStrings.turnOn),
+                         secondaryAction: CmuxToast.Action(title: AgentResumeStrings.never(names)),
+                         duration: .seconds(20), cause: .background)
     }
 
-    /// Shows `offer` in `window`; with none, it is Not Now (asked again at the next start).
-    static func present(_ offer: Offer, in window: NSWindow?, center: CmuxToastCenter = .shared,
+    /// Shows the question for `offers` in `window`; with none, it is Not Now (asked again at the next start).
+    static func present(_ offers: [Offer], in window: NSWindow?, center: CmuxToastCenter = .shared,
                         answer: @escaping @MainActor (Answer) -> Void) {
         guard let window else { return answer(.notNow) }
-        let handle = center.show(toast(offer), in: window)
+        let handle = center.show(toast(offers), in: window)
         handle.onAction = { answer(.turnOn) }
         handle.onSecondaryAction = { answer(.never) }
-        // Closed, timed out or replaced: Not Now. A button already answered (reason `action`).
+        // Closed, timed out or replaced: Not Now (a replaced question's answer is ignored: the bigger one
+        // asks). A button already answered (reason `action`).
         handle.onDismiss = { reason in if reason != .action { answer(.notNow) } }
     }
 
-    /// What Turn On did: a short notice, the CLI's own words when it refused.
-    static func report(_ offer: Offer, _ outcome: Outcome, in window: NSWindow?,
+    /// What Turn On did: a short notice, the CLIs' own words when one refused.
+    static func report(_ offers: [Offer], _ outcome: Outcome, in window: NSWindow?,
                        center: CmuxToastCenter = .shared) {
-        guard let window else { return }
+        guard let window, !offers.isEmpty else { return }
+        let names = AgentResumeStrings.list(offers.map(\.name))
         let toast: CmuxToast
         switch outcome {
         case .turnedOn:
-            toast = CmuxToast(id: "agentResumeOffer.\(offer.agent).result", kind: "agentResumeOffer.on", message: AgentResumeStrings.on(offer.name),
+            toast = CmuxToast(id: "agentResumeOffer.result", kind: "agentResumeOffer.on", message: AgentResumeStrings.on(names),
                               duration: .seconds(4), cause: .person)
         case .failed(let why):
-            toast = CmuxToast(id: "agentResumeOffer.\(offer.agent).result", kind: "agentResumeOffer.failed", message: AgentResumeStrings.failed(offer.name),
+            toast = CmuxToast(id: "agentResumeOffer.failed", kind: "agentResumeOffer.failed", message: AgentResumeStrings.failed(names),
                               detail: why, tone: .error, cause: .person)
         case .neverAgain, .later:
             return
@@ -72,10 +77,19 @@ enum AgentResumeStrings {
     static func why(_ name: String) -> String {
         text("agentResume.why", "cmux adds %@’s hooks, so its session comes back after a crash or restart.", name)
     }
+    static var whyMany: String {
+        String(localized: "agentResume.whyMany", defaultValue: "cmux adds their hooks, so their sessions come back after a crash or restart.",
+               table: "AgentResume", bundle: .localizedModule)
+    }
     static var turnOn: String { String(localized: "agentResume.turnOn", defaultValue: "Turn On", table: "AgentResume", bundle: .localizedModule) }
     static func never(_ name: String) -> String { text("agentResume.never", "Never for %@", name) }
     static func on(_ name: String) -> String { text("agentResume.on", "Resume is on for %@", name) }
     static func failed(_ name: String) -> String { text("agentResume.failed", "Couldn’t turn on resume for %@", name) }
+
+    /// Agent names as one phrase in the person's language: "OpenCode", "OpenCode and Pi", "Amp, OpenCode and Pi".
+    static func list(_ names: [String]) -> String {
+        ListFormatter.localizedString(byJoining: names)
+    }
 
     private static func text(_ key: StaticString, _ english: String.LocalizationValue, _ name: String) -> String {
         String(format: String(localized: key, defaultValue: english, table: "AgentResume", bundle: .localizedModule), name)

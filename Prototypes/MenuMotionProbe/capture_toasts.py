@@ -16,7 +16,7 @@ DIALOGS = os.path.join(ROOT, "dialogs")
 for path in (TOASTS, DIALOGS):
     os.makedirs(path, exist_ok=True)
 STYLES = ["standard", "capsule", "compact", "iconCard", "filledAction", "hoverClose", "progressRing", "trailing",
-          "accentTinted", "solid", "flat", "v2", "overlayGlass"]
+          "accentTinted", "solid", "flat", "v2", "overlayGlass", "menuLiquidGlass", "menuSpacious", "matchesMenus"]
 FIXTURES = ["confirm", "text", "credentials", "save", "long", "choice", "cloudWorkspaceEmpty",
             "cloudWorkspaceRepository", "cloudWorkspaceSized", "cloudCreateBefore", "cloudSetupGitHub"]
 CARDS = ["addServer", "pairInvite", "addMachine"]
@@ -100,6 +100,17 @@ else:
         report["live"].append({"tone": tone, "shown": shown, "shot": snap(main, os.path.join(TOASTS, f"live-{tone}.png"))})
         rpc("debug.toast", {"close": f"capture.{tone}"})
         time.sleep(0.4)  # fixed-wait: the toast's fade before the next one
+
+    # Several at once: the stack of three different kinds (one kind twice would be one question now).
+    stack = [("capture.stack.1", "Turn on resume for OpenCode?", "neutral"), ("capture.stack.2", "Saved the layout", "success"),
+             ("capture.stack.3", "No room for another split", "error")]
+    for sid, message, tone in stack:
+        rpc("debug.toast", {"show": {"id": sid, "message": message, "tone": tone, "seconds": 30}})
+    time.sleep(0.8)  # fixed-wait: the stack's arrival before the snapshot
+    report["live"].append({"stack": True, "shot": snap(main, os.path.join(TOASTS, "live-stack.png"))})
+    for sid, _, _ in stack:
+        rpc("debug.toast", {"close": sid})
+    time.sleep(0.4)  # fixed-wait: the stack's fade before the dialogs
 
     for fixture in FIXTURES:
         opened = rpc("debug.dialog", {"open": fixture})

@@ -35,6 +35,13 @@ public nonisolated enum CmuxToastStyle: String, Sendable, CaseIterable, Hashable
     /// read as one material (RFD 0207). A Toast Playground option only: ``standard`` stays the default, and
     /// making this the default needs Leo's word.
     case overlayGlass
+    /// The menus' Liquid Glass (``MenuStyle/liquidGlass``): the same glass, corner and ink, so a toast and a
+    /// menu read as one design system (Lawrence, 2026-12-04: "we need to redesign the toasts as well").
+    case menuLiquidGlass
+    /// The menus' Spacious (``MenuStyle/spacious``, Lawrence's pick among the menu styles): rounder, roomier glass.
+    case menuSpacious
+    /// Whatever menu style is picked (``DesignSettings/menuStyle``): toasts follow the menus.
+    case matchesMenus
 
     /// The style's name in the playground.
     public var title: String {
@@ -52,6 +59,9 @@ public nonisolated enum CmuxToastStyle: String, Sendable, CaseIterable, Hashable
         case .flat: "Flat"
         case .v2: "Toasts v2: mark and ink Undo"
         case .overlayGlass: "Overlay glass: matches dialogs and sheets"
+        case .menuLiquidGlass: "Menus: Liquid Glass"
+        case .menuSpacious: "Menus: Spacious"
+        case .matchesMenus: "Same as the menu style"
         }
     }
 
@@ -71,6 +81,9 @@ public nonisolated enum CmuxToastStyle: String, Sendable, CaseIterable, Hashable
         case .flat: "The window's background color, a 1 px edge, the button corner, no shadow."
         case .v2: "Quiet glass, a mark in the tone's color (a spinner while working), Undo as a small ink-filled button."
         case .overlayGlass: "Today's toast on the glass the other overlays draw: clear Liquid Glass, no veil, no second rim."
+        case .menuLiquidGlass: "The menus' Liquid Glass: the same glass, 12 pt corner and quiet ink as a menu."
+        case .menuSpacious: "The menus' Spacious: veiled glass, an 18 pt corner, the strong shadow."
+        case .matchesMenus: "Takes the picked menu style's material, corner and highlight, so toasts change with the menus."
         }
     }
 
@@ -104,7 +117,20 @@ public nonisolated enum CmuxToastStyle: String, Sendable, CaseIterable, Hashable
             look.marksTone = true
             look.inkAction = true
         case .overlayGlass: look.glass = CmuxToastGlass.matching(OverlayGlassVariant.picked)
+        case .menuLiquidGlass: return CmuxToastLook(menu: .liquidGlass)
+        case .menuSpacious: return CmuxToastLook(menu: .spacious)
+        case .matchesMenus:
+            look = CmuxToastLook(menu: .current)
+            look.followsMenus = true
         }
+        return look
+    }
+
+    /// What the style draws now: ``look``, but ``matchesMenus`` reads the menu style picked now.
+    @MainActor public var resolvedLook: CmuxToastLook {
+        guard self == .matchesMenus else { return look }
+        var look = CmuxToastLook(menu: DesignSettings.shared.menuStyle)
+        look.followsMenus = true
         return look
     }
 }
