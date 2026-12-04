@@ -224,7 +224,7 @@ final class PaneCommitMotion {
             return nil
         }
         var staying: [Change] = [], coming: [PaneHostView] = []
-        for pane in screen.paneFrames.keys {
+        for pane in screen.paneFrames.keys.sorted() { // one order on every run: a pick among the panes never rests on a hash
             guard let host = screen.context.hosts[pane], host.superview === screen, !host.isHidden, let layer = host.layer else { continue }
             if let old = armed.frames[ObjectIdentifier(host)] {
                 staying.append(Change(host: host, old: old, new: layer.frame))
