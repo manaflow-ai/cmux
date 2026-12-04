@@ -146,6 +146,129 @@ class Preflight(unittest.TestCase):
                 self.assertNotIn("::warning", "".join(lines))
 
 
+class VmHost(unittest.TestCase):
+    """The macOS matrix job's runner (nightly.yml skips that job when its label is offline, so it never sits queued for
+    a day): offline only on proof, and it never fails the preflight."""
+
+    def test_offline_only_on_a_fresh_census(self) -> None:
+        self.assertEqual(preflight.label_state(env(), NOW, "cmux-lawrence-2"), "offline")
+        rows = ROWS[:4] + [runner("cmux-lawrence-2", "online", "cmux-lawrence-2")] + ROWS[5:]
+        self.assertEqual(preflight.label_state(env(CI_RUNNER_STATE=census(rows)), NOW, "CMUX-LAWRENCE-2"), "online")
+        self.assertEqual(preflight.label_state(env(CI_RUNNER_STATE=""), NOW, "cmux-lawrence-2"), "unknown")
+        old = census(at=NOW - dt.timedelta(minutes=30))
+        self.assertEqual(preflight.label_state(env(CI_RUNNER_STATE=old), NOW, "cmux-lawrence-2"), "unknown")
+
+    def test_an_offline_vm_host_never_fails_the_preflight(self) -> None:
+        ok, _ = preflight.judge(env(NIGHTLY_VM_HOST_LABEL="cmux-lawrence-2"), NOW)
+        self.assertTrue(ok)
+
+
+POOL = json.loads((ROOT / ".github/macos-vm-pool.json").read_text())
+IMAGES = json.loads((ROOT / "scripts/fuzz/macos-matrix/images.json").read_text())
+RING = POOL["ring"]
+
+
+class VmPoolRoute(unittest.TestCase):
+    """The macOS VM pool (2026-12-04; Leo: "A host problem why dont we move them to more macs too?"): each major goes
+    to its affinity label, else the next online label of the ring, with a different online label as its fallback.
+    The pool names runner labels only; which Mac carries one is the fleet's."""
+
+    def route(self, online: set[str] | None, extra: list[dict] = ()) -> tuple[str, dict]:
+        if online is None:
+            e = env(CI_RUNNER_STATE="")
+        else:
+            rows = ROWS[:4] + [runner(f"{label}-1", "online" if label in online else "offline", label)
+                               for label in RING] + list(extra)
+            e = env(CI_RUNNER_STATE=census(rows))
+        state, routes, _ = preflight.vm_routes(e, NOW, POOL, IMAGES)
+        return state, {r["major"]: r for r in routes}
+
+    def test_every_major_goes_to_its_affinity_label(self) -> None:
+        state, routes = self.route(set(RING))
+        self.assertEqual(state, "online")
+        self.assertEqual(set(routes), {i["major"] for i in IMAGES["images"]})
+        for major, home in POOL["affinity"].items():
+            self.assertEqual((routes[major]["host"], routes[major]["leg"], routes[major]["slots"]), (home, "primary", 1))
+            self.assertEqual(routes[major]["fallback"], RING[(RING.index(home) + 1) % len(RING)])
+
+    def test_an_offline_home_moves_to_the_next_online_label_in_the_ring(self) -> None:
+        online = set(RING) - {"cmux-macos-vm-1", "cmux-macos-vm-3"}
+        state, routes = self.route(online)
+        self.assertEqual(routes["27"]["host"], "cmux-macos-vm-2")
+        self.assertEqual(routes["27"]["fallback"], "cmux-macos-vm-4")
+        self.assertEqual(routes["14"]["host"], "cmux-macos-vm-4")
+        for r in routes.values():
+            self.assertIn(r["host"], online)
+            self.assertNotEqual(r["host"], r["fallback"])
+            self.assertIn(r["fallback"], online)
+
+    def test_one_online_label_has_no_fallback_and_none_is_offline(self) -> None:
+        state, routes = self.route({"cmux-lawrence-2"})
+        self.assertEqual(state, "online")
+        self.assertEqual({(r["host"], r["fallback"], r["fallback_slots"]) for r in routes.values()},
+                         {("cmux-lawrence-2", "", 0)})
+        state, routes = self.route(set())
+        self.assertEqual((state, routes), ("offline", {}))
+
+    def test_an_unknown_census_routes_by_affinity_with_the_ring_fallback(self) -> None:
+        state, routes = self.route(None)
+        self.assertEqual(state, "unknown")
+        self.assertEqual({k: v for k, v in routes["15"].items() if k != "i"},
+                         {"major": "15", "host": "cmux-macos-vm-2", "slots": 1, "leg": "primary",
+                          "fallback": "cmux-macos-vm-3", "fallback_slots": 1})
+        self.assertEqual(routes["14.0"]["fallback"], "cmux-macos-vm-5")
+
+    def test_a_labels_slots_are_its_online_runners_at_most_two(self) -> None:
+        extra = [runner(f"cmux-macos-vm-1-{n}", "online", "cmux-macos-vm-1") for n in (2, 3)]
+        extra.append(runner("cmux-macos-vm-2-2", "offline", "cmux-macos-vm-2"))
+        _, routes = self.route(set(RING), extra)
+        self.assertEqual(routes["27"]["slots"], 2)  # three online runners, two macOS guests per Mac
+        self.assertEqual(routes["15"]["slots"], 1)  # the offline runner is no slot
+        self.assertEqual(routes["26"]["fallback_slots"], 1)
+
+    def test_a_new_numbered_label_in_the_census_joins_the_ring(self) -> None:
+        extra = [runner("new-1", "online", "cmux-macos-vm-12"), runner("new-2", "online", "cmux-macos-vm-9")]
+        _, routes = self.route({"cmux-macos-vm-4"}, extra)
+        self.assertEqual(routes["14.0"]["host"], "cmux-macos-vm-4")
+        self.assertEqual(routes["14.0"]["fallback"], "cmux-macos-vm-9")  # numbered labels, in number order
+        self.assertEqual(routes["27"]["host"], "cmux-macos-vm-4")
+
+    def test_the_route_reaches_the_workflow_as_outputs(self) -> None:
+        import os
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "out"
+            e = {**os.environ, **env(CI_RUNNER_STATE=""), "GITHUB_OUTPUT": str(out),
+                 "NIGHTLY_VM_POOL": str(ROOT / ".github/macos-vm-pool.json"),
+                 "NIGHTLY_VM_IMAGES": str(ROOT / "scripts/fuzz/macos-matrix/images.json")}
+            e.pop("GITHUB_STEP_SUMMARY", None)
+            subprocess.run([sys.executable, str(ROOT / "scripts/ci/nightly_runner_preflight.py")], env=e, check=True,
+                           capture_output=True, text=True)
+            lines = dict(line.split("=", 1) for line in out.read_text().splitlines())
+        self.assertEqual(lines["vm_host"], "unknown")
+        route = json.loads(lines["vm_route"])
+        self.assertEqual(len(route), len(IMAGES["images"]))
+        self.assertEqual([r["i"] for r in route], list(range(len(route))))
+        for r in route:  # nightly.yml's runs-on reads the leg's label by its index
+            self.assertEqual(lines[f"vm_host_{r['i']}"], r["host"])
+
+    def test_images_json_fits_the_legs_nightly_yml_can_place(self) -> None:
+        self.assertLessEqual(len(IMAGES["images"]), preflight.VM_LEGS_MAX)
+        many = {"images": [{"major": str(n)} for n in range(preflight.VM_LEGS_MAX + 2)]}
+        _, routes, lines = preflight.vm_routes(env(CI_RUNNER_STATE=""), NOW, POOL, many)
+        self.assertEqual(len(routes), preflight.VM_LEGS_MAX)
+        self.assertTrue(any("::error" in line for line in lines), "the rest get no leg, said out loud")
+
+    def test_the_pool_names_runner_labels_only(self) -> None:
+        # Private by default: which Mac carries a label, and its specs, stay in the fleet's own notes.
+        self.assertEqual(set(POOL) - {"$comment"}, {"ring", "affinity"})
+        for label in RING:
+            self.assertRegex(label, r"^(cmux-macos-vm-\d+|cmux-lawrence-2)$")
+        self.assertTrue(set(POOL["affinity"].values()) <= set(RING))
+        self.assertEqual(set(POOL["affinity"]), {str(i["major"]) for i in IMAGES["images"]})
+
+
 class Notice(unittest.TestCase):
     """A failed preflight files the nightly's failure incident: report-nightly-failure never runs for it."""
 

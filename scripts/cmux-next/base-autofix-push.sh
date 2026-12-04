@@ -124,6 +124,9 @@ output_areas() {
       # Undeclared jobs recorded as runs-always (base-autofix.sh 6, job_inputs.py fix).
       scripts/ci/job-inputs-always.json) echo jobinputs ;;
       cmux-tui/* | Native/OptChat/*) echo fmt ;;
+      # The probe's answers are per key (base-autofix-repair.sh OBJC_PROBE_ANSWERS): only a tip that wrote the table
+      # itself holds it, and the round on that tip records the answers again.
+      scripts/cmux-next/objc-selector-table.json) echo objcprobe ;;
       *) echo unknown ;;
     esac
   done | sort -u

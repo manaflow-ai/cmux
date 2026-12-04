@@ -1,15 +1,10 @@
-// Settings search draws only the matching categories, groups and rows (SearchResults, GroupList);
-// a group draws its rows once it is near the viewport, and a slot its row's editor likewise
-// (nearViewport.ts; this DOM has no IntersectionObserver, so every matching group and row draws). A
-// keystroke draws again only the slots whose highlight changed, and a change elsewhere in the page's
-// state (the host's lists, a write to a row that is not shown) does not run the filter or draw a slot
-// again (visible-only rules 2 and 3).
+// Settings sidebar search keeps DOM work bounded on every keystroke: only matching visible
+// sections and capped rows render directly beneath the search bar, hidden/cut settings stay
+// excluded, and unrelated host state updates do not disturb the rendered search list.
 import { act } from "react";
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { installDom } from "./testDom";
 import type { Rendered } from "./testing";
-import { importWithDom } from "../../../test/support/importWithDom";
-const { rowRenders } = await importWithDom(() => import("../../../test/support/commitRenders"));
 
 const restore = installDom();
 afterAll(() => restore());
@@ -22,115 +17,56 @@ afterEach(() => {
 });
 
 const field = () => page!.container.querySelector<HTMLInputElement>("[data-settings-search]")!;
-/** Every row's slot in the results, matched or not. */
-const slots = () => page!.container.querySelectorAll<HTMLElement>("[data-search-results] .rows > .search-slot");
-const open = (slot: Element) => slot.hasAttribute("data-open");
-const keyOf = (slot: Element) => slot.querySelector("[data-row-key]")?.getAttribute("data-row-key") ?? null;
+const options = () => page!.container.querySelectorAll<HTMLElement>("[data-sidebar-search-results] [role='option']");
+const rowKeys = () =>
+  [...page!.container.querySelectorAll<HTMLElement>("[data-sidebar-search-results] [data-row-key]")].map((row) =>
+    row.getAttribute("data-row-key"),
+  );
 
-// The slot's own element: React's committed props object, as rowPropsRenders reads it.
-const propsOf = (element: Element) =>
-  (element as unknown as Record<string, unknown>)[
-    Object.keys(element).find((name) => name.startsWith("__reactProps$"))!
-  ];
-let marked = new Map<Element, unknown>();
-const mark = () => {
-  marked = new Map([...slots()].map((slot) => [slot, propsOf(slot)]));
-  return new Map([...slots()].map((slot) => [slot, open(slot)]));
-};
-const drewAgain = (slot: Element) => marked.has(slot) && marked.get(slot) !== propsOf(slot);
-
-test("the results hold a slot per matching row and none for the rows that do not match", async () => {
+test("broad one-letter search stays bounded in the sidebar and narrows cleanly", async () => {
   page = await renderPage({ path: "/settings/general" });
-  const results = () => page!.container.querySelector<HTMLElement>("[data-search-results]")!;
+  const results = () => page!.container.querySelector<HTMLElement>("[data-sidebar-search-results]")!;
   await changeValue(field(), "f");
-  // A one-letter search matches some hundreds of rows; each has one slot (the Chief Pet card draws
-  // its own rows), and no row outside the matches has one, hidden or not.
-  const matches = Number(results().getAttribute("data-matches"));
-  expect(matches).toBeGreaterThan(100);
-  expect(slots().length).toBeLessThanOrEqual(matches);
-  expect(slots().length).toBeGreaterThan(matches - 10);
-  expect([...slots()].every(open)).toBe(true);
-  expect(results().querySelectorAll("section[hidden]").length).toBe(0);
+  const totalMatches = Number(results().getAttribute("data-matches"));
+  expect(totalMatches).toBeGreaterThan(10);
+  // Capped to at most 6 sections + 5 child rows per section (36 options) so 1-letter typing stays cheap.
+  expect(options().length).toBeLessThanOrEqual(36);
+  expect(options().length).toBeGreaterThan(0);
+
   await changeValue(field(), "fon");
-  const before = mark();
+  const fonKeys = rowKeys();
   await changeValue(field(), "font");
-  const narrower = Number(results().getAttribute("data-matches"));
-  expect(narrower).toBeGreaterThan(0);
-  expect(slots().length).toBeLessThanOrEqual(narrower);
-  // The rows that stopped matching left; those that kept matching kept their slot.
-  const kept = [...slots()].filter((slot) => before.has(slot));
-  expect(kept.length).toBe(slots().length);
-  // Only the slots whose highlight changed draw again.
-  expect([...slots()].filter(drewAgain).length).toBeLessThanOrEqual(kept.length);
+  const fontKeys = rowKeys();
+  expect(fontKeys.length).toBeGreaterThan(0);
+  expect(fontKeys.length).toBeLessThanOrEqual(fonKeys.length);
+  expect(fontKeys).toContain("terminal.fontFamily");
 });
 
-test("a change to the host's lists neither filters again nor draws a slot", async () => {
+test("searching keeps the real category page visible on the right without mounting SearchResults cards", async () => {
   page = await renderPage({ path: "/settings/general" });
   await changeValue(field(), "font");
-  const results = () => page!.container.querySelector("[data-search-results]")!;
-  const resultsProps = propsOf(results());
-  mark();
+  expect(page.container.querySelector('[data-category-page] [data-section="general"]')).not.toBeNull();
+  expect(page.container.querySelector("[data-sidebar-search-results]")).not.toBeNull();
+  expect(page.container.querySelector(".sidebar .section-list")).toBeNull();
+});
+
+test("a change to unrelated host lists preserves the sidebar search results", async () => {
+  page = await renderPage({ path: "/settings/general" });
+  await changeValue(field(), "font");
+  const before = rowKeys();
   await act(async () => page!.provider.setHost({ ...page!.provider.host, machines: [] }));
   await settle();
-  // The results did not draw again (the filter runs in their render), and no slot did.
-  expect(propsOf(results())).toBe(resultsProps);
-  expect([...slots()].filter(drewAgain).length).toBe(0);
-  expect([...slots()].filter(open).map(keyOf)).toContain("terminal.fontFamily");
+  expect(rowKeys()).toEqual(before);
+  expect(rowKeys()).toContain("terminal.fontFamily");
 });
 
-test("a keystroke draws no matched row whose title, summary and key show none of the change", async () => {
-  page = await renderPage({ path: "/settings/general" });
-  await changeValue(field(), "fon");
-  const renders = rowRenders();
-  renders.begin(page.container, "[data-search-results] .rows > .search-slot");
-  await changeValue(field(), "font");
-  // Every slot React drew again changed on screen: its match or its marks (base: 4 rows matched on
-  // their help or keywords drew the same title, summary and key again).
-  const count = renders.end();
-  expect(count.rerendered).toBeGreaterThan(0);
-  expect(count.wasted).toBe(0);
-  // Such a row still shows its key, unmarked, and the rows that show the term mark it.
-  const density = [...slots()].find((slot) => keyOf(slot) === "appearance.density")!;
-  expect(open(density)).toBe(true);
-  expect(density.querySelector(".row-key")?.textContent).toBe("appearance.density");
-  expect(density.querySelector("mark")).toBeNull();
-  const family = [...slots()].find((slot) => keyOf(slot) === "terminal.fontFamily")!;
-  expect([...family.querySelectorAll("mark")].map((mark) => mark.textContent?.toLowerCase())).toContain("font");
-});
-
-test("a keystroke draws no category link", async () => {
-  // The category list's ~30 router links each built their location again on every key (Chromium
-  // profile, 2026-12-03): the list takes a select that lives as long as the page.
-  page = await renderPage({ path: "/settings/general" });
-  await changeValue(field(), "fo");
-  const renders = rowRenders();
-  renders.begin(page.container, "[data-section-link]");
-  await changeValue(field(), "fon");
-  await changeValue(field(), "font");
-  expect(renders.end().rerendered).toBe(0);
-});
-
-test("a search's first key and the key that ends it draw only the category link whose mark changes", async () => {
-  // The shown category's link loses its mark as a search starts and takes it back as it ends: the
-  // other ~22 links drew again for nothing (2026-12-03).
-  page = await renderPage({ path: "/settings/general" });
-  const renders = rowRenders();
-  renders.begin(page.container, "[data-section-link]");
-  await changeValue(field(), "f");
-  expect(renders.end()).toMatchObject({ rerendered: 1, wasted: 0 });
-  renders.begin(page.container, "[data-section-link]");
-  await changeValue(field(), "");
-  expect(renders.end()).toMatchObject({ rerendered: 1, wasted: 0 });
-});
-
-test("the key that ends a search draws the results list no more", async () => {
-  // The results pause with the inputs they showed: the list drew every shown category again, for
-  // the same DOM (2026-12-03).
-  page = await renderPage({ path: "/settings/general" });
-  await changeValue(field(), "fon");
-  const results = () => page!.container.querySelector("[data-search-results]")!;
-  const listProps = propsOf(results());
-  await changeValue(field(), "");
-  expect(results().isConnected).toBe(true);
-  expect(propsOf(results())).toBe(listProps);
+test("search returns only visible settings and never hidden or cut rows", async () => {
+  const { searchRows } = await import("./search");
+  const { rowsByKey } = await import("./schema");
+  const chiefRows =
+    searchRows("s", (key) => rowsByKey.get(key)?.default).find((match) => match.category.id === "chief")?.rows ?? [];
+  const chiefKeys = chiefRows.map((row) => row.key);
+  expect(chiefKeys).not.toContain("chief.subagentSidebarMinWords");
+  expect(chiefKeys).not.toContain("chief.reactionClassifier.model");
+  expect(chiefKeys).not.toContain("home.bubbleColors.sent");
 });

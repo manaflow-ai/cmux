@@ -687,10 +687,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// card, which holds its transcript.
     private func readAheadIfNear() {
         guard readsAhead, source.pagesHistory, loaded, !surface.holdsTranscript, store.hasEarlierHistory, !store.isLoadingEarlier else { return }
-        let screen = collectionView.bounds.height
-        guard screen > 0 else { return }
-        let above = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
-        store.readAhead(screensAbove: max(above, 0) / screen)
+        // The shared paged-list measure (`PagedList`'s `.up` edge): screens of history above the reader.
+        let screensAbove = collectionView.pagedScreensToEdge(.up)
+        guard screensAbove.isFinite else { return }
+        store.readAhead(screensAbove: screensAbove)
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { scrollDelegate?.scrollViewWillBeginDragging?(scrollView) }
@@ -840,6 +840,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             _ = surface.disclosures.revision
             _ = surface.find?.currentBlock
             _ = store.hasEarlierHistory
+            _ = store.startLabels
             _ = DiffViewedStore.shared.isViewed(Self.viewedProbe)
         } onChange: { [weak self, weak store, weak surface] in
             // Called before the change lands: rebuild once it has, later in this turn.
@@ -901,7 +902,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         var built = builder.build(turns: turns, pendingPermission: store.pendingPermission,
                                   askOpen: store.pendingPermission != nil || store.pendingQuestion != nil,
                                   permissionBarHidden: surface.permissionBarHidden,
-                                  earlierHistory: source.pagesHistory && store.hasEarlierHistory)
+                                  earlierHistory: source.pagesHistory && store.hasEarlierHistory,
+                                  startLabels: store.startLabels)
         // A subagent transcript: its parent's pill first, its state last (each its own "turn",
         // kept while its content is the same).
         if let frame = source.frame() {
@@ -1481,7 +1483,7 @@ final class ChatRowLookup {
         #endif
         let context = context
         var actions = ChatNativeActions()
-        actions.openLink = { url in context.openURL(url) }
+        actions.openLink = { url in context.open(url) }
         if case .block(let messageID, _) = row.kind { actions.message = { context.messageText(messageID) } }
         let showAll = showAll
         actions.showAll = { showAll(id) }
@@ -1591,7 +1593,6 @@ extension ChatRow {
         case .tool: "tool"
         case .toolGroup: "toolGroup"
         case .edit: "edit"
-        case .plan: "plan"
         case .permission: "permission"
         case .question: "question"
         case .subagents: "subagents"
@@ -1668,7 +1669,6 @@ extension ChatRow {
             }
         case .thought, .tool, .toolGroup, .working: return 32
         case .edit(_, let files): return files == nil ? 44 : 44 + 12 * 19 + 20
-        case .plan(let entries): return 56 + CGFloat(entries.count) * 30
         case .permission: return 120
         case .question: return 220
         case .subagents(let ids): return 45 + CGFloat(ids.count) * 52

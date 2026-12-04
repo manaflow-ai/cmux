@@ -4,11 +4,16 @@ import Foundation
 public enum TransportKind: String, CaseIterable, Codable, Sendable {
     case webRTC = "webrtc"
     case wireGuard = "wireguard"
+    /// Tailscale only: plain TCP over the person's tailnet, through the
+    /// Tailscale app's VPN (PROTOCOL.md "Tailscale-only links"). The built-in
+    /// WireGuard never runs.
+    case tailnet = "tailnet"
 
     public var displayName: String {
         switch self {
         case .webRTC: "WebRTC"
         case .wireGuard: "WireGuard"
+        case .tailnet: "Tailscale"
         }
     }
 }
@@ -18,6 +23,9 @@ public enum LinkPathKind: String, Sendable {
     case direct, turn
     /// TURN whose leg to the server is TLS (a network that blocks UDP).
     case turnTLS
+    /// cmux's own WebSocket relay over HTTPS (WireGuard): neither UDP nor
+    /// the TURN host gets through (PROTOCOL.md "WebSocket relay").
+    case httpsRelay
     /// No working route at the moment (WireGuard).
     case noPath
 }
@@ -52,6 +60,7 @@ extension LinkPathKind {
         case .direct: "direct"
         case .turn: "TURN"
         case .turnTLS: "TURN over TLS"
+        case .httpsRelay: "cmux relay"
         case .noPath: "no path"
         }
     }
@@ -89,6 +98,11 @@ public protocol MacLink: AnyObject, Sendable {
     /// it as connected at once instead of waiting a main-actor turn for the
     /// state stream (verify/perf-latency.md).
     var connectedPath: LinkPathKind? { get }
+    /// Where a direct path's peer address is, as the Rust link names it
+    /// (`cmux_mobile_link::dial::peer_scope`): `lan`, `tailnet` (a Tailscale or
+    /// CGNAT address), `wan`, or empty on a relayed path, before a route, or
+    /// when the link cannot say. The DEBUG hand-off receipt names it.
+    var peerScope: String { get }
     /// How long ago the link last received any frame from the Mac (a pong,
     /// channel data, a control frame), measured where frames arrive, not where
     /// a channel's reader takes them; nil when the link cannot say. Any frame
@@ -104,6 +118,7 @@ public protocol MacLink: AnyObject, Sendable {
 
 extension MacLink {
     public var connectedPath: LinkPathKind? { nil }
+    public var peerScope: String { "" }
     public var receivedAgo: Duration? { nil }
     public var trafficAgo: Duration? { nil }
 
@@ -139,6 +154,27 @@ public struct LinkError: Error, Equatable, Sendable {
     /// The code for the cmux service refusing the access token (a 401), as the
     /// Rust link sends it (`cmux_mobile_link_ffi::UNAUTHORIZED`).
     public static let unauthorized = "unauthorized"
+    /// The code for a dial that found no way to the Mac, each way's failure
+    /// known (`cmux_mobile_link_ffi::NETWORK_BLOCKED`); the message is the
+    /// record as JSON (``NetworkBlock``).
+    public static let networkBlocked = "network_blocked"
+    /// Tailscale only: this iPhone has no tailnet address (the Tailscale app is off).
+    public static let tailscaleOffPhone = "tailscale_off_phone"
+    /// Tailscale only: the Mac has no tailnet address.
+    public static let tailscaleOffMac = "tailscale_off_mac"
+    /// Tailscale only: the Mac's tailnet addresses did not answer.
+    public static let tailscaleUnreachable = "tailscale_unreachable"
+    /// Tailscale only: the Mac never answered the dial (an older cmux, or it slept).
+    public static let tailscaleNoAnswer = "tailscale_no_answer"
+    /// Tailscale only: the cmux service does not relay the dial yet.
+    public static let tailscaleUnsupported = "tailscale_unsupported"
+
+    /// Whether this failure means Tailscale itself is not usable for this dial (the
+    /// built-in transport may still reach the Mac): what the fallback switch acts on.
+    public var isTailscaleUnavailable: Bool {
+        [Self.tailscaleOffPhone, Self.tailscaleOffMac, Self.tailscaleNoAnswer, Self.tailscaleUnsupported,
+         Self.tailscaleUnreachable].contains(code)
+    }
 
     public init(code: String, message: String) {
         self.code = code
@@ -161,6 +197,24 @@ extension LinkError: LocalizedError {
             return (reason: "the Mac is offline", sentence: "Your Mac isn't connected. Open cmux on your Mac, then try again.")
         case LinkError.unauthorized:
             return (reason: "the cmux service refused the request", sentence: "Your session expired. Sign in again.")
+        case LinkError.networkBlocked:
+            let block = NetworkBlock(json: message)
+            return (reason: block.reason, sentence: block.sentence)
+        case LinkError.tailscaleOffPhone:
+            return (reason: "Tailscale is off on this iPhone",
+                    sentence: "Tailscale isn't connected on this iPhone. Open the Tailscale app and connect, or turn off Tailscale Only in Settings → Transport.")
+        case LinkError.tailscaleOffMac:
+            return (reason: "Tailscale is off on the Mac",
+                    sentence: "Tailscale isn't running on your Mac. Connect Tailscale on the Mac, or turn off Tailscale Only in Settings → Transport.")
+        case LinkError.tailscaleUnreachable:
+            return (reason: "the Mac isn't reachable on your tailnet",
+                    sentence: "Your Mac isn't reachable on your tailnet. Make sure both devices are on the same tailnet and the Mac is awake.")
+        case LinkError.tailscaleNoAnswer:
+            return (reason: "the Mac's cmux can't take Tailscale Only yet",
+                    sentence: "Your Mac can't take a Tailscale Only connection yet. Update cmux on your Mac and make sure it's awake.")
+        case LinkError.tailscaleUnsupported:
+            return (reason: "Tailscale Only isn't available yet",
+                    sentence: "The cmux service doesn't support Tailscale Only yet. Turn it off in Settings → Transport for now.")
         default:
             return nil
         }
@@ -199,6 +253,100 @@ extension LinkError: LocalizedError {
     }
 }
 
+/// Why a WireGuard dial found no way to the Mac (PROTOCOL.md "When no path
+/// works"): what plain UDP, TURN and cmux's relay each did, from the record
+/// the Rust link returns (`network_blocked`). The person reads one line
+/// they can act on: another network, an update on the Mac, or what IT must
+/// allow, with the hosts named.
+public struct NetworkBlock: Equatable, Sendable, Decodable {
+    public var udp: String?
+    public var turn: String?
+    public var turnHost: String?
+    public var relay: String?
+    public var relayHost: String?
+    public var relayStatus: Int?
+    public var relayDetail: String?
+
+    public init(udp: String? = nil, turn: String? = nil, turnHost: String? = nil, relay: String? = nil,
+                relayHost: String? = nil, relayStatus: Int? = nil, relayDetail: String? = nil) {
+        self.udp = udp
+        self.turn = turn
+        self.turnHost = turnHost
+        self.relay = relay
+        self.relayHost = relayHost
+        self.relayStatus = relayStatus
+        self.relayDetail = relayDetail
+    }
+
+    /// The record in `json`; an unreadable one reads as "everything blocked".
+    public init(json: String) {
+        self = (try? JSONDecoder().decode(NetworkBlock.self, from: Data(json.utf8))) ?? NetworkBlock()
+    }
+
+    /// What blocks the link, which decides what the person can do.
+    public enum Cause: Equatable, Sendable {
+        /// The Mac's cmux has no relay: update it.
+        case macNeedsUpdate
+        /// A proxy re-signs TLS (inspection): IT must exempt cmux's hosts.
+        case tlsInspection
+        /// The relay is turned off for now: another network.
+        case relayPaused
+        /// Something on the network refused the relay's request (an HTTP status).
+        case refused(status: Int?)
+        /// Nothing answered at all: another network, or IT allows the hosts.
+        case blocked
+    }
+
+    public var cause: Cause {
+        switch relay {
+        case "peer_cannot": .macNeedsUpdate
+        case "tls_rejected": .tlsInspection
+        case "off": .relayPaused
+        case "refused": .refused(status: relayStatus)
+        default: .blocked
+        }
+    }
+
+    private var hosts: String {
+        let names = [relayHost ?? "mobile-api.cmux.dev", turnHost ?? "turn.cloudflare.com"]
+        return names.joined(separator: " and ")
+    }
+
+    /// A status-line fragment (lower case, no period).
+    public var reason: String {
+        switch cause {
+        case .macNeedsUpdate: "this network needs a newer cmux on your Mac"
+        case .tlsInspection: "this network's proxy blocks cmux"
+        case .relayPaused, .refused, .blocked: "this network blocks cmux"
+        }
+    }
+
+    /// The section header's line: what blocks it and the one thing to do.
+    public var statusLine: String {
+        switch cause {
+        case .macNeedsUpdate: "Update cmux on your Mac to connect on this network"
+        case .tlsInspection: "This network's proxy blocks cmux · Ask IT to allow it"
+        case .relayPaused, .refused, .blocked: "This network blocks cmux · Try another network"
+        }
+    }
+
+    /// The full sentence for alerts and the connection details, with the hosts.
+    public var sentence: String {
+        switch cause {
+        case .macNeedsUpdate:
+            "This network blocks direct and TURN connections to your Mac. Update cmux on your Mac so it can use the cmux relay, or try another network."
+        case .tlsInspection:
+            "A proxy on this network intercepts cmux's secure connections. Ask your IT team to exempt \(hosts) from TLS inspection, or try another network."
+        case .relayPaused:
+            "This network blocks direct and TURN connections, and the cmux relay is paused right now. Try another network, such as cellular."
+        case .refused(let status):
+            "This network refused the cmux relay\(status.map { " (HTTP \($0))" } ?? ""). Ask your IT team to allow \(relayHost ?? "mobile-api.cmux.dev") on port 443, or try another network."
+        case .blocked:
+            "This network blocks every way cmux reaches your Mac: UDP, \(turnHost ?? "turn.cloudflare.com") and \(relayHost ?? "mobile-api.cmux.dev"). Try another network, or ask your IT team to allow them (cmux.com/docs/nightly/next/network-requirements)."
+        }
+    }
+}
+
 /// Everything needed to dial a Mac.
 public struct LinkEndpoint: Sendable, Hashable {
     public var baseURL: URL
@@ -212,18 +360,31 @@ public struct LinkEndpoint: Sendable, Hashable {
     /// Debug "simulate a network that blocks UDP": WireGuard rides TURN over
     /// TLS (path `turnTLS`). WebRTC ignores it.
     public var blockUDP: Bool
+    /// Debug "Relay via cmux (HTTPS) only": WireGuard rides cmux's WebSocket
+    /// relay alone (path `httpsRelay`). WebRTC ignores it.
+    public var forceRelay: Bool = false
+    /// Debug "simulate a network whose only way out is its proxy": WireGuard
+    /// rides TURN over TLS through the system's proxy, or fails saying there
+    /// is none. WebRTC ignores it.
+    public var proxyOnly: Bool
+    /// Debug "simulate a firewall that drops WireGuard": WireGuard falls
+    /// through to TURN over TLS (path `turnTLS`). WebRTC ignores it.
+    public var dropWireGuard: Bool
     /// Debug baseline: do not offer the media lane, so browser video rides
     /// its reliable channel even over WebRTC (verify/browser-video-track.md).
     public var browserVideoOnChannel: Bool
 
     public init(baseURL: URL, teamID: String, deviceID: String, macDeviceID: String, relayOnly: Bool = false,
-                blockUDP: Bool = false, browserVideoOnChannel: Bool = false) {
+                blockUDP: Bool = false, proxyOnly: Bool = false, dropWireGuard: Bool = false,
+                browserVideoOnChannel: Bool = false) {
         self.baseURL = baseURL
         self.teamID = teamID
         self.deviceID = deviceID
         self.macDeviceID = macDeviceID
         self.relayOnly = relayOnly
         self.blockUDP = blockUDP
+        self.proxyOnly = proxyOnly
+        self.dropWireGuard = dropWireGuard
         self.browserVideoOnChannel = browserVideoOnChannel
     }
 }

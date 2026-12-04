@@ -203,9 +203,6 @@ ALLOWED: dict[str, str] = {
     "cmux-next.yml: Wait for this commit's cmux-tui tree":
         "the DEV compile's wait for its cmux-tui tree: one pin-cmux-tui.sh probe every 60 s, up to 55 min; the probe "
         "runs through a path in a variable ($probe), which the reader cannot follow",
-    "gateway-e2e.yml: Install this commit's published cmux-tui client":
-        "pin-cmux-tui.sh resolve-exact waits up to 30 min for this commit's tree; its GitHub reads retry only after a "
-        "rate-limit answer (rate_limit_wait)",
     'nightly.yml: Bundle the cmux-tui client':
         "await-tree-client.sh: files.cmux.com every 20 s for up to 45 min, and a GitHub run check (pin-cmux-tui.sh "
         "runs-state, through a path in a variable) every 300 s",

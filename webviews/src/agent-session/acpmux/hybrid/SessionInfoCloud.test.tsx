@@ -9,9 +9,25 @@ import { EnvironmentSection } from "../session-info/EnvironmentSection";
 import { MOVES } from "../place/fixtures";
 import { isRawMachineId, machineDisplayName } from "../machineCardText";
 import { machineMenuEntries } from "../machine/sessionMachineMoves";
-import { machinePlaceOpen } from "./machinePlace";
+import { machinePlaceModes, machinePlaceOpen } from "./machinePlace";
 import { SessionInfoCloudRows, type SessionInfoCloudControl } from "./SessionInfoCloud";
 import type { HybridPin } from "./hybridModel";
+import { setChatDisplay } from "../chatDisplay";
+
+// AutoCloud is behind its feature flag (`labs.autoCloud`, default off); these tests draw it on.
+setChatDisplay({ "labs.autoCloud": true });
+
+test("with AutoCloud's feature flag off, the machine row offers Local and Cloud only", () => {
+  setChatDisplay({});
+  try {
+    expect(machinePlaceModes(["local", "auto", "cloud"])).toEqual(["local", "cloud"]);
+    // Only Local left: nothing to pick.
+    expect(machinePlaceModes(["local", "auto"])).toEqual([]);
+  } finally {
+    setChatDisplay({ "labs.autoCloud": true });
+  }
+  expect(machinePlaceModes(["cloud", "auto", "local"])).toEqual(["local", "auto", "cloud"]);
+});
 
 function runsOn(pin: HybridPin): HTMLElement {
   const html = renderToStaticMarkup(

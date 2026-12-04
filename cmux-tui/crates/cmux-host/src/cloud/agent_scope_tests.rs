@@ -97,6 +97,8 @@ fn the_named_verbs_are_all_there() {
         "rename-workspace",
         "preview",
         "message-agent",
+        "wait-ci",
+        "worktree",
     ] {
         assert!(VERBS.iter().any(|v| v.id == id), "{id}");
     }
@@ -112,9 +114,16 @@ fn the_named_verbs_are_all_there() {
 fn the_cli_routes_by_the_table() {
     assert_eq!(cli_route(&["machine", "info", "--json"]), CliRoute::Verb("where"));
     assert_eq!(cli_route(&["machine", "request", "--vcpu", "8"]), CliRoute::Verb("resize"));
+    assert_eq!(cli_route(&["machine", "resize", "L", "--for", "x"]), CliRoute::Verb("resize"));
     assert_eq!(cli_route(&["chat", "move", "--on", "local"]), CliRoute::Verb("move-chat"));
     assert!(matches!(cli_route(&["machine", "pause"]), CliRoute::Missing(_)));
     assert!(matches!(cli_route(&["workspace", "rename", "x"]), CliRoute::Missing(_)));
+    assert_eq!(cli_route(&["wait", "pr", "12"]), CliRoute::Verb("wait-ci"));
+    assert_eq!(cli_route(&["wait", "run", "987", "--timeout", "600"]), CliRoute::Verb("wait-ci"));
+    assert_eq!(cli_route(&["pr-wait", "12"]), CliRoute::Verb("wait-ci"));
+    assert_eq!(cli_route(&["worktree", "add", "fix-a"]), CliRoute::Verb("worktree"));
+    // Cleaning other chats' worktrees is not an agent's verb here.
+    assert_eq!(cli_route(&["worktree", "clean"]), CliRoute::Refused);
     assert_eq!(cli_route(&["github", "credential", "get"]), CliRoute::Plumbing);
     assert_eq!(cli_route(&["agent", "hook", "emit"]), CliRoute::Plumbing);
     assert_eq!(cli_route(&[]), CliRoute::Plumbing);
@@ -129,7 +138,7 @@ fn the_cli_routes_by_the_table() {
 fn the_refusal_names_the_list_and_no_missing_verb() {
     let text = refusal_text("vm resize dev");
     assert!(text.starts_with("`cmux vm resize dev` is not available from a Cloud machine."));
-    assert!(text.contains("`cmux machine request`") && text.contains("`cmux machine info`"));
+    assert!(text.contains("`cmux machine resize`") && text.contains("`cmux machine info`"));
     assert!(!text.contains("machine pause"), "{text}");
 }
 
@@ -144,4 +153,27 @@ fn plumbing_never_shadows_a_verb() {
             );
         }
     }
+}
+
+/// The Cloud image bakes the browser host and its agent tools probe calls `browser_repl_eval` and
+/// `browser_repl_open` from a Cloud chat (web `agent-tools-probe.ts` REQUIRED_TOOLS); a scope table
+/// without them refused every browser call there and held the image roll red (run 47042313195).
+#[test]
+fn every_browser_host_operation_works_on_a_cloud_machine() {
+    let catalog: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/browser-host-operations.json"
+    )))
+    .expect("the browser host's catalog");
+    let ops = catalog["operations"].as_object().expect("operations");
+    assert!(!ops.is_empty(), "the catalog lists operations");
+    let mut tools: Vec<String> = ops.keys().map(|op| op.replace('.', "_")).collect();
+    tools.sort();
+    for tool in &tools {
+        assert!(super::mcp_allows(tool), "{tool} is refused on a Cloud machine");
+    }
+    let browser = VERBS.iter().find(|v| v.id == "browser").expect("the browser verb");
+    let mut listed: Vec<String> = browser.mcp.iter().map(|t| (*t).to_owned()).collect();
+    listed.sort();
+    assert_eq!(listed, tools, "the browser verb lists exactly the host's operations");
 }

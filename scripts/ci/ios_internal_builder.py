@@ -240,6 +240,27 @@ def failure_backoff(streak: int) -> dt.timedelta:
     return min(FAILURE_BACKOFF_MAX, FAILURE_BACKOFF_START * 2 ** min(streak - 2, 16))
 
 
+# After this many nightly builds fail in a row, the trigger's decide job fails (red on every feat-cmux-next push)
+# instead of only backing off. 2026-12-03: seven INTERNAL builds failed the App Store rules check one after
+# another for 15 hours (#73277 restored a PrivateFrameworks path) while every decide run stayed green, so no
+# one saw that cmux INTERNAL had stopped shipping. One or two failures stay quiet: the backoff retries infra.
+STALL_STREAK = 3
+
+
+def stall_alarm(runs: list[dict]) -> str | None:
+    """The alarm text when the nightly builder has failed STALL_STREAK or more times in a row, else None."""
+    nightly = sorted((r for r in runs if not r.get("yolo") and r.get("conclusion") not in ("cancelled", "skipped")),
+                     key=lambda r: (_parse(r["created_at"]), r.get("id", 0)), reverse=True)
+    streak, newest = failure_streak(nightly)
+    if streak < STALL_STREAK or newest is None:
+        return None
+    last_ok = next((r for r in nightly if r.get("conclusion") == "success"), None)
+    since = f"since run {last_ok.get('id')} ({last_ok['created_at']})" if last_ok else "with no success on record"
+    return (f"cmux INTERNAL is not shipping: {streak} builds failed in a row {since}; newest failure "
+            f"https://github.com/{REPO}/actions/runs/{newest.get('id')} on {newest['sha'][:12]}. Fix its cause; "
+            "this trigger stays red until a build uploads")
+
+
 # A run that has not started: a newer run in the builder's concurrency group replaces it.
 WAITING_STATUSES = frozenset({"queued", "pending", "waiting", "requested"})
 
@@ -679,7 +700,22 @@ def cmd_plan(head: str, repo: str, runner=subprocess.run, sleep=time.sleep, forc
     if decision.reason.startswith("BLOCKED"):
         # An annotation on the decide run; for a failure backoff the builder's own newest run stays red.
         print(f"::error title=cmux INTERNAL builder held::{decision.reason}")
+    _write_stall(stall_alarm(runs))
     return 0
+
+
+def _write_stall(alarm: str | None) -> None:
+    """stalled=true and an error annotation; the workflow's last step fails the decide job on it."""
+    if alarm:
+        print(f"::error title=cmux INTERNAL stalled::{alarm}")
+    out = os.environ.get("GITHUB_OUTPUT")
+    if out:
+        with open(out, "a") as fh:
+            fh.write(f"stalled={'true' if alarm else 'false'}\n")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if alarm and summary:
+        with open(summary, "a") as fh:
+            fh.write(f"**{alarm}**\n")
 
 
 def _dispatch_once(args: list[str], runner, sleep):

@@ -48,14 +48,14 @@ struct AppWindowImage {
         for (page, rect) in skip ? [] : DebugWindowSnapshot.chromiumPages(in: window, services: services) {
             let image = page.pendingPrompts.contains { $0.kind.isBeforeUnload } ? nil : try? await page.snapshot()
             pages += 1; if image == nil { failed += 1 }
-            let holes = page.pageWindowHoles.map { page.contentView.convert($0, to: nil) }
+            let holes = page.pageWindowHoles.map { page.contentView.convert($0, to: nil) } + WindowOverlayHost.inWindowOverlayRects(of: window) // and the in-window overlays (a dialog's card) under the paint
             layers += WindowImageLayer.chromiumPage(image, rect, holes: holes, clip: page.pageWindowClip, devTools: await page.dockedDevToolsPicture())
         }
         // React pages on the Chromium engine (the agent page, Settings) draw the same way.
         for (page, rect) in skip ? [] : PageRegistry.shownChromiumPages(in: window) {
             let image = await page.chromiumImage()
             pages += 1; if image == nil { failed += 1 }
-            layers += WindowImageLayer.chromiumPage(image, rect, holes: page.chromiumWindowHoles, clip: page.chromiumWindowClip, devTools: await page.chromiumDevTools()) // a chat leaves its pane's tabs uncovered
+            layers += WindowImageLayer.chromiumPage(image, rect, holes: page.chromiumWindowHoles + WindowOverlayHost.inWindowOverlayRects(of: window), clip: page.chromiumWindowClip, devTools: await page.chromiumDevTools()) // a chat leaves its pane's tabs uncovered
         }
         return (layers, pages, failed)
     }

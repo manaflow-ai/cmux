@@ -83,7 +83,8 @@ public struct CloudChatStartError: Error {
 public final class CloudChatRelay {
     public let machine: CloudChatMachine
     public let macID: String
-    public private(set) var hub = AcpmuxHub()
+    /// Not capped (``AcpmuxHub/capsSessions``): Cloud chats draws its list from every row it holds.
+    public private(set) var hub = CloudChatRelay.uncappedHub()
     public private(set) var error: String?
     public private(set) var isRetired = false
     @ObservationIgnored private var linkID: ObjectIdentifier?
@@ -92,6 +93,12 @@ public final class CloudChatRelay {
     @ObservationIgnored private var stores: [String: AgentChatStore] = [:]
     /// The same cap as Mac chats (``AgentSessionDirectory/recency``): a few dozen, by recency.
     @ObservationIgnored private var recency = RecentChatCap()
+
+    static func uncappedHub() -> AcpmuxHub {
+        let hub = AcpmuxHub()
+        hub.capsSessions = false
+        return hub
+    }
 
     init(machine: CloudChatMachine, macID: String) {
         self.machine = machine
@@ -152,7 +159,7 @@ public final class CloudChatRelay {
         isRetired = true
         stores.removeAll()
         recency.forgetAll()
-        hub = AcpmuxHub()
+        hub = Self.uncappedHub()
     }
 
     /// How long the phone waits for `session/new`: past hostd's whole start (list, workspace and tab

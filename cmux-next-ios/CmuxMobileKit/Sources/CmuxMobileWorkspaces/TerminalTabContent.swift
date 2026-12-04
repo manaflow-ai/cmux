@@ -18,14 +18,22 @@ public struct TerminalTabContext {
     /// a cmux browser tab beside the terminal, in the same
     /// workspace (the Mac's Cmd-click). Nil where no workspace can open one.
     public var openLink: (@MainActor (URL) -> Void)?
+    /// The Mac's live list says this tab's shell ended: the page says what the Mac's status line
+    /// says ("Process exited") by the composer, with no card over the terminal.
+    public var shellEnded: Bool
+    /// The Mac's Restart Shell Here for an ended shell (nil: this phone cannot edit tabs).
+    public var restartShell: (@MainActor () async -> Void)?
 
     public init(safeAreaInsets: EdgeInsets, isInteractive: Bool, isZoomGestureActive: Bool,
-                reportScroll: @escaping @MainActor (CGFloat) -> Void, openLink: (@MainActor (URL) -> Void)? = nil) {
+                reportScroll: @escaping @MainActor (CGFloat) -> Void, openLink: (@MainActor (URL) -> Void)? = nil,
+                shellEnded: Bool = false, restartShell: (@MainActor () async -> Void)? = nil) {
         self.safeAreaInsets = safeAreaInsets
         self.isInteractive = isInteractive
         self.isZoomGestureActive = isZoomGestureActive
         self.reportScroll = reportScroll
         self.openLink = openLink
+        self.shellEnded = shellEnded
+        self.restartShell = restartShell
     }
 }
 
@@ -52,6 +60,10 @@ public protocol TerminalTabContent: AnyObject {
     /// The tab grid is about to open: the other terminal cards ask the Mac
     /// for its screen now, so none shows an old saved frame (T-TABS-01).
     func overviewWillAppear(inactive tabs: [WorkspaceTab])
+    /// `tab` was left while its page may still be drawn (a live neighbour of the paged strip):
+    /// take its card's still again from the page, off the main thread; nothing when the page is
+    /// not in a window or has drawn nothing new.
+    func refreshCardStill(for tab: WorkspaceTab)
     /// The settled grid shows `tab`'s card (`card(for:)`, its snapshot) in
     /// place of its live page, so the active card shows the page's bottom
     /// like the others (VERIFY-round5 V5-6). True only with a snapshot.
@@ -72,6 +84,9 @@ public protocol TerminalTabContent: AnyObject {
     /// (design/terminal P5). Nil keeps the directory. Read during view
     /// updates: must not create a tab's host or write state.
     func statusSubtitle(for tab: WorkspaceTab) -> String?
+    /// The terminal page's background, which TabsKit runs up under the top bar
+    /// (`TabsKitTab.pageColor`). Read during view updates: must not create a tab's host.
+    func pageBackground(for tab: WorkspaceTab, in workspace: Workspace) -> Color?
     /// The app went to the background (false) or came back: the grid's view
     /// still counts as visible in the background, so its refresh stops here.
     func sceneActiveChanged(_ active: Bool)
@@ -86,6 +101,11 @@ public protocol TerminalTabContent: AnyObject {
     func attachAhead(for tab: WorkspaceTab, in workspace: Workspace)
     /// The touch became a scroll: let go of what ``attachAhead(for:in:)`` started.
     func letGoAttachAhead()
+    /// A tab opened on this phone before its Mac made it (`WorkspaceTab.isProvisional`) is now
+    /// `tab`, the Mac's: its host, page and composer move to `tab`'s id as they are (the page
+    /// on screen does not change), and it attaches to the Mac's terminal. What was typed while
+    /// it waited goes to that terminal.
+    func rebind(from provisionalID: String, to tab: WorkspaceTab, in workspace: Workspace)
 }
 
 extension TerminalTabContent {
@@ -95,15 +115,19 @@ extension TerminalTabContent {
     public func overviewWillAppear(active tab: WorkspaceTab) {}
     public func overviewWillAppear(inactive tabs: [WorkspaceTab]) {}
     public func showsStaticCard(for tab: WorkspaceTab) -> Bool { false }
+    public func refreshCardStill(for tab: WorkspaceTab) {}
     public func overviewVisibilityChanged(_ visible: Bool, tabs: @escaping @MainActor () -> [WorkspaceTab]) {}
     public func overviewScrollingChanged(_ scrolling: Bool) {}
     public func focusInput(for tab: WorkspaceTab, in workspace: Workspace) {}
     public func draft(_ text: String, for tab: WorkspaceTab, in workspace: Workspace) {}
     public func statusSubtitle(for tab: WorkspaceTab) -> String? { nil }
+    /// The placeholder terminal page is black.
+    public func pageBackground(for tab: WorkspaceTab, in workspace: Workspace) -> Color? { .black }
     public func sceneActiveChanged(_ active: Bool) {}
     public func observeOutput(_ owner: AnyObject, _ handler: @escaping @MainActor (String?, String) -> Void) {}
     public func attachAhead(for tab: WorkspaceTab, in workspace: Workspace) {}
     public func letGoAttachAhead() {}
+    public func rebind(from provisionalID: String, to tab: WorkspaceTab, in workspace: Workspace) {}
 }
 
 /// A page menu row a terminal tab adds.
@@ -150,24 +174,30 @@ public final class PlaceholderTerminalTabContent: TerminalTabContent {
     }
 }
 
+/// No card over the page (Aziz, 2026-12-03: nothing that looks like the shell-ended card): a
+/// black terminal page whose one dim line sits where the terminal's status line does, with Retry.
 struct PlaceholderTerminalPage: View {
     let tab: WorkspaceTab
     let insets: EdgeInsets
     var retry: (@MainActor () async -> Void)? = nil
 
     var body: some View {
-        ContentUnavailableView {
-            Label(tab.title, systemImage: "apple.terminal")
-        } description: {
-            Text("This terminal isn't available.")
-        } actions: {
-            if let retry { RetryButton(action: retry).accessibilityIdentifier("terminal.placeholder.retry") }
-        }
-        .padding(.top, insets.top)
-        .padding(.bottom, insets.bottom)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black)
-        .environment(\.colorScheme, .dark)
+        Color.black
+            .overlay(alignment: .bottomLeading) {
+                HStack(spacing: 6) {
+                    Text("This terminal isn't available.")
+                    if let retry {
+                        Text(verbatim: "·").accessibilityHidden(true)
+                        RetryButton(style: .inline, action: retry).accessibilityIdentifier("terminal.placeholder.retry")
+                    }
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.bottom, insets.bottom + 8)
+            }
+            .ignoresSafeArea()
+            .environment(\.colorScheme, .dark)
     }
 }
 #endif

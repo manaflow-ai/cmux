@@ -386,6 +386,8 @@ impl Hub {
                     preset: if target_harness.is_some() { None } else { meta.preset.clone() },
                     name: Some(name.clone()),
                     suffix_taken_name: false,
+                    // A /btw side chat is started by the agent, not opened in the app for the person (#74192).
+                    opened_for_person: false,
                     cwd: Some(meta.cwd.clone()),
                     policy: Some(side_policy(self.btw_chat_policy(session).await, inline)),
                     model: model.clone(),
