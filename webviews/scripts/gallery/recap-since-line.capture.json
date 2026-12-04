@@ -1,0 +1,116 @@
+{
+  "envs": [
+    [
+      "light",
+      "none"
+    ],
+    [
+      "dark",
+      "none"
+    ]
+  ],
+  "shots": [
+    {
+      "name": "recap-at-end",
+      "entry": "agent-pane.unread-marker",
+      "variant": "recap-at-end",
+      "width": 760,
+      "height": 640,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "before": ".cv-since[data-look=\"worked\"][data-recap] .cv-recap[data-look=\"card\"]{box-shadow:inset 0 0 0 1px var(--ds-surface-card-line)!important}.cv-since[data-look=\"worked\"][data-recap] .cv-since__rule{visibility:visible!important}.cv-since[data-look=\"worked\"][data-recap] .cv-since__menu{translate:0 -1px!important}.cv-since[data-look=\"worked\"][data-recap] .cv-since__line{position:static!important;align-items:flex-start}.cv-since[data-look=\"worked\"][data-recap] .cv-since__tag{position:static!important;margin-top:var(--ds-space-1)}",
+        "after": ""
+      }
+    },
+    {
+      "name": "recap-then-new",
+      "entry": "agent-pane.unread-marker",
+      "variant": "recap-then-new",
+      "width": 760,
+      "height": 640,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "before": ".cv-since[data-look=\"worked\"][data-recap] .cv-recap[data-look=\"card\"]{box-shadow:inset 0 0 0 1px var(--ds-surface-card-line)!important}.cv-since[data-look=\"worked\"][data-recap] .cv-since__rule{visibility:visible!important}.cv-since[data-look=\"worked\"][data-recap] .cv-since__menu{translate:0 -1px!important}.cv-since[data-look=\"worked\"][data-recap] .cv-since__line{position:static!important;align-items:flex-start}.cv-since[data-look=\"worked\"][data-recap] .cv-since__tag{position:static!important;margin-top:var(--ds-space-1)}",
+        "after": ""
+      }
+    },
+    {
+      "name": "recap-at-end-narrow",
+      "entry": "agent-pane.unread-marker",
+      "variant": "recap-at-end",
+      "width": 420,
+      "height": 640,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "before": ".cv-since[data-look=\"worked\"][data-recap] .cv-recap[data-look=\"card\"]{box-shadow:inset 0 0 0 1px var(--ds-surface-card-line)!important}.cv-since[data-look=\"worked\"][data-recap] .cv-since__rule{visibility:visible!important}.cv-since[data-look=\"worked\"][data-recap] .cv-since__menu{translate:0 -1px!important}.cv-since[data-look=\"worked\"][data-recap] .cv-since__line{position:static!important;align-items:flex-start}.cv-since[data-look=\"worked\"][data-recap] .cv-since__tag{position:static!important;margin-top:var(--ds-space-1)}",
+        "after": ""
+      }
+    },
+    {
+      "name": "since-line-recap",
+      "entry": "agent-pane.since-divider",
+      "variant": "line-recap",
+      "width": 640,
+      "height": 340,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "since-line-recap-points",
+      "entry": "agent-pane.since-divider",
+      "variant": "line-recap-points",
+      "width": 640,
+      "height": 340,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "since-line-recap-before",
+      "entry": "agent-pane.since-divider",
+      "variant": "line-recap-before",
+      "width": 640,
+      "height": 340,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "since-line-recap-gap",
+      "entry": "agent-pane.since-divider",
+      "variant": "line-recap-gap",
+      "width": 640,
+      "height": 340,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "since-line-recap-edge",
+      "entry": "agent-pane.since-divider",
+      "variant": "line-recap-edge",
+      "width": 640,
+      "height": 340,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "since-line-recap-hidden",
+      "entry": "agent-pane.since-divider",
+      "variant": "line-recap-hidden",
+      "width": 640,
+      "height": 340,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    }
+  ]
+}
