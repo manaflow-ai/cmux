@@ -727,12 +727,12 @@ pub(super) fn copy_folder_with_progress(
             anyhow::bail!("{} changed while it was sent; the rest was not sent", local.display());
         }
         let file = LocalFile {
-            source: Source::Checked(local::Checked {
+            source: Source::Checked(Box::new(local::Checked {
                 root: local.to_path_buf(),
                 relative: relative.clone(),
                 root_identity: identity,
                 identity: found,
-            }),
+            })),
             permissions: file.permissions,
             id: None,
         };
@@ -1761,6 +1761,7 @@ fn open(file: &LocalFile) -> anyhow::Result<Box<dyn std::io::Read>> {
             Box::new(opened)
         }
         Source::Bytes(bytes) => Box::new(std::io::Cursor::new(bytes.clone())),
+        Source::Here => anyhow::bail!("a projection's listing, never sent as a copy"),
     })
 }
 
@@ -1840,6 +1841,7 @@ fn size(file: &LocalFile) -> anyhow::Result<u64> {
             place::open_beneath(&checked.root, &checked.relative)?.0.metadata()?.len()
         }
         Source::Bytes(bytes) => bytes.len() as u64,
+        Source::Here => anyhow::bail!("a projection's listing, never sent as a copy"),
     })
 }
 

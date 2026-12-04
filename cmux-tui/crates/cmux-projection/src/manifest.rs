@@ -15,6 +15,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Read as _;
 
+use anyhow::Context as _;
+
 use serde::{Deserialize, Serialize};
 
 /// The index of the folder itself.
@@ -101,11 +103,16 @@ pub struct Manifest {
 struct Node {
     kind: Option<Kind>,
     mode: u32,
+    /// The item it was listed as, by its place among [`Manifest::build_indexed`]'s items, plus
+    /// one (0: added as a folder above an item).
+    item: u32,
     size: u64,
     mtime_ns: i64,
     link: Option<String>,
     children: BTreeMap<String, Node>,
-    folded_names: BTreeMap<String, String>,
+    /// The lowercase forms of the children's names that are not lowercase already, for the case
+    /// check ([`ensure_case_unique`]): a lowercase name is its own form, found in `children`.
+    folded_names: BTreeSet<String>,
 }
 
 impl Manifest {
@@ -118,15 +125,29 @@ impl Manifest {
 
     /// Builds a manifest with the source filesystem's case policy.
     pub fn build_with(root_mtime_ns: i64, items: Vec<Item>, case: Case) -> anyhow::Result<Self> {
+        Ok(Self::build_indexed(root_mtime_ns, items, case)?.0)
+    }
+
+    /// [`Manifest::build_with`] of `items` taken one at a time (an item's path is let go once it
+    /// is in), and where each item went: its entry by its place among `items` (a folder listed
+    /// twice: its last place; an earlier one names [`ROOT`]). The Mac's projection maps its files to entries
+    /// by this, holding no second copy of every path to look them up (cmux#74045).
+    pub fn build_indexed(
+        root_mtime_ns: i64,
+        items: impl IntoIterator<Item = Item>,
+        case: Case,
+    ) -> anyhow::Result<(Self, Vec<u32>)> {
         let mut root =
             Node { kind: Some(Kind::Dir), mode: 0o755, mtime_ns: root_mtime_ns, ..Node::default() };
+        let mut listed: u32 = 0;
         for item in items {
+            listed = listed.checked_add(1).context("more than u32::MAX items")?;
             let names = split(&item.path)?;
             let (last, above) = names.split_last().ok_or_else(|| anyhow::anyhow!("empty path"))?;
             let mut at = &mut root;
             for name in above {
                 if case == Case::Insensitive {
-                    ensure_case_unique(&mut at.folded_names, name, &item.path)?;
+                    ensure_case_unique(at, name, &item.path)?;
                 }
                 anyhow::ensure!(
                     matches!(at.kind, None | Some(Kind::Dir)),
@@ -145,7 +166,7 @@ impl Manifest {
                 item.path
             );
             if case == Case::Insensitive {
-                ensure_case_unique(&mut at.folded_names, last, &item.path)?;
+                ensure_case_unique(at, last, &item.path)?;
             }
             let node = at.children.entry((*last).to_owned()).or_default();
             anyhow::ensure!(
@@ -159,6 +180,7 @@ impl Manifest {
                 item.path
             );
             node.kind = Some(item.kind);
+            node.item = listed;
             node.mode = item.mode & 0o7777;
             node.size = match item.kind {
                 Kind::File => item.size,
@@ -168,6 +190,7 @@ impl Manifest {
             node.mtime_ns = item.mtime_ns;
             node.link = if item.kind == Kind::Link { item.link } else { None };
         }
+        let mut placed = vec![ROOT; listed as usize];
         let mut entries = Vec::new();
         let mut queue: VecDeque<(u32, BTreeMap<String, Node>)> = VecDeque::new();
         let children = std::mem::take(&mut root.children);
@@ -184,6 +207,11 @@ impl Manifest {
                 let at = u32::try_from(entries.len())?;
                 let below = std::mem::take(&mut node.children);
                 let dir = node.kind.unwrap_or(Kind::Dir) == Kind::Dir;
+                if let Some(slot) =
+                    node.item.checked_sub(1).and_then(|item| placed.get_mut(item as usize))
+                {
+                    *slot = at;
+                }
                 entries.push(entry(name, index, node));
                 if dir {
                     queue.push_back((at, below));
@@ -191,7 +219,9 @@ impl Manifest {
             }
         }
         anyhow::ensure!(entries.len() <= MAX_ENTRIES, "more than {MAX_ENTRIES} paths");
-        Ok(Self { entries, ..Self::default() })
+        // Held for as long as the folder is served: none of the growth's spare room.
+        entries.shrink_to_fit();
+        Ok((Self { entries, ..Self::default() }, placed))
     }
 
     /// Marks file `index` as kept on the Mac for `reason`: listed with its stat, its bytes never
@@ -323,8 +353,15 @@ impl Manifest {
 
     /// The manifest as the wire carries it (bincode, then zstd).
     pub fn encode(&self) -> anyhow::Result<Vec<u8>> {
-        let raw = bincode::serialize(self)?;
-        Ok(zstd::encode_all(raw.as_slice(), 3)?)
+        // Serialized into the compressor as it goes: the raw bytes (up to MAX_DECODED_BYTES, a
+        // quarter GB for a big folder) are never held whole beside the listing (cmux#74045).
+        let mut encoder = zstd::Encoder::new(Vec::new(), 3)?;
+        {
+            let mut buffered = std::io::BufWriter::with_capacity(256 * 1024, &mut encoder);
+            bincode::serialize_into(&mut buffered, self)?;
+            std::io::Write::flush(&mut buffered)?;
+        }
+        Ok(encoder.finish()?)
     }
 
     /// A manifest from [`Manifest::encode`]'s bytes, checked: every parent and child range is in
@@ -454,16 +491,20 @@ fn entry(name: String, parent: u32, node: Node) -> Entry {
     }
 }
 
-fn ensure_case_unique(
-    used: &mut BTreeMap<String, String>,
-    name: &str,
-    path: &str,
-) -> anyhow::Result<()> {
+/// Refuses `name` in `folder` when another of its children differs from it only by case. Each
+/// child's lowercase form is kept only when it differs from the name (in `folded_names`): most
+/// names are lowercase, and a second copy of every name was a third of a big listing's build.
+fn ensure_case_unique(folder: &mut Node, name: &str, path: &str) -> anyhow::Result<()> {
+    if folder.children.contains_key(name) {
+        // Checked when it was first listed.
+        return Ok(());
+    }
     let folded = name.to_lowercase();
-    if let Some(previous) = used.get(&folded) {
-        anyhow::ensure!(previous == name, "{path} collides by case with another path");
-    } else {
-        used.insert(folded, name.to_owned());
+    let taken = folder.folded_names.contains(&folded)
+        || (folded != name && folder.children.contains_key(&folded));
+    anyhow::ensure!(!taken, "{path} collides by case with another path");
+    if folded != name {
+        folder.folded_names.insert(folded);
     }
     Ok(())
 }

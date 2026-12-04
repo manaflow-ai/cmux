@@ -54,10 +54,14 @@ pub(super) use super::listed::{add_entry, add_working, git_text, open_listed, wa
 #[derive(Clone, Debug)]
 pub(super) enum Source {
     File(PathBuf),
+    /// The file at its own path below the folder listed: a lean listing's ([`LocalSet::lean`]),
+    /// which keeps no path of its own for each file (cmux#74045).
+    Here,
     /// A file an upload checked below its folder, opened one name at a time
     /// with no symlink followed, and only while it and the folder are still
-    /// the device and inode they were when checked.
-    Checked(Checked),
+    /// the device and inode they were when checked. Boxed: a listing holds a [`LocalFile`] for
+    /// every file, and this variant made each one 56 bytes bigger (cmux#74045).
+    Checked(Box<Checked>),
     /// Bytes made here (a cleaned git config or reflog).
     Bytes(Vec<u8>),
 }
@@ -99,6 +103,11 @@ pub(super) struct LocalSet {
     /// What a first pass ([`first_pass`]) left on this Mac, for the note on the machine
     /// ([`super::left_note`]); none for a copy sent whole.
     pub left: Option<super::left_note::LeftOnMac>,
+    /// The folder listed, when its files at their own paths below it are kept as
+    /// [`Source::Here`]: a projection's listing ([`listed_lean`]). A big folder's listing held a
+    /// second, absolute copy of every path beside its relative one, 1 GB of its 5 GB peak at 10
+    /// million files (cmux#74045). A copy's and a share's listings keep [`Source::File`].
+    pub lean: Option<PathBuf>,
 }
 
 impl LocalSet {
@@ -111,6 +120,7 @@ impl LocalSet {
             git: false,
             cap: None,
             left: None,
+            lean: None,
         }
     }
 
@@ -125,6 +135,14 @@ impl LocalSet {
         if let Some(cap) = self.cap.as_mut() {
             cap.charge(&relative, bytes)?;
         }
+        let file = match (&self.lean, &file.source) {
+            (Some(top), Source::File(path))
+                if path.strip_prefix(top).is_ok_and(|rest| rest == Path::new(&relative)) =>
+            {
+                LocalFile { source: Source::Here, ..file }
+            }
+            _ => file,
+        };
         self.files.insert(relative, file);
         Ok(())
     }
@@ -266,6 +284,15 @@ pub(super) fn listed(
         Err(error) => return Err(error),
     };
     Ok((set, stopped))
+}
+
+/// [`listed`] of `folder` by the copy's rules, uncapped, as a projection lists it: each file at
+/// its own path below `folder` is kept as [`Source::Here`] ([`LocalSet::lean`]).
+pub(super) fn listed_lean(folder: &Path) -> anyhow::Result<LocalSet> {
+    let mut set = LocalSet::new(Skips::new(folder));
+    set.lean = Some(folder.to_path_buf());
+    list_into(&mut set, folder, Rules::Copy, &|_| true)?;
+    Ok(set)
 }
 
 #[path = "local_projection.rs"]

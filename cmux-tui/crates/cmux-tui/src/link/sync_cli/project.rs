@@ -37,7 +37,7 @@ use cmux_projection::wire::{self, Part};
 use serde_json::{Value, json};
 
 use super::local::Source as Origin;
-use super::local::{self, LocalFile, Rules};
+use super::local::{self, LocalFile};
 use crate::link::seed::carry;
 use cmux_tui_core::projection::PROJECTION_EXTEND_CAPABILITY;
 
@@ -174,15 +174,42 @@ fn code(answer: &Value) -> Option<&str> {
     answer.get("error_code").and_then(Value::as_str)
 }
 
-/// One file of the manifest as this Mac reads it.
+/// One file of the manifest as this Mac reads it, for as long as the folder is served: no path of
+/// its own (the manifest names it, [`Manifest::path_of`]). With the absolute and relative paths
+/// it held before, a server of a 3.6 million file folder kept 2.2 GB for its whole life, one per
+/// projected chat (cmux#74045).
 struct Served {
     /// What it is read from: the file listed, or the file at its path since a change re-listed it
     /// (a rewrite by rename, as git writes its index, is a new inode).
-    file: Mutex<LocalFile>,
-    relative: String,
+    place: Mutex<Place>,
     /// Its size and modification time in the manifest.
     size: u64,
     mtime_ns: i64,
+}
+
+/// Where a [`Served`] file's bytes are.
+#[derive(Clone)]
+enum Place {
+    /// The file at its manifest path below the folder listed ([`Listed::root`]), with the device
+    /// and inode it had when listed (or since a change re-listed it): nearly every file.
+    Here(Option<(u64, u64)>),
+    /// Any other (a linked worktree's git state, the carry files, bytes made here).
+    Other(Box<LocalFile>),
+}
+
+impl Place {
+    /// `file`, listed at `relative` of `folder`, kept without its path when it is the file there.
+    fn of(folder: &Path, relative: &str, file: LocalFile) -> Self {
+        match &file.source {
+            Origin::Here => Self::Here(file.id),
+            Origin::File(path)
+                if path.strip_prefix(folder).is_ok_and(|rest| rest == Path::new(relative)) =>
+            {
+                Self::Here(file.id)
+            }
+            _ => Self::Other(Box::new(file)),
+        }
+    }
 }
 
 const USAGE: &str = "usage: cmux link project serve --socket S --at REMOTE [--name N] FOLDER | stop --at \
@@ -800,6 +827,9 @@ fn serve_full(
     listed: &Listed,
     stream: (BufReader<UnixStream>, bool),
 ) {
+    // The listing's build is over: what it let go goes back to the system, not kept for the
+    // server's whole life (cmux#74045).
+    release_free_pages();
     // The listing goes to the store in the background: the chat is already running, and a resume
     // fetches it from there instead of sending it over this Mac's uplink.
     let published: Published = Arc::new(Mutex::new(None));
@@ -1199,7 +1229,7 @@ fn list(folder: &Path) -> anyhow::Result<Listed> {
 }
 
 fn list_with_carry(folder: &Path, carry: Option<&CarryFiles>) -> anyhow::Result<Listed> {
-    let (set, _) = local::listed(folder, Rules::Copy, None)?;
+    let set = local::listed_lean(folder)?;
     fitted(folder, set, Vec::new(), carry)
 }
 
@@ -1269,7 +1299,7 @@ fn from_set(
             }
         }
     }
-    let stats = stat_all(&files);
+    let stats = stat_all(folder, &files);
     let mut items = Vec::with_capacity(dirs.len() + files.len() + set.links.len());
     items.extend(dirs.into_iter().map(|path| Item {
         path,
@@ -1279,22 +1309,23 @@ fn from_set(
         mtime_ns: root_mtime,
         link: None,
     }));
+    // Each file served, by its place among `items`: the manifest's build says its entry, so no
+    // second copy of every path is held to look it up.
     let mut kept = Vec::with_capacity(files.len());
     for ((relative, file), stat) in files.into_iter().zip(stats) {
         // A file gone or changed into something else since the listing is left out.
         let Some((size, mtime)) = stat else { continue };
+        let mode = file.permissions;
+        let place = Place::of(folder, &relative, file);
+        kept.push((items.len(), Served { place: Mutex::new(place), size, mtime_ns: mtime }));
         items.push(Item {
-            path: relative.clone(),
+            path: relative,
             kind: Kind::File,
-            mode: file.permissions,
+            mode,
             size,
             mtime_ns: mtime,
             link: None,
         });
-        kept.push((
-            relative.clone(),
-            Served { file: Mutex::new(file), relative, size, mtime_ns: mtime },
-        ));
     }
     for (relative, linked) in &set.links {
         let mtime = std::fs::symlink_metadata(folder.join(relative))
@@ -1309,33 +1340,37 @@ fn from_set(
             link: Some(linked.target.clone()),
         });
     }
-    let manifest = if home.is_empty() {
-        Manifest::build(root_mtime, items)?
+    let case = cmux_projection::manifest::Case::Insensitive;
+    let (manifest, placed) = if home.is_empty() {
+        Manifest::build_indexed(root_mtime, items, case)?
     } else {
-        let without = items.clone();
-        items.extend(home.iter().map(|kept| kept.item.clone()));
-        match Manifest::build(root_mtime, items) {
-            Ok(mut manifest) => {
+        // The kept files go after the listing's, one clone at a time, so `items` stays for a
+        // build without them and is never copied whole.
+        let with = items.iter().cloned().chain(home.iter().map(|kept| kept.item.clone()));
+        match Manifest::build_indexed(root_mtime, with, case) {
+            Ok((mut manifest, placed)) => {
                 for kept in &home {
                     if let Some(index) = manifest.resolve(&kept.item.path) {
                         manifest.keep_home(index, kept.why.text())?;
                     }
                 }
-                manifest
+                (manifest, placed)
             }
             // A kept file that no longer fits the listing (its folder became a file since): the
             // folder goes without them, as before.
             Err(error) => {
                 eprintln!("cmux link project: tracked files kept here are not listed: {error:#}");
-                Manifest::build(root_mtime, without)?
+                Manifest::build_indexed(root_mtime, items, case)?
             }
         }
     };
     let mut served: Vec<Option<Served>> = Vec::new();
     served.resize_with(manifest.len(), || None);
-    for (relative, file) in kept {
-        if let Some(slot) =
-            manifest.resolve(&relative).and_then(|index| served.get_mut(index as usize))
+    for (item, file) in kept {
+        if let Some(slot) = placed
+            .get(item)
+            .filter(|&&index| index != cmux_projection::manifest::ROOT)
+            .and_then(|&index| served.get_mut(index as usize))
         {
             *slot = Some(file);
         }
@@ -1469,31 +1504,63 @@ fn base_of_listing(folder: &Path, listed: &Listed) -> anyhow::Result<super::Mani
     })
 }
 
+/// Gives the allocator's free pages back to the system. A listing's build peaks at several times
+/// what the server keeps; macOS's malloc and glibc's keep those pages after they are freed, so a
+/// server that peaked at 5 GB held 2 GB more than its listing for as long as it served
+/// (cmux#74045). The musl builds' mimalloc returns them on its own.
+pub(super) fn release_free_pages() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> std::ffi::c_int;
+        }
+        // SAFETY: no pointer is passed; glibc documents malloc_trim as MT-Safe, and zero asks it
+        // to return every free whole page.
+        let _ = unsafe { malloc_trim(0) };
+    }
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        }
+        // SAFETY: the thread-safe allocator API takes NULL for every zone and zero for no goal;
+        // no pointer of ours is passed.
+        let _ = unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+    }
+}
+
 fn mtime_ns(meta: &std::fs::Metadata) -> i64 {
     meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec())
 }
 
 /// Every file's size and modification time, read on a few threads (a stat each, no bytes).
-fn stat_all(files: &[(String, LocalFile)]) -> Vec<Option<(u64, i64)>> {
+fn stat_all(folder: &Path, files: &[(String, LocalFile)]) -> Vec<Option<(u64, i64)>> {
     let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get).min(16);
     let per = files.len().div_ceil(threads).max(1);
     std::thread::scope(|scope| {
         let parts: Vec<_> = files
             .chunks(per)
             .map(|part| {
-                scope.spawn(move || part.iter().map(|(_, file)| stat(file)).collect::<Vec<_>>())
+                scope.spawn(move || {
+                    part.iter()
+                        .map(|(relative, file)| stat(folder, relative, file))
+                        .collect::<Vec<_>>()
+                })
             })
             .collect();
         parts.into_iter().flat_map(|part| part.join().unwrap_or_default()).collect()
     })
 }
 
-fn stat(file: &LocalFile) -> Option<(u64, i64)> {
+/// `file`'s size and modification time, listed at `relative` of `folder`.
+fn stat(folder: &Path, relative: &str, file: &LocalFile) -> Option<(u64, i64)> {
+    let regular = |path: &Path| {
+        let meta = std::fs::symlink_metadata(path).ok().filter(std::fs::Metadata::is_file)?;
+        Some((meta.len(), mtime_ns(&meta)))
+    };
     match &file.source {
-        Origin::File(path) => {
-            let meta = std::fs::symlink_metadata(path).ok().filter(std::fs::Metadata::is_file)?;
-            Some((meta.len(), mtime_ns(&meta)))
-        }
+        Origin::File(path) => regular(path),
+        Origin::Here => regular(&folder.join(relative)),
         Origin::Checked(_) => {
             let meta = open(file).ok()?.metadata().ok()?;
             Some((meta.len(), mtime_ns(&meta)))
@@ -1515,6 +1582,8 @@ fn open(file: &LocalFile) -> anyhow::Result<std::fs::File> {
             Ok(opened)
         }
         Origin::Bytes(_) => bail!("made here, not a file"),
+        // Served from its manifest path ([`Place::Here`]), never opened from the listing.
+        Origin::Here => bail!("listed below the folder: opened at its path there"),
     }
 }
 
@@ -1539,25 +1608,39 @@ fn read_range(opened: &std::fs::File, size: u64, offset: u64, len: u32) -> Optio
 const STABLE_TRIES: u32 = 3;
 
 impl Listed {
-    /// The file at `served`'s path now (RFD 0007, hard case 7: the Mac re-lists a file that
+    /// Opens served `entry` from `place`, as the copy does: no symlink followed, and only the
+    /// file that was listed.
+    fn open(&self, entry: u32, place: &Place) -> anyhow::Result<std::fs::File> {
+        match place {
+            Place::Here(id) => {
+                local::open_listed(&self.root.join(self.manifest.path_of(entry)), *id)
+            }
+            Place::Other(file) => open(file),
+        }
+    }
+
+    /// The file at `entry`'s path now (RFD 0007, hard case 7: the Mac re-lists a file that
     /// changed): opened below the folder one name at a time with no symlink followed, a regular
     /// file, the folder still the one listed. It becomes what `served` is read from.
-    fn relist(&self, served: &Served) -> Option<std::fs::File> {
+    fn relist(&self, entry: u32, served: &Served) -> Option<std::fs::File> {
         let (opened, identity, root) =
-            super::place::open_beneath(&self.root, &served.relative).ok()?;
+            super::place::open_beneath(&self.root, &self.manifest.path_of(entry)).ok()?;
         if self.root_identity.is_some_and(|listed| listed != root) {
             return None;
         }
-        let mut file = served.file.lock().unwrap_or_else(PoisonError::into_inner);
-        match &mut file.source {
-            Origin::File(_) => file.id = Some(identity),
-            Origin::Checked(checked) => {
-                if checked.root_identity != root {
-                    return None;
+        let mut place = served.place.lock().unwrap_or_else(PoisonError::into_inner);
+        match &mut *place {
+            Place::Here(id) => *id = Some(identity),
+            Place::Other(file) => match &mut file.source {
+                Origin::File(_) | Origin::Here => file.id = Some(identity),
+                Origin::Checked(checked) => {
+                    if checked.root_identity != root {
+                        return None;
+                    }
+                    checked.identity = identity;
                 }
-                checked.identity = identity;
-            }
-            Origin::Bytes(_) => return None,
+                Origin::Bytes(_) => return None,
+            },
         }
         Some(opened)
     }
@@ -1568,16 +1651,19 @@ impl Source for Listed {
         let Some(Some(served)) = self.served.get(entry as usize) else {
             return Part::status(wire::REFUSED);
         };
-        let file = served.file.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        if let Origin::Bytes(bytes) = &file.source {
+        let place = served.place.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Place::Other(file) = &place
+            && let Origin::Bytes(bytes) = &file.source
+        {
             let start = usize::try_from(offset).unwrap_or(usize::MAX).min(bytes.len());
             let end = start.saturating_add(len as usize).min(bytes.len());
             return Part::ok(bytes.get(start..end).unwrap_or_default().to_vec());
         }
         for _ in 0..STABLE_TRIES {
             // The file read so far; another one at its path once it was replaced.
-            let file = served.file.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            let Some(opened) = open(&file).ok().or_else(|| self.relist(served)) else {
+            let place = served.place.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            let Some(opened) = self.open(entry, &place).ok().or_else(|| self.relist(entry, served))
+            else {
                 return Part::status(wire::FAILED);
             };
             let Ok(before) = opened.metadata() else { return Part::status(wire::FAILED) };
@@ -1687,3 +1773,7 @@ impl Source for Counted<'_> {
 #[cfg(test)]
 #[path = "project_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "project_heap_tests.rs"]
+mod heap_tests;

@@ -160,3 +160,49 @@ fn case_collisions_follow_the_source_filesystem() {
         assert_eq!(entry.size, size, "{path}");
     }
 }
+
+/// The case check keeps a lowercase form only for names that are not lowercase (cmux#74045): a
+/// collision is refused whichever of the two names comes first, in a folder above too, and the
+/// same name again (a folder holding two items) is no collision.
+#[test]
+fn a_case_collision_is_refused_in_either_order_and_a_repeated_name_is_not() {
+    let pairs = [("Foo", "foo"), ("foo", "Foo"), ("FOO", "Foo"), ("Foo", "FOO"), ("ÄB", "äb")];
+    for (first, second) in pairs {
+        let flat = Manifest::build(1, vec![file(first, 1), file(second, 2)]);
+        assert!(flat.is_err(), "{first} then {second}");
+        let above = Manifest::build(
+            1,
+            vec![file(&format!("{first}/a"), 1), file(&format!("{second}/b"), 2)],
+        );
+        assert!(above.is_err(), "{first}/ then {second}/");
+    }
+    let repeated = Manifest::build(1, vec![file("Src/a", 1), file("Src/b", 2), file("src2/A", 3)]);
+    assert_eq!(repeated.unwrap().len(), 6);
+}
+
+/// Each item's entry, by its place among the items: what the Mac maps its served files by.
+#[test]
+fn an_indexed_build_says_where_each_item_went() {
+    let items = vec![
+        file("z", 1),
+        file("a/b/c", 2),
+        Item { path: "a".into(), kind: Kind::Dir, mode: 0o755, size: 0, mtime_ns: 1, link: None },
+        file("a/0", 3),
+    ];
+    let paths: Vec<String> = items.iter().map(|item| item.path.clone()).collect();
+    let (manifest, placed) = Manifest::build_indexed(1, items.clone(), Case::Insensitive).unwrap();
+    assert_eq!(placed.len(), paths.len());
+    for (path, index) in paths.iter().zip(&placed) {
+        assert_eq!(manifest.path_of(*index), *path);
+    }
+    assert_eq!(manifest, Manifest::build(1, items).unwrap());
+}
+
+/// The encode streams through the compressor: the bytes decode to the same manifest.
+#[test]
+fn a_streamed_encode_decodes_to_the_manifest() {
+    let items: Vec<Item> =
+        (0..5_000).map(|n| file(&format!("dir_{}/file_{n}.txt", n % 37), n)).collect();
+    let manifest = Manifest::build(1, items).unwrap();
+    assert_eq!(Manifest::decode(&manifest.encode().unwrap()).unwrap(), manifest);
+}

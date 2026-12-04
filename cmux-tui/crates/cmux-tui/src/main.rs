@@ -62,6 +62,8 @@ mod dev_reaper;
 mod files_lister;
 mod headless;
 mod heap_profile;
+#[cfg(test)]
+mod test_heap;
 #[cfg(unix)]
 mod host_orphan_policy;
 mod local_actor;
