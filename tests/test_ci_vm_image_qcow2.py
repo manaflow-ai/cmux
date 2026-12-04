@@ -164,33 +164,31 @@ class RollWiringTest(unittest.TestCase):
 
     def test_qcow2_job_runs_beside_promote_and_never_reds_the_roll(self) -> None:
         job = self.roll["qcow2"]
-        self.assertEqual(job["needs"], ["plan", "bake", "qcow2-grant"])
+        self.assertEqual(job["needs"], ["plan", "bake"])
         self.assertIs(job["continue-on-error"], True)
-        self.assertIs(self.roll["qcow2-grant"]["continue-on-error"], True)
         self.assertIn("needs.bake.outputs.candidate != ''", job["if"])
         for name, other in self.roll.items():
             needs = other.get("needs", [])
             needs = [needs] if isinstance(needs, str) else needs
-            if name == "qcow2-revoke":  # only deletes the export's token
-                continue
             self.assertNotIn("qcow2", needs, f"{name} must not wait on the qcow2 export")
-            self.assertNotIn("qcow2-grant", needs if name != "qcow2" else [], f"{name} must not wait on the grant")
 
-    def test_qcow2_gets_presigned_urls_not_a_key(self) -> None:
-        # No key in the bake's environment can write cmux-fleet-artifacts: billing-e2e mints an expiring token,
-        # presigns the five objects, and revokes the token after the export.
-        grant, revoke = self.roll["qcow2-grant"], self.roll["qcow2-revoke"]
-        self.assertEqual(grant["environment"], "billing-e2e")
-        self.assertEqual(revoke["environment"], "billing-e2e")
-        self.assertIn("always()", revoke["if"])
-        grant_runs = "\n".join(step.get("run", "") for step in grant["steps"])
-        self.assertIn("r2-ephemeral-token.py mint --bucket cmux-fleet-artifacts", grant_runs)
-        self.assertIn("r2-ephemeral-token.py revoke", "\n".join(s.get("run", "") for s in revoke["steps"]))
-        export = next(s for s in self.roll["qcow2"]["steps"] if "vm-image-qcow2-publish.sh" in s.get("run", ""))
-        self.assertIn("R2_PRESIGNED_URLS", export["env"])
-        self.assertNotIn("AWS_SECRET_ACCESS_KEY", export["env"])
+    def test_qcow2_mints_and_presigns_in_its_own_job(self) -> None:
+        # The presigned URLs carry the masked session token, so a job output holding them is dropped by GitHub
+        # (run 47307030174: "Skip output 'urls' since it may contain secret") and the export never ran
+        # (cmuxterm-hq#48248). The export job mints, presigns and revokes itself; no other job hands it URLs.
+        self.assertNotIn("qcow2-grant", self.roll)
+        self.assertNotIn("qcow2-revoke", self.roll)
+        steps = self.roll["qcow2"]["steps"]
+        mint = next(s for s in steps if "r2-ephemeral-token.py mint" in s.get("run", ""))
+        self.assertIn("--bucket cmux-fleet-artifacts", mint["run"])
+        self.assertIn('GITHUB_ENV="$scratch"', mint["run"])  # the credentials stay in this step
         for pair in ("probe PUT", "rootfs.tar.zst PUT", "rootfs.tar.zst GET", "$name PUT", "$name.sha256 PUT"):
-            self.assertIn(f'"{pair}"', grant_runs)
+            self.assertIn(f'"{pair}"', mint["run"])
+        export = next(s for s in steps if "vm-image-qcow2-publish.sh" in s.get("run", ""))
+        self.assertNotIn("AWS_SECRET_ACCESS_KEY", export["env"])
+        self.assertLess(steps.index(mint), steps.index(export))
+        revoke = next(s for s in steps if "r2-ephemeral-token.py revoke" in s.get("run", ""))
+        self.assertIn("always()", revoke["if"])
 
     def test_qcow2_job_uses_the_bakes_environment_and_the_shared_script(self) -> None:
         job = self.roll["qcow2"]
