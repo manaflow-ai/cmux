@@ -179,10 +179,18 @@ impl Hub {
     /// the agent writes only with this env: one rebuilt apart from the spawn drifted from it (the
     /// usage pass left out the Settings home, the machine sign-in and the defaults, so such a chat
     /// read as unmeasured, NOW `no_counters`, 2026-11-28). `None` when its spawn would refuse now.
+    ///
+    /// It launches nothing, so it logs nothing: the spawn's lines narrate a launch ("agent launches
+    /// with no delivered credential", "refusing the start"), and a reader's build of the env, every
+    /// usage pass of every chat, wrote them with no start anywhere. On 2026-12-03 a Cloud chat that
+    /// would not continue showed `claude.cloud.no_route` "refusing the start" each pass, and those
+    /// lines read as its cause; the chat had sent nothing, and its machine's session host had
+    /// crashed (`a_launch_env_read_says_nothing_of_a_start`).
     pub(super) async fn launch_env(
         &self,
         meta: &SessionMeta,
     ) -> Option<(bool, std::collections::BTreeMap<String, String>)> {
+        use tracing::instrument::WithSubscriber;
         let (profile, defaults) = {
             let cfg = self.config.read().await;
             let profile =
@@ -190,7 +198,11 @@ impl Hub {
                     .ok()?;
             (profile, cfg.defaults_for(&meta.harness))
         };
-        let p = self.spawn_profile_for(meta, &profile, &defaults.env).await.ok()?;
+        let p = self
+            .spawn_profile_for(meta, &profile, &defaults.env)
+            .with_subscriber(tracing::subscriber::NoSubscriber::default())
+            .await
+            .ok()?;
         Some((p.kind == crate::config::HarnessKind::ClaudeStdio, p.env))
     }
 

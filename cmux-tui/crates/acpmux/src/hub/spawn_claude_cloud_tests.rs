@@ -479,3 +479,74 @@ async fn a_remote_origin_claude_at_the_vm_boundary_takes_the_joined_route_as_a_l
     hub.config.write().await.vm_host = Some(false);
     assert!(sandboxed(&boundary, hub.vm_boundary_unsandboxed(&boundary).await));
 }
+
+/// The log lines written while `work` runs on this thread, at `info`.
+async fn logged<T>(work: impl std::future::Future<Output = T>) -> (T, String) {
+    #[derive(Clone, Default)]
+    struct Lines(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Lines {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let lines = Lines::default();
+    let writer = lines.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::new("info"))
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let out = {
+        let _logs = tracing::subscriber::set_default(subscriber);
+        work.await
+    };
+    let log =
+        String::from_utf8_lossy(&lines.0.lock().unwrap_or_else(|e| e.into_inner())).into_owned();
+    (out, log)
+}
+
+/// A reader of a chat's launch env ([`Hub::launch_env`]: the usage pass, the transcript
+/// readers) starts nothing, so it says nothing of a start. A Cloud Claude with no model route
+/// (no team origin, no sign-in of its own) refuses its start and logs `claude.cloud.no_route`
+/// "refusing the start" then; built for a reader, every usage pass of every chat wrote that
+/// line too. On 2026-12-03 those lines read as the cause of a Cloud chat that would not
+/// continue: the chat had started nothing, and its machine's session host had crashed.
+#[tokio::test]
+async fn a_launch_env_read_says_nothing_of_a_start() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("etc/cmux")).unwrap();
+    std::fs::write(root.path().join("etc/cmux/vm-kind"), "owner\n").unwrap();
+    std::fs::write(root.path().join("etc/cmux/agent-auth.sh"), "# image\n").unwrap();
+    // No `model-plane.env`: no team origin, so no pair; and no sign-in under `home`.
+    let home = root.path().join("home");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    let hub = hub(&home);
+    hub.set_vm_marker_root(root.path().to_owned());
+    let meta: SessionMeta = serde_json::from_value(json!({
+        "schema": META_SCHEMA,
+        "id": "no-route-read",
+        "name": "no-route-read",
+        "harness": "claude",
+        "cwd": home,
+        "status": "idle",
+        "createdAt": 1,
+        "updatedAt": 1,
+    }))
+    .unwrap();
+
+    let (read, log) = logged(hub.launch_env(&meta)).await;
+    assert!(read.is_none(), "a Cloud Claude with no route has no launch env to read");
+    assert!(!log.contains("claude.cloud.no_route"), "a read logged a refused start:\n{log}");
+    assert!(!log.contains("launches"), "a read narrated a launch:\n{log}");
+
+    // The spawn's own build still refuses, and says so.
+    let profile = hub.config.read().await.profile("claude").unwrap().clone();
+    let (refused, log) = logged(hub.spawn_profile_for(&meta, &profile, &Default::default())).await;
+    let data = refused.err().and_then(|e| e.data).unwrap();
+    assert_eq!(data["gate"], "claude.cloud.no_route");
+    assert!(log.contains("refusing the start"), "the start's refusal is logged:\n{log}");
+}
