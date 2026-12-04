@@ -49,6 +49,20 @@ struct TerminalChatTests {
         #expect(services.registry.unavailableReason(for: "palette.toggleTerminalChat") == nil)
     }
 
+    // A terminal's own chat asks for the conversation (Take Over in the chat that follows it, or a reply there): it
+    // takes over, with the question for a turn that cuts. Before, the chat's own take over was refused while the
+    // terminal's agent ran ("Fork It" or "Open Anyway"). Rust's rule (`tabs_tests.rs`); this holds the fact over the FFI.
+    @Test func aChatThatAsksForItsConversationTakesOverTheTerminalItFollows() {
+        let rules = WindowRules()
+        #expect(rules.terminalChatToggle(.init(terminal: true, agent: "claude", session: "s-1", busy: true)) == .toChat(harness: "claude", session: "s-1"))
+        #expect(rules.terminalChatToggle(.init(terminal: true, agent: "claude", session: "s-1", busy: true, asksBack: true))
+            == .toChat(harness: "claude", session: "s-1", takesOver: true, cutsTurn: true))
+        #expect(rules.terminalChatToggle(.init(terminal: true, agent: "codex", session: "s-1", asksBack: true))
+            == .toChat(harness: "codex", session: "s-1", takesOver: true, cutsTurn: false))
+        #expect(rules.terminalChatToggle(.init(terminal: true, agent: "codex", session: "s-1", cannotEndAgent: true, asksBack: true))
+            == .toChat(harness: "codex", session: "s-1"))
+    }
+
     @Test func toggleSwapsASessionBetweenItsTerminalAndItsChat() {
         let rules = WindowRules()
         #expect(rules.terminalChatToggle(.init(terminal: true, agent: "claude-code", session: "s-1")) == .toChat(harness: "claude", session: "s-1"))
