@@ -222,12 +222,22 @@ public final class BusyWatchdog: Sendable {
     }
 
     /// The length of the window that follows one that read `shares` (nil: input, an animation or output during
-    /// it). RED STEP: always the base length.
+    /// it): ``calmWindowFactor`` times the base after a calm window (every share under ``calmShareFraction`` of
+    /// its threshold), else the base. An idle app that a timer keeps waking keeps the watch on, and each window
+    /// close is a sampling-queue wake: 0.1/s at the 10 s base (cmux20-bench, plans/cmux-next/idle-wakeups.md).
+    /// The shares are per wall second, so a longer window reads a steady spin the same; a spin shorter than
+    /// the window that starts in a calm stretch reads diluted, and the base length returns after it.
     func nextWindowLength(after shares: WindowShares?) -> Duration {
-        configuration.window
+        guard let shares,
+              shares.main < configuration.mainThreadThreshold * Self.calmShareFraction,
+              shares.process < configuration.processThreshold * Self.calmShareFraction,
+              shares.helper < configuration.helperThreshold * Self.calmShareFraction
+        else { return configuration.window }
+        return configuration.window * Self.calmWindowFactor
     }
 
-    static let calmWindowFactor = 1
+    static let calmWindowFactor = 3
+    static let calmShareFraction = 0.1
 
     private func record(scope: String, pid: pid_t, name: String, label: String?, share: Double, wall: Double, addresses: [UInt]) {
         let top = ledger.snapshot().prefix(8).map { entry -> JSONValue in
