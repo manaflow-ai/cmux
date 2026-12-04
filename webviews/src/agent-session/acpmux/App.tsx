@@ -195,7 +195,7 @@ import {
   sameNewChat,
 } from "./cloudTypingPrewarm";
 import { CloudWakeHint, cloudWakeHintTarget, cloudWakeShown } from "./cloudWakeHint";
-import { CloudComposeReservation, reservedCloudCall } from "./cloudComposeReservation";
+import { CloudComposeReservation, reservedCloudCall, type CloudPrepIntent } from "./cloudComposeReservation";
 import { useComposerKeyboard } from "./composerFocus";
 import { type AutomationCompose } from "./automation";
 import { acpmuxPerf } from "./perf";
@@ -1388,6 +1388,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       }),
   );
   const [cloudReservation] = useState(() => new CloudComposeReservation(callNative, browserSwitchClock));
+  /// What this composer's Cloud Send would start with, set on each draw while Cloud is picked (PaneComposer.tsx
+  /// `cloudStartFields`). After each draw the compose's reservation gets it: once its machine is reserved, the host
+  /// copies the folder there and warms the agent, so the Send finds both ready (`cloud.prepareCompose`).
+  const cloudPrepFields = useRef<(() => CloudPrepIntent | undefined) | undefined>(undefined);
+  useEffect(() => {
+    cloudReservation.prepare(cloudPrepFields.current?.());
+  });
   /// Whether this compose reserves a machine ahead, and the empty local chat its Send would replace (`emptyLocalChat`); `replaces` undefined: no chat.
   const cloudComposeEligible = useRef<false | { replaces: string | undefined }>(false);
   useEffect(() => {
@@ -11513,6 +11520,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudFolderOnce,
     cloudRetryFolder,
     sendToCloud,
+    cloudPrepFields,
     shellRuns,
     sandbox,
     sandboxNotNow,

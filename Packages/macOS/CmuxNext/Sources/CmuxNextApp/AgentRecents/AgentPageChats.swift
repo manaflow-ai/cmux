@@ -40,6 +40,8 @@ final class AgentPageChats {
     var cloudEnvironment: (@MainActor (AgentPaneCloudEnvironmentRequest) async -> [String: Any])?, cloudSnapshotList: (@MainActor (AgentPaneCloudSnapshotRequest) async -> [String: Any])?, cloudSpareWarm: (@MainActor (AgentPaneCloudSpareWarmRequest) -> Void)?
     var cloudReservation: (@MainActor (AgentPaneView?, AgentPaneCloudReservationRequest) async -> [String: Any])?
     var cloudFolderPrewarm: (@MainActor (String) -> Void)?
+    /// The reserved machine's prep for a compose's Send (``CloudComposePrep``), which the Send adopts (``CloudStartChat``).
+    var composePrep: CloudComposePrep?
     /// A new chat's first send in Cloud (``CloudStartChat``), one runner for every page, given the pane that sent.
     var cloudStart: (@MainActor (AgentPaneView?, AgentPaneCloudStart) async -> [String: Any])?, cloudSendGesture: (@MainActor (AgentPaneView?) -> Void)?
     /// The app's Cloud account sign-in, awaited by an inline first-send recovery card, and whether it is signed in now.
@@ -125,6 +127,11 @@ final class AgentPageChats {
             view.model.onCloudReservation = nil
         }
         view.model.onCloudFolderChanged = cloudFolderPrewarm
+        if let prep = composePrep {
+            view.model.onCloudComposePrep = { @MainActor [weak prep] (intent: AgentPaneCloudComposePrep) -> Void in prep?.prepare(intent) }
+        } else {
+            view.model.onCloudComposePrep = nil
+        }
         let sendGesture = cloudSendGesture; view.model.onCloudSendGesture = { @MainActor [weak view] () -> Void in sendGesture?(view) } // typed out: Xcode 26.6 could not type the `map` form
         if let run = handoffTurn {
             view.model.onCloudHandoffTurn = { @MainActor [weak view] (session: String) async -> [String: Any] in
@@ -194,8 +201,10 @@ final class AgentPageChats {
             }
         }
         tabs.pageChats.cloudFolderPrewarm = warmFolder
-        let openLeaseGate = AgentPaneCloudReservationRequest.OpenLeaseGate(); tabs.pageChats.cloudReservation = { [weak tabs, weak services] view, request in
+        let composePrep = CloudComposePrep(services: services); tabs.pageChats.composePrep = composePrep
+        let openLeaseGate = AgentPaneCloudReservationRequest.OpenLeaseGate(); tabs.pageChats.cloudReservation = { [weak tabs, weak services, weak composePrep] view, request in
             guard let services else { return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled") }
+            if request.release, let key = request.composeKey { composePrep?.release(key) }
             if !request.release, services.cloud.mayCallCloud {
                 CloudStartChat.warmSpare(services)
                 Task { await services.cloud.capability.prefetch(services.cloud.installIdentity) } // never awaited (task-owner: fire and forget): Send's gesture ticket waits only on the reserve
@@ -204,7 +213,10 @@ final class AgentPageChats {
                 }
             }
             return await request.run(allowed: !services.registry.disabledFeatures.contains(.cloud) && services.cloud.mayCallCloud, binary: services.cloud.move.cli,
-                                     configuration: services.cloud.configuration, auth: services.cloud.auth, openLeaseGate: openLeaseGate, install: { try await services.cloud.installIdentity.installToken() }) { [weak services] in services?.cloud.spareReadiness.prime($0, dials: true) } // no login copy onto the reserve's machine (its agents reach models through its edge); keyed, linked and dialed before Send
+                                     configuration: services.cloud.configuration, auth: services.cloud.auth, openLeaseGate: openLeaseGate, install: { try await services.cloud.installIdentity.installToken() }) { [weak services, weak composePrep, key = request.composeKey] machine in
+                services?.cloud.spareReadiness.prime(machine, dials: true)
+                if let key { composePrep?.reserved(key, machine: machine) } // the Send's folder and agent get ready on it once the page says which (`cloud.prepareCompose`)
+            } // no login copy onto the reserve's machine (its agents reach models through its edge); keyed, linked and dialed before Send
         }
         tabs.pageChats.cloudEnvironment = { [weak services] request in
             guard let services else { return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled") }

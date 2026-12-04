@@ -146,6 +146,9 @@ public final class AgentPaneModel {
     /// Called when the person picks or chooses a local folder on a composer with an active Cloud
     /// reservation so the host can pre-warm that folder's projection cache and spare VM size.
     @ObservationIgnored public var onCloudFolderChanged: (@MainActor (_ folder: String) -> Void)?
+    /// The App's prep of the reserved machine for this compose's Send (`cloud.prepareCompose`, ``AgentPaneCloudComposePrep``):
+    /// the folder copied there and the agent warmed, before the Send.
+    @ObservationIgnored public var onCloudComposePrep: (@MainActor (AgentPaneCloudComposePrep) -> Void)?
     /// The local folder the person picked (`workspace.useFolder`) or chose (`workspace.chooseFolder`)
     /// on this pane, if any.
     public var composerFolder: String? { pickedFolder ?? chosenFolder }
@@ -181,6 +184,8 @@ public final class AgentPaneModel {
 
     /// Whether a Cloud start may bind the pane's currently live reservation.
     func ownsCloudReservation(_ key: String) -> Bool { cloudReservationComposeKey == key }
+    /// Whether this pane holds `key`'s reservation and its Send has not taken it yet (`cloud.prepareCompose`).
+    func ownsUnsentCloudReservation(_ key: String) -> Bool { cloudReservationComposeKey == key && !cloudReservationSent }
 
     /// A Send names the pane's reservation `key`: a chat change after this never leaves it to a cold Send
     /// (``releaseLeftCloudReservation(_:)``), since a retry of a Send whose answer was lost must not make a second machine.
@@ -960,13 +965,14 @@ public final class AgentPaneModel {
                                        localRequest: onCloudRepositoryLocal)
         case .cloudReservation(let request):
             // A pane with no chat, or one whose empty local chat the reserve names (``reserveReplaces(_:)``).
-            guard !remoteChat, request.release || sessionId == nil || reserveReplaces(request.replacesChat) else {
+            guard !remoteChat, request.release || request.prep != nil || sessionId == nil || reserveReplaces(request.replacesChat) else {
                 return Self.unsupported(request.release ? "cloud.releaseReservation" : "cloud.reserve")
             }
             guard let composeKey = request.composeKey, !composeKey.isEmpty,
                   let onCloudReservation else {
                 return Self.unsupported(request.release ? "cloud.releaseReservation" : "cloud.reserve")
             }
+            if let prep = request.prep { return await cloudComposePrep(prep, composeKey: composeKey) }
             if request.release, cloudReservationsLeft.contains(composeKey) {
                 let reply = await onCloudReservation(request)
                 if reply["ok"] as? Bool == true { cloudReservationsLeft.remove(composeKey) }

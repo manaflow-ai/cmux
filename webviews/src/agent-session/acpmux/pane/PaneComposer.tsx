@@ -44,6 +44,7 @@ import type { NewChatModeBucket } from "../newChatMode";
 import { ImageViewerContext } from "../conversation/imageViewerContext";
 import { HarnessStatusCard } from "../HarnessStatusCard";
 import { cloudStartFolder, cloudPickExtras } from "../cloudRun";
+import { cloudPrepIntent, type CloudPrepIntent } from "../cloudComposeReservation";
 import { cloneRepository } from "../startFolderModel";
 import { repickCloudChat, type RepickMachine } from "../cloudRepick";
 import { rememberNewChatPlace } from "../lastNewChatPlace";
@@ -337,6 +338,9 @@ export type PaneComposerDeps = {
   cloudFolderOnce: React.RefObject<{ cwd: string } | { home: true } | undefined>;
   cloudRetryFolder: React.RefObject<{ cwd: string } | { home: true } | undefined>;
   sendToCloud: SendToCloud;
+  /// Set on each draw while Cloud is picked: what this composer's Cloud Send would start with now (App.tsx hands it
+  /// to the compose's reservation, `cloudReservation.prepare`).
+  cloudPrepFields: React.MutableRefObject<(() => CloudPrepIntent | undefined) | undefined>;
   shellRuns: ShellRuns;
   sandbox: SandboxTab;
   sandboxNotNow: "sandbox_spent" | "unavailable_now";
@@ -589,6 +593,7 @@ export function drawPaneComposer({
   cloudLast,
   modeFor,
   sendToCloud,
+  cloudPrepFields,
   shellRuns,
   sandbox,
   sandboxNotNow,
@@ -666,6 +671,43 @@ export function drawPaneComposer({
   setComputerUseAsked,
   holdsForComputerUseSetup,
 }: PaneComposerDeps) {
+  /// What a Cloud Send from this composer starts with: its folder (`once`, a one-shot pick, else the project the
+  /// chip shows) and the agent, model, mode and level the chips drew (cloudAgentPick.ts `cloudStartPick`): Cloud's
+  /// own pick, never this Mac's chat or last pick, so the start runs what the chip says. One function for the Send
+  /// and for the compose's prep hint (cloudComposeReservation.ts `prepare`), so the machine warms exactly what the
+  /// Send then asks for.
+  const cloudStartFields = (once?: { cwd: string } | { home: true }) => {
+    const folder = once ?? cloudStartFolder(cloudSourcePick(projectDraft ?? composerSnapshot.summary?.cwd));
+    const localHarness = composerSnapshot.summary?.harness || healthHarness;
+    const cloudPick = cloudStartPick(
+      {
+        ...(localHarness ? { harness: localHarness } : {}),
+        ...(composerSnapshot.summary?.model ? { model: composerSnapshot.summary.model } : {}),
+        ...(() => {
+          const family = composerSnapshot.catalog.find((entry) => entry.id === localHarness)?.family;
+          return family ? { family } : {};
+        })(),
+      },
+      cloudLast ?? null,
+    );
+    const agent = {
+      // Its mode (the Mode chip, under the agent the chips show) rides with it.
+      ...cloudSendAgent(
+        composerSnapshot.catalog.find((entry) => entry.id === cloudPick.harness)?.family ?? cloudPick.harness,
+        cloudPick.harness,
+        cloudPick.model,
+        // A Cloud pick was made (here or remembered): the start is the Cloud picker's.
+        (cloudAgentPick() ?? cloudLast) !== undefined,
+        modeFor("cloud", cloudPick.harness) ?? null,
+      ),
+      // The picked level (or the model's default the chip names) and the chat's account
+      // (cmux-tui/docs/model-connections.md); never this Mac's chat level.
+      ...cloudPickExtras({ route: composerSnapshot.summary?.route }, cloudPick),
+    };
+    return { folder, agent };
+  };
+  // Read by the App after each draw while Cloud is picked (App.tsx, `cloudReservation.prepare`).
+  cloudPrepFields.current = cloudPicked && !cloudSourceWaiting ? () => cloudPrepIntent(cloudStartFields()) : undefined;
   // Where the send runs, for `@computer-use` (CMUX-682): a chat off this Mac (Cloud VM, Sandboxed, peer, SSH)
   // has no Computer Use tools (#48541), so its send is held and the chat says so.
   // A fresh chat elsewhere has no summary yet: `startsElsewhere` covers it.
@@ -1203,44 +1245,13 @@ export function drawPaneComposer({
                 if (cloudSourceWaiting) return false;
                 const once = cloudFolderOnce.current;
                 cloudFolderOnce.current = undefined;
-                const folder = once ?? cloudStartFolder(cloudSourcePick(projectDraft ?? composerSnapshot.summary?.cwd));
+                const { folder, agent } = cloudStartFields(once);
                 // Each send records its complete folder, so Retry repeats this send's folder, never an older one's.
                 cloudRetryFolder.current = folder;
-                // The agent, model and level the chips drew for this Cloud start (cloudAgentPick.ts `cloudStartPick`):
-                // Cloud's own pick, never this Mac's chat or last pick, so the start runs what the chip says. Before,
-                // the agent came from this Mac's side, so a chip showing Cloud's Codex could start the Mac's Claude.
-                const localHarness = composerSnapshot.summary?.harness || healthHarness;
-                const cloudPick = cloudStartPick(
-                  {
-                    ...(localHarness ? { harness: localHarness } : {}),
-                    ...(composerSnapshot.summary?.model ? { model: composerSnapshot.summary.model } : {}),
-                    ...(() => {
-                      const family = composerSnapshot.catalog.find((entry) => entry.id === localHarness)?.family;
-                      return family ? { family } : {};
-                    })(),
-                  },
-                  cloudLast ?? null,
-                );
                 const started = sendToCloud(
                   text,
                   shellContextAttachments(chips ?? [], (id) => shellRuns.get(id)),
-                  {
-                    ...folder,
-                    ...autoSendGate.cloudStart(),
-                    // Its mode (the Mode chip, under the agent the chips show) rides with it.
-                    ...cloudSendAgent(
-                      composerSnapshot.catalog.find((entry) => entry.id === cloudPick.harness)?.family ??
-                        cloudPick.harness,
-                      cloudPick.harness,
-                      cloudPick.model,
-                      // A Cloud pick was made (here or remembered): the start is the Cloud picker's.
-                      (cloudAgentPick() ?? cloudLast) !== undefined,
-                      modeFor("cloud", cloudPick.harness) ?? null,
-                    ),
-                    // The picked level (or the model's default the chip names) and the chat's account
-                    // (cmux-tui/docs/model-connections.md); never this Mac's chat level.
-                    ...cloudPickExtras({ route: composerSnapshot.summary?.route }, cloudPick),
-                  },
+                  { ...folder, ...autoSendGate.cloudStart(), ...agent },
                 );
                 if (typeof started === "string") {
                   directClient.current?.notice(started);
