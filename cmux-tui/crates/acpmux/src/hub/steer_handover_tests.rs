@@ -168,6 +168,14 @@ async fn gemini_takes_a_steer_into_its_running_turn() {
 async fn a_gemini_steer_waits_for_the_tool_call_in_flight() {
     let hub = hub_of("gemini", GEMINI_AGENT);
     let (session, running) = running_turn(&hub, "tool:1500").await;
+    // The steer comes while the tool call runs (its `tool_call` follows the turn's first words).
+    tokio::time::timeout(WAIT, async {
+        while !session.turn().is_some_and(|t| t.doing.tool_in_flight()) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
     let steered = steer(&hub, &session, "finish");
     let seq = until_written(&hub, &session, "finish").await;
     let records = hub.events(&session.id, 0, 100_000).unwrap();
