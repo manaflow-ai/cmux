@@ -59,7 +59,15 @@ export type SessionInfoCloudControl = {
 /// Session Info's machine area under its row: the subscription gate's line, then the chat's move as the composer
 /// shows it (MoveProgress `line`: the step and Cancel while it runs, the plain failure, "Still running on ...", and
 /// Retry once it stopped). Nothing while there is neither.
-export function MachinePlaceStatus({ control }: { control: SessionInfoCloudControl }) {
+/// `moveLine` false: the row above is the machine chip's own menu (MachineRowMenu), whose end word already says the
+/// move's state (Copying, Failed) and whose menu holds Cancel and Retry, so no progress line is drawn under it.
+export function MachinePlaceStatus({
+  control,
+  moveLine = true,
+}: {
+  control: SessionInfoCloudControl;
+  moveLine?: boolean;
+}) {
   const t = useT();
   const gate = machinePlaceGate(control.blocked);
   const move = control.move;
@@ -73,7 +81,7 @@ export function MachinePlaceStatus({ control }: { control: SessionInfoCloudContr
           </Button>
         </li>
       )}
-      {move && (
+      {move && moveLine && (
         <li className="acpmux-session-info-row acpmux-machine-place-move" data-move={move.state}>
           <MoveProgress move={move} look="line" onCancel={() => control.cancel?.()} onRetry={() => control.retry?.()} />
         </li>
