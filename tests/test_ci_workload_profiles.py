@@ -527,6 +527,66 @@ class WorkloadProfileTests(unittest.TestCase):
 
         self.assertEqual(value["repository"], "manaflow-ai/cmux")
 
+    def drifted_submodule_checkout(self, base: Path) -> Path:
+        """A parent whose materialized submodule sits at a newer commit than its gitlink:
+        what a persistent or warm checkout leaves (main, 2026-12-02: `M ghostty`)."""
+        def git(cwd: Path, *arguments: str) -> None:
+            subprocess.run(
+                [
+                    "/usr/bin/git",
+                    "-c", "user.name=cmux",
+                    "-c", "user.email=cmux@example.invalid",
+                    "-c", "protocol.file.allow=always",
+                    "-c", "init.defaultBranch=main",
+                    *arguments,
+                ],
+                cwd=cwd,
+                check=True,
+                capture_output=True,
+                env={**profile.git_environment(), "GIT_CONFIG_NOSYSTEM": "1"},
+            )
+
+        child = base / "child"
+        parent = base / "parent"
+        child.mkdir()
+        parent.mkdir()
+        git(child, "init", "-q")
+        (child / "file.txt").write_text("child\n", encoding="utf-8")
+        git(child, "add", "file.txt")
+        git(child, "commit", "-q", "-m", "child")
+        git(parent, "init", "-q")
+        git(parent, "submodule", "add", "-q", str(child), "vendor/child")
+        git(parent, "commit", "-q", "-m", "parent")
+        checkout = parent / "vendor" / "child"
+        (checkout / "file.txt").write_text("newer\n", encoding="utf-8")
+        git(checkout, "commit", "-q", "-am", "newer")
+        return parent
+
+    def test_frozen_profile_refuses_a_drifted_submodule(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            parent = self.drifted_submodule_checkout(Path(directory).resolve())
+            with mock.patch.object(profile, "ROOT", parent):
+                with self.assertRaisesRegex(profile.ProfileError, "tracked source changes: M\tvendor/child"):
+                    profile.source_identity(None, None, "frozen")
+
+    def test_unread_profile_accepts_a_drifted_submodule(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            parent = self.drifted_submodule_checkout(Path(directory).resolve())
+            with mock.patch.object(profile, "ROOT", parent):
+                value = profile.source_identity(None, None, "unread")
+                (parent / "tracked.txt").write_text("x\n", encoding="utf-8")
+                with self.assertRaisesRegex(profile.ProfileError, "non-ignored source changes"):
+                    profile.source_identity(None, None, "unread")
+        self.assertEqual(value["repository"], "manaflow-ai/cmux")
+
+    def test_only_the_guard_profile_leaves_submodules_unread(self) -> None:
+        registry = profile.load_registry()
+        policies = {item["id"]: item["submodules"] for item in registry["profiles"]}
+        self.assertEqual(policies.pop("cmux.ci.guard"), "unread")
+        self.assertEqual(set(policies.values()), {"frozen"})
+        with self.assertRaisesRegex(profile.ProfileError, "submodule policy is invalid"):
+            profile.source_identity(None, None, "loose")
+
     def test_comparison_rejects_toolchain_identity_observation_mismatch(self) -> None:
         value = valid_result()
         value["toolchain"]["observations"]["python"] = "changed"

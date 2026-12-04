@@ -251,6 +251,7 @@ jobs:
           path: trusted
           sparse-checkout: |
             scripts/ci/red_autofix.py
+            scripts/ci/github_job_log.py
             .github/actions/claude-pool/
           sparse-checkout-cone-mode: false
           persist-credentials: false
