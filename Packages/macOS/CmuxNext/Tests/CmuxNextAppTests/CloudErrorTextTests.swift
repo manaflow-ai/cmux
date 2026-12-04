@@ -64,7 +64,8 @@ struct CloudErrorTextTests {
         let refusal = CloudAppOpFailure(code: "cmux.cloud.vm_limit", message: "cloud.quota.vm_limit")
         #expect(CloudStrings.errorText(refusal) == CloudMoveStrings.machineLimit)
         #expect(CloudStrings.errorText(refusal) != PlainErrorText.generic)
-        #expect(CloudStrings.errorText(CloudAppOpFailure(code: "cmux.cloud.other", message: "x")) == PlainErrorText.generic)
+        // Any other refusal reads as the server's own sentence (8c792329, "Cloud create failures read as their own sentence").
+        #expect(CloudStrings.errorText(CloudAppOpFailure(code: "cmux.cloud.other", message: "No room in us-east.")) == "No room in us-east.")
     }
 
     /// A Cloud request the app server refused as sent too often says to wait, not "Something went wrong" (cmux#45774).
