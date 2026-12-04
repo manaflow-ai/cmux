@@ -12,10 +12,11 @@ import Testing
 /// column: two panes move) cut no hole, and a close beside a pane that shows at its place at once (a page, which does
 /// not ride) cut no hole for that pane: the text of two panes showed at one place for 30 to 250 ms.
 ///
-/// The oracle reads the real layers that the render server gets, at each mix of the acts' springs in flight: every act
-/// (the keys `pane.commit.N` of its animations) is set at 0, 0.5 or 1 of its way, independently, so a second act that
-/// comes while the first one's panes move is read at every place of both. At each mix each shown pane draws its host's
-/// rect less the holes of the masks on its clip; every point that two panes draw is a fault.
+/// The oracle reads the real layers that the render server gets, at each moment of the motion: each animation at the
+/// place that its own spring (mass, stiffness, damping) gives it at its act's time, and an act that came before the
+/// newest one that much further on its way. So a hole on another spring than its pane, or a hole that starts at
+/// another time, shows as a fault. At each moment each shown pane draws its host's rect less the holes of the masks on
+/// its clip; every point that two panes draw is a fault.
 extension PaneCommitMotionTests {
     /// The act of an animation's key (`pane.commit.N.position`: `pane.commit.N`); nil: no act's move.
     static func act(of key: String) -> String? {
@@ -23,14 +24,34 @@ extension PaneCommitMotionTests {
         return parts.count >= 3 && parts[0] == "pane" && parts[1] == "commit" ? parts[0...2].joined(separator: ".") : nil
     }
 
-    /// `layer`'s frame in its superlayer when each act's animations are at `mix[act]` of their way (an act not named: at
-    /// its start). An additive animation adds to the model value; another one replaces it.
-    static func frame(of layer: CALayer, at mix: [String: CGFloat]) -> CGRect {
+    /// The part of its way that `animation` has gone `time` seconds after its start: a spring from rest on its own mass,
+    /// stiffness and damping, at its end from its duration on; another animation goes in a straight line.
+    static func progress(of animation: CABasicAnimation, at time: Double) -> CGFloat {
+        guard time > 0 else { return 0 }
+        guard time < animation.duration else { return 1 }
+        guard let spring = animation as? CASpringAnimation, spring.stiffness > 0, spring.mass > 0 else { return CGFloat(time / animation.duration) }
+        let omega = (spring.stiffness / spring.mass).squareRoot(), zeta = spring.damping / (2 * (spring.stiffness * spring.mass).squareRoot())
+        let left: Double
+        if abs(zeta - 1) < 1e-6 {
+            left = (1 + omega * time) * exp(-omega * time)
+        } else if zeta > 1 {
+            let root = omega * (zeta * zeta - 1).squareRoot(), fast = -zeta * omega - root, slow = -zeta * omega + root
+            left = (fast * exp(slow * time) - slow * exp(fast * time)) / (fast - slow)
+        } else {
+            let ring = omega * (1 - zeta * zeta).squareRoot()
+            left = exp(-zeta * omega * time) * (cos(ring * time) + zeta * omega / ring * sin(ring * time))
+        }
+        return CGFloat(1 - left)
+    }
+
+    /// `layer`'s frame in its superlayer when each act's animations are `time[act]` seconds into their way (an act not
+    /// named: at its start), each on its own spring. An additive animation adds to the model value; another one replaces it.
+    static func frame(of layer: CALayer, at time: [String: Double]) -> CGRect {
         var values = [layer.position.x, layer.position.y, layer.bounds.width, layer.bounds.height]
         for key in layer.animationKeys() ?? [] {
             guard let animation = layer.animation(forKey: key) as? CABasicAnimation, let path = animation.keyPath,
                   path.hasPrefix("position") || path.hasPrefix("bounds") else { continue }
-            let part = act(of: key).flatMap { mix[$0] } ?? 0
+            let part = progress(of: animation, at: act(of: key).flatMap { time[$0] } ?? 0)
             let from = numbers(animation.fromValue, of: path), to = numbers(animation.toValue, of: path)
             for index in 0..<4 {
                 guard let start = from[index], let end = to[index] else { continue }
@@ -61,7 +82,7 @@ extension PaneCommitMotionTests {
 
     /// Where `host` draws at `mix`: its host's rect, and the hole of each mask on its clip, in the screen's coordinates
     /// (the screen, the host and the clip are flipped, as their layers are).
-    static func drawn(_ host: PaneHostView, at mix: [String: CGFloat]) -> (rect: CGRect, holes: [CGRect]) {
+    static func drawn(_ host: PaneHostView, at mix: [String: Double]) -> (rect: CGRect, holes: [CGRect]) {
         guard let layer = host.layer, let clip = host.clipView.layer else { return (.null, []) }
         let rect = frame(of: layer, at: mix), place = frame(of: clip, at: mix)
         let (masks, origin) = holeMasks(of: clip)
@@ -76,7 +97,7 @@ extension PaneCommitMotionTests {
     }
 
     /// The area of the screen that two or more panes draw at `mix`, and the panes that draw there.
-    static func doubled(on screen: ScreenContentView, at mix: [String: CGFloat]) -> (area: CGFloat, panes: Set<PaneID>) {
+    static func doubled(on screen: ScreenContentView, at mix: [String: Double]) -> (area: CGFloat, panes: Set<PaneID>) {
         let shown = hosts(of: screen).mapValues { drawn($0, at: mix) }.filter { !$0.value.rect.isNull }
         let edges = shown.values.flatMap { [$0.rect] + $0.holes }
         let columns = Set(edges.flatMap { [$0.minX, $0.maxX] }).sorted(), rows = Set(edges.flatMap { [$0.minY, $0.maxY] }).sorted()
@@ -93,28 +114,51 @@ extension PaneCommitMotionTests {
         return (area, panes)
     }
 
-    /// Every mix of the acts in flight on `screen`'s pane hosts, each act at 0, 0.5 or 1 of its way.
-    static func mixes(on screen: ScreenContentView) -> [[String: CGFloat]] {
-        let acts = Set(hosts(of: screen).values.compactMap(\.layer).flatMap { ($0.animationKeys() ?? []).compactMap { Self.act(of: $0) } }).sorted()
-        var mixes: [[String: CGFloat]] = [[:]]
-        for act in acts {
-            mixes = mixes.flatMap { mix in ([0, 0.5, 1] as [CGFloat]).map { part in mix.merging([act: part]) { _, new in new } } }
-        }
-        return mixes
+    /// The acts in flight on `screen`'s pane hosts, oldest first (`pane.commit.N`, by N).
+    static func acts(on screen: ScreenContentView) -> [String] {
+        let acts = Set(hosts(of: screen).values.compactMap(\.layer).flatMap { ($0.animationKeys() ?? []).compactMap { Self.act(of: $0) } })
+        return acts.sorted { Int($0.split(separator: ".").last ?? "") ?? 0 < Int($1.split(separator: ".").last ?? "") ?? 0 }
     }
 
-    /// Expects one picture at each point at every mix of the acts in flight: the area that two panes draw is no more
-    /// than a hairline along the screen's edges (rounding to the pixel grid). Returns how many mixes it read.
+    /// Every moment of the motion on `screen`, each display frame from the newest act's start to 0.4 s: the
+    /// time of each act in flight then. `ahead`: how many seconds each act before the newest one had gone when the
+    /// newest one came (the oldest first; an act not named: none, as the newest one).
+    static func moments(on screen: ScreenContentView, ahead: [Double] = []) -> [[String: Double]] {
+        let acts = acts(on: screen)
+        let heads = acts.indices.map { index in index < acts.count - 1 ? (index < ahead.count ? ahead[index] : 0) : 0 }
+        return (0...Int((0.4 / dt).rounded())).map { tick in
+            Dictionary(uniqueKeysWithValues: zip(acts, heads).map { act, head in (act, head + Double(tick) * dt) })
+        }
+    }
+
+    /// Expects one picture at each point at every moment of the acts in flight (``moments(on:ahead:)``): the area that two
+    /// panes draw is no more than a hairline along the screen's edges (rounding to the pixel grid). Returns how many acts
+    /// were in flight. It also expects the oracle to see two pictures with the holes taken away, where a pane is under
+    /// another: else it could not see a fault.
     @discardableResult
-    static func expectOnePicture(on screen: ScreenContentView, _ name: String, sourceLocation: SourceLocation = #_sourceLocation) -> Int {
-        let slack = screen.bounds.width + screen.bounds.height, mixes = mixes(on: screen)
-        for mix in mixes {
-            let double = doubled(on: screen, at: mix)
-            let at = mix.sorted { $0.key < $1.key }.map { "\($0.key) at \($0.value)" }
-            #expect(double.area <= slack, "\(name): with \(at) \(double.panes.map(\.rawValue).sorted()) draw at one place, \(Int(double.area)) pt2",
+    static func expectOnePicture(on screen: ScreenContentView, _ name: String, ahead: [Double] = [], sourceLocation: SourceLocation = #_sourceLocation) -> Int {
+        let slack = screen.bounds.width + screen.bounds.height, moments = moments(on: screen, ahead: ahead)
+        for moment in moments {
+            let double = doubled(on: screen, at: moment)
+            let at = moment.sorted { $0.key < $1.key }.map { "\($0.key) at \(Int(($0.value * 1000).rounded())) ms" }
+            #expect(double.area <= slack, "\(name): at \(at) \(double.panes.map(\.rawValue).sorted()) draw at one place, \(Int(double.area)) pt2",
                     sourceLocation: sourceLocation)
         }
-        return mixes.count
+        // The oracle's own proof: with the holes taken away, a pane under others draws where they draw.
+        let masked = hosts(of: screen).values.compactMap { host in host.clipView.layer.map { (pane: host.pane, clip: $0, mask: $0.mask) } }
+            .filter { !holeMasks(of: $0.clip).masks.isEmpty }
+        if !masked.isEmpty {
+            for entry in masked { entry.clip.mask = nil }
+            let under = Set(masked.map(\.pane))
+            let seen = moments.contains { moment in
+                let double = doubled(on: screen, at: moment)
+                return double.area > slack && !double.panes.isDisjoint(with: under)
+            }
+            for entry in masked { entry.clip.mask = entry.mask }
+            #expect(seen, "\(name): with the holes of \(under.map(\.rawValue).sorted()) taken away no pane over them draws at their place: the oracle can not see a fault",
+                    sourceLocation: sourceLocation)
+        }
+        return acts(on: screen).count
     }
 
     /// `pane`'s content shows a view that does not ride (a page drawn in its own window, in the app): an act shows it at
@@ -246,9 +290,6 @@ extension PaneCommitMotionTests {
                             continue
                         }
                         let layer = own(over) == nil ? under : over
-                        if compared == 0 {
-                            print("PROBE \(name): one tick after the act, a hole's move starts at \(start(move, part)) and its pane's at \(start(pane, layer)) (as stored: \(move.beginTime), \(pane.beginTime))")
-                        }
                         let same = move.mass == pane.mass && move.stiffness == pane.stiffness && move.damping == pane.damping
                             && move.initialVelocity == pane.initialVelocity && abs(move.duration - pane.duration) < 1e-9
                         #expect(same && abs(start(move, part) - start(pane, layer)) < 1e-6,
@@ -291,7 +332,7 @@ extension PaneCommitMotionTests {
             for _ in 0..<3 { _ = harness.root.advanceFrame(Self.dt) }
             try #require(Self.inFlight(screen) && screen.hasMotion, "SETUP: the new column shows in one frame, or no camera moves")
             #expect(gone.allSatisfy { $0.isHidden }, "three frames into a split that moves the camera, the pane that the close took out still shows: its holes lag the camera")
-            Self.expectOnePicture(on: screen, acts)
+            Self.expectOnePicture(on: screen, acts, ahead: [2 * Self.dt])
             Self.expectNoHoleAtTheEnd(harness, screen, gone)
             return
         }
@@ -301,8 +342,9 @@ extension PaneCommitMotionTests {
         // A split takes no pane out: its pass hides none, so the pane that the close took out still shows.
         try #require(gone.allSatisfy { host in !host.isHidden && shown.contains { $0 === host } },
                      "SETUP: a pane that a close took out does not show under the others (hidden: \(gone.map(\.isHidden)))")
-        let read = Self.expectOnePicture(on: screen, acts)
-        #expect(read >= 9, "SETUP: \(read) mixes: the two acts' moves are not both in flight")
+        // The first act had two frames of its move when the second one came (`show(first, in:frames:)`).
+        let read = Self.expectOnePicture(on: screen, acts, ahead: [2 * Self.dt])
+        #expect(read >= 2, "SETUP: \(read) act in flight: the two acts' moves are not both in flight")
         #expect(Self.expectHolesMoveWithTheirPanes(on: screen, acts) > 0, "SETUP: no hole moves")
         Self.expectNoHoleAtTheEnd(harness, screen, gone)
     }
@@ -318,26 +360,5 @@ extension PaneCommitMotionTests {
         defer { unzoom.zoom.harness.window.closeAfterTest() }
         try #require(Self.inFlight(unzoom.zoom.screen), "SETUP: the unzoom shows in one frame")
         Self.expectOnePicture(on: unzoom.zoom.screen, "unzoom")
-    }
-
-    /// A probe for the log, with no expectation: what Core Animation keeps of a close's moves and writes as their start
-    /// after a commit, with and without a time offset on the screen's layer (a pane host's time is then not the time
-    /// of a hole's part, which hangs in a mask with no superlayer).
-    @Test(arguments: [0.0, 7.0])
-    func probeTheStartOfACloseMoveAfterACommit(_ offset: Double) throws {
-        let (start, first, _, _) = Self.twoActs("close, then close")
-        let (harness, screen) = try Self.resting(start, focused: "a")
-        defer { harness.window.closeAfterTest() }
-        screen.layer?.timeOffset = offset
-        Self.show(first, in: harness, frames: 2)
-        let hosts = Array(Self.hosts(of: screen).values)
-        let layer = hosts.compactMap(\.layer).first { ($0.animationKeys() ?? []).contains { $0.hasPrefix("pane.commit.") } }
-        let keys = (layer?.animationKeys() ?? []).filter { $0.hasPrefix("pane.commit.") }
-        let part = hosts.compactMap { $0.clipView.layer }.flatMap { Self.holeMasks(of: $0).masks }.first?.sublayers?.first { !($0.animationKeys() ?? []).isEmpty }
-        let flying = Self.inFlight(screen), before = keys.first.flatMap { layer?.animation(forKey: $0)?.beginTime }
-        CATransaction.flush()
-        let now = CACurrentMediaTime(), after = keys.compactMap { layer?.animation(forKey: $0) }
-        let hole = part.flatMap { part in (part.animationKeys() ?? []).first.flatMap { part.animation(forKey: $0) } }
-        print("PROBE offset \(offset): in flight \(flying); \(keys.count) moves before the flush, \(after.count) after; start before \(String(describing: before)), after \(String(describing: after.first?.beginTime)), duration \(String(describing: after.first?.duration)); now \(now), the host's time \(String(describing: layer?.convertTime(now, from: nil))); a hole part's start \(String(describing: hole?.beginTime)), its time \(String(describing: part?.convertTime(now, from: nil))); in flight after \(Self.inFlight(screen))")
     }
 }
