@@ -84,6 +84,18 @@ public nonisolated enum MenuStyle: String, Sendable, CaseIterable, Hashable, Tun
         "menus.gallery", .glass, "Menu style gallery",
         help: "Shows one sample menu in every menu style side by side.", default: .off, code: "MenuStyle.galleryTunable")
 
+    /// Debug Settings > Glass, "Menu style gallery compares": styles, or the text boxes.
+    public static let galleryCompareTunable = Tunable<MenuStyleGalleryCompare>.choice(
+        "menus.galleryCompare", .glass, "Menu style gallery compares",
+        help: "What the gallery's cards compare: every style, or every text box (idle or searching).", default: .styles,
+        code: "MenuStyle.galleryCompareTunable")
+
+    /// Debug Settings > Glass, "Menu style gallery demo": plays the real menu (for recordings).
+    public static let galleryDemoTunable = Tunable<MenuStyleGalleryDemo>.choice(
+        "menus.galleryDemo", .glass, "Menu style gallery demo",
+        help: "Opens the sample menu live in the gallery and opens its submenu or types into its search.", default: .off,
+        code: "MenuStyle.galleryDemoTunable")
+
     /// Debug Settings > Glass, "Menu style gallery appearance": the gallery window's light or dark.
     public static let galleryAppearanceTunable = Tunable<MenuStyleGalleryAppearance>.choice(
         "menus.galleryAppearance", .glass, "Menu style gallery appearance",
@@ -99,17 +111,22 @@ public nonisolated enum MenuStyle: String, Sendable, CaseIterable, Hashable, Tun
 extension DesignSettings {
     /// The menu look in effect: the theme file's (``menuLook``) under the style's overrides (``MenuStyleSpec/look(over:)``).
     public var effectiveMenuLook: MenuLook { menuStyle.spec.look(over: menuLook) }
+
+    /// Whether the sidebar's menus open drawn: the setting, or any menu style but Current (so a style reaches
+    /// the workspace and group menus, their name box and search included, ``GlassMenuHeaderView``).
+    public var drawsSidebarMenus: Bool { sidebarDrawnMenus || menuStyle != .current }
 }
 
 /// The gallery's sample menus (``MenuStyleGallery``), or off.
 public nonisolated enum MenuStyleGallerySample: String, Sendable, CaseIterable, Hashable, TunableChoice {
-    case off, groupMenu, browserMenu, accountMenu, pageInfo, extensions, chief
+    case off, workspaceMenu, groupMenu, browserMenu, accountMenu, pageInfo, extensions, chief
 
     public var tunableTitle: String { title }
 
     public var title: String {
         switch self {
         case .off: "Off"
+        case .workspaceMenu: "Workspace"
         case .groupMenu: "Sidebar group"
         case .browserMenu: "Browser More"
         case .accountMenu: "Account"
@@ -121,6 +138,38 @@ public nonisolated enum MenuStyleGallerySample: String, Sendable, CaseIterable, 
 
     /// Every sample (not off).
     public static var samples: [MenuStyleGallerySample] { allCases.filter { $0 != .off } }
+
+    /// Whether the sample has the name box and colors on top (the sidebar's workspace and group menus).
+    public var hasHeader: Bool { self == .workspaceMenu || self == .groupMenu }
+}
+
+/// What the gallery's cards compare (Debug `menus.galleryCompare`).
+public nonisolated enum MenuStyleGalleryCompare: String, Sendable, CaseIterable, Hashable, TunableChoice {
+    /// One card per menu style.
+    case styles
+    /// One card per text box (``MenuHeaderField``), in the style in use.
+    case textBox
+    /// The same, with "mo" typed: what each one's search shows.
+    case textBoxSearch
+
+    public var tunableTitle: String {
+        switch self {
+        case .styles: "Styles"
+        case .textBox: "Text Box"
+        case .textBoxSearch: "Text Box, Searching"
+        }
+    }
+}
+
+/// A live demo the gallery plays with the real menu (Debug `menus.galleryDemo`), for recordings.
+public nonisolated enum MenuStyleGalleryDemo: String, Sendable, CaseIterable, Hashable, TunableChoice {
+    case off
+    /// Opens the sample menu and rests the pointer on its submenu row, in the submenu motion in use.
+    case submenu
+    /// Opens the sample menu and types "mov" into its search, a letter at a time.
+    case search
+
+    public var tunableTitle: String { rawValue.capitalized }
 }
 
 /// The gallery window's appearance.

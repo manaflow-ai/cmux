@@ -7,7 +7,7 @@ extension SidebarListViewComponents {
         let menu = contextMenu(for: event)
         // A menu look that draws (`sidebar.drawnMenus`) opens the same menu as a GlassMenu at
         // the pointer, which can take the look; AppKit's menu cannot be restyled.
-        guard let menu, DesignSettings.shared.sidebarDrawnMenus, let window else { return menu }
+        guard let menu, DesignSettings.shared.drawsSidebarMenus, let window else { return menu }
         let at = window.convertPoint(toScreen: event.locationInWindow)
         GlassMenu(menu: menu).show(at: CGRect(origin: at, size: .zero), in: window, preferred: .below)
         return nil

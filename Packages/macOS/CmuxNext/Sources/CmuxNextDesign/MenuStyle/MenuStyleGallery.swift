@@ -1,5 +1,6 @@
 public import AppKit
 import CmuxNextDesignTokens
+import CmuxNextWakeups
 
 /// The menu style gallery (Cmd-Shift-P "Menu Style Gallery", Debug `menus.gallery`): one sample
 /// menu in every ``MenuStyle`` side by side, real ``GlassMenu`` rows on real cards, each card pinned to its
@@ -18,6 +19,11 @@ public final class MenuStyleGallery {
     private let target = MenuStyleGalleryTarget()
     private let picker = NSSegmentedControl()
     private let appearancePicker = NSSegmentedControl()
+    private let comparePicker = NSSegmentedControl()
+    private var compare: MenuStyleGalleryCompare = .styles
+    /// The live menu a demo opened (``play(_:)``), and the demo's steps.
+    private var live: GlassMenu?
+    private lazy var demoTimer = DemandTimer(owner: "menuStyleGallery.demo")
     /// The gallery's own theme: the app's under System, a plain light or dark theme under Light and Dark, so
     /// the cards' ink, veil and highlight are the ones that theme gives (the window's appearance alone leaves
     /// the app theme's ink on every card).
@@ -31,12 +37,15 @@ public final class MenuStyleGallery {
 
     /// Shows the gallery on `sample`, in `appearance`.
     @discardableResult
-    public func show(sample: Sample? = nil, appearance: MenuStyleGalleryAppearance = .system) -> NSWindow {
+    public func show(sample: Sample? = nil, appearance: MenuStyleGalleryAppearance = .system,
+                     compare: MenuStyleGalleryCompare = .styles) -> NSWindow {
         let window = self.window ?? makeWindow()
         self.window = window
         apply(appearance)
         if let sample, sample != .off { self.sample = sample }
+        self.compare = compare
         picker.selectedSegment = Sample.samples.firstIndex(of: self.sample) ?? 0
+        comparePicker.selectedSegment = MenuStyleGalleryCompare.allCases.firstIndex(of: compare) ?? 0
         rebuild()
         if !window.isVisible { window.center() }
         window.makeKeyAndOrderFront(nil)
@@ -44,7 +53,54 @@ public final class MenuStyleGallery {
     }
 
     /// Closes the gallery window.
-    public func close() { window?.close() }
+    public func close() {
+        demoTimer.cancel()
+        live?.close()
+        window?.close()
+    }
+
+    /// Plays `demo` with the real sample menu, opened live under the gallery's bar (recordings of the submenu
+    /// motion and the text box's search): the submenu row rests under the pointer, or "mov" is typed a letter
+    /// at a time; the menu closes after.
+    public func play(_ demo: MenuStyleGalleryDemo) {
+        guard let window, demo != .off else { return }
+        demoTimer.cancel()
+        live?.close()
+        let sample = demo == .search && !self.sample.hasHeader ? .workspaceMenu : self.sample
+        let glass = GlassMenu(menu: Self.menu(for: sample, target: target))
+        live = glass
+        let content = window.contentLayoutRect
+        let anchor = window.convertToScreen(NSRect(x: content.minX + 40, y: content.maxY - 70, width: 1, height: 1))
+        guard glass.show(at: anchor, in: window, preferred: .below) else { return }
+        var steps: [@MainActor @Sendable () -> Void] = []
+        switch demo {
+        case .submenu:
+            if let row = (0..<glass.list.rowCount).first(where: { glass.list.row(at: $0)?.item?.submenu != nil }) {
+                steps.append { [weak glass] in glass?.hoverRow(row) }
+                steps.append {}
+                steps.append {}
+                steps.append {}
+            }
+        case .search:
+            for count in 1...3 { steps.append { [weak glass] in glass?.header?.showQuery(String("mov".prefix(count))) } }
+            steps.append {}
+            steps.append {}
+        case .off:
+            break
+        }
+        steps.append { [weak glass] in glass?.close() }
+        runDemo(steps)
+    }
+
+    /// Runs `steps` 400 ms apart.
+    private func runDemo(_ steps: [@MainActor @Sendable () -> Void]) {
+        guard let step = steps.first else { return }
+        let rest = Array(steps.dropFirst())
+        demoTimer.schedule(after: .milliseconds(400)) { @MainActor [weak self] in
+            step()
+            self?.runDemo(rest)
+        }
+    }
 
     private func makeWindow() -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 900),
@@ -69,7 +125,13 @@ public final class MenuStyleGallery {
         appearancePicker.selectedSegment = 0
         appearancePicker.target = self
         appearancePicker.action = #selector(pickAppearance)
-        let bar = NSStackView(views: [picker, appearancePicker])
+        comparePicker.segmentCount = MenuStyleGalleryCompare.allCases.count
+        MenuStyleGalleryCompare.allCases.enumerated().forEach { comparePicker.setLabel($1.tunableTitle, forSegment: $0) }
+        comparePicker.trackingMode = .selectOne
+        comparePicker.selectedSegment = 0
+        comparePicker.target = self
+        comparePicker.action = #selector(pickCompare)
+        let bar = NSStackView(views: [picker, comparePicker, appearancePicker])
         bar.orientation = .horizontal
         bar.spacing = 16
         bar.translatesAutoresizingMaskIntoConstraints = false
@@ -90,6 +152,11 @@ public final class MenuStyleGallery {
 
     @objc private func pickSample() {
         sample = Sample.samples[max(0, picker.selectedSegment)]
+        rebuild()
+    }
+
+    @objc private func pickCompare() {
+        compare = MenuStyleGalleryCompare.allCases[max(0, comparePicker.selectedSegment)]
         rebuild()
     }
 
@@ -124,18 +191,34 @@ public final class MenuStyleGallery {
     private func rebuild() {
         grid.subviews.forEach { $0.removeFromSuperview() } // visible-only: nine cards and captions, every one on screen
         menus = []
-        let styles = MenuStyle.allCases
-        var cards: [(MenuStyle, NSView, CGSize)] = []
-        for style in styles {
-            let menu = Self.menu(for: sample, target: target)
-            let glass = MenuStyle.rendering(style) { GlassMenu(menu: menu) }
-            guard let (card, size) = MenuStyle.rendering(style, { glass.galleryCard(highlighting: 1) }) else { continue }
-            menus.append(glass)
-            cards.append((style, card, size))
+        var cards: [(title: String, why: String, style: MenuStyle, card: NSView, size: CGSize)] = []
+        if compare == .styles {
+            for style in MenuStyle.allCases {
+                let menu = Self.menu(for: sample, target: target)
+                let glass = MenuStyle.rendering(style) { GlassMenu(menu: menu) }
+                guard let (card, size) = MenuStyle.rendering(style, { glass.galleryCard(highlighting: 1) }) else { continue }
+                menus.append(glass)
+                cards.append((style.title, style.rationale, style, card, size))
+            }
+        } else {
+            // Every text box in the style in use, on a sample that has one.
+            let style = DesignSettings.shared.menuStyle, sample = sample.hasHeader ? sample : .workspaceMenu
+            let surfaces = DesignSettings.shared.menuSurfaces
+            for field in MenuHeaderField.allCases {
+                let previous = surfaces.headerFieldOverride
+                surfaces.headerFieldOverride = field
+                defer { surfaces.headerFieldOverride = previous }
+                let menu = Self.menu(for: sample, target: target)
+                let glass = MenuStyle.rendering(style) { GlassMenu(menu: menu) }
+                let query = compare == .textBoxSearch ? "mo" : nil
+                guard let (card, size) = MenuStyle.rendering(style, { glass.galleryCard(highlighting: 1, query: query) }) else { continue }
+                menus.append(glass)
+                cards.append((field.title, field.rationale, style, card, size))
+            }
         }
         let columns = 5
-        let cellWidth = (cards.map(\.2.width).max() ?? 240) + 28
-        let cellHeight = (cards.map(\.2.height).max() ?? 300) + 64
+        let cellWidth = (cards.map(\.size.width).max() ?? 240) + 28
+        let cellHeight = (cards.map(\.size.height).max() ?? 300) + 64
         let total = CGFloat(columns) * cellWidth
         let rows = (cards.count + columns - 1) / columns
         let gridHeight = CGFloat(rows) * cellHeight + 8
@@ -147,7 +230,7 @@ public final class MenuStyleGallery {
         }
         let gridTop = grid.bounds.height > 0 ? grid.bounds.height : gridHeight
         let left = (width - total) / 2
-        for (index, (style, card, size)) in cards.enumerated() {
+        for (index, (title, why, style, card, size)) in cards.enumerated() {
             let column = index % columns, row = index / columns
             let x = left + CGFloat(column) * cellWidth + 14
             // y-up: rows go down from the top of the grid.
@@ -157,7 +240,7 @@ public final class MenuStyleGallery {
             shadow.autoresizingMask = [.minYMargin]
             card.frame = shadow.bounds
             shadow.addSubview(card)
-            let caption = NSTextField(wrappingLabelWithString: "\(style.title): \(style.rationale)")
+            let caption = NSTextField(wrappingLabelWithString: "\(title): \(why)")
             caption.font = Typography.caption
             // A plate under the caption so it reads over the busy backdrop.
             caption.drawsBackground = true
@@ -173,107 +256,30 @@ public final class MenuStyleGallery {
         // again, now in the gallery's scope.
         if let window { scope.adopt(window) }
     }
-
-    // MARK: Samples
-
-    static func menu(for sample: Sample, target: MenuStyleGalleryTarget) -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        func add(_ title: String, _ symbol: String? = nil, key: String = "", modifiers: NSEvent.ModifierFlags = .command,
-                 enabled: Bool = true, state: NSControl.StateValue = .off, submenu: [String]? = nil) {
-            let item = NSMenuItem(title: title, action: enabled ? #selector(MenuStyleGalleryTarget.noop(_:)) : nil, keyEquivalent: key)
-            item.keyEquivalentModifierMask = modifiers
-            item.target = target
-            item.isEnabled = enabled
-            item.state = state
-            if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
-            if let submenu {
-                let sub = NSMenu()
-                submenu.forEach { sub.addItem(withTitle: $0, action: #selector(MenuStyleGalleryTarget.noop(_:)), keyEquivalent: "").target = target }
-                item.submenu = sub
-            }
-            menu.addItem(item)
-        }
-        func separator() { menu.addItem(.separator()) }
-        switch sample {
-        case .off, .groupMenu:
-            add("New Workspace in Group", "plus")
-            add("Move to New Window", "macwindow")
-            add("Close All in Group", "xmark")
-            separator()
-            add("Pin Group", "pin")
-            add("Move to Top", "arrow.up.to.line")
-            add("Sort", "arrow.up.arrow.down", submenu: ["Manual", "Name", "Recent"])
-            separator()
-            add("Ungroup", "rectangle.3.group")
-            add("Delete Group", "trash")
-        case .browserMenu:
-            add("Find in Page…", "magnifyingglass", key: "f")
-            add("Print…", "printer", key: "p")
-            separator()
-            add("Emulate Device", "iphone")
-            add("Take Screenshot", "camera.viewfinder")
-            add("Import", "square.and.arrow.down")
-            separator()
-            add("Passwords", "key")
-            add("Downloads", "arrow.down.circle", key: "j", modifiers: [.command, .shift])
-            add("History", "clock", key: "y")
-            add("Clear History…", "clock.arrow.circlepath")
-            add("Tools", "wrench.and.screwdriver", submenu: ["Developer Tools", "View Source", "Task Manager"])
-            separator()
-            add("Settings…", "gearshape", key: ",")
-        case .accountMenu:
-            add("Lawrence Chen", "person.crop.circle", enabled: false)
-            separator()
-            add("Default", "person", state: .on)
-            add("Work", "briefcase")
-            add("Workspaces", "rectangle.stack", submenu: ["Move Linux CI off Freestyle", "Menu redesign"])
-            separator()
-            add("Rename Browser Profile…", "pencil")
-            add("Accounts…", "person.2")
-            separator()
-            add("Sign Out", "rectangle.portrait.and.arrow.right")
-        case .pageInfo:
-            add("Connection is secure", "lock")
-            add("Cookies and site data", "list.bullet.rectangle")
-            add("Site settings", "slider.horizontal.3")
-            separator()
-            add("About this page", "info.circle")
-        case .extensions:
-            add("1Password", "key.fill")
-            add("Bitwarden", "shield.lefthalf.filled")
-            add("uBlock Origin", "hand.raised")
-            separator()
-            add("Manage Extensions", "puzzlepiece.extension")
-            add("Get Extensions", "bag")
-        case .chief:
-            add("Details", "info.circle")
-            add("Runs on this Mac", "desktopcomputer")
-            add("Diagnostics", "stethoscope")
-            separator()
-            add("Edit Chief…", "pencil")
-        }
-        return menu
-    }
 }
 
 extension GlassMenu {
     /// The menu's card on its own, loaded at its fitting size and out of its panel, with row `index`
     /// highlighted: the gallery shows it in place of a popup.
-    func galleryCard(highlighting index: Int) -> (NSView, CGSize)? {
+    func galleryCard(highlighting index: Int, query: String? = nil) -> (NSView, CGSize)? {
         menu.update()
         let rows = GlassMenuRow.rows(of: menu)
         guard rows.contains(where: { $0.item != nil }) else { return nil }
         applyLook(MenuStyle.active.spec.look(over: DesignSettings.shared.menuLook))
+        installHeader()
+        header?.isStatic = true
+        baseRows = rows
         list.load(rows)
-        let size = list.fittingMenuSize()
+        if let query { header?.showQuery(query) }
+        let size = cardSize()
         surface.removeFromSuperview()
         surface.frame = NSRect(origin: .zero, size: size)
         surface.layoutSubtreeIfNeeded()
-        list.frame = surface.contentView.bounds
-        list.autoresizingMask = [.width, .height]
-        let first = (0..<list.rowCount).filter { list.row(at: $0)?.item?.isEnabled == true }
-        if first.indices.contains(index) { list.highlight(first[index]) }
+        layoutCard()
+        if query == nil {
+            let first = (0..<list.rowCount).filter { list.row(at: $0)?.item?.isEnabled == true }
+            if first.indices.contains(index) { list.highlight(first[index]) }
+        }
         return (surface, size)
     }
 }

@@ -30,14 +30,26 @@ public final class GlassMenu {
     let surface: OverlaySurfaceView
     /// The theme file's fill and rim over the glass (``MenuLook``); nil while the look sets neither.
     var lookView: GlassMenuLookView?
-    private weak var parentMenu: GlassMenu?
+    weak var parentMenu: GlassMenu?
     /// The submenu open beside this menu, else nil.
     private(set) var child: GlassMenu?
+    /// The row the open submenu belongs to.
+    var childRow: Int?
+    /// The name, colors and search box over the rows (``GlassMenuHeaderView``); root only.
+    var header: GlassMenuHeaderView?
+    /// The rows as the menu has them, the ones a cleared search shows again.
+    var baseRows: [GlassMenuRow] = []
+    /// The rows a search shows that the menu does not have (Rename, a submenu's row by its path), and their actions.
+    let searchRows = NSMenu()
+    var searchActions: [GlassMenuClosureTarget] = []
+    /// The pointer's rest before a submenu opens or closes (``SubmenuMotion``), and what it runs.
+    lazy var submenuTimer = DemandTimer(owner: "glassMenu.submenu")
+    var pendingSubmenu: (() -> Void)?
     private var scope: ThemeScope?
     /// The control the menu opened from: a click on it is the control's (it closes the menu
     /// itself, a toggle), not a click outside that closes and then reopens it.
     private weak var anchorView: NSView?
-    private var closed = false
+    var closed = false
     /// A picked row is blinking before the chain closes (root only).
     private var blinking = false
     /// The row blinking: its item, the menu it is in and its index (root only).
@@ -70,9 +82,10 @@ public final class GlassMenu {
         host.keepsOpenOnKeyLoss = { [weak self] in self.map { $0.child != nil || $0.parentMenu != nil } ?? false }
         list.onPick = { [weak self] index in self?.pick(index) }
         list.onOpenSubmenu = { [weak self] index in self?.openSubmenu(index, fromKeyboard: true) }
-        list.onHoverRow = { [weak self] index in self?.hovered(index) }
+        list.onHoverRow = { [weak self] index in self?.hoverRow(index) }
         list.onBack = { [weak self] in self?.closeLayer() }
-        list.onKeyEquivalent = { [weak self] event in self?.runKeyEquivalent(event) ?? false }
+        list.onKeyEquivalent = { [weak self] event in self?.headerKey(event) == true || self?.runKeyEquivalent(event) == true }
+        list.onTypeText = { [weak self] event in self?.header?.typeOnRows(event) ?? false }
         list.onTypeSelect = { [weak self] index in
             self?.closeChild()
             self?.list.highlight(index)
@@ -112,16 +125,17 @@ public final class GlassMenu {
         self.scope = scope
         scope.adopt(panel)
         applyLook(MenuStyle.active.spec.look(over: DesignSettings.shared.menuLook))
+        if parentMenu == nil { installHeader() }
+        baseRows = rows
         list.load(rows)
-        let size = list.fittingMenuSize()
-        guard host.show(size: size, anchor: anchor, in: window, preferred: preferred, trailing: trailing, makeKey: makeKey,
+        guard host.show(size: cardSize(), anchor: anchor, in: window, preferred: preferred, trailing: trailing, makeKey: makeKey,
                         sideBySide: sideBySide) != nil else { return false }
         // The rows fill the card the host placed (a screen too short for them shortens it).
         surface.layoutSubtreeIfNeeded()
-        list.frame = surface.contentView.bounds
-        list.needsLayout = true
+        layoutCard()
         holdsSelf = self
         panel.makeFirstResponder(list)
+        header?.focusFirstBox()
         list.postAccessibility(list, GlassMenuListView.menuOpened, nil)
         return true
     }
@@ -206,7 +220,7 @@ public final class GlassMenu {
                 return
             }
             if let index, let item = menu.list.row(at: index)?.item, item.isEnabled {
-                menu.hovered(index)
+                menu.hoverRow(index)
             } else if menu.child == nil {
                 menu.list.highlight(nil)
             }
@@ -262,7 +276,7 @@ public final class GlassMenu {
 
     // MARK: Rows
 
-    private func hovered(_ index: Int) {
+    func hovered(_ index: Int) {
         list.highlight(index)
         guard let row = list.row(at: index), let item = row.item, item.isEnabled, item.submenu != nil else {
             closeChild()
@@ -273,13 +287,13 @@ public final class GlassMenu {
     }
 
     /// The pointer in this menu: its keys follow the pointer, as a menu's do.
-    private func takeKeys() {
+    func takeKeys() {
         guard !panel.isKeyWindow, NSApp.isActive else { return }
         panel.makeKey()
         panel.makeFirstResponder(list)
     }
 
-    private func pick(_ index: Int) {
+    func pick(_ index: Int) {
         guard let row = list.row(at: index), let item = row.item, item.isEnabled else { return }
         if item.submenu != nil { return openSubmenu(index, fromKeyboard: true) }
         // A stepper row's buttons run its items; the row itself never closes the menu.
@@ -348,7 +362,7 @@ public final class GlassMenu {
         return true
     }
 
-    private func openSubmenu(_ index: Int, fromKeyboard: Bool) {
+    func openSubmenu(_ index: Int, fromKeyboard: Bool) {
         guard let row = list.row(at: index), let item = row.item, item.isEnabled, let submenu = item.submenu,
               let view = list.view(at: index), let window = panel.parent, let scope else { return }
         if let child, child.menu === submenu {
@@ -360,18 +374,21 @@ public final class GlassMenu {
         root.submenuHosts.add(next.host)
         next.parentMenu = self
         child = next
+        childRow = index
         let rect = submenuAnchor(row: panel.convertToScreen(view.convert(view.bounds, to: nil)))
         guard next.present(at: rect, in: window, preferred: .below, sideBySide: true, makeKey: fromKeyboard, scope: scope) else {
             child = nil
             return
         }
+        if !fromKeyboard { animateOpen(of: next) }
         if fromKeyboard { next.list.highlightFirst() } else { takeKeys() }
     }
 
     /// Closes the open submenu: at once when it closes on its own (Left, the pointer on another row), as
     /// the system's does; with the fade when the whole chain closes (``finish(runs:alone:)``).
-    private func closeChild(animated: Bool = false) {
+    func closeChild(animated: Bool = false) {
         guard let child else { return }
+        childRow = nil
         child.finish(runs: nil, alone: true, animated: animated)
         self.child = nil
     }

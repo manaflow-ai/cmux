@@ -105,6 +105,8 @@ import Testing
         let fixture = try Self.fixture()
         defer { fixture.close() }
         try fixture.press(.leftMouseDragged, at: try fixture.center(of: 3))
+        // The system menu's rest on the row (SubmenuMotion.system), ended now as its timer would.
+        fixture.glass.openPendingSubmenuNow()
         #expect(fixture.glass.child != nil, "dragging over Developers did not open its submenu")
         let inspect = try fixture.center(of: 0, inSubmenu: true)
         try fixture.press(.leftMouseDragged, at: inspect)

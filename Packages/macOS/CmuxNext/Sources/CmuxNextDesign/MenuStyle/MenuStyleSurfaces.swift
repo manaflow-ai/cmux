@@ -19,6 +19,8 @@ public final class MenuStyleSurfaces {
     private var entries: [Entry] = []
     /// The style the menus made inside ``MenuStyle/rendering(_:_:)`` take (the gallery's cards).
     var renderOverride: MenuStyle?
+    /// The text box the gallery's cards are made with (``MenuHeaderField/active``); nil: the Debug choice.
+    var headerFieldOverride: MenuHeaderField?
     /// The Debug gallery, made on its first show.
     private var gallery: MenuStyleGallery?
     /// Follows the Debug choices (`menus.style`, `menus.gallery`, `menus.galleryAppearance`): a style change
@@ -27,27 +29,41 @@ public final class MenuStyleSurfaces {
 
     public init() {
         watch = Task { [weak self] in
-            var last = (MenuStyle.tunable.value, MenuStyle.galleryTunable.value, MenuStyle.galleryAppearanceTunable.value)
-            let values = ObservationStream {
-                (MenuStyle.tunable.value, MenuStyle.galleryTunable.value, MenuStyle.galleryAppearanceTunable.value)
-            }
-            for await now in values where now != last {
-                if now.0 != last.0 { self?.restyleAll() }
-                if now.1 != last.1 || now.2 != last.2 { self?.showGallery(now.1, appearance: now.2) }
+            var last = Watched.now()
+            for await now in ObservationStream({ Watched.now() }) where now != last {
+                if now.style != last.style { self?.restyleAll() }
+                if now.sample != last.sample || now.appearance != last.appearance || now.compare != last.compare
+                    || (now.field != last.field && now.compare != .styles) {
+                    self?.showGallery(now.sample, appearance: now.appearance, compare: now.compare)
+                }
+                if now.demo != last.demo, now.demo != .off { self?.gallery?.play(now.demo) }
                 last = now
             }
         }
     }
 
-    /// The gallery on `sample` in `appearance`; ``MenuStyleGallerySample/off`` closes it.
-    public func showGallery(_ sample: MenuStyleGallerySample, appearance: MenuStyleGalleryAppearance = .system) {
+    /// The Debug choices the surfaces follow.
+    private nonisolated struct Watched: Equatable, Sendable {
+        var style: MenuStyle, sample: MenuStyleGallerySample, appearance: MenuStyleGalleryAppearance
+        var compare: MenuStyleGalleryCompare, demo: MenuStyleGalleryDemo, field: MenuHeaderField
+
+        @MainActor static func now() -> Watched {
+            Watched(style: MenuStyle.tunable.value, sample: MenuStyle.galleryTunable.value,
+                    appearance: MenuStyle.galleryAppearanceTunable.value, compare: MenuStyle.galleryCompareTunable.value,
+                    demo: MenuStyle.galleryDemoTunable.value, field: MenuHeaderField.tunable.value)
+        }
+    }
+
+    /// The gallery on `sample` in `appearance`, comparing `compare`; ``MenuStyleGallerySample/off`` closes it.
+    public func showGallery(_ sample: MenuStyleGallerySample, appearance: MenuStyleGalleryAppearance = .system,
+                            compare: MenuStyleGalleryCompare = .styles) {
         guard sample != .off else {
             gallery?.close()
             return
         }
         let gallery = self.gallery ?? MenuStyleGallery()
         self.gallery = gallery
-        gallery.show(sample: sample, appearance: appearance)
+        gallery.show(sample: sample, appearance: appearance, compare: compare)
     }
 
     /// Styles `surface` in the active style now and again on every later change. A card made inside

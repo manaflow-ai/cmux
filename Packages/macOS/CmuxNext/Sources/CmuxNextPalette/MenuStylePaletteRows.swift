@@ -30,6 +30,8 @@ enum MenuStylePaletteRows {
                 }),
                 frecencyKey: "menuStyle:\(style.rawValue)")
         }
+        items += choiceRows("Menu Text Box", MenuHeaderField.self, keywords: ["rename", "search", "text", "box", "field", "header"])
+        items += choiceRows("Submenu Motion", SubmenuMotion.self, keywords: ["submenu", "motion", "animation", "open", "hover", "delay"])
         items.append(PaletteItem(
             id: "menuStyle:gallery",
             title: "Menu Style Gallery",
@@ -42,5 +44,21 @@ enum MenuStylePaletteRows {
             }),
             frecencyKey: "menuStyle:gallery"))
         return items
+    }
+
+    /// One row per value of a Debug menu choice, the one in use marked; running a row sets it.
+    private static func choiceRows<Choice: MenuDebugChoice>(_ name: String, _ type: Choice.Type, keywords: [String]) -> [PaletteItem] {
+        let section = RegistryPaletteProvider.section(for: .settings)
+        let active = Choice.current
+        return Choice.allCases.map { choice in
+            let title = "\(name): \(choice.title)"
+            let id = "\(name):\(choice.rawValue)"
+            return PaletteItem(
+                id: id, title: title, subtitle: choice.summary, accessory: choice == active ? "Current" : nil,
+                symbol: choice == active ? "checkmark" : "filemenu.and.selection", section: section,
+                keywords: ["menu", "menus"] + keywords + [choice.title.lowercased()],
+                primary: PaletteCommand(id: "run", title: title, symbol: "return", effect: .perform { choice.choose() }),
+                frecencyKey: id)
+        }
     }
 }
