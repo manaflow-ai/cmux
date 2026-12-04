@@ -1,5 +1,4 @@
 import CCmuxActionCatalogFFI
-import CmuxNextCompat
 import Foundation
 
 /// The link logic in Rust (cmux-action-catalog `deep_link`, `cmux_deep_link_call`): one JSON
@@ -12,10 +11,8 @@ nonisolated enum RustDeepLink {
         guard let body = try? JSONSerialization.data(withJSONObject: request) else { return nil }
         var reply: UnsafeMutablePointer<UInt8>?
         var length = 0
-        let status = bridgeCall("deep_link." + ((request["op"] as? String) ?? "?")) {
-            body.withUnsafeBytes { bytes in
-                cmux_deep_link_call(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &reply, &length)
-            }
+        let status = body.withUnsafeBytes { bytes in
+            cmux_deep_link_call(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &reply, &length)
         }
         guard status == 0, let reply else { return nil }
         defer { cmux_deep_link_free(reply, length) }

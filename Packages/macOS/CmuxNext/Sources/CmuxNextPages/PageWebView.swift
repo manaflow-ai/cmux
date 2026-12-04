@@ -22,7 +22,8 @@ public protocol PageSurface: AnyObject {
 /// engine-neutral bridge (``PageHostBridge`` + ``PageRouter``).
 ///
 /// Absorbs the Settings lead's `SettingsWebPageView` (branch feat-cmux-next-settings-react):
-/// transparency, the scheme-handler origin, the main-frame and origin check, the debug state and snapshot.
+/// transparency, the scheme-handler origin, the main-frame and origin check, the debug state and
+/// snapshot.
 @MainActor
 public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     public internal(set) var descriptor: PageDescriptor
@@ -197,7 +198,6 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     public var holdsUnsavedEdits: () -> Bool = { false }
     /// The daemon tab the page shows (the agent chat's), nil for a page in no tab.
     public var healthTabKey: @MainActor () -> String? = { nil }
-    public var onLaunchStep: (@MainActor (String) -> Void)? // `chat_page.<step>` launch marks (AgentPanePageHost; chatLaunchMark)
     /// The page's own last word on unsaved edits (its heartbeat's `edits`: an editor that marked
     /// itself `[data-cmux-unsaved-edits]`, the Cloud page's file editor), kept until the next beat.
     public internal(set) var reportsUnsavedEdits = false

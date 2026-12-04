@@ -1,5 +1,4 @@
 internal import CCmuxAgentPanePolicyFFI
-import CmuxNextCompat
 import Foundation
 
 /// The params rule (P0 strip, P1) and the answers rule of ``AcpmuxPaneMethods``, run by
@@ -21,10 +20,8 @@ nonisolated extension AcpmuxPaneMethods {
         var out = CmuxAgentPaneBytes(ptr: nil, len: 0)
         defer { cmux_agent_pane_policy_bytes_free(out) }
         let body = Data("{}".utf8)
-        let code = bridgeCall("agent_pane_policy.policy") {
-            body.withUnsafeBytes { raw in
-                cmux_agent_pane_policy_call(nil, "policy", raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
-            }
+        let code = body.withUnsafeBytes { raw in
+            cmux_agent_pane_policy_call(nil, "policy", raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
         }
         guard code == 0, let bytes = out.ptr, out.len > 0,
               let reply = (try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: out.len))) as? [String: Any],
@@ -69,10 +66,8 @@ nonisolated extension AcpmuxPaneMethods {
               let body = try? JSONSerialization.data(withJSONObject: request) else { return failed }
         var out = CmuxAgentPaneBytes(ptr: nil, len: 0)
         defer { cmux_agent_pane_policy_bytes_free(out) }
-        let code = bridgeCall("agent_pane_policy.frame_rules") {
-            body.withUnsafeBytes { raw in
-                cmux_agent_pane_policy_call(nil, "frame_rules", raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
-            }
+        let code = body.withUnsafeBytes { raw in
+            cmux_agent_pane_policy_call(nil, "frame_rules", raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
         }
         guard code == 0, let bytes = out.ptr, out.len > 0,
               let reply = (try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: out.len))) as? [String: Any]

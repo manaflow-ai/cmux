@@ -442,10 +442,10 @@ final class CEFRuntime {
         try finishStart(loaded, prep: read, environment: environment, trigger: trigger)
     }
 
-    /// Returns once `gate` is open (at once when nil or open; true when it waited), ahead of the gate's other launch work (``FirstFrameGate/openedFirst()``).
+    /// Returns once `gate` is open (at once when it is nil or already open); true when it waited.
     static func waitForInitializeGate(_ gate: FirstFrameGate?) async -> Bool {
         guard let gate, !gate.isOpen else { return false }
-        await gate.openedFirst()
+        await gate.opened()
         return true
     }
 

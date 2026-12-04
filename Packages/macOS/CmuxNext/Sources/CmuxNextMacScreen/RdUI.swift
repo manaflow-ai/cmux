@@ -1,5 +1,4 @@
 import CCmuxRdFFI
-import CmuxNextCompat
 import Foundation
 
 /// Mac Screen and cmux Remote's app rules, decided in Rust (crate cmux-rd-ffi, `ui/`): one JSON op
@@ -34,10 +33,8 @@ nonisolated enum RdUI {
         guard let request = try? JSONSerialization.data(withJSONObject: ["op": op, "args": args]) else { return (nil, "bad request") }
         var out: UnsafeMutablePointer<UInt8>?
         var length = 0
-        let code = bridgeCall("rd_ui." + op) {
-            request.withUnsafeBytes { raw in
-                cmux_rd_ui_call(raw.baseAddress?.assumingMemoryBound(to: UInt8.self), raw.count, &out, &length)
-            }
+        let code = request.withUnsafeBytes { raw in
+            cmux_rd_ui_call(raw.baseAddress?.assumingMemoryBound(to: UInt8.self), raw.count, &out, &length)
         }
         guard code == 0, let out else { return (nil, "cmux_rd_ui_call failed (\(code))") }
         defer { cmux_rd_ui_free(out, length) }

@@ -112,7 +112,7 @@ import UIKit
         window.addSubview(cell)
         window.isHidden = false
         Self.settle(window)
-        cell.apply(layout, item: nil)
+        cell.apply(layout, item: nil, settled: true)
         Self.settle(window)
         let dark = UIColor.cmuxMobileBubble.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
         let light = UIColor.cmuxMobileBubble.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
