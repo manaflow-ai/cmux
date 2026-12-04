@@ -1,10 +1,15 @@
 import AppKit
+import CmuxNextActions
 @testable import CmuxNextAgentPane
 @testable import CmuxNextApp
 import CmuxNextControl
 import CmuxNextDaemon
+import CmuxNextDesign
+import CmuxNextDesignTokens
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
+import CmuxNextWakeupsTestSupport
+import CmuxTheme
 import Foundation
 import Testing
 
@@ -58,6 +63,29 @@ struct NewTabPageAtItsFrameTests {
     static func stripAgrees(_ pane: PaneController) -> (agrees: Bool, cell: [String], shown: String?) {
         let cell = pane.view.stripView.cells.filter { $0.value.isSelected }.map(\.key.rawValue)
         return (cell == [pane.currentTabKey].compactMap { $0 } && pane.view.content?.isOpaqueUpToItsWindow == true, cell, pane.currentTabKey)
+    }
+
+    /// Cmd-T in `pane`, as the key reaches the app: the person's `newTab.default` action on the pane (the key's own route,
+    /// `PaneVerbsKeyTurnTests`), with the app's own tab store, picture store, key route and theme. Returns the tab it
+    /// selected, a New Tab page.
+    @discardableResult
+    static func cmdT(_ services: AppServices, _ pane: PaneController) throws -> TabID {
+        let before = pane.stripModel.selectedID
+        let ran = services.registry.perform("newTab.default", invocation: ActionInvocation(target: ActionTargetRef(kind: .pane, id: pane.paneKey), origin: .user))
+        try #require(ran, "Cmd-T did not run in the pane")
+        let made = try #require(pane.stripModel.selectedID, "Cmd-T selected no tab")
+        try #require(made != before && services.agentTabs.isNewTabPage(made.rawValue), "Cmd-T did not select a new New Tab page in the pane")
+        return made
+    }
+
+    /// A clear picture of a New Tab page's own area in a pane of `size` with `look` (its pane less the row, at its scale).
+    static func newTabPicture(_ size: CGSize, _ look: AgentPaneNewTabFrame.Look) throws -> NSImage {
+        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * look.scale), pixelsHigh: Int((size.height - look.row) * look.scale),
+                                                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        rep.size = NSSize(width: size.width, height: size.height - look.row)
+        let picture = NSImage(size: rep.size)
+        picture.addRepresentation(rep)
+        return picture
     }
 
     /// Returns when the scheduler's next frame showed what waited for it.
@@ -142,9 +170,7 @@ struct NewTabPageAtItsFrameTests {
             try #require(strip.window != nil && !strip.isHiddenOrHasHiddenAncestor, "setup: the pane's strip is not shown")
             let had = Set(pane.stripModel.tabs.map(\.id.rawValue))
             let newCells: () -> [String] = { strip.presentedTabIDs.map(\.rawValue).filter { !had.contains($0) } }
-            NewTabPage.open(in: pane, seed: nil)
-            let made = try #require(pane.stripModel.selectedID, "the open selected no tab")
-            try #require(services.agentTabs.isNewTabPage(made.rawValue), "the open did not select its New Tab page")
+            try Self.cmdT(services, pane)
             #expect(pane.currentTabKey.map(had.contains) ?? true, "the cold page showed in the key's own turn")
             #expect(newCells().isEmpty, "the strip showed the new tab's cell at the key, before its page: \(strip.presentedTabIDs)")
             await Self.frame(services)
@@ -169,24 +195,20 @@ struct NewTabPageAtItsFrameTests {
     /// theme and omnibar row): the pane takes no hold, and in the switch's frame it shows the picture under the row and
     /// the strip shows the new tab's one cell. The picture is a page's own area, shown the row's height under the top.
     @Test func aColdNewTabWithItsPictureShowsThePictureAndItsCellInTheSwitchsFrame() async throws {
-        try await Self.withAnEmptyPool("cn-page-at-frame-picture") { services, window, pane, _ in
-            NewTabPage.open(in: pane, seed: nil) // a New Tab page in this pane, its omnibar row on: the look of the next one
+        try await Self.withAnEmptyPool("cn-page-at-frame-picture") { services, _, pane, _ in
+            try Self.cmdT(services, pane) // a New Tab page in this pane, its omnibar row on: the look of the next one
             await Self.frame(services)
             let shown = try #require(pane.view.content as? AgentPaneView, "setup: the pane shows no New Tab page")
             let strip = pane.view.stripView, host = pane.view.contentHost, size = host.bounds.size
-            let look = shown.newTabLook(scale: window.backingScaleFactor, in: size)
-            try #require(look.row > 0 && look.row < size.height, "setup: the New Tab page shows no omnibar row (row \(look.row) in \(size))")
-            let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * look.scale), pixelsHigh: Int((size.height - look.row) * look.scale),
-                                                    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-            rep.size = NSSize(width: size.width, height: size.height - look.row)
-            let picture = NSImage(size: rep.size)
-            picture.addRepresentation(rep)
-            Self.dropNewTabPictures()
             let frames = AgentPaneNewTabFrame.shared, appearance = pane.view.launchImageAppearance
+            let look = frames.look(in: host, size: size, row: shown.newTabRow(in: size))
+            try #require(look.row > 0 && look.row < size.height, "setup: the New Tab page shows no omnibar row (row \(look.row) in \(size))")
+            let picture = try Self.newTabPicture(size, look)
+            Self.dropNewTabPictures()
             frames.store(picture, size: size, appearance: appearance, generation: frames.generation, theme: look.theme)
             try #require(frames.image(size: size, appearance: appearance, look: look) === picture, "setup: the store does not give the picture for this pane's look")
             let had = Set(pane.stripModel.tabs.map(\.id.rawValue))
-            NewTabPage.open(in: pane, seed: nil)
+            try Self.cmdT(services, pane)
             await Self.frame(services)
             try #require(frames.image(size: size, appearance: appearance, look: look) === picture, "setup: a content change dropped the picture before the frame")
             let new = pane.currentTabKey.flatMap { had.contains($0) ? nil : $0 }
@@ -197,6 +219,41 @@ struct NewTabPageAtItsFrameTests {
                     "the picture does not show under the omnibar row: \(String(describing: image?.frame)) in \(host.bounds), row \(look.row)")
             let cells = strip.presentedTabIDs.map(\.rawValue).filter { !had.contains($0) }
             #expect(cells.count == 1 && cells == [new].compactMap { $0 }, "the strip shows new cells \(cells) in the switch's frame, not the new tab's one cell")
+        }
+    }
+
+    /// A cold Cmd-T in a workspace with its own theme, other than its window's. The picture's key was the theme of the
+    /// new page itself, which is not in its pane yet at the lookup: it read the app's theme, not the workspace's, so a
+    /// picture taken in that workspace was never found (and one of the default theme would have shown there). The key
+    /// is now the theme of the pane that shows the page: the picture of this workspace's look shows in the switch's frame.
+    @Test func aColdNewTabInAThemedWorkspaceFindsThePictureOfThatWorkspacesTheme() async throws {
+        try await Self.withAnEmptyPool("cn-page-at-frame-themed") { services, window, pane, _ in
+            try Self.cmdT(services, pane) // a New Tab page in this pane, its omnibar row on: the look of the next one
+            await Self.frame(services)
+            let shown = try #require(pane.view.content as? AgentPaneView, "setup: the pane shows no New Tab page")
+            let workspace = try #require(services.windows.active?.workspaceContent, "setup: the window shows no workspace")
+            let frames = AgentPaneNewTabFrame.shared, host = pane.view.contentHost, size = host.bounds.size
+            let windowTheme = frames.theme(in: try #require(window.contentView, "setup: the window has no content view"))
+            let input = ThemeInput(background: ThemeRGB(hex: 0x3A1D2B), foreground: ThemeRGB(hex: 0xFFE6F0), palette: ThemeInput.ghosttyDefault.palette)
+            workspace.themeScope.setOverride(ThemeSpec("New Tab picture workspace"), input: input, animated: false)
+            defer { workspace.themeScope.setOverride(nil, input: nil, animated: false) }
+            let paneTheme = frames.theme(in: host)
+            try #require(paneTheme != nil && paneTheme != windowTheme, "setup: the workspace draws with its window's theme (\(paneTheme ?? "none"))")
+            let look = frames.look(in: host, size: size, row: shown.newTabRow(in: size))
+            let picture = try Self.newTabPicture(size, look)
+            Self.dropNewTabPictures()
+            let appearance = pane.view.launchImageAppearance
+            frames.store(picture, size: size, appearance: appearance, generation: frames.generation, theme: paneTheme)
+            var windowLook = look
+            windowLook.theme = windowTheme
+            try #require(frames.image(size: size, appearance: appearance, look: windowLook) == nil, "setup: the store gives a picture for the window's theme")
+            let had = Set(pane.stripModel.tabs.map(\.id.rawValue))
+            try Self.cmdT(services, pane)
+            await Self.frame(services)
+            let new = pane.currentTabKey.flatMap { had.contains($0) ? nil : $0 }
+            #expect(new != nil, "the pane does not show the new tab at its frame")
+            #expect(pane.view.paintHold.kept == nil, "the pane keeps the tab before the new one: the lookup did not find the picture of the workspace's theme")
+            #expect(pane.view.launchImageView?.image === picture, "the pane does not show the picture of its workspace's theme in the switch's frame")
         }
     }
 
@@ -304,15 +361,19 @@ struct NewTabPageAtItsFrameTests {
     /// Two cold Cmd-Ts in one pane, the second before the first page paints; then a Cmd-T and a switch back before its
     /// page paints. The first page's paint ended its hold, and its end synced the strip, while the second tab still
     /// waited for its frame: the strip showed the second tab's cell over the first tab's page for a frame. At each hold's
-    /// end the strip's selected cell must name the tab the pane shows, and that tab's view must show.
+    /// end the strip's selected cell must name the tab the pane shows, and that tab's view must show. The hold's clock
+    /// is the test's: its limit passes only when the test moves it. Last, the limit passes while the second tab waits for
+    /// its frame: the hold of a tab that is no longer selected keeps what shows (it revealed the first page under the
+    /// strip's cell of the second tab), and waits one more limit for the second tab's show.
     @Test func aColdNewTabsHoldEndsWithTheStripShowingItsOwnTab() async throws {
         try await Self.withAnEmptyPool("cn-page-at-frame-two-cold") { services, _, pane, _ in
             Self.dropNewTabPictures()
-            NewTabPage.open(in: pane, seed: nil)
+            pane.view.paintHold.clock = ManualClock()
+            try Self.cmdT(services, pane)
             await Self.frame(services)
             let kept = try #require(pane.view.paintHold.kept, "setup: the first cold page took no paint hold")
             let first = try #require(pane.view.content as? AgentPaneView, "setup: the pane shows no page at the first tab's frame")
-            NewTabPage.open(in: pane, seed: nil)
+            try Self.cmdT(services, pane)
             let ends = await withCheckedContinuation { (ended: CheckedContinuation<(agrees: Bool, cell: [String], shown: String?)?, Never>) in
                 if !pane.view.paintHold.afterHold(of: kept, { ended.resume(returning: Self.stripAgrees(pane)) }) { ended.resume(returning: nil) }
                 first.model.markPainted() // the first page paints while the second tab waits for its frame
@@ -322,8 +383,9 @@ struct NewTabPageAtItsFrameTests {
         }
         try await Self.withAnEmptyPool("cn-page-at-frame-switch-back") { services, _, pane, _ in
             Self.dropNewTabPictures()
+            pane.view.paintHold.clock = ManualClock()
             let back = try #require(pane.stripModel.selectedID, "setup: the pane selects no tab")
-            NewTabPage.open(in: pane, seed: nil)
+            try Self.cmdT(services, pane)
             await Self.frame(services)
             let kept = try #require(pane.view.paintHold.kept, "setup: the cold page took no paint hold")
             let ends = await withCheckedContinuation { (ended: CheckedContinuation<(agrees: Bool, cell: [String], shown: String?)?, Never>) in
@@ -332,6 +394,30 @@ struct NewTabPageAtItsFrameTests {
             }
             let end = try #require(ends, "the hold ended before the row could wait for its end")
             #expect(end.agrees && end.shown == back.rawValue, "the switch back ended the hold with the strip's selected cell \(end.cell) while the pane shows \(end.shown ?? "none")")
+        }
+        try await Self.withAnEmptyPool("cn-page-at-frame-limit-elsewhere") { services, _, pane, _ in
+            Self.dropNewTabPictures()
+            let clock = ManualClock()
+            pane.view.paintHold.clock = clock
+            try Self.cmdT(services, pane)
+            await Self.frame(services)
+            let kept = try #require(pane.view.paintHold.kept, "setup: the first cold page took no paint hold")
+            let first = try #require(pane.view.content as? AgentPaneView, "setup: the pane shows no page at the first tab's frame")
+            try await clock.waitForSleeper()
+            try Self.cmdT(services, pane) // the second tab is the selection; its show waits for its frame
+            // A picture of the first page's look comes meanwhile: at the limit that page could stand in with it and show.
+            let frames = AgentPaneNewTabFrame.shared, host = pane.view.contentHost, size = host.bounds.size
+            let look = frames.look(in: host, size: size, row: first.newTabRow(in: size))
+            frames.store(try Self.newTabPicture(size, look), size: size, appearance: pane.view.launchImageAppearance, generation: frames.generation, theme: look.theme)
+            var ends: [(agrees: Bool, cell: [String], shown: String?)] = []
+            try #require(pane.view.paintHold.afterHold(of: kept) { ends.append(Self.stripAgrees(pane)) }, "setup: the hold ended at the second key")
+            clock.advance(by: PanePaintHold.limit)
+            // The hold waits one more limit (a new sleeper on its clock); one that ended at the limit, its page over its
+            // picture, has none.
+            try await clock.waitForSleeper()
+            #expect(ends.isEmpty, "at its limit the hold of a tab that is no longer selected ended: the strip showed \(ends.first?.cell ?? []) while the pane showed \(ends.first?.shown ?? "none")")
+            await Self.frame(services)
+            #expect(ends.allSatisfy(\.agrees), "a hold ended with the strip's selected cell \(ends.map(\.cell)) while the pane shows \(ends.map { $0.shown ?? "none" })")
         }
     }
 
