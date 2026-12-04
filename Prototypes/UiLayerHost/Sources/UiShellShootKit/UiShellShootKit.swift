@@ -411,7 +411,10 @@ public enum UiShellShooter {
         return shot
     }
 
-    /// Draws `window`'s content view into a PNG at `path`, at the window's backing scale.
+    /// Draws `window`'s content view into a PNG at `path`, at the window's backing scale, over the window's
+    /// background in the view's appearance: `cacheDisplay` leaves what no view fills transparent (a menu's material,
+    /// a window's vibrancy), so a light shot's dark text and a dark shot's white text would sit on whatever the
+    /// viewer's page is (cmux#71776's menu bar shots read as dark-on-dark). Every shot is opaque.
     public static func snapshot(_ window: NSWindow, to path: URL) throws {
         guard let view = window.contentView else { throw UiShellShootError.noContentView }
         view.layoutSubtreeIfNeeded()
@@ -421,8 +424,32 @@ public enum UiShellShooter {
             throw UiShellShootError.noBitmap
         }
         view.cacheDisplay(in: rect, to: bitmap)
-        guard let data = bitmap.representation(using: .png, properties: [:]) else { throw UiShellShootError.noBitmap }
+        let opaque = try opaqueCopy(of: bitmap, backdrop: window.backgroundColor ?? .windowBackgroundColor,
+                                    appearance: view.effectiveAppearance)
+        guard let data = opaque.representation(using: .png, properties: [:]) else { throw UiShellShootError.noBitmap }
         try data.write(to: path, options: .atomic)
+    }
+
+    /// `bitmap` drawn over `backdrop` resolved in `appearance`: every pixel's alpha is 1.
+    public static func opaqueCopy(of bitmap: NSBitmapImageRep, backdrop: NSColor,
+                                  appearance: NSAppearance) throws -> NSBitmapImageRep {
+        guard let out = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: bitmap.pixelsWide,
+                                         pixelsHigh: bitmap.pixelsHigh, bitsPerSample: 8, samplesPerPixel: 4,
+                                         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: out) else { throw UiShellShootError.noBitmap }
+        out.size = bitmap.size
+        let bounds = NSRect(origin: .zero, size: bitmap.size)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
+        appearance.performAsCurrentDrawingAppearance {
+            backdrop.usingColorSpace(.deviceRGB)?.withAlphaComponent(1).setFill()
+            bounds.fill(using: .copy)
+        }
+        bitmap.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+        context.flushGraphics()
+        return out
     }
 
     private static func milliseconds(since start: ContinuousClock.Instant) -> Double {
