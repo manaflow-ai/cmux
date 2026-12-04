@@ -9,10 +9,10 @@ name: cmux-next degenerate lab build seed
 # cold release build at two cargo jobs; eight SIGKILLs the cell's 32 GB VM (50 GB of rustc), so more jobs is no fix.
 #
 # Cost: a run only on a feat-cmux-next push that changes the cache key's inputs (Cargo.lock, the toolchain, the cargo
-# config) or this seed, and then at most one seed build per 12 h window (`due`, an Actions-cache marker on a pool
-# slot): about 30 min each, so at most ~60 runner-min a day. Between seeds a lab run restores the newest entry, and
-# cargo rebuilds only the dependencies a newer Cargo.lock changed. Only a feat-cmux-next push writes it (the
-# next-cache-writer environment holds the R2 credentials); the lab's runs read the public URL.
+# config), this seed or the scripts it runs, and then at most one seed build per 12 h window (`due`, an Actions-cache
+# marker on a pool slot): about 30 min each, so at most ~60 runner-min a day. Between seeds a lab run restores the
+# newest entry, and cargo rebuilds only the dependencies a newer Cargo.lock changed. Only a feat-cmux-next push writes
+# it (the next-cache-writer environment holds the R2 credentials); the lab's runs read the public URL.
 
 on:
   push:
@@ -24,6 +24,8 @@ on:
       - .cargo/config.toml
       - scripts/cmux-next/degenerate-lab/lab.py
       - .github/actions/cargo-build-r2/action.yml
+      - .github/actions/setup-cmux-tui-rust/action.yml
+      - scripts/ci/cargo_target_strip.py
       - .github/workflows/cmux-next-degenerate-lab-seed.yml
 
 permissions: {}
@@ -35,6 +37,8 @@ concurrency:
 env:
   SEED_WINDOW_HOURS: "12"
   CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   due:

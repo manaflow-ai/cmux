@@ -140,6 +140,10 @@
       "fallback": "another runner pool",
       "after_minutes": 5
     },
+    "CI_OVERFLOW_LINUX": {
+      "fallback": "unset by default, so pr-pipeline.yml's linux job runs on the cmux-linux literal",
+      "after_minutes": 5
+    },
     "CI_CONTROL_RUNNER": {
       "fallback": "another runner pool",
       "after_minutes": 30
@@ -502,6 +506,12 @@
       "after_minutes": 25,
       "served_by": "Kept in the maintainers' notes.",
       "note": "Kept in the maintainers' notes."
+    },
+    "cmux-lawrence-2": {
+      "fallback": "no publication: runner-preflight skips the macOS matrix job when the census says its host is offline",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "A gate, not a build: no other host may stand in. Why: docs/ci/nightly-workflow-notes/2026-12-03-macos-matrix-nightly.md"
     }
   },
   "nightly_job_outputs": {

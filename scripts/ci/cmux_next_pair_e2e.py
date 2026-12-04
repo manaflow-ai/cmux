@@ -530,9 +530,6 @@ def main():
     # The screens leg (the commit's Pair-E2E-Screens: 1 trailer, ask-02dd2cc9ee): with the Mac linked, Home, Workspaces,
     # the terminal, Chief and Chief's settings, each screenshotted, and none may say the Mac is offline.
     ap.add_argument("--screens", action="store_true")
-    ap.add_argument("--flaps", type=flap_spec, default=None,
-                    help="flip the link through a pf anchor (ask-7a463b923d): N flips, or "
-                         "duration:S,every:A-B (flips for S s, each block and each gap A..B s, jittered)")
     # The web pane leg (cmux-next-ios-sim.sh pair-e2e's webpane word): only that leg after pairing.
     ap.add_argument("--web-pane", action="store_true")
     # The always-on pair (scripts/ios-live pairs): pair, write STATE (JSON: the Mac app's pid, socket, tag and
@@ -702,7 +699,6 @@ def main():
         ask_ok = restart_ok = uploaded = live_ok = reconnect_ok = flaps_ok = True
         signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit(0)))
     screens_ok = not a.screens
-    flaps_ok = not a.flaps
     keychain = RigKeychain(a.mac_app)
     try:
         note(f"- Keychain: {keychain.start()}")
@@ -2049,12 +2045,22 @@ def forget_tag(app):
         _forget_tag_files(app, bundle, tag, ls_env)
 
 
+def _reload_log_path(tag):
+    """reload.sh's log for TAG, as scripts/lib/reload-log-path.sh names it (a folder of this account's own). The
+    helper only prints a path (id, tr, sed), so it takes no time limit."""
+    try:
+        return subprocess.run([os.path.join(ROOT, "scripts/lib/reload-log-path.sh"), tag], capture_output=True,
+                              text=True, check=True, stdin=subprocess.DEVNULL).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""  # nothing to remove: the folder is this run's account's, and the next reload empties the log
+
+
 def _forget_tag_files(app, bundle, tag, ls_env):
     """forget_tag's files, folders and defaults domain (see there)."""
     slug = re.sub(r"[^a-z0-9]+", "-", bundle[len("com.cmuxterm.app.debug."):].lower()).strip("-")
     safe = re.sub(r"[^A-Za-z0-9.-]", "_", bundle)  # CrashReportWriter.safe
     homes = {os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir}
-    dirs, files = [], [f"/tmp/cmux-reload-{tag}.log", f"/tmp/cmux-debug-{tag}.sock", f"/tmp/cmux-debug-{tag}.log",
+    dirs, files = [], [_reload_log_path(tag), f"/tmp/cmux-debug-{tag}.sock", f"/tmp/cmux-debug-{tag}.log",
                        f"/tmp/cmux-next-irx-journal-{tag}.jsonl", f"/tmp/cmux-dev-{slug}-last-socket-path"]
     sock = ls_env.get("CMUX_SOCKET_PATH", "")
     if tag in os.path.basename(sock):

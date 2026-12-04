@@ -157,7 +157,7 @@ public struct MobileHostMacIdentityStore: Sendable {
     /// This DEV build's copy of its Keychain key, nil when there is none (or it is not a DEV build).
     private func keychainCopy() -> MobileHostMacIdentity? {
         guard let keychainCopyFile else { return nil }
-        return (try? Data(contentsOf: keychainCopyFile)).flatMap(MobileHostMacIdentity.restore)
+        return (try? Data(blockingContentsOf: keychainCopyFile)).flatMap(MobileHostMacIdentity.restore)
     }
 
     /// Writes the copy when it is missing or holds another key (a DEV build only).
@@ -222,9 +222,9 @@ public struct MobileHostMacIdentityStore: Sendable {
 
     private func writeSecret(_ privateKey: Data, to file: URL) throws {
         let directory = file.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+        try FileManager.checked.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        try privateKey.write(to: file, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        try privateKey.blockingWrite(to: file, options: .atomic)
+        try FileManager.checked.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
 }

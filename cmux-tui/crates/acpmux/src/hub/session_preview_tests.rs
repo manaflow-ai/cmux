@@ -20,7 +20,21 @@ fn folded(s: &str, max: usize) -> String {
 
 #[test]
 fn short_text_reads_as_the_full_fold_did() {
-    for s in ["", " ", "a", "ab cd", "  ab \n\t cd  ", "ééé ééé", "one two three four"] {
+    for s in [
+        "",
+        " ",
+        "a",
+        "ab cd",
+        "  ab \n\t cd  ",
+        "ééé ééé",
+        "one two three four",
+        "ab  cd",
+        "ab ",
+        " ab",
+        "ab\u{a0}cd",
+        "a b c d e f g h i j k l m",
+        "éa bé cé",
+    ] {
         for max in 0..12 {
             assert_eq!(short_text(s, max), folded(s, max), "{s:?} at {max}");
         }

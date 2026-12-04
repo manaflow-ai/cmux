@@ -18,14 +18,15 @@ spec.loader.exec_module(ios_sim_udid)
 R26 = "com.apple.CoreSimulator.SimRuntime.iOS-26-5"
 R27 = "com.apple.CoreSimulator.SimRuntime.iOS-27-0"
 RUNTIMES = [{"identifier": R26, "buildversion": "23F77"}, {"identifier": R27, "buildversion": "24A434"}]
-CALLERS = [
+SHARED_PICKERS = [
     ".github/workflows/cmux-next-ios-kit.yml",
     ".github/workflows/ios-reliability-matrix.yml",
-    ".github/workflows/billing.yml",
     "scripts/ci/ios-kit-sim-mac-test.sh",
     "scripts/ci/ios_fast_verdict.sh",
-    "ci/steps.toml",
 ]
+# billing's StoreKit slot makes its own iPhone each run instead (BillingStepTest).
+BILLING = ".github/workflows/billing.yml"
+CALLERS = [*SHARED_PICKERS, BILLING, "ci/steps.toml"]
 
 
 def phone(name: str, udid: str) -> dict:
@@ -66,8 +67,27 @@ class CallersTest(unittest.TestCase):
             self.assertNotIn("iOS 26 iPhone", text, rel)
 
     def test_the_pickers_call_the_shared_script(self) -> None:
-        for rel in CALLERS[:5]:
+        for rel in SHARED_PICKERS:
             self.assertIn("ios_sim_udid.py", (ROOT / rel).read_text(), rel)
+
+
+class BillingStepTest(unittest.TestCase):
+    """StoreKit Testing keeps its transactions per simulator: on a reused host iPhone 3 of 10 StoreKit cases
+    failed (run 46621826022, 2026-12-01), so billing's slot makes a fresh iPhone on the pinned-else-newest
+    runtime and never takes the host's."""
+
+    def step(self) -> str:
+        text = (ROOT / BILLING).read_text()
+        start = text.index("- name: StoreKit Testing (iOS simulator)")
+        return text[start:text.index("\n      - name:", start + 1)]
+
+    def test_the_storekit_step_makes_its_own_iphone(self) -> None:
+        step = self.step()
+        self.assertNotIn("ios_sim_udid.py 2>", step)
+        self.assertNotIn('udid="$(python3 -I scripts/ci/ios_sim_udid.py', step)
+        self.assertIn("scripts/ci/ios_sim_runtime.py --prefer-pin", step)
+        self.assertIn('udid="$(xcrun simctl create "billing-storekit-', step)
+        self.assertIn("simctl delete \"$udid\"", step)
 
 
 if __name__ == "__main__":

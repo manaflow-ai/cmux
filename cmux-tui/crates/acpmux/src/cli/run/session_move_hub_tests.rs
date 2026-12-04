@@ -181,6 +181,7 @@ async fn the_freeze_rereads_only_a_checkouts_branch_and_changes() {
 
 /// A fake daemon on `socket`: it answers `initialize`, then every other request with `answer`,
 /// or closes the connection when that is `None` (a daemon restarting under the move).
+#[cfg(unix)] // a unix socket daemon; Windows dials a named pipe
 fn fake_daemon(socket: &Path, answer: fn(&str) -> Option<Value>) -> tokio::task::JoinHandle<()> {
     use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
     let listener = tokio::net::UnixListener::bind(socket).unwrap();
@@ -207,6 +208,7 @@ fn fake_daemon(socket: &Path, answer: fn(&str) -> Option<Value>) -> tokio::task:
 /// (an update) and every chat after was cut on the dead connection. A move whose daemon goes
 /// away is sent once more on the next daemon, which the rest of the drain then uses; a move the
 /// daemon refuses for any other reason is not sent again.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_move_cut_by_a_daemon_restart_is_sent_again_on_the_next_daemon() {
     let dir = tempfile::tempdir().unwrap();
@@ -236,6 +238,7 @@ async fn a_move_cut_by_a_daemon_restart_is_sent_again_on_the_next_daemon() {
 
 /// A daemon that answers each method with `answer(method)` (a result, or an error object under
 /// `"error"`), and notes every method it was asked.
+#[cfg(unix)] // a unix socket daemon, as fake_daemon
 fn answering_daemon(
     socket: &Path,
     answer: fn(&str) -> Value,
@@ -272,6 +275,7 @@ fn answering_daemon(
 /// first step was a whole `_acpmux/status` (host pressure over every live chat, each reading in
 /// a 1 s budget) only to read a capability. The stage ask is the one request now, its steps
 /// carried to the receipt; a daemon that cannot stage refuses it and the move goes whole.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_hub_precopy_asks_only_the_stage_and_keeps_its_steps() {
     let dir = tempfile::tempdir().unwrap();

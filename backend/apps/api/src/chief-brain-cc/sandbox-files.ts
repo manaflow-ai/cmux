@@ -27,7 +27,7 @@ type Reply = { status: number; json: unknown; message: string | null; data?: str
 const ok = (r: Reply) => r.status >= 200 && r.status < 300
 const op = async (b: ChiefBrainDO, method: string, ...args: Array<unknown>): Promise<Reply> => {
   try {
-    return (await providerCall(b.doEnv, { kind: "chiefVm", method: method as never, args })) as Reply
+    return (await providerCall(b.doEnv, { kind: "chiefVm", method, args })) as Reply
   } catch (e) {
     throw new CcError(e instanceof Error ? e.message : `${method}: failed`)
   }
