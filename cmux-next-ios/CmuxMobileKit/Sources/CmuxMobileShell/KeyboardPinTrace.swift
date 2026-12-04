@@ -51,6 +51,13 @@ final class KeyboardPinTrace: NSObject {
     /// `breaks` counts frames where the composer moved and the content did
     /// not move with it (`ChatBottomPin`, ChatBottomPinUITests).
     private var pin = ChatBottomPinMeter()
+    /// The newest row on screen against its page while a chat opens: `moves` counts frames where
+    /// it moved with nothing the reader did moving it (`ChatOpenStillMeter`, ChatOpenStillUITests).
+    private var opening = ChatOpenStillMeter()
+    /// The transcript the last frame measured, the keyboard's top and the composer's top then.
+    private var shownTranscript: ObjectIdentifier?
+    private var lastKeyboardTop: CGFloat?
+    private var lastComposerTop: CGFloat?
 
     private override init() {
         let url = Self.traceURL
@@ -98,6 +105,10 @@ final class KeyboardPinTrace: NSObject {
                                       end.minX, end.minY, end.width, end.height, duration, curve, local ? 1 : 0, inherited) + place)
                 }
             }
+        }
+        ChatMotionLog.sink = { [weak self] line in
+            guard let self else { return }
+            self.write(String(format: "t=%.4f ev=chat ", CACurrentMediaTime() - self.start) + line)
         }
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link.add(to: .main, forMode: .common)
@@ -154,7 +165,9 @@ final class KeyboardPinTrace: NSObject {
             parts.append("field=-")
         }
         // ChatBottomPin: the composer's top edge and the content's y at it, as drawn.
-        if let found = Self.pinSource(in: window), let composerTop = found.source.chatPinComposerTop(in: window) {
+        let found = Self.pinSource(in: window)
+        let composerTop = found.flatMap { $0.source.chatPinComposerTop(in: window) }
+        if let found, let composerTop {
             let transcript = found.transcript
             let frame = MobileKeyboardProbe().onScreen(transcript, in: window)
             let offset = (transcript.layer.presentation() ?? transcript.layer).bounds.minY
@@ -164,12 +177,46 @@ final class KeyboardPinTrace: NSObject {
         } else {
             parts.append("ct=-")
         }
+        // ChatOpenStillMeter: the newest row drawn, in its page's own coordinates, while a chat opens.
+        let keyboardTop = Self.keyboardRect(in: window)?.minY ?? window.bounds.maxY
+        if let found {
+            let transcript = found.transcript
+            let id = ObjectIdentifier(transcript)
+            if shownTranscript != id {
+                shownTranscript = id
+                opening.open(at: CACurrentMediaTime() - start)
+                write(String(format: "t=%.4f ev=open transcript=%@", CACurrentMediaTime() - start,
+                             String(describing: type(of: transcript))))
+            }
+            let reading = Self.newestRow(of: transcript, page: found.page, in: window)
+            let keyboardStill = lastKeyboardTop.map { abs($0 - keyboardTop) <= 0.5 } ?? true
+            // A composer that appears or goes moves nothing; one that moves carries the transcript.
+            var composerStill = true
+            if let was = lastComposerTop, let now = composerTop { composerStill = abs(was - now) <= 0.5 }
+            let still = keyboardStill && composerStill && !transcript.isTracking && !transcript.isDecelerating
+            opening.add(time: CACurrentMediaTime() - start, row: reading?.row, y: reading?.y, still: still)
+            let layer = transcript.layer
+            let model = layer.bounds
+            let drawn = (layer.presentation() ?? layer).bounds
+            parts.append(String(format: "ri=%d ry=%.2f pgy=%.2f pgs=%.4f moff=%.2f bh=%.2f mbh=%.2f cs=%.2f still=%d",
+                                reading?.row ?? -1, reading?.y ?? -1, reading?.pageTop ?? -1, reading?.scale ?? -1,
+                                model.minY, drawn.height, model.height, transcript.contentSize.height, still ? 1 : 0))
+            parts.append("anim=" + Self.animationKeys(transcript: transcript, page: found.page, cell: reading?.cell))
+        } else if shownTranscript != nil {
+            shownTranscript = nil
+            opening.close()
+        }
+        lastKeyboardTop = keyboardTop
+        lastComposerTop = composerTop
         let line = parts.joined(separator: " ")
         let summary = [
             "fj=\(fieldSteps.jumps)",
             String(format: "fjmax=%.1f", fieldSteps.largestJump),
             "pb=\(pin.breaks)", "pbf=\(pin.frames)",
             String(format: "pbmax=%.2f pbdrift=%.2f", pin.largest, pin.drift),
+            "os=\(opening.opens)", "osf=\(opening.frames)", "osm=\(opening.moves)",
+            String(format: "osmax=%.2f ostravel=%.2f", opening.largest, opening.travel),
+            "oslog=" + (opening.log.isEmpty ? "-" : opening.log.joined(separator: ",")),
             "demo=\(demo)",
             "file=" + Self.traceURL.path.replacingOccurrences(of: " ", with: "%20"),
             "fjlog=" + (fieldSteps.log.isEmpty ? "-" : fieldSteps.log.joined(separator: ",")),
@@ -222,8 +269,8 @@ final class KeyboardPinTrace: NSObject {
     /// The chat surface on screen (`ChatBottomPinSource`): the one whose
     /// transcript shows the most of itself in the window (a workspace's tab
     /// pages keep their neighbours laid out beside the one shown).
-    static func pinSource(in window: UIWindow) -> (source: any ChatBottomPinSource, transcript: UIScrollView)? {
-        var best: (source: any ChatBottomPinSource, transcript: UIScrollView)?
+    static func pinSource(in window: UIWindow) -> (source: any ChatBottomPinSource, transcript: UIScrollView, page: UIView)? {
+        var best: (source: any ChatBottomPinSource, transcript: UIScrollView, page: UIView)?
         var bestArea: CGFloat = 0
         func walk(_ view: UIView) {
             guard !view.isHidden, view.alpha > 0.01 else { return }
@@ -232,7 +279,7 @@ final class KeyboardPinTrace: NSObject {
                 let visible = MobileKeyboardProbe().onScreen(transcript, in: window).intersection(window.bounds)
                 let area = visible.isNull ? 0 : visible.width * visible.height
                 if area > bestArea {
-                    best = (source, transcript)
+                    best = (source, transcript, view)
                     bestArea = area
                 }
             }
@@ -240,6 +287,55 @@ final class KeyboardPinTrace: NSObject {
         }
         walk(window)
         return best
+    }
+
+    /// The newest row drawn in a transcript (the lowest visible cell of a collection view, else the
+    /// lowest subview of the scroll view's content): its index, and its top in the page's own
+    /// coordinates as drawn this frame (`page` scaled or moved by a transition is measured in its
+    /// own points).
+    static func newestRow(of transcript: UIScrollView, page: UIView, in window: UIWindow)
+        -> (row: Int, y: CGFloat, pageTop: CGFloat, scale: CGFloat, cell: UIView)? {
+        let probe = MobileKeyboardProbe()
+        var newest: (row: Int, view: UIView)?
+        if let list = transcript as? UICollectionView {
+            for cell in list.visibleCells where !cell.isHidden {
+                guard let path = list.indexPath(for: cell) else { continue }
+                let row = path.section * 100_000 + path.item
+                if newest.map({ row > $0.row }) ?? true { newest = (row, cell) }
+            }
+        } else {
+            for (index, sub) in transcript.subviews.enumerated() where !sub.isHidden && sub.bounds.height > 1 {
+                if newest.map({ sub.frame.maxY > $0.view.frame.maxY }) ?? true { newest = (index, sub) }
+            }
+        }
+        guard let newest, page.bounds.height > 0 else { return nil }
+        let pageRect = probe.onScreen(page, in: window)
+        let scale = pageRect.height / page.bounds.height
+        guard scale > 0.01 else { return nil }
+        let rowTop = probe.onScreen(newest.view, in: window).minY
+        return (newest.row, (rowTop - pageRect.minY) / scale, pageRect.minY, scale, newest.view)
+    }
+
+    /// The animations attached this frame to the transcript, its page and the newest row, and to the
+    /// transcript's ancestors up to the page: `transcript:bounds,position|page:...` (`-` when none).
+    static func animationKeys(transcript: UIScrollView, page: UIView, cell: UIView?) -> String {
+        func keys(_ view: UIView) -> String? {
+            let keys = view.layer.animationKeys() ?? []
+            return keys.isEmpty ? nil : keys.joined(separator: ",")
+        }
+        var found: [String] = []
+        if let k = keys(transcript) { found.append("t:" + k) }
+        if let cell, let k = keys(cell) { found.append("r:" + k) }
+        var view = transcript.superview
+        var depth = 0
+        while let current = view, depth < 12 {
+            if let k = keys(current) { found.append("a\(depth):" + k) }
+            if current === page { break }
+            view = current.superview
+            depth += 1
+        }
+        if let k = keys(page), !found.contains(where: { $0.hasSuffix(k) }) { found.append("p:" + k) }
+        return found.isEmpty ? "-" : found.joined(separator: "|").replacingOccurrences(of: " ", with: "_")
     }
 
     /// The tallest scroll view (not a text view) under the field's column.

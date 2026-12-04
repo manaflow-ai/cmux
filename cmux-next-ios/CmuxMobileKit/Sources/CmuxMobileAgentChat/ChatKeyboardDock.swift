@@ -395,6 +395,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        #if DEBUG
+        if view.bounds.size != lastLaidOutSize {
+            noteMotion("bounds", detail: String(format: "%.1fx%.1f->%.1fx%.1f", lastLaidOutSize.width, lastLaidOutSize.height,
+                                                view.bounds.width, view.bounds.height))
+            lastLaidOutSize = view.bounds.size
+        }
+        #endif
         list.boundsMayHaveChanged()
         if let pin = keyboardPin, !Self.layoutGuideStalls, pin.isActive != keyboardPinApplies {
             pin.isActive = keyboardPinApplies
@@ -518,6 +525,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             scrollView.contentInset = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
             scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(top: headerBottom, left: 0, bottom: bottom, right: 0)
         }
+        #if DEBUG
+        if old.top != top || old.bottom != bottom { noteMotion("insets", detail: String(format: "top=%.1f->%.1f bottom=%.1f->%.1f", old.top, top, old.bottom, bottom)) }
+        let offsetBefore = scrollView.contentOffset.y
+        defer { if scrollView.contentOffset.y != offsetBefore { noteMotion("offset", detail: String(format: "%.2f->%.2f", offsetBefore, scrollView.contentOffset.y)) } }
+        #endif
         guard !scrollView.isTracking else { return }
         if !positionedInitially, contentHeight > 0 || surfaceIsEmpty {
             positionedInitially = true
@@ -558,6 +570,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private func transcriptLaidOut() {
         let height = list.layout.contentHeight
         guard abs(height - contentHeight) > 0.25 else { return }
+        #if DEBUG
+        noteMotion("content", detail: String(format: "%.1f->%.1f", contentHeight, height))
+        #endif
         contentHeight = height
         // While a disclosure is held, the offset may glide into range on the disclosure's
         // spring (`holdFoldLine`), so that pass is not inside performWithoutAnimation.
@@ -677,6 +692,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if let maxY = surface.stackMaxY, !surface.composerFocused, isDrawnAtOwnSize {
             let rest = view.convert(CGPoint(x: 0, y: maxY), from: nil).y
             if externalRest != rest {
+                #if DEBUG
+                noteMotion("rest", detail: String(format: "%.1f->%.1f", externalRest ?? -1, rest))
+                #endif
                 externalRest = rest
                 externalRestBottom?.constant = rest
                 externalRestBottomMax?.constant = rest
@@ -705,6 +723,19 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             }
         }
     }
+
+    #if DEBUG
+    private var lastLaidOutSize = CGSize.zero
+
+    /// `ChatMotionLog`: what moved the transcript, with the animation it ran in (`inh`, the
+    /// inherited duration; 0 outside one) and the state the next frame is drawn from.
+    private func noteMotion(_ what: String, detail: String) {
+        ChatMotionLog.note(String(format: "agent %@ %@ inh=%.3f anim=%d h=%.1f ch=%.1f moff=%.2f ib=%.1f follow=%d placed=%d",
+                                  what, detail, UIView.inheritedAnimationDuration, UIView.areAnimationsEnabled ? 1 : 0,
+                                  view.bounds.height, contentHeight, scrollView.contentOffset.y, scrollView.contentInset.bottom,
+                                  surface.following ? 1 : 0, positionedInitially ? 1 : 0))
+    }
+    #endif
 
     // MARK: Keyboard
 
