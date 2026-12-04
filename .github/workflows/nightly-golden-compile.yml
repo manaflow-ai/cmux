@@ -18,7 +18,7 @@ name: nightly golden compile
 # by the push after it, and the promote takes the newest commit that has its own green status).
 on:
   push:
-    branches: [feat-cmux-next, lane/nightly-golden]
+    branches: [feat-cmux-next]
   workflow_dispatch:
     inputs:
       sha:
