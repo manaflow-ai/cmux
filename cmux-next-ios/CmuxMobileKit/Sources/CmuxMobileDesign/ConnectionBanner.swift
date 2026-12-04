@@ -139,7 +139,7 @@ public struct ConnectionBanner: View {
 
     @ViewBuilder private var leading: some View {
         if state.showsSpinner {
-            CmuxSpinner().controlSize(.small)
+            CmuxSpinner(role: .connecting).controlSize(.small)
         } else if let symbol = state.symbol {
             Image(systemName: symbol)
         }

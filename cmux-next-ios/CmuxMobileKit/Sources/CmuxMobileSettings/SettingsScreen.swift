@@ -46,6 +46,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     @Environment(\.scenePhase) private var scenePhase
     // The v1-hidden features' developer switches (UnfinishedFeature): read so a flip redraws the rows.
     @AppStorage(UnfinishedFeature.chiefCalls.switchKey) private var chiefCallsSwitch = ""
+    @AppStorage(UnfinishedFeature.voice.switchKey) private var voiceSwitch = ""
     @AppStorage(UnfinishedFeature.matchMacTheme.switchKey) private var matchMacThemeSwitch = ""
     @AppStorage(UnfinishedFeature.longPressMenus.switchKey) private var longPressMenusSwitch = ""
 
@@ -275,8 +276,11 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         .cmuxMobileNeutralControlTint()
     }
 
-    /// Settings > Chief Calls (UnfinishedFeature.chiefCalls, hidden for v1).
-    private var showsChiefCalls: Bool { UnfinishedFeature.chiefCalls.isEnabled(stored: chiefCallsSwitch) }
+    /// Settings > Chief Calls, the OpenAI key page of calls and voice mode: while either shows
+    /// (UnfinishedFeature.chiefCalls and .voice, both hidden for v1).
+    private var showsChiefCalls: Bool { showsCalls || UnfinishedFeature.voice.isEnabled(stored: voiceSwitch) }
+    /// Its Call Chief button only while calls show.
+    private var showsCalls: Bool { UnfinishedFeature.chiefCalls.isEnabled(stored: chiefCallsSwitch) }
     /// Appearance > Match Mac theme (UnfinishedFeature.matchMacTheme, hidden for v1).
     private var showsMatchMacTheme: Bool { UnfinishedFeature.matchMacTheme.isEnabled(stored: matchMacThemeSwitch) }
     /// Settings > Long-Press Menus (UnfinishedFeature.longPressMenus, hidden for v1).
@@ -338,7 +342,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         case .notifications: NotificationsPage(settings: settings, macs: store.notificationMacs,
                                                        permission: notificationPermission)
         case .acknowledgements: AcknowledgementsPage()
-        case .chiefCalls: ChiefCallsPage(keys: callKeys, preferences: callPreferences, callChief: callChief)
+        case .chiefCalls: ChiefCallsPage(keys: callKeys, preferences: callPreferences, callChief: showsCalls ? callChief : nil)
         case .screenSharing:
             if let screenSharing { ScreenSharingPage(service: screenSharing) }
         case .cloudMachines:
@@ -403,7 +407,7 @@ public enum SettingsRoute: Hashable, Sendable {
         // Screen Sharing's page only while the feature shows (UnfinishedFeature, hidden for v1).
         if route == .screenSharing, !UnfinishedFeature.screenSharing.isEnabled() { return nil }
         // The other v1-hidden pages the same way.
-        if route == .chiefCalls, !UnfinishedFeature.chiefCalls.isEnabled() { return nil }
+        if route == .chiefCalls, !UnfinishedFeature.chiefCalls.isEnabled(), !UnfinishedFeature.voice.isEnabled() { return nil }
         if route == .longPressMenus, !UnfinishedFeature.longPressMenus.isEnabled() { return nil }
         // No Cloud on the iPhone for now (CloudGate).
         if route == .cloudMachines || route == .automations, !CloudGate.enabled { return nil }
