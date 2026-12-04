@@ -40,12 +40,6 @@ pub enum BgCmd {
         /// Include tasks started by other subagents or the lead.
         #[arg(long)]
         all: bool,
-        /// Only tasks still running (the daemon leaves the ended ones out).
-        #[arg(long)]
-        running: bool,
-        /// Only this task (repeat for more), whatever its state.
-        #[arg(long = "id", value_name = "ID")]
-        ids: Vec<String>,
     },
 }
 
@@ -86,27 +80,6 @@ fn shell_quote(word: &str) -> String {
     }
 }
 
-/// A daemon from before `running`/`ids` answers every task: keep only what was asked, so the
-/// command means the same on either.
-fn narrow_old_reply(params: &Value, reply: &mut Value) {
-    if reply.get("filteredOut").is_some() {
-        return;
-    }
-    let running = params.get("running").and_then(Value::as_bool).unwrap_or(false);
-    let ids: Option<Vec<&str>> = params
-        .get("ids")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).collect());
-    if !running && ids.is_none() {
-        return;
-    }
-    let Some(tasks) = reply.get_mut("tasks").and_then(Value::as_array_mut) else { return };
-    tasks.retain(|t| {
-        (!running || text(t, "state") == "running")
-            && ids.as_ref().is_none_or(|ids| ids.contains(&text(t, "id")))
-    });
-}
-
 pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
     let session = current_session()?;
     let caller_subagent =
@@ -137,21 +110,16 @@ pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
                 }),
             )
         }
-        BgCmd::List { all, running, ids } => (
+        BgCmd::List { all } => (
             method::MUX_BG_LIST,
             json!({
                 "sessionId": session,
                 "all": all,
-                "running": running.then_some(true),
-                "ids": (!ids.is_empty()).then_some(ids),
                 "callerSubagent": caller_subagent,
             }),
         ),
     };
-    let mut reply = client.request(method, params.clone()).await?;
-    if method == method::MUX_BG_LIST {
-        narrow_old_reply(&params, &mut reply);
-    }
+    let reply = client.request(method, params).await?;
     if json_out {
         print_json(&reply);
         return Ok(());

@@ -1,5 +1,5 @@
 //! The background-task methods (`hub/bg_tasks.rs`, docs/hibernation.md):
-//! `_acpmux/bg/start {sessionId, command, cwd?, description?, notify?}`, `_acpmux/bg/list {sessionId, running?, ids?}`,
+//! `_acpmux/bg/start {sessionId, command, cwd?, description?, notify?}`, `_acpmux/bg/list {sessionId}`,
 //! `_acpmux/bg/output {sessionId, id, fromByte?, maxBytes?}` and `_acpmux/bg/stop {sessionId, id}`.
 //! The agent's list and stop also take `callerSubagent` (set by its MCP server), and `all` or
 //! `force_other_owner`: see `handle`.
@@ -10,7 +10,7 @@
 //! `acpmux` MCP server) and the person reach a chat's tasks.
 
 use super::{Conn, str_param};
-use crate::hub::{BgListFilter, BgScope, Hub};
+use crate::hub::{BgScope, Hub};
 use crate::rpc::{RpcError, method};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -103,9 +103,7 @@ async fn handle(hub: &Arc<Hub>, conn: &Conn, m: &str, params: &Value) -> Result<
             )
             .await
         }
-        method::MUX_BG_LIST => {
-            Ok(hub.bg_list_where(&session, &scope("all")?, &list_filter(params)?))
-        }
+        method::MUX_BG_LIST => Ok(hub.bg_list_as(&session, &scope("all")?)),
         // The chat's own agent reading a task's end (`bg_output`, or `run_wait` given a task)
         // is told it (`hub::Hub::bg_output_as`); `all` reads no wider, so it takes no part.
         method::MUX_BG_OUTPUT => {
@@ -118,26 +116,6 @@ async fn handle(hub: &Arc<Hub>, conn: &Conn, m: &str, params: &Value) -> Result<
 
 /// The Claude Code subagent a call names (`callerSubagent`, `{id, type}`, plain words), which
 /// the `acpmux` MCP server sets from the call's tool use id and never takes from the agent.
-/// A list's `running: true` (only running tasks) and `ids: [...]` (only those tasks): a caller
-/// that asks after its live tasks or one task gets those, not every task the chat ever ran.
-fn list_filter(params: &Value) -> Result<BgListFilter, RpcError> {
-    let running = match params.get("running").filter(|v| !v.is_null()) {
-        None => false,
-        Some(v) => {
-            v.as_bool().ok_or_else(|| RpcError::invalid_params("running must be true or false"))?
-        }
-    };
-    let ids = match params.get("ids").filter(|v| !v.is_null()) {
-        None => None,
-        Some(v) => Some(
-            v.as_array()
-                .and_then(|a| a.iter().map(|i| i.as_str().map(str::to_owned)).collect())
-                .ok_or_else(|| RpcError::invalid_params("ids must be a list of task ids"))?,
-        ),
-    };
-    Ok(BgListFilter { running, ids })
-}
-
 fn caller_subagent(params: &Value) -> Option<Value> {
     let sub = params.get("callerSubagent")?;
     let word = |key: &str| {
