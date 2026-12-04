@@ -3,6 +3,7 @@ import CmuxMobileAuth
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileOnboarding
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 import UIKit
@@ -285,7 +286,7 @@ struct TeamPage: View {
         }
         .settingsPage(LocalizedStringKey(team.name))
         .task(id: team.id) { await loadMembers() }
-        .refreshable { await loadMembers() }
+        .cmuxRefreshable { await loadMembers() }
     }
 
     private func loadMembers() async {
