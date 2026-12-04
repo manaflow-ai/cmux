@@ -17,10 +17,6 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// Extensions the app bundle ships (`CEFBuiltInExtensions`); they do not
     /// turn on the extensions developer mode.
     var builtInExtensions: [String] = []
-    /// Unpacked extensions stay enabled without developer mode: true while
-    /// the built-in uBlock Origin loads or the person has their own unpacked
-    /// copy of it (`CEFBuiltInExtensions.Plan`).
-    var keepsUnpackedEnabled = false
     /// Extra Chromium switches for development and measurement bundles, for
     /// example `show-browser-frame-regions` or `enable-ui-devtools=9223`.
     var extraSwitches: [String] = []
@@ -223,14 +219,6 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         if !loaded.isEmpty {
             result.append("load-extension=" + loaded.joined(separator: ","))
         }
-        // Chromium records a --load-extension copy as unpacked and disables
-        // unpacked extensions while developer mode is off
-        // (DISABLE_UNSUPPORTED_DEVELOPER_EXTENSION). That policy is off while
-        // the built-in uBlock Origin loads or the person's own unpacked copy
-        // exists; with the setting off, it stays on and disables the old
-        // built-in entry Chromium keeps in the profile. The shim merges this
-        // into CEF's list.
-        if keepsUnpackedEnabled { result.append("disable-features=ExtensionDisableUnsupportedDeveloper") }
         // Chrome style opens one startup profile and makes it the global request context
         // (ChromeBrowserMainExtraPartsCef::PostProfileInit); CefSettings.cache_path does not choose
         // it. Without this switch that profile is `Default`, which no cmux tab uses, yet every regular
@@ -339,7 +327,6 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         environment: [String: String],
         processArguments: [String] = CommandLine.arguments,
         builtInExtensions: [String] = [],
-        keepsUnpackedEnabled: Bool = false,
         asyncLiveResize: Bool = true,
         initialProfileDirectory: String? = nil,
         keepsCodeSignClone: Bool = false,
@@ -378,7 +365,6 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
             useMockKeychain: dev && !realKeychain,
             loadExtensions: extensions,
             builtInExtensions: builtInExtensions,
-            keepsUnpackedEnabled: keepsUnpackedEnabled,
             extraSwitches: extra,
             asyncLiveResize: asyncLiveResize,
             noFrameRateLimit: CEFFramePacing.noFrameRateLimit.settledValue,

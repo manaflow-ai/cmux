@@ -961,6 +961,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `agents.codexPersonality` | string | `"agent"` | `agent`, `pragmatic`, `friendly`, `none` | Codex Personality. The personality new Codex chats use. Agent’s Own keeps Codex’s setting. |
 | `agents.commitAttribution` | string | `"agent"` | `agent`, `strip` | Co-Author Line on Commits and PRs. Remove leaves Claude Code’s co-author line and footer off commits and pull requests. Codex has no such setting. |
 | `agents.claudeCodeInboxRelay` | boolean | `false` |  | Add Message Relay to Claude Code. Adds a small server to Claude Code's settings so messages from other agents arrive without being held. Applies to Claude Code chats started afterwards. |
+| `agents.desktopSessions.enabled` | boolean | `true` |  | Show Desktop App Chats. Lists the chats open in the Claude and Codex desktop apps on this Mac beside your own. Each one takes messages by its own name. |
 | `agents.defaults.claude.model` | string | `""` |  | Claude Code Model for New Chats. A model id such as claude-opus-5-5. Empty starts on the last model you picked. |
 | `agents.defaults.claude.effort` | string | `"auto"` | `auto`, `low`, `medium`, `high`, `xhigh`, `max` | Claude Code Effort for New Chats. How hard a new chat thinks. Last Used keeps the last effort you picked. |
 | `agents.defaults.codex.model` | string | `""` |  | Codex Model for New Chats. A model id such as gpt-6.2-sol. Empty starts on the last model you picked. |
