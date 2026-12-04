@@ -239,7 +239,7 @@ extension CloudFrontedChats {
         if besideChat { return services.linkOpener.open(from: source, besideChat: true, kind: .browser, opening: .tool, focusing: focusing, make) }
         guard let split else { return make(source, nil) }
         let handle = source.pane.handle, daemon = source.daemon, edge: PaneEdge = split == .right ? .right : .bottom
-        // task-owner: one split move for the newly opened browser tab; ends when the daemon answers.
-        return make(source) { [weak source] surface in Task { [weak source] in guard let conn = daemon.connection else { return }; _ = try? await conn.moveTabToSplit(surface, pane: handle, edge: edge, keepFocus: false); source?.workspace?.expectFocus(on: surface, target: focusing, generation: nil) } }
+        // task-owner: one split move for the newly opened browser tab; ends when the daemon answers (a pane still opening: its daemon pane, #74465).
+        return make(source) { [weak source] surface in Task { [weak source] in guard let conn = daemon.connection, let pane = try? await daemon.store.daemonTarget(handle) else { return }; _ = try? await conn.moveTabToSplit(surface, pane: pane, edge: edge, keepFocus: false); source?.workspace?.expectFocus(on: surface, target: focusing, generation: nil) } }
     }
 }
