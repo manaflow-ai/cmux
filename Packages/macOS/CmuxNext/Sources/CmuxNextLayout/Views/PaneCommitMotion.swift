@@ -138,7 +138,7 @@ final class PaneCommitMotion {
     /// change that waits and one pane of the layout before takes the screen; an unzoom moves the pane that had the
     /// screen when it is the only change that waits and each pane that showed stays.
     func layoutWillChange(on screen: ScreenContentView, to layout: ScreenLayout, zoomed: Bool, structural: Bool, still: Bool) {
-        guard structural || screen.zoomed != zoomed, !renamesOnly(on: screen, to: layout, zoomed: zoomed) else { return }
+        guard structural || screen.zoomed != zoomed, still || !renamesOnly(on: screen, to: layout, zoomed: zoomed) else { return }
         let alone = armed == nil
         var next = armed ?? Armed(act: nil, panes: Set(screen.layout.panes), zoomed: screen.zoomed, frames: Self.shown(screen.subviews))
         let panes = Set(layout.panes)
@@ -320,7 +320,9 @@ final class PaneCommitMotion {
     /// and each ring. The motion stays as long as a change can wait (`ScreenContentView.commitBound` ticks and the tick
     /// that shows it), then its time ends it: a change whose pass never comes keeps no motion.
     func step(_ dt: Double) {
-        arrival = nil // a frame tick comes after the turn's commit: a split's spring is on screen now
+        // A frame tick comes after the turn's commit: a split's spring is on screen now. A tick inside the turn would drop
+        // the kept moves early, and a camera that starts later in that turn would leave the split on its own spring.
+        arrival = nil
         guard remaining > 0 else { return }
         // A probe's count while `debug.motion` records: one sample for each frame tick with a move in flight (the
         // layout's springs give none in a move: no pane is on one), its value the animations on the layers.

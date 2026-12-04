@@ -105,12 +105,15 @@ extension PaneCommitMotion {
     }
 
     /// `screen`'s change to `layout` only renames: the daemon's echo of a key's New Column or New Row gives the stand-in
-    /// column or row the daemon's id, and every pane stays in its slot (``ScreenLayout/keepsPaneSlots(of:)``). Nothing
-    /// moves, so a motion in flight goes on, and no act waits for a frame.
+    /// column or row the daemon's id, and every pane stays in its slot (``ScreenLayout/keepsPaneSlots(of:)``) at its
+    /// size. Nothing moves, so a motion in flight goes on, and no act waits for a frame. A rename that also changes a
+    /// size is a change of its own: the moves in flight are relative to the sizes before it.
     func renamesOnly(on screen: ScreenContentView, to layout: ScreenLayout, zoomed: Bool) -> Bool {
         guard screen.zoomed == zoomed, screen.layout != layout, screen.layout.keepsPaneSlots(of: layout) else { return false }
-        if inFlight { MotionTrace.note("layout.commit: ids renamed with each pane in its slot, the motion goes on (remaining: \(remaining))") }
-        return true
+        let change = layout.sizeChange(from: screen.layout), same = change <= ScreenLayout.sameSize
+        MotionTrace.note("layout.commit: ids renamed with each pane in its slot, sizes equal: \(same) (size change: \(change)), "
+            + (same ? "the motion goes on (remaining: \(remaining))" : "a change of its own"))
+        return same
     }
 
     /// A split's panes moved on their own spring: a camera that starts in a later pass of the same turn (the focus
