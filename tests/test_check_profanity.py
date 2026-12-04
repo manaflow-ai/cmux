@@ -185,6 +185,32 @@ class DiffAndCommitModeTests(RepoTestCase):
         self.assertEqual(run("--repo", str(self.repo), "--diff", base).returncode, 0)
         self.assertEqual(run("--repo", str(self.repo), "--jobs", "1").returncode, 0)
 
+    def test_diff_ignores_the_person_diff_config_and_reads_every_added_line(self) -> None:
+        # Review of #74444: diff.noprefix dropped every file, a `++ ` line read as a header ended a file early,
+        # and a quoted non-ASCII path was skipped.
+        base = git(self.repo, "rev-parse", "HEAD")
+        git(self.repo, "config", "diff.noprefix", "true")
+        git(self.repo, "config", "core.quotePath", "true")
+        self.commit({"a.txt": f"++ counter\n{SHT} here\n", "r\u00e9sum\u00e9 file.md": f"{MILD} there\n"}, "add")
+        result = run("--repo", str(self.repo), "--diff", base)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("a.txt:2:", result.stdout)
+        self.assertIn("r\u00e9sum\u00e9 file.md:1:", result.stdout)
+
+    def test_a_word_past_the_first_piece_of_a_long_line_counts(self) -> None:
+        result = run("--text", "-", stdin="x " * 5000 + SHT + "\n")
+        self.assertEqual(result.returncode, 1)
+
+    def test_a_malformed_allowlist_is_an_error_not_a_finding(self) -> None:
+        bad = Path(self._tmp.name) / "allow.txt"
+        bad.write_text("skip *\n", encoding="utf-8")
+        result = run("--repo", str(self.repo), "--allowlist", str(bad), "--jobs", "1")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("unknown entry", result.stderr)
+
+    def test_a_title_that_looks_like_an_option(self) -> None:
+        self.assertEqual(run("--title=--no-verify must not skip hooks").returncode, 0)
+
     def test_diff_reads_the_allowlist_at_head(self) -> None:
         base = git(self.repo, "rev-parse", "HEAD")
         name = r13("Fyhg ZrffntrfYno")  # a Swedish name the word list would refuse
@@ -276,6 +302,29 @@ class PrePushTests(PushRepoTestCase):
         self.commit({"a.txt": "fine\n"}, "add a")
         git(self.repo, "merge", "-q", "--no-edit", "main")
         self.assertEqual(self.pre_push(self.push_line()).returncode, 0)
+
+    def test_a_push_no_remote_ref_bounds_is_left_to_ci(self) -> None:
+        self.commit({"a.txt": f"{SHT}\n"}, "add a")
+        for ref in git(self.repo, "for-each-ref", "--format=%(refname)", "refs/remotes").split():
+            git(self.repo, "update-ref", "-d", ref)
+        result = self.pre_push(self.push_line())
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("no remote-tracking ref bounds this push", result.stderr)
+
+    def test_a_branch_that_merged_its_base_many_times(self) -> None:
+        for i in range(4):
+            git(self.repo, "checkout", "-q", "main")
+            self.commit({f"up{i}.txt": f"{MILD} upstream {i}\n"}, f"upstream {i}")
+            git(self.repo, "push", "-q", "origin", "main")
+            git(self.repo, "checkout", "-q", "topic")
+            self.commit({f"t{i}.txt": f"fine {i}\n"}, f"topic {i}")
+            git(self.repo, "merge", "-q", "--no-edit", "main")
+        self.assertEqual(self.pre_push(self.push_line()).returncode, 0)
+        self.commit({"t9.txt": f"{SHT}\n"}, "topic 9")
+        result = self.pre_push(self.push_line())
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("t9.txt:1:", result.stdout)
+        self.assertNotIn("up", result.stdout)
 
     def test_delete_passes(self) -> None:
         line = f"(delete) {'0' * 40} refs/heads/topic {git(self.repo, 'rev-parse', 'main')}\n"

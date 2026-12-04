@@ -1362,19 +1362,21 @@ jobs:
       - name: No profanity in this pull request's lines, commits and title
         # The preflight above scans the whole tree (scripts/check-profanity.py); this judges what the pull request
         # adds (HEAD^1 is the base tip of the merge commit), its commit messages and its title, which becomes the
-        # squash commit's subject. A false positive goes in scripts/profanity/allowlist.txt with a reason.
+        # squash commit's subject. ci.yml does not run on a title edit: a re-run reads the current title.
+        # A false positive goes in scripts/profanity/allowlist.txt with a reason.
         if: ${{ github.event_name == 'pull_request' }}
         timeout-minutes: 2
         env:
-          GH_github.tokenEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
           set -euo pipefail
+          # The title as it is now, not as the event saw it: a re-run after a rename reads the new one.
+          title="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .title)"
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/commits?per_page=100" --paginate \
             --jq '.[] | .commit.message + "\n"' > "$RUNNER_TEMP/pr-commit-messages.txt"
           status=0
-          python3 -I scripts/check-profanity.py --diff HEAD^1 --head HEAD --title "$PR_TITLE" || status=1
+          python3 -I scripts/check-profanity.py --diff HEAD^1 --head HEAD --title="$title" || status=1
           python3 -I scripts/check-profanity.py --text "$RUNNER_TEMP/pr-commit-messages.txt" --label "commit messages" \
             || status=1
           exit "$status"

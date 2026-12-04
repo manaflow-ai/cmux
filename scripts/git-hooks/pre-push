@@ -22,8 +22,13 @@ fi
 # The trusted copy judges; the allowlist is read as the pushed head has it, so a
 # reviewed allowlist entry in the push applies to the push.
 REPO="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"  # a clone without a work tree runs in its git dir
-if ! "$PYTHON3_BIN" -I "$CHECKER" --repo "$REPO" --pre-push "${1:-origin}"; then
+status=0
+"$PYTHON3_BIN" -I "$CHECKER" --repo "$REPO" --pre-push "${1:-origin}" || status=$?
+if (( status == 1 )); then
     echo "pre-push: refused: the push adds profanity (above). Reword it in neutral terms; a false" \
         "positive goes in scripts/profanity/allowlist.txt with a reason." >&2
     exit 1
+elif (( status != 0 )); then
+    echo "pre-push: the profanity check could not run (exit $status, above); fix that error and push again." >&2
+    exit "$status"
 fi
