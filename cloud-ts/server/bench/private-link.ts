@@ -97,7 +97,7 @@ export async function openPrivateLink(o: PrivateLinkOptions): Promise<PrivateLin
       stop();
       // The network cannot go while VMs are still on it (they may be finishing a delete).
       await o.api.deleteTunnel(tun!.id).catch(() => {});
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 40; i++) {
         if (await o.api.deleteVpc(vpc.id).then(() => true, () => false)) return;
         await Bun.sleep(3000);
       }
