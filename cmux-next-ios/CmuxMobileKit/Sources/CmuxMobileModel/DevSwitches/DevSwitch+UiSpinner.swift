@@ -21,7 +21,7 @@ extension DevSwitch {
     public static let uiSpinnerThinking = DevSwitch("ui.spinner.thinking", title: "Spinner: agent thinking", default: "dots", [
         "spokes": "Spokes", "dots": "Dots", "arc": "Arc", "chevron": "Chevron (cmux)", "classic": "Classic (before)",
     ])
-    public static let uiSpinnerConnecting = DevSwitch("ui.spinner.connecting", title: "Spinner: connecting", default: "arc", [
+    public static let uiSpinnerConnecting = DevSwitch("ui.spinner.connecting", title: "Spinner: reaching a Mac", default: "arc", [
         "spokes": "Spokes", "dots": "Dots", "arc": "Arc", "chevron": "Chevron (cmux)", "classic": "Classic (before)",
     ])
 }

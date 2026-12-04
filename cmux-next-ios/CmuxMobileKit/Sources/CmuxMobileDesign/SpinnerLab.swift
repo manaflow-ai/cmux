@@ -154,7 +154,7 @@ private struct SpinnerLabSample: View {
         case .connecting:
             HStack(spacing: 6) {
                 CmuxSpinner(.inline, role: role, style: style)
-                Text(verbatim: "Connecting…").font(.caption).foregroundStyle(.secondary)
+                Text(verbatim: "Reaching your Mac…").font(.caption).foregroundStyle(.secondary)
             }
         }
     }
