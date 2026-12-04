@@ -40,6 +40,8 @@ struct ChatComposer: View {
     @State private var preview: FilePreviewRequest?
     @State private var sendCount = 0
     @State private var planMode = false
+    /// Accessibility sizes give the model pill its own row (`card`).
+    @Environment(\.dynamicTypeSize) private var typeSize
     #if DEBUG
     @State private var ranOfflineSendDemo = false
     #endif
@@ -228,6 +230,14 @@ struct ChatComposer: View {
                     .padding(.top, 14)
                     .padding(.bottom, 6)
                     .onAppear { if expandRequested { focus.wrappedValue = true } }
+                // At accessibility sizes the pill takes a row of its own over the controls: beside
+                // them it was cut to "Op…" and the context ring's "24%" was clipped (I35 audit).
+                if pillOwnRow {
+                    pickerMenu
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 4)
+                }
             }
             HStack(spacing: 8) {
                 plusMenu
@@ -244,8 +254,7 @@ struct ChatComposer: View {
                         // The label is the chat's name, so tests find the capsule by this id.
                         .accessibilityIdentifier("agentChat.composer.collapsed")
                 } else {
-                    if store.currentModelID != nil || !store.models.isEmpty || !store.modes.isEmpty
-                        || store.effortOption?.options.isEmpty == false { pickerMenu }
+                    if hasPicker, !pillOwnRow { pickerMenu }
                     Spacer(minLength: 0)
                     if let usage = store.contextUsage { ContextUsageRing(usage: usage) }
                 }
@@ -362,6 +371,14 @@ struct ChatComposer: View {
         .accessibilityLabel("Add")
     }
 
+    /// The agent offers a model, a mode or an effort to pick.
+    private var hasPicker: Bool {
+        store.currentModelID != nil || !store.models.isEmpty || !store.modes.isEmpty || store.effortOption?.options.isEmpty == false
+    }
+
+    /// The pill on its own row: the field is open and the text is an accessibility size.
+    private var pillOwnRow: Bool { !collapsed && hasPicker && typeSize.isAccessibilitySize }
+
     /// The one picker button after +: its menu holds three nested submenus, the harness with
     /// its models ("Claude > Opus 5.5", as the Mac's model menu nests them), Mode and Effort, each
     /// row naming its current value. The button names the model and, when they fit, the effort.
@@ -380,7 +397,7 @@ struct ChatComposer: View {
             }
             .font(.subheadline.weight(.medium))
             .foregroundStyle(.primary)
-            .lineLimit(1)
+            .lineLimit(pillOwnRow ? 2 : 1)
             .padding(.leading, 10)
             .padding(.trailing, 12)
             .frame(minHeight: 34)
@@ -787,6 +804,7 @@ struct QueuedPromptsView: View {
     /// Edit queued prompt: which one, and its text while editing.
     @State private var editing: QueuedPrompt?
     @State private var editText = ""
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(spacing: 4) {
@@ -849,10 +867,13 @@ struct QueuedPromptsView: View {
 
     /// The Mac's note over a paused queue (ComposerQueue.tsx): why it waits, and Resume, which
     /// lets acpmux run the held messages (`_acpmux/queue_edit {op: resume}`).
+    /// At an accessibility size the reason wraps in a rounded rect, as the queued rows under it do,
+    /// instead of being cut to its first words in a capsule.
     private var pausedNote: some View {
-        HStack(spacing: 8) {
+        let large = typeSize.isAccessibilitySize
+        return HStack(spacing: 8) {
             Image(systemName: "pause.circle.fill").font(.footnote).foregroundStyle(Color.cmuxMobileWarning)
-            Text(pausedText).font(.footnote.weight(.semibold)).lineLimit(2)
+            Text(store.queuePausedNote).font(.footnote.weight(.semibold)).lineLimit(large ? 4 : 2)
             Spacer(minLength: 4)
             Button("Resume", systemImage: "play.fill") { store.resumeQueue() }
                 .font(.footnote.weight(.semibold))
@@ -861,23 +882,19 @@ struct QueuedPromptsView: View {
                 .accessibilityIdentifier("chat.queue.resume")
         }
         .padding(.horizontal, 14)
+        .padding(.vertical, large ? 6 : 0)
         .frame(minHeight: 40)
-        .glassEffect(.regular, in: .capsule)
+        .glassEffect(.regular, in: large ? AnyShape(.rect(cornerRadius: 20, style: .continuous)) : AnyShape(.capsule))
         .accessibilityElement(children: .contain)
     }
 
-    private var pausedText: String {
-        if store.queuePauseReason == "stop" { return String(localized: "Paused after Stop") }
-        guard let error = store.turns.last(where: { $0.status == .failed })?.errorText?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !error.isEmpty else { return String(localized: "Paused after an error") }
-        return String(localized: "Paused after an error: \(error)")
-    }
 
     private func row(_ item: QueuedPrompt) -> some View {
         Group {
                 HStack(spacing: 8) {
                     Image(systemName: "clock").font(.footnote).foregroundStyle(.secondary)
-                    Text(item.text).font(.subheadline).lineLimit(1)
+                    // Wraps at accessibility sizes: one line read "Then ru…" at AX5 (I35 audit).
+                    Text(item.text).font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                     Spacer()
                     Button {
                         if let restored = store.takeBackQueued(item.id, draft: text) {
@@ -895,8 +912,11 @@ struct QueuedPromptsView: View {
                     .accessibilityLabel("Remove queued message")
                 }
                 .padding(.horizontal, 14)
-                .frame(height: 40)
-                .glassEffect(.regular, in: .capsule)
+                .padding(.vertical, typeSize.isAccessibilitySize ? 6 : 0)
+                // 40 pt at standard sizes (the 44 pt X overhangs it); as tall as its lines at
+                // accessibility sizes, in a rounded card rather than a stretched capsule.
+                .frame(minHeight: 40, maxHeight: typeSize.isAccessibilitySize ? nil : 40)
+                .glassEffect(.regular, in: typeSize.isAccessibilitySize ? AnyShape(.rect(cornerRadius: 20, style: .continuous)) : AnyShape(.capsule))
         }
         .accessibilityIdentifier("chat.queued")
     }
