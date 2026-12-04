@@ -19,6 +19,8 @@ final class ChipTabMenuUITests: XCTestCase {
 
     @MainActor func testChipMenuLight() { walk("light") }
     @MainActor func testChipMenuDark() { walk("dark") }
+    /// With the quick slide off (no hold on the strip), the same taps.
+    @MainActor func testChipMenuQuickSlideOff() { walk("light", quickSlide: "off") }
 
     /// The mock `ws-strip`'s first pane: agents, a terminal and a web page.
     static let kinds: [(id: String, kind: String)] = [
@@ -26,16 +28,19 @@ final class ChipTabMenuUITests: XCTestCase {
     ]
 
     @MainActor
-    private func walk(_ a: String) {
-        XCUIDevice.shared.appearance = a == "dark" ? .dark : .light
+    private func walk(_ appearance: String, quickSlide: String? = nil) {
+        // Names the screenshots and messages: "light", "dark", "light-quick-off".
+        let a = quickSlide.map { "\(appearance)-quick-\($0)" } ?? appearance
+        XCUIDevice.shared.appearance = appearance == "dark" ? .dark : .light
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
-                                "-cmuxMobile.settings.appearance", a,
-                                "-AppleInterfaceStyle", a == "dark" ? "Dark" : "Light",
+                                "-cmuxMobile.settings.appearance", appearance,
+                                "-AppleInterfaceStyle", appearance == "dark" ? "Dark" : "Light",
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                 "-devswitch.shell.toolbarPlacement", "top"]
+        if let quickSlide { app.launchArguments += ["-devswitch.tabs.quickSlide", quickSlide] }
         app.launch()
         defer { app.terminate() }
         app.passFirstRunSetup()

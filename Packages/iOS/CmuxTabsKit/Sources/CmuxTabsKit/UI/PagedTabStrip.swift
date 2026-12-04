@@ -80,6 +80,11 @@ struct PagedTabStrip: View {
     @State private var dragEnded = Date.distantPast
     /// Bumped by each tap on the active chip: its menu anchor presents the tab's menu.
     @State private var menuRequest = 0
+    /// When the touch `chipTap` is following went down (nil: none).
+    @State private var tapStart: Date?
+    /// When a chip last took a tap (`tapChip`).
+    @State private var lastChipTap = Date.distantPast
+    static let tapDebounce: TimeInterval = 0.3
     /// The quick slide's hold-and-scrub gesture is live (reset when the system cancels it).
     @GestureState private var scrubLive = false
     /// The drag being tracked is the drawer's pull (`drop`), fixed on its first move.
@@ -126,10 +131,11 @@ struct PagedTabStrip: View {
         .contentShape(.rect)
         .clipped()
         .mask(StripEdgeFade(width: frame.width, fade: theme.metrics.stripEdgeFade))
-        // `scrub` and `dock`: a hold opens them; a drag that moves first pages as before; a tap
-        // that does neither is the chip's (`chipTap`).
-        .highPriorityGesture(scrub.exclusively(before: drag).exclusively(before: chipTap), isEnabled: holdOpens)
-        .highPriorityGesture(drag.exclusively(before: chipTap), isEnabled: !holdOpens)
+        // `scrub` and `dock`: a hold opens them; a drag that moves first pages as before.
+        .highPriorityGesture(scrub.exclusively(before: drag), isEnabled: holdOpens)
+        .highPriorityGesture(drag, isEnabled: !holdOpens)
+        // A tap that is neither is the chip's (`chipTap`), beside those, never behind them.
+        .simultaneousGesture(chipTap)
         .onChange(of: scrubLive) { _, live in
             guard !live, let q = quick, q.state.phase == .scrubbing || q.state.phase == .docking else { return }
             DispatchQueue.main.async {
@@ -176,23 +182,44 @@ struct PagedTabStrip: View {
     /// Puts the active chip in the middle (no animation unless the caller animates).
     private func rest() { x = paging.offset(activeIndex) }
 
-    /// A tap on the strip, run by the strip's own gesture once the hold and the drag have failed:
-    /// the chip under the finger. The hold (`scrub`) is live from touch-down, and as a high-priority
-    /// gesture it cancelled the chips' own buttons, so a tap on a chip did nothing (Aziz's phone,
+    /// A tap on the strip, seen beside the hold and the drag: the chip under the finger. The hold
+    /// (`scrub`) is live from touch-down, so as a high-priority gesture it won over the chips' own
+    /// buttons, and over any tap chained after it, and a tap on a chip did nothing (Aziz's phone,
     /// DEV 40f58042: "Tapping a tab in the horizontal paged scroll doesn't give me a context
-    /// menu"). The buttons keep VoiceOver's activate.
+    /// menu"). A touch that lifts within `tapSlop` of where it went down, before a hold could open,
+    /// is a tap. The chips' buttons keep VoiceOver's activate.
     private var chipTap: some Gesture {
-        SpatialTapGesture(coordinateSpace: .local)
+        DragGesture(minimumDistance: 0, coordinateSpace: .local)
+            .onChanged { v in
+                if tapStart == nil { tapStart = v.time }
+            }
             .onEnded { v in
-                guard let index = paging.index(at: v.location.x, offset: x), entries.indices.contains(index) else { return }
+                let held = v.time.timeIntervalSince(tapStart ?? v.time)
+                tapStart = nil
+                guard hypot(v.translation.width, v.translation.height) < Self.tapSlop else { return }
+                guard held < (holdOpens ? Self.holdOpensAfter : Self.tapLongest) else {
+                    trace = "tap ignored: held \(String(format: "%.2f", held)) s"
+                    return
+                }
+                guard let index = paging.index(at: v.startLocation.x, offset: x), entries.indices.contains(index) else { return }
                 tapChip(entries[index], index: index)
             }
     }
 
+    /// How far a tap may wander, in points (the hold's `maximumDistance` is 10).
+    static let tapSlop: CGFloat = 10
+    /// The hold's `minimumDuration`: a touch held this long opened the quick slide, not a chip.
+    static let holdOpensAfter: TimeInterval = 0.3
+    /// The longest touch that is still a tap when no hold opens anything.
+    static let tapLongest: TimeInterval = 0.6
+
     /// A chip's tap: the current tab's chip opens the tab's menu (the New Tab chip, its own menu);
-    /// another chip pages to its tab, and a second tap then opens that tab's menu.
+    /// another chip pages to its tab, and a second tap then opens that tab's menu. A chip's button
+    /// and the strip's `chipTap` can both see one touch: the second within `tapDebounce` is the same.
     private func tapChip(_ entry: StripEntry, index: Int) {
-        guard dragBase == nil, Date().timeIntervalSince(dragEnded) > 0.25 else { return }
+        guard dragBase == nil, Date().timeIntervalSince(dragEnded) > 0.25,
+              Date().timeIntervalSince(lastChipTap) > Self.tapDebounce else { return }
+        lastChipTap = Date()
         if entry.id == activeID {
             if entry.isNewTab { go(to: index) } else { trace = "menu tap"; menuRequest += 1 }
         } else {
@@ -257,7 +284,7 @@ struct PagedTabStrip: View {
 
     /// `scrub`: hold the strip still for a moment, then slide along it; lift on a tab.
     private var scrub: some Gesture {
-        LongPressGesture(minimumDuration: 0.3, maximumDistance: 10)
+        LongPressGesture(minimumDuration: Self.holdOpensAfter, maximumDistance: Self.tapSlop)
             .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(quickSlideSpace)))
             .updating($scrubLive) { _, live, _ in live = true }
             .onChanged { value in
