@@ -692,8 +692,10 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
 
     /// What Home says while the Mac's list is not in (``HomeListNote``).
     private func listNote(searching: Bool) -> HomeListNote {
+        // The App Review demo's Mac has no live link: no list is on its way, so Home never
+        // says "Loading conversations…" for it (it would spin forever; 2.1).
         HomeListNote.make(rows: feed.rows, showingKept: feed.isShowingKeptRows, homeMacID: homeMacID,
-                          macsMayExist: store.activeTeam == nil || !macs.isEmpty,
+                          macsMayExist: !store.showsReviewDemo && (store.activeTeam == nil || !macs.isEmpty),
                           searching: searching, failing: feed.problem != nil || homeIsOffline)
     }
 
