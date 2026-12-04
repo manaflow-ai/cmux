@@ -5,7 +5,8 @@ import CmuxNextActions
 /// The app owns target lookup and the comment effect; this module owns the decoration so the
 /// deferred Labs binding cannot replace or register a second action.
 @MainActor
-public enum TerminalCommentAction {
+public struct TerminalCommentAction {
+    public init() {}
     public static let selectionID: ActionID = "terminal.sendSelectionToChat"
 
     public static func decorateSelection(
