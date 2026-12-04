@@ -66,7 +66,7 @@ import UIKit
             if table.contentOffset.y >= end - 1, rig.store.olderOnDisk > 0 {
                 if run == 0 {
                     runs += 1
-                    if stalls.count < 6 { stalls.append("f\(frames) rows=\(table.numberOfRows(inSection: 1)) old=\(rig.store.olderOnDisk) held=\(rig.list.edgeLog.last { $0.hasPrefix("held") } ?? "none") \(rig.list.edgeLog.suffix(3))") }
+                    if stalls.count < 6 { stalls.append("f\(frames) rows=\(table.numberOfRows(inSection: 1)) old=\(rig.store.olderOnDisk) held=\(rig.list.lastHold) \(rig.list.edgeLog.suffix(3))") }
                 }
                 stalled += 1
                 run += 1
