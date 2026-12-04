@@ -134,7 +134,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         SettingsLabel("Compact workspace list", symbol: "rectangle.grid.1x2")
                     }
                     .accessibilityIdentifier("settings.compactWorkspaceList")
-                    // Conductor's horizontal tabs: the top bar pages through the active tab's pane.
+                    // Conductor's horizontal tabs: the top bar pages through the workspace's tabs, pane by pane.
                     Toggle(isOn: $settings.horizontalTabs) {
                         SettingsLabel("Horizontal tabs", symbol: "rectangle.split.3x1")
                     }

@@ -68,4 +68,51 @@ struct StripPagingTests {
         #expect(StripPaging.chipMaxWidth(viewport: 258, gap: 10, cap: 200) == 166)
         #expect(StripPaging.chipMaxWidth(viewport: 600, gap: 10, cap: 200) == 200)
     }
+
+    // MARK: Every pane's tabs
+
+    /// Two panes: chips 0 and 1, then 2 and 3 after a 12 pt pane gap.
+    private let panes = StripPaging(widths: [100, 80, 120, 90], gap: 10, anchor: 181, viewport: 362, groupGap: 12, breaks: [2])
+
+    @Test func aPaneBreakAddsItsGapOnce() {
+        let flat = StripPaging(widths: [100, 80, 120, 90], gap: 10, anchor: 181, viewport: 362)
+        #expect(panes.center(1) == flat.center(1))
+        #expect(panes.center(2) == flat.center(2) + 12)
+        #expect(panes.center(3) == flat.center(3) + 12)
+        #expect(panes.contentWidth == flat.contentWidth + 12)
+        // The divider sits in the middle of the wider gap.
+        let gapStart = panes.starts[1] + 80, gapEnd = panes.starts[2]
+        #expect(gapEnd - gapStart == 22)
+        #expect(panes.gapCenter(before: 2) == (gapStart + gapEnd) / 2)
+        // Each page still centers its chip, and the last page is the end of the row.
+        for i in 0..<panes.count { #expect(abs(panes.center(i) - panes.offset(i) - panes.anchor) < 0.001) }
+        #expect(abs(panes.offset(3) - (panes.contentWidth - panes.viewport)) < 0.001)
+        // A break at 0 or past the end means nothing.
+        #expect(StripPaging(widths: [100, 80], gap: 10, anchor: 181, viewport: 362, groupGap: 12, breaks: [0, 5]) ==
+                StripPaging(widths: [100, 80], gap: 10, anchor: 181, viewport: 362, groupGap: 12))
+    }
+
+    @Test func positionCrossesAPaneBreak() {
+        for i in 0..<panes.count { #expect(abs(panes.position(offset: panes.offset(i)) - CGFloat(i)) < 0.001) }
+        let mid = (panes.offset(1) + panes.offset(2)) / 2
+        #expect(abs(panes.position(offset: mid) - 1.5) < 0.001)
+        #expect(panes.target(start: 1, projected: panes.offset(2), velocity: 3000) == 2)
+    }
+
+    /// The strip draws only the chips in view (and a margin): a 60 tab row stays cheap.
+    @Test func onlyTheChipsInViewAreDrawn() {
+        let many = StripPaging(widths: Array(repeating: 90, count: 60), gap: 10, anchor: 181, viewport: 362,
+                               groupGap: 12, breaks: Set(stride(from: 5, to: 60, by: 5)))
+        let x = many.offset(30)
+        let range = many.chips(from: x, to: x + many.viewport)
+        #expect(range.contains(30))
+        #expect(range.count <= 5)
+        for i in range { #expect(many.starts[i] + 90 >= x && many.starts[i] <= x + many.viewport) }
+        if range.lowerBound > 0 { #expect(many.starts[range.lowerBound - 1] + 90 < x) }
+        if range.upperBound < 60 { #expect(many.starts[range.upperBound] > x + many.viewport) }
+        #expect(many.chips(from: -500, to: -400).isEmpty)
+        #expect(many.chips(from: 0, to: many.contentWidth) == 0..<60)
+        // Every page of a long row maps back to itself.
+        for i in stride(from: 0, to: 60, by: 7) { #expect(abs(many.position(offset: many.offset(i)) - CGFloat(i)) < 0.001) }
+    }
 }

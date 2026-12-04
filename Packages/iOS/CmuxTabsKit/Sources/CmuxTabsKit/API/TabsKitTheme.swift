@@ -58,7 +58,7 @@ public struct TabsKitTheme: Sendable {
         /// puts it at the top, where it never hides behind the keyboard.
         public var barEdge: TabsKitBarEdge = .bottom
         /// What the top bar's middle shows: Safari's address capsule, or the paged strip of the
-        /// active tab's pane's tabs (`pagedTabs`, Conductor's horizontal tabs). The grid, Back and
+        /// workspace's tabs, pane by pane (`pagedTabs`, Conductor's horizontal tabs). The grid, Back and
         /// Tabs stay as they are in both.
         public var toolbarStyle: TabsKitToolbarStyle = .address
         /// The paged strip's chips (Conductor's iPhone toolbar measured at 3x, scaled to the kit's
@@ -164,7 +164,7 @@ public struct TabsKitTheme: Sendable {
 public enum TabsKitToolbarStyle: Sendable, Equatable {
     /// Safari's address capsule (title, subtitle, page menu, reload).
     case address
-    /// A paged horizontal strip of the active tab's pane's tabs: the active tab's chip sits in
+    /// A paged horizontal strip of the workspace's tabs, pane by pane: the active tab's chip sits in
     /// the middle, a drag pages the strip one chip at a time and the page follows it 1:1, and
     /// the strip's ends fade under the bar's side buttons (the native scroll edge effect).
     /// Only with `barEdge == .top`; a bottom bar keeps the address capsule.

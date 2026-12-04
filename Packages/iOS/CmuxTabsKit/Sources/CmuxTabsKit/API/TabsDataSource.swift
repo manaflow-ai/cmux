@@ -153,8 +153,8 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// The toast was tapped away or timed out (5 s).
     func clearNotice()
     /// The tabs the paged strip (`TabsKitToolbarStyle.pagedTabs`) shows while `id` is active, in
-    /// order: the tabs of its pane. They may include tabs `tabs` leaves out (a grid filter hides a
-    /// kind): a pane's strip shows all of the pane. Default: all of `tabs`.
+    /// order: every pane's tabs, pane by pane, each tab's `stripGroup` naming its pane (a divider
+    /// stands between two panes). Default: all of `tabs`.
     func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab]
 }
 

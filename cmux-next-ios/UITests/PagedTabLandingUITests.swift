@@ -233,7 +233,8 @@ final class PagedTabLandingUITests: XCTestCase {
     /// Flings past the last tab until the New Tab chip's menu shows.
     private func rollToMenu(_ app: XCUIApplication, center: XCUICoordinate, menu: XCUIElement) -> Bool {
         var tries = 0
-        while !menu.exists, tries < 10 {
+        // Every pane's tabs come before the New Tab chip (nine, and each pick adds one).
+        while !menu.exists, tries < 16 {
             _ = fling(center)
             _ = menu.waitForExistence(timeout: 1.2)
             tries += 1
@@ -260,10 +261,13 @@ final class PagedTabLandingUITests: XCTestCase {
         let center = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY))
         let region = CGRect(x: 0, y: strip.frame.maxY + 8, width: app.frame.width, height: app.frame.height * 0.72 - strip.frame.maxY)
 
-        // Each tab of the first pane in turn: agent, agent, terminal, page, terminal.
-        let order = ["t-strip-ho", "t-strip-greeting", "t-strip-zsh", "t-strip-docs", "t-strip-long"]
+        // Each tab in turn, across the three panes: agent, agent, terminal, page, terminal, then the
+        // second pane's terminal and the third pane's two.
+        let order = ["t-strip-ho", "t-strip-greeting", "t-strip-zsh", "t-strip-docs", "t-strip-long",
+                     "t-strip-solo", "t-strip-tests", "t-strip-git"]
         let kinds = ["t-strip-ho": "agent", "t-strip-greeting": "agent", "t-strip-zsh": "terminal",
-                     "t-strip-docs": "browser", "t-strip-long": "terminal"]
+                     "t-strip-docs": "browser", "t-strip-long": "terminal", "t-strip-solo": "terminal",
+                     "t-strip-tests": "terminal", "t-strip-git": "terminal"]
         for (step, id) in order.enumerated() {
             let released = fling(center)
             let settle = measureSettle(app, region: region, from: released)

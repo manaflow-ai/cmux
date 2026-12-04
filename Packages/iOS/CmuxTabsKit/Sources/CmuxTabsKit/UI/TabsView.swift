@@ -986,12 +986,14 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     // MARK: Paged strip
 
-    /// The top bar shows the paged strip of the active tab's pane (`TabsKitToolbarStyle.pagedTabs`).
+    /// The top bar shows the paged strip of the workspace's tabs (`TabsKitToolbarStyle.pagedTabs`).
     private var showsStrip: Bool {
         theme.metrics.toolbarStyle == .pagedTabs && theme.metrics.barEdge == .top && activeTab != nil
     }
 
-    /// The strip's pages: the active tab's pane's tabs, then New Tab when the source can make one.
+    /// The strip's pages: every pane's tabs (`TabsDataSource.stripTabs`), then New Tab when the
+    /// source can make one. A chip of another pane is a page like any other: a swipe crosses from
+    /// one pane into the next, and landing on it opens that tab.
     private var stripEntries: [StripEntry] {
         guard let id = activeID else { return [] }
         var entries = source.stripTabs(for: id).map(StripEntry.tab)
