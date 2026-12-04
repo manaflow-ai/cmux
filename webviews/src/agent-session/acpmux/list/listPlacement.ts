@@ -20,6 +20,11 @@ import {
 export const PIN_SLOP = 2;
 /// Viewports past each edge of the view that the mounted window grows to.
 const WINDOW_MARGIN = 1.5;
+/// Viewports of rows over the view that the window grows to: history to scroll up into, as the
+/// shipped list holds it (VirtualTranscript.tsx `HISTORY_VIEWPORTS`). A reader's first move up from
+/// rest lands on rows that are drawn, also one that no input comes before (a scrollbar's thumb
+/// dragged after a pause: its first step is a frame callback's, and its scroll event a frame away).
+const WINDOW_ABOVE = 4;
 /// Viewports past each edge whose rows mount in the frame that needs them, whatever the step.
 const WINDOW_MUST = 0.5;
 /// Viewports past the wanted window that stay mounted before they are let go.
@@ -168,7 +173,9 @@ export function windowFor(
   const lead = Math.min(LEAD_MAX * height, Math.abs(delta) * LEAD_EVENTS);
   const up = delta < 0 ? lead : 0;
   const down = delta > 0 ? lead : 0;
-  const want = rowsAcross(geometry, top - WINDOW_MARGIN * height - up, top + (1 + WINDOW_MARGIN) * height + down);
+  // Over the view: the history held there, or the margin and the lead of a view on its way up, if that is more.
+  const above = Math.max(WINDOW_ABOVE * height, WINDOW_MARGIN * height + up);
+  const want = rowsAcross(geometry, top - above, top + (1 + WINDOW_MARGIN) * height + down);
   // Rows that went from the end (a turn taken back) leave the rest of the window mounted.
   const had = mounted && {
     first: Math.min(mounted.first, geometry.count),
@@ -183,7 +190,7 @@ export function windowFor(
   if (first > low) first = Math.max(low, first - step);
   if (last < high) last = Math.min(high, last + step);
   const far = WINDOW_MARGIN + WINDOW_KEEP;
-  const keep = rowsAcross(geometry, top - far * height - up, top + (1 + far) * height + down);
+  const keep = rowsAcross(geometry, top - above - WINDOW_KEEP * height, top + (1 + far) * height + down);
   const from = Math.min(keep.first, low);
   const to = Math.max(keep.last, high);
   if (first < from) first = Math.min(from, first + step);

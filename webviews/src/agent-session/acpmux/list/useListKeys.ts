@@ -36,7 +36,12 @@ export type ListKeys = {
 /// `toLatest`: what End and Cmd-Down do besides moving focus to the last row (Jump to latest's move).
 export function useListKeys(
   engine: ListEngine,
-  view: { rows: readonly AcpmuxRow[]; sessionId: string | undefined; window: RowWindow; toLatest: () => void },
+  view: {
+    rows: readonly AcpmuxRow[];
+    sessionId: string | undefined;
+    window: RowWindow;
+    toLatest: (path?: string) => void;
+  },
 ): ListKeys {
   const { rows, window: mounted, toLatest } = view;
   const session = view.sessionId ?? "";
@@ -129,7 +134,7 @@ export function useListKeys(
         if (node) focusRoute(node, "system", "the transcript's pending focus", { preventScroll: true });
         else pending.current = lastId;
       } else if (range) setKept({ session, active });
-      toLatest();
+      toLatest("end-key");
       return;
     }
     const move = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;

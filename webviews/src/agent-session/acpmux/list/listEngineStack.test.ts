@@ -89,7 +89,9 @@ describe("blank room held for a part of the stack that left", () => {
   const still = () => {
     const rig = makeRig({ rows: makeRows(100), dockSpace: 120, dockTray: 64, running: true });
     rig.render();
-    for (let frame = 0; frame < 8; frame += 1) rig.advance(16);
+    // The mounted rows grow to the history over the view (four viewports), a few rows a frame.
+    for (let frame = 0; frame < 16; frame += 1) rig.advance(16);
+    expect(rig.pendingFrames).toBe(0);
     return rig;
   };
 

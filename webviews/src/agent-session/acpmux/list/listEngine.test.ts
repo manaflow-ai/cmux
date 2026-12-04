@@ -323,12 +323,12 @@ describe("the reader scrolled up", () => {
     expect(rig.frame.window.last).toBeGreaterThanOrEqual(152);
   });
 
-  test("at rest the window grows to a viewport and a half each side, then renders no more", () => {
+  test("at rest the window grows to four viewports over the view and a viewport and a half under it, then renders no more", () => {
     const { rig } = scrolledUp();
     for (let frame = 0; frame < 40; frame += 1) rig.advance(16);
-    // The view is [4415, 4815): the margin [3815, 5415) holds rows 65 to 93, and rows mounted on the
-    // way here stay within a viewport more (from row 58).
-    expect(rig.frame.window).toEqual({ first: 58, last: 94 });
+    // The view is [4415, 4815): the history and the margin [2815, 5415) hold rows 48 to 93, and rows
+    // mounted on the way here stay within a viewport more (from row 41).
+    expect(rig.frame.window).toEqual({ first: 41, last: 94 });
     const renders = rig.renders;
     for (let frame = 0; frame < 10; frame += 1) rig.advance(16);
     rig.scroll(-30);
@@ -2135,10 +2135,76 @@ describe("the offset read before each frame paints (the frame guard)", () => {
     expect(rig.engine.following).toBe(false);
   });
 
+  test("on a page with a ResizeObserver its read is a report of the rows' own observer, taken before the rows' reports", () => {
+    // Two observers report in an order that is the browser's. Where the rows' report came first
+    // (WebKit), its pass read the reader's step and left the render to the next frame: a fling of
+    // five viewports a frame painted most frames with no row (test/transcript-fling.test.ts).
+    const scope = globalThis as { ResizeObserver?: unknown };
+    const had = scope.ResizeObserver;
+    const made: ((entries: { target: unknown }[]) => void)[] = [];
+    const watched: unknown[] = [];
+    scope.ResizeObserver = class {
+      constructor(report: (entries: { target: unknown }[]) => void) {
+        made.push(report);
+      }
+      observe(target: unknown) {
+        watched.push(target);
+      }
+      unobserve() {}
+      disconnect() {}
+    };
+    try {
+      const rig = scrolledUp();
+      // One observer: the guard made none of its own.
+      expect(made.length).toBe(1);
+      for (const step of [-2400, -4800, 3000]) {
+        rig.scroller.readerScroll(step);
+        watched.length = 0;
+        const renders = rig.renders;
+        // The frame's callbacks: the guard observes the spacer anew, and reads nothing yet.
+        rig.advance(16);
+        expect(watched).toEqual([rig.scroller.spacer]);
+        expect(covered(rig)).toBe(false);
+        expect(rig.renders).toBe(renders);
+        // The observer's one report of the frame, a row's size first in it: the step is read before
+        // the rows' pass, and the render it needs is asked for now, not for the next frame.
+        const revision = rig.engine.getRevision();
+        made[0]!([{ target: {} }, { target: rig.scroller.spacer }]);
+        expect(rig.engine.getRevision()).not.toBe(revision);
+        rig.render();
+        expect(covered(rig)).toBe(true);
+        // The rows mounted for this view grow to their margins: after that only the guard asks for a frame.
+        for (let frame = 0; frame < 14 && rig.pendingFrames > 1; frame += 1) rig.advance(16);
+        expect(rig.pendingFrames).toBe(1);
+      }
+      // The guard's report alone runs no pass over the rows.
+      const writes = rig.scroller.writes;
+      const revision = rig.engine.getRevision();
+      made[0]!([{ target: rig.scroller.spacer }]);
+      expect(rig.engine.getRevision()).toBe(revision);
+      expect(rig.scroller.writes).toBe(writes);
+    } finally {
+      if (had === undefined) delete scope.ResizeObserver;
+      else scope.ResizeObserver = had;
+    }
+  });
+
+  test("at rest it asks for no frame: a first step of three viewports up lands on the history the window holds", () => {
+    const rig = makeRig({ rows: makeRows(400) });
+    rig.render();
+    for (let frame = 0; frame < 12; frame += 1) rig.advance(16);
+    expect(rig.pendingFrames).toBe(0);
+    const renders = rig.renders;
+    // A thumb dragged after a pause: no input comes before its first step, and no scroll event yet.
+    rig.scroller.readerScroll(-1200);
+    expect(covered(rig)).toBe(true);
+    expect(rig.renders).toBe(renders);
+  });
+
   test("the reader's input starts it before any scroll event", () => {
     const rig = makeRig({ rows: makeRows(400) });
     rig.render();
-    for (let frame = 0; frame < 4; frame += 1) rig.advance(16);
+    for (let frame = 0; frame < 12; frame += 1) rig.advance(16);
     expect(rig.pendingFrames).toBe(0);
     // A press on the scrollbar, then the thumb's first step in a frame callback.
     rig.scroller.dispatch("pointerdown", { clientX: 10, clientY: 300, pointerType: "mouse" });
@@ -2165,7 +2231,7 @@ describe("the offset read before each frame paints (the frame guard)", () => {
     const framesAfterWheel = (shown: boolean) => {
       const rig = makeRig({ rows: makeRows(400) });
       rig.render();
-      for (let frame = 0; frame < 4; frame += 1) rig.advance(16);
+      for (let frame = 0; frame < 12; frame += 1) rig.advance(16);
       if (!shown) rig.show(false);
       for (let frame = 0; frame < 4; frame += 1) rig.advance(16);
       expect(rig.pendingFrames).toBe(0);
@@ -2757,7 +2823,10 @@ describe("a hidden page's rows are let go (released)", () => {
     rig.update({ released: true });
     rig.update({ released: false });
     settle(rig);
-    expect(rig.frame.window).toEqual(before.window);
+    // The rows mounted then are back. Over them the window grows to the history of a view at rest
+    // (four viewports, from row 113), not to the scroll's lead (from row 103).
+    expect(before.window.first).toBe(121);
+    expect(rig.frame.window).toEqual({ first: 113, last: before.window.last });
     expect(rig.scroller.scrollTop).toBe(before.top);
   });
 

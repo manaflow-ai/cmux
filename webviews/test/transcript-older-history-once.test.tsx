@@ -292,14 +292,17 @@ test.each(["shipped", "anchored"] as const)(
       // A step from there, which mounts no other row.
       await wheelTo(room - 100, true);
       expect(node.scrollTop).toBe(room);
-      // A step a frame callback made: its scroll event is a frame away. The guard observes the scroller
+      // A step a frame callback made: its scroll event is a frame away. The guard observes an element
       // anew, so the page delivers its read after the frame's callbacks and before its paint: the step
-      // is given back in the frame that would have painted the room.
+      // is given back in the frame that would have painted the room. The shipped list's guard observes
+      // the scroller with an observer of its own; the anchored list's observes the spacer with the
+      // rows' observer, so its read comes before the rows' reports in every browser (listFrameGuard.ts).
+      const watched = list === "anchored" ? spacer : node;
       observedAnew.clear();
       await wheelTo(room - 400, false);
       expect(node.scrollTop).toBe(room - 400);
-      expect(observedAnew.has(node)).toBe(true);
-      await act(async () => observers.get(node)?.([{ target: node }]));
+      expect(observedAnew.has(watched)).toBe(true);
+      await act(async () => observers.get(watched)?.([{ target: watched }]));
       expect(node.scrollTop).toBe(room);
       expect(first()).not.toBeNull();
     } finally {

@@ -19,7 +19,7 @@ type ListView = {
   readonly following: boolean;
   /// The view rests at the latest row (`ListEngine.atLatest`).
   readonly atLatest?: boolean;
-  pin(glide?: ListGlide): boolean;
+  pin(glide?: ListGlide, path?: string): boolean;
 };
 
 /// The rows on screen, told once per range: the same rows of the same commit tell nothing.
@@ -108,7 +108,8 @@ export type ListClientProps = {
  *
  * `viewed` is for the engine's `placed` event, `nearEnd` for its `nearEnd`, and `toLatest` is Jump to
  * latest: to the end of the chat, read first when the rows end before it. Its `glide` is the ride
- * there over rows the list holds; rows read first are cut to. `keepFrom` tells the row to keep from
+ * there over rows the list holds; rows read first are cut to. Its `path` names what asked, for the
+ * follow trace (followTrace.ts): "jump" unless told. `keepFrom` tells the row to keep from
  * now, for a list that let its rows go: no frame comes to tell it in.
  */
 export function useListClient(engine: ListView, props: ListClientProps) {
@@ -165,23 +166,23 @@ export function useListClient(engine: ListView, props: ListClientProps) {
 
   /// A press of Jump to latest (or a send) while the rows end before the latest message: the newest
   /// page is read first, and the view goes to its end once it is held.
-  const pending = useRef<{ focused: boolean } | undefined>(undefined);
+  const pending = useRef<{ focused: boolean; path?: string } | undefined>(undefined);
   const land = useCallback(
-    (focused: boolean, glide?: ListGlide) => {
-      engine.pin(glide);
+    (focused: boolean, glide?: ListGlide, path?: string) => {
+      engine.pin(glide, path);
       if (focused) now.current.focusComposer?.();
     },
     [engine],
   );
   const toLatest = useCallback(
-    (focused: boolean, glide?: ListGlide) => {
+    (focused: boolean, glide?: ListGlide, path?: string) => {
       const { canLoadNewer: windowed, onReturnToLatest: read } = now.current;
       if (windowed && read) {
-        pending.current = { focused };
+        pending.current = { focused, path };
         void read();
         return;
       }
-      land(focused, glide);
+      land(focused, glide, path);
     },
     [land],
   );
@@ -193,7 +194,7 @@ export function useListClient(engine: ListView, props: ListClientProps) {
     const waits = pending.current;
     if (canLoadNewer || !waits) return;
     pending.current = undefined;
-    land(waits.focused);
+    land(waits.focused, undefined, waits.path);
   }, [canLoadNewer, land]);
 
   // The reader scrolled to the end of rows that end before the latest message: the newest page takes
@@ -219,7 +220,7 @@ export function useListClient(engine: ListView, props: ListClientProps) {
     // chat that drew none has no latest row to become.
     const node = now.current.scroller?.current;
     if (node) noteSendFromLatest(engine.atLatest === true, node);
-    toLatest(false);
+    toLatest(false, undefined, "send");
   }, [engine, sessionId, sends, toLatest]);
 
   return { viewed, nearEnd, toLatest, keepFrom };

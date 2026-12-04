@@ -11,6 +11,16 @@
 // The engine (listEngine.ts) arms the guard at each scroll event and each input of the reader's, and
 // its `read` does what a scroll event does. The guard reads until the offset has stood still
 // `SCROLL_GUARD_IDLE_MS`.
+//
+// The read's hook is the engine's own ResizeObserver, the one that reports the rows: each frame the
+// guard observes one element anew (`GuardWatch.target`, the shell's spacer) and the engine hands that
+// element's report here (`reported`), before it looks at the rows' reports. Not an observer of the
+// guard's own: observers report in an order that is the browser's (Chromium: as made; WebKit: as each
+// first observed), and where the rows' report came first, its pass read the reader's step and left
+// the render to the next frame, so a fling of five viewports a frame painted four frames in five
+// with no row (transcript-fling.test.ts in WebKit). The watched element is not the scroller: an
+// element observed anew reports only a box that is not empty, so a scroller that went hidden while
+// the guard ran would never say so.
 
 import { FrameGuard } from "../conversation/frameGuard";
 
@@ -20,16 +30,30 @@ export const SCROLL_GUARD_IDLE_MS = 250;
 
 type GuardClock = { now: () => number; frame: (run: () => void) => number; cancelFrame: (id: number) => void };
 
+/// The engine's observer and the element the guard observes anew each frame.
+export type GuardWatch = {
+  observer: { observe(node: Element): void; unobserve(node: Element): void };
+  target: () => Element | null;
+};
+
 export class ListFrameGuard {
   private readonly guard: FrameGuard;
   /// The offset as the guard last read it: only a move starts the idle time again.
   private seen: number | undefined;
+  /// The guard's read, run when the watched element reports (`reported`).
+  private report: (() => void) | undefined;
+  /// The element observed for the next report.
+  private watched: Element | undefined;
 
-  /// Make it before the rows' ResizeObserver: observers report in the order they were made, and the
-  /// guard's read comes before a row's size report in the same frame, which places the rows from the
-  /// offset last handled (frameGuard.ts `makeObserver`).
   /// `read`: the offset may have moved; it handles the move as a scroll event would.
-  constructor(clock: GuardClock, node: () => HTMLElement | null, read: (node: HTMLElement) => void) {
+  /// `watch`: undefined where the page has no ResizeObserver (tests): the read then runs in the
+  /// guard's frame callback.
+  constructor(
+    clock: GuardClock,
+    node: () => HTMLElement | null,
+    read: (node: HTMLElement) => void,
+    private readonly watch?: GuardWatch,
+  ) {
     this.guard = new FrameGuard({
       read: () => {
         const scroller = node();
@@ -39,12 +63,25 @@ export class ListFrameGuard {
         // What the read left, also an offset it wrote: that write is no move.
         this.seen = scroller.scrollTop;
       },
-      node,
+      node: () => (watch ? watch.target() : node()),
       idleMs: SCROLL_GUARD_IDLE_MS,
       now: clock.now,
       requestFrame: clock.frame,
       cancelFrame: clock.cancelFrame,
-      observer: (callback) => (typeof ResizeObserver === "function" ? new ResizeObserver(callback) : undefined),
+      observer: (callback) => {
+        if (!watch) return undefined;
+        this.report = callback;
+        return {
+          observe: (target) => {
+            // Another element than the last (the shell drew its spacer anew): the last one is let go.
+            if (this.watched !== target) this.unwatch();
+            this.watched = target;
+            watch.observer.observe(target);
+          },
+          unobserve: (target) => watch.observer.unobserve(target),
+          disconnect: () => this.unwatch(),
+        };
+      },
     });
   }
 
@@ -53,9 +90,25 @@ export class ListFrameGuard {
     this.guard.arm();
   }
 
+  /// Whether `target` is the element the guard observes: its report is the guard's, not a row's.
+  watches(target: Element): boolean {
+    return target === this.watched;
+  }
+
+  /// The watched element reported: the frame's callbacks are over, and the offset is read.
+  reported() {
+    this.report?.();
+  }
+
   /// The scroller went: no frame is asked for after this.
   stop() {
     this.guard.stop();
+    this.unwatch();
     this.seen = undefined;
+  }
+
+  private unwatch() {
+    if (this.watched) this.watch?.observer.unobserve(this.watched);
+    this.watched = undefined;
   }
 }

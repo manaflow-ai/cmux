@@ -247,6 +247,62 @@ test.each(["shipped", "anchored"] as const)(NO_FORCED_READ, async (list) => {
   }
 });
 
+// WebKit scrolls a passive-wheel scroller off the main thread and delivers the wheel later: a streamed
+// snapshot that commits in between sees an offset the reader moved and no event for it
+// (transcript-scroll-before-wheel.test.ts in a real browser). Each list by name.
+test.each(["shipped", "anchored"] as const)(
+  "a streamed snapshot that commits before the reader's scroll is heard keeps their scroll up (%s list)",
+  async (list) => {
+    dom.window.localStorage.setItem("cmux.acpmux.anchoredList", list === "anchored" ? "1" : "0");
+    const root = createRoot(dom.window.document.getElementById("root")!);
+    const render = (tokens: number) =>
+      root.render(
+        <VirtualTranscript
+          streams={list === "anchored"}
+          rows={turnView(streaming(tokens), new Set())}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      );
+    const redraw = async (tokens: number) => {
+      liveHeight = 30.37 + lines(tokens) * 47.41;
+      const node = dom.window.document.querySelector(`[data-row-id="${LIVE}"]`)!;
+      await act(async () => observers.get(node)?.([{ target: node }]));
+    };
+    try {
+      await act(async () => render(0));
+      await redraw(0);
+      await openSettled(dom.window);
+      const node = dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+      for (let token = 1; token <= 2; token += 1) {
+        await act(async () => render(token));
+        await redraw(token);
+        expect(node.scrollTop).toBe(scrollerEnd(node));
+      }
+      // The reader's scroll reached the scroller; no wheel and no scroll event reached the page yet.
+      const left = node.scrollTop - 120;
+      node.scrollTop = left;
+      await act(async () => render(3));
+      expect(node.scrollTop).toBe(left);
+      // The reply's row drawn at its new height: the reader stays where they went.
+      await redraw(3);
+      expect(node.scrollTop).toBe(left);
+      // The late events of that scroll, then another snapshot.
+      await act(async () => {
+        node.dispatchEvent(new dom.window.WheelEvent("wheel", { bubbles: true, deltaY: -120 }));
+        node.dispatchEvent(new dom.window.Event("scroll"));
+      });
+      await act(async () => render(4));
+      await redraw(4);
+      expect(node.scrollTop).toBe(left);
+      expect(scrollerEnd(node) - node.scrollTop).toBeGreaterThan(119);
+    } finally {
+      await act(async () => root.unmount());
+      dom.window.localStorage.removeItem("cmux.acpmux.anchoredList");
+    }
+  },
+);
+
 test("a streamed chunk that changes no row's height: the anchored list's pass reads and writes nothing", async () => {
   // The shipped list skips the placement pass of such a commit (`unmovedPass`, counted in the real
   // pane by agent-pane-follow-stream-unmoved-pass.test.ts). The anchored list's engine runs its pass

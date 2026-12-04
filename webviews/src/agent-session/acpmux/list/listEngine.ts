@@ -23,6 +23,7 @@ import { drawnHeightOf, type QueueDrawn } from "../transcript/drawnHeight";
 import { holdMomentum, installMomentumHold } from "../threadMinimap/momentumHold";
 import { paintSoftEdges } from "../transcript/softEdges";
 import { FOLLOW_BOTTOM_DEADBAND_PX } from "../virtualTranscriptModel";
+import { ListFollowTrace } from "./listFollowTrace";
 import {
   type ListAnchor,
   type ListRoom,
@@ -70,6 +71,9 @@ const HOLD_WAIT_MS = 5_000;
 /// A scroll event this near the offset the engine wrote is that write's own, in px. At the px itself
 /// it is the reader's step while their input holds (`readOffset`).
 const OWN_WRITE = 1;
+/// How far over a followed view's written offset the scroller must stand for a pass that hears of no
+/// scroll to take it as the reader's move: the end's dead band, as a scroll event reads it.
+const UNSEEN_MOVE = FOLLOW_BOTTOM_DEADBAND_PX;
 /// How long after the last pass that rendered nothing React's props are brought level, in ms.
 const LEVEL_MS = 180; // motion-allow: a render debounce, no motion step
 /// Renders one frame's commits may ask for before the next waits a frame.
@@ -323,7 +327,15 @@ export class ListEngine {
   private window: RowWindow = { first: 0, last: 0 };
 
   /// Following is a mode: only the reader's scroll input changes it (invariant 6).
-  private pinned = true;
+  private follows = true;
+  /// What turns following on in the call under way, as the follow trace names it. Undefined: "other".
+  private why: string | undefined;
+  /// The follow trace's side of this list (listFollowTrace.ts): it hears each turn of `pinned`.
+  private readonly trace = new ListFollowTrace(() => ({
+    node: this.scroller,
+    totalHeight: this.current?.layout.totalHeight ?? 0,
+    following: this.follows,
+  }));
   private anchor: ListAnchor | undefined;
   /// A row the reader opened or closed something in: it stays where it is while that plays.
   /// `below`: the next drawn row when the view followed, and how far under the held row it started.
@@ -421,6 +433,8 @@ export class ListEngine {
   private burst = 0;
   private burstFrame: number | undefined;
   private publishFrame: number | undefined;
+  /// Whether the pass under way read the scroller's offset (`readPage`).
+  private sawOffset = false;
   private levelTimer: unknown;
   private flushQueued = false;
   private restTimer: unknown;
@@ -437,14 +451,16 @@ export class ListEngine {
   constructor(clock: Partial<Clock> = {}) {
     this.clock = { ...pageClock, ...clock };
     this.older = new OlderAsk(this.clock, () => this.askOlder(this.offset, false));
-    // Made before the rows' observer, so its read comes first in a frame (listFrameGuard.ts).
+    const observer =
+      typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver((entries) => this.observed(entries));
+    this.observer = observer;
+    // The guard's read is a report of this one observer (listFrameGuard.ts): it watches the shell's spacer.
     this.frames = new ListFrameGuard(
       this.clock,
       () => this.scroller,
       (node) => void this.moved(node),
+      observer && { observer, target: () => (this.scroller ? this.part(this.scroller, "spacer") : null) },
     );
-    this.observer =
-      typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver((entries) => this.observed(entries));
   }
 
   // ---- React's side -------------------------------------------------------------------------
@@ -551,10 +567,23 @@ export class ListEngine {
     return node ? userScrollIntent(node).request() : () => false;
   }
 
+  /// Whether the view follows the end of the rows. Each turn is the follow trace's to hear.
+  private get pinned(): boolean {
+    return this.follows;
+  }
+
+  private set pinned(next: boolean) {
+    if (next === this.follows) return;
+    this.follows = next;
+    if (next) this.trace.armed(this.why ?? "other", this.expected);
+    else this.trace.watch();
+  }
+
   /// Takes the scroller. Returns its release.
   attach(scroller: HTMLElement): () => void {
     this.detach?.();
     this.scroller = scroller;
+    this.trace.watch();
     // A fling's momentum under way as a jump starts is held (`holdMomentum` in `pin` and
     // `scrollToRow`): its wheel events reach no listener, and a scroll it makes is put back here.
     const dropMomentum = installMomentumHold(
@@ -582,6 +611,7 @@ export class ListEngine {
       release();
       dropMomentum();
       this.frames.stop();
+      this.trace.stop();
       this.observer?.unobserve(scroller);
       if (this.scroller === scroller) this.scroller = null;
       this.detach = undefined;
@@ -592,6 +622,7 @@ export class ListEngine {
   destroy() {
     this.detach?.();
     this.frames.stop();
+    this.trace.stop();
     this.older.reset();
     this.observer?.disconnect();
     if (this.publishFrame !== undefined) this.clock.cancelFrame(this.publishFrame);
@@ -635,7 +666,7 @@ export class ListEngine {
     if (!this.opened) {
       // A chat shown for the first time opens where it was left, if that row is loaded.
       const opening = this.opening(frame.input, frame.room);
-      this.pinned = !opening;
+      this.followBy("open", !opening);
       this.followThrough();
       this.anchor = opening;
       this.opened = frame.input.rows.length > 0;
@@ -764,14 +795,15 @@ export class ListEngine {
 
   /// Jump to latest: back to the end, following. With `glide` the view glides there. False with no
   /// view to place.
-  pin(glide?: ListGlide): boolean {
+  /// `path`: what asked, for the follow trace ("jump", "send", "end-key").
+  pin(glide?: ListGlide, path = "jump"): boolean {
     if (!this.current || this.current.input.viewHeight <= 0) return false;
     const from = this.offset;
     this.asked += 1;
     this.aim = undefined;
     this.hold = undefined;
     this.unheard();
-    this.pinned = true;
+    this.followBy(path, true);
     this.followThrough();
     this.slack = undefined;
     this.anchor = undefined;
@@ -808,7 +840,7 @@ export class ListEngine {
     this.dropGlide();
     this.byHand = true;
     // On the way up the reader leaves the end, also inside its dead band.
-    this.pinned = atEnd && delta >= 0;
+    this.followBy("reader-scroll", atEnd && delta >= 0);
     if (this.pinned) this.followThrough();
     this.slack = undefined;
     this.lost = undefined;
@@ -1149,7 +1181,7 @@ export class ListEngine {
     this.olderTrack.reset();
     this.roomStale = false;
     this.current = undefined;
-    this.pinned = true;
+    this.followBy("session", true);
     this.slack = undefined;
     this.clock.cancelTimer(this.slackTimer);
     this.anchor = undefined;
@@ -1674,6 +1706,13 @@ export class ListEngine {
     return this.scroller !== null && this.press.holds(this.scroller);
   }
 
+  /// Sets whether the view follows; `path` names what turns it on, for the follow trace.
+  private followBy(path: string, follows: boolean) {
+    this.why = path;
+    this.pinned = follows;
+    this.why = undefined;
+  }
+
   /// An explicit move to the latest row: the view follows through a press's hold, until the next input.
   private followThrough() {
     if (this.scroller) this.press.follow(this.scroller);
@@ -1746,7 +1785,14 @@ export class ListEngine {
   /// A size report of mounted rows, or of the scroller itself.
   private observed(entries: readonly { target: Element; contentRect?: { height: number } }[]) {
     if (!this.drawn) return;
+    let guarded = false;
+    let others = 0;
     for (const entry of entries) {
+      if (this.frames.watches(entry.target)) {
+        guarded = true;
+        continue;
+      }
+      others += 1;
       if (entry.target === this.scroller) {
         this.hidden = (entry.contentRect?.height ?? 0) <= 0;
         this.unsure = true;
@@ -1755,8 +1801,14 @@ export class ListEngine {
       const id = (entry.target as HTMLElement).dataset?.rowId;
       if (id !== undefined && this.mounted.get(id)?.node === entry.target) this.unread.add(id);
     }
+    // The frame guard's report (listFrameGuard.ts): the offset is read first, as a scroll event reads
+    // it, so a step the reader made in this frame is rendered in it. The rows' pass after it joins
+    // that render: left to the next frame, it rendered once more for nothing.
+    const before = this.revision;
+    if (guarded) this.frames.reported();
+    if (others === 0) return;
     // Layout is done when an observer reports: the offset reads for nothing.
-    this.pass(undefined, true);
+    this.pass(undefined, true, this.revision !== before);
   }
 
   /// The scroller's offset, read. A value the engine did not write is the reader's move, except the
@@ -1806,11 +1858,16 @@ export class ListEngine {
     // selection drawn past the view's foot) is no leave. Following is the reader's intent, not how
     // near the end the view is.
     const kept = followed && this.delta >= 0 && this.pressHolds();
-    this.settleMode(top, max);
-    if (kept && !this.pinned) {
-      this.pinned = true;
-      this.anchor = undefined;
-    }
+    this.why = "reader-scroll";
+    this.settleMode(top, max, kept);
+    this.why = undefined;
+    this.trace.scrolled(followed, this.pinned, {
+      top,
+      previous: top - this.delta,
+      latest: max,
+      scrollHeight: content,
+      clientHeight: view,
+    });
     // The reader's own scroll that reaches the end follows through a press's hold.
     if (!followed && this.pinned) this.followThrough();
     if (followed && this.pinned && this.delta < 0) this.keepNudge(max - top);
@@ -1819,13 +1876,14 @@ export class ListEngine {
   }
 
   /// The mode and the anchor for a view the reader left at `top`, of a scroller that ends at `max`.
-  private settleMode(top: number, max: number) {
+  /// `kept`: the view follows whatever its place (a press's hold, `readOffset`).
+  private settleMode(top: number, max: number, kept = false) {
     const current = this.current;
     if (!current) return;
     // A reader on the way up who left the end (`heard`) stays where they are, also inside the end's
     // dead band: slow steps of a few px each are not pulled back to the end. A view that still
     // follows, and a move down, follow there.
-    this.pinned = top >= max - FOLLOW_BOTTOM_DEADBAND_PX && (this.pinned || this.delta >= 0);
+    this.pinned = kept || (top >= max - FOLLOW_BOTTOM_DEADBAND_PX && (this.pinned || this.delta >= 0));
     this.slack = undefined;
     this.lost = undefined;
     // A step into the room above the loaded rows is given back and stays so: the view's place is the
@@ -1873,7 +1931,9 @@ export class ListEngine {
       // What the reader opened took the end out of view: the view stays with it. Else it goes on as it was.
       if (!follows) {
         const total = this.current.layout.totalHeight + this.shift;
+        this.why = "fold-close";
         this.settleMode(this.expected, Math.max(0, total - input.viewHeight));
+        this.why = undefined;
       }
     }
     // The reads may have set an anchor on the rows before this commit: it moves to the new rows here.
@@ -1939,7 +1999,9 @@ export class ListEngine {
       this.hidden = false;
       this.unsure = true;
     }
-    if (node && this.current && (read || laidOut || userScrollIntent(node).isHeld())) this.readOffset(node);
+    this.sawOffset =
+      node !== null && this.current !== undefined && (read !== undefined || laidOut || userScrollIntent(node).isHeld());
+    if (node && this.sawOffset) this.readOffset(node);
     return read;
   }
 
@@ -2053,7 +2115,7 @@ export class ListEngine {
   }
 
   /// WRITE: `current` is where everything goes now, `drawn` the rows React mounted.
-  private write(drawn: ListFrame, current: ListFrame, render: boolean, byReader: boolean) {
+  private write(drawn: ListFrame, current: ListFrame, render: boolean, byReader: boolean, again = false) {
     const node = this.scroller;
     const { input, layout } = current;
     if (!node || input.viewHeight <= 0 || this.hidden) {
@@ -2099,11 +2161,21 @@ export class ListEngine {
     const height = px(shift > 0 ? Math.ceil(layout.totalHeight + shift - 0.001) : layout.totalHeight);
     // A commit can draw the spacer shorter than the engine left it (React's own, older height): the
     // browser then clamps the offset to that end, and the offset is written again after the spacer.
-    let clamped = false;
-    if (spacer && spacer.style.height !== height) {
-      clamped = this.expected > (parseFloat(spacer.style.height) || 0) - input.viewHeight + 0.01;
-      spacer.style.height = height;
+    const restyled = spacer !== null && spacer.style.height !== height;
+    const clamped = restyled && this.expected > (parseFloat(spacer.style.height) || 0) - input.viewHeight + 0.01;
+    // A followed view is about to be written to its end by a pass that read no offset (a commit that
+    // changed no row's drawn height). The reader's scroll can reach the scroller before its event
+    // reaches the page (a wheel the browser scrolls off the main thread): the write then put them
+    // back at the end they just left. The engine never moves a followed view up, so an offset that
+    // rose past the end's dead band is the reader's, read here before this pass writes any style.
+    if (!again && !this.sawOffset && this.pinned && !dragging && !this.unsure) {
+      if (clamped || Math.abs(whole - this.expected) > 0.01) {
+        this.sawOffset = true;
+        if (this.expected - node.scrollTop > UNSEEN_MOVE && (this.readOffset(node) || this.hidden))
+          return this.write(drawn, current, render, true, true);
+      }
     }
+    if (restyled) spacer.style.height = height;
     const thread = this.part(node, "thread");
     const threadTop = px(input.topInset + shift);
     if (thread && thread.style.top !== threadTop) thread.style.top = threadTop;
@@ -2126,6 +2198,7 @@ export class ListEngine {
       // pass: that one may skip most of the way, and nothing past the landing is wanted.
       if (this.glide && this.glide.left < 1) this.delta = whole - this.expected;
       writeScrollTop(node, whole, this.glide ? "glide" : this.pinned ? "follow" : "anchor");
+      this.trace.wrote(whole);
       this.expected = whole;
       this.unsure = false;
     }
@@ -2268,6 +2341,7 @@ export class ListEngine {
     if (event?.type === "wheel" && (event as WheelEvent).deltaY > 0) this.nudge.up = 0;
     // A drag's way is read against its press, so each press and move is kept whatever the view does.
     const drag = event ? this.drag.heard(event) : undefined;
+    if (event) this.trace.heard(event, drag);
     this.press.heard(event);
     if (event && this.scroller) this.thumb(userScrollIntent(this.scroller).isScrollbarDragging());
     if (event?.type === "wheel") this.giveTrayRoom(event as WheelEvent);
@@ -2293,6 +2367,7 @@ export class ListEngine {
     // A wheel's drift of a pixel or two at the end is no leave: the view keeps following.
     if (event.type === "wheel" && !this.leavesEnd(-wheel.deltaY)) return;
     this.pinned = false;
+    this.trace.leaving();
     this.slack = undefined;
     this.anchor = anchorAt(current.layout.geometry, current.input.rows, this.offset - current.room.above);
     this.unheard();
@@ -2332,7 +2407,7 @@ export class ListEngine {
     const max = Math.max(0, current.layout.totalHeight + this.shift - current.input.viewHeight);
     if (this.expected < max - FOLLOW_BOTTOM_DEADBAND_PX || !scrollsDown(event, node)) return;
     this.hold = undefined;
-    this.pinned = true;
+    this.followBy("reader-end", true);
     this.followThrough();
     this.slack = undefined;
     this.anchor = undefined;

@@ -25,6 +25,7 @@ import {
   growthTranslate,
 } from "../composer/fieldGrowthEvent";
 import { TRAY_GHOST } from "../subagents/trayMotionModel";
+import { TRANSCRIPT_ROW } from "../transcriptSelectors";
 import { playRoomGiven } from "./useListTailRoom";
 
 /// The stack's motion as the measure reads it. `resized`: the stack's observer heard of a resize.
@@ -37,6 +38,16 @@ export type DockMotion = { resized: () => void; toGrow: () => number; stop: () =
  */
 export function watchDockMotion(dock: HTMLElement, view: HTMLElement, measure: (toGrow: number) => void): DockMotion {
   const thread = () => view.querySelector<HTMLElement>(":scope > .acpmux-spacer > .acpmux-thread");
+  /// Reads where the rows are drawn: the top of the last row drawn, the one the room under the rows
+  /// moves. The thread's own box moves with each height read over the view too (a row that mounts
+  /// there in the same pass, drawn taller than its estimate), and no row in view moves by that.
+  const drawnAt = (rows: HTMLElement) => {
+    const all = rows.querySelectorAll<HTMLElement>(TRANSCRIPT_ROW);
+    const mark = all[all.length - 1] ?? rows;
+    let last = 0;
+    // A row that went in the pass tells no move: the rows land with no glide.
+    return () => (mark.isConnected ? (last = mark.getBoundingClientRect().top) : last);
+  };
   /// The field whose growth plays, and the height it lands on.
   let growth: { field: HTMLElement; to: number } | undefined;
   /// The rows' move with the field.
@@ -79,11 +90,12 @@ export function watchDockMotion(dock: HTMLElement, view: HTMLElement, measure: (
     const rows = thread();
     const own = ownClockMoved();
     if (!rows || growth || own || asksFolding()) return measure(toGrow());
-    const before = rows.getBoundingClientRect().top;
+    const top = drawnAt(rows);
+    const before = top();
     measure(0);
     // The rows the room moved start where they were drawn and glide home, one move for all of them.
     // A second change in the glide adds its own move, so the rows never jump.
-    playRoomGiven(rows, rows.getBoundingClientRect().top - before);
+    playRoomGiven(rows, top() - before);
   };
   const grew = (event: Event) => {
     const { detail, target } = event as FieldGrowthEvent;
@@ -96,12 +108,13 @@ export function watchDockMotion(dock: HTMLElement, view: HTMLElement, measure: (
     queueMicrotask(() => {
       const rows = thread();
       if (!rows || growth?.field !== target) return;
-      const before = rows.getBoundingClientRect().top;
+      const top = drawnAt(rows);
+      const before = top();
       rise?.cancel();
       rise = undefined;
       measure(toGrow());
       // Where the rows lie against where they were drawn: they start there and go home.
-      const delta = before - rows.getBoundingClientRect().top;
+      const delta = before - top();
       if (Math.abs(delta) < 0.5 || typeof rows.animate !== "function") return;
       const move = rows.animate(growthTranslate(detail, delta), {
         duration: detail.duration,

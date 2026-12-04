@@ -428,7 +428,7 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   // "New since you looked" and Jump up. They come after `adopt` above, so they see this commit's rows.
   const { reveal, sinceKey, promptAuthor, onJumpToSince } = props;
   /// The go-to-end keys and Jump up's way back to the latest row: Jump to latest's ride.
-  const rideToLatest = useCallback(() => toLatest(false, jumpGlide(scroller.current)), [toLatest]);
+  const rideToLatest = useCallback((path?: string) => toLatest(false, jumpGlide(scroller.current), path), [toLatest]);
   const found = useListFind(engine, scroller, { rows, find, viewHeight: box.height, window: frame.window });
   const countReveal = useListReveal(engine, { rows, reveal, viewHeight: box.height });
   const keys = useListKeys(engine, { rows, sessionId, window: frame.window, toLatest: rideToLatest });

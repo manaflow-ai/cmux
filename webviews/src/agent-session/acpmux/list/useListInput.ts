@@ -85,7 +85,7 @@ export type ListInputProps = {
   /// The bottom stack over the view's foot.
   dock: HTMLElement | null | undefined;
   /// End and Cmd-Down's move: Jump to latest's ride.
-  toLatest: () => void;
+  toLatest: (path?: string) => void;
 };
 
 /// Installs the reader's page-level input. Call it after the engine took the scroller (`attach`).
@@ -136,7 +136,7 @@ export function useListInput(
       if (event.defaultPrevented || !toLatestKey(event) || event.target !== node.ownerDocument.body) return;
       if (editableTarget(event.target)) return;
       event.preventDefault();
-      now.current.toLatest();
+      now.current.toLatest("end-key");
     };
     page.addEventListener("keydown", endKey);
     return () => {

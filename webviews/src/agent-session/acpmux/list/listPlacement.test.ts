@@ -17,9 +17,9 @@ import { estimateOf, makeRows } from "./listTestRig";
 const flat = geometryFromHeights(new Float64Array(100).fill(50));
 
 describe("windowFor", () => {
-  test("mounts the view and a viewport and a half each side", () => {
-    // View [2000, 2400): [1400, 3000) is rows 28 to 59.
-    expect(windowFor(flat, 2000, 400)).toEqual({ first: 28, last: 61 });
+  test("mounts the view, four viewports of history over it and a viewport and a half under it", () => {
+    // View [2000, 2400): [400, 3000) is rows 8 to 59.
+    expect(windowFor(flat, 2000, 400)).toEqual({ first: 8, last: 61 });
   });
 
   test("with no step, keeps the mounted rows and adds only the ones the view needs at once", () => {
@@ -36,21 +36,23 @@ describe("windowFor", () => {
     mounted = windowFor(flat, 2000, 400, mounted, 0, 3);
     expect(mounted).toEqual({ first: 33, last: 56 });
     for (let frame = 0; frame < 10; frame += 1) mounted = windowFor(flat, 2000, 400, mounted, 0, 3);
-    expect(mounted).toEqual({ first: 28, last: 61 });
+    expect(mounted).toEqual({ first: 8, last: 61 });
     expect(windowFor(flat, 2000, 400, mounted, 0, 3)).toBe(mounted);
   });
 
   test("lets go of rows far from the view by the step, and starts again at the view after a jump", () => {
-    const mounted = { first: 0, last: 61 };
-    // A viewport past the margin stays: [1000, 3400). Rows before 20 go, 3 a call.
-    expect(windowFor(flat, 2000, 400, mounted, 0, 3)).toEqual({ first: 3, last: 61 });
+    // View [3000, 3400). A viewport past the history and past the margin stays: [1000, 4400). Rows
+    // before 20 go, 3 a call.
+    expect(windowFor(flat, 3000, 400, { first: 0, last: 81 }, 0, 3)).toEqual({ first: 3, last: 81 });
     // The view jumped away from every mounted row.
-    expect(windowFor(flat, 4000, 400, mounted, 0, 3)).toEqual({ first: 73, last: 96 });
+    expect(windowFor(flat, 4000, 400, { first: 0, last: 61 }, 0, 3)).toEqual({ first: 73, last: 96 });
   });
 
   test("a moving view mounts further ahead of itself, never behind", () => {
     const still = windowFor(flat, 2000, 400);
-    const up = windowFor(flat, 2000, 400, undefined, -100);
+    // On the way up the lead counts from the margin: a slow view has the history over it already.
+    expect(windowFor(flat, 2000, 400, undefined, -100)).toEqual(still);
+    const up = windowFor(flat, 2000, 400, undefined, -400);
     expect(up.first).toBeLessThan(still.first);
     expect(up.last).toBe(still.last);
     const down = windowFor(flat, 2000, 400, undefined, 100);
@@ -76,19 +78,19 @@ describe("windowFor", () => {
   });
 
   test("rows mounted before a let-go are grown back to a step at a time, and kept though they lie far out", () => {
-    // View [2000, 2400): the rows it needs at once are 36 to 52, its margin is rows 28 to 60, and rows
-    // 20 to 68 are kept. Rows 2 to 69 were mounted before.
-    const back = { first: 2, last: 70 };
-    let mounted = windowFor(flat, 2000, 400, undefined, 0, 0, back);
-    expect(mounted).toEqual({ first: 36, last: 53 });
-    mounted = windowFor(flat, 2000, 400, mounted, 0, 3, back);
-    expect(mounted).toEqual({ first: 33, last: 56 });
-    for (let frame = 0; frame < 20; frame += 1) mounted = windowFor(flat, 2000, 400, mounted, 0, 3, back);
+    // View [3000, 3400): the rows it needs at once are 56 to 72, its history and margin are rows 28 to
+    // 80, and rows 20 to 88 are kept. Rows 2 to 91 were mounted before.
+    const back = { first: 2, last: 92 };
+    let mounted = windowFor(flat, 3000, 400, undefined, 0, 0, back);
+    expect(mounted).toEqual({ first: 56, last: 73 });
+    mounted = windowFor(flat, 3000, 400, mounted, 0, 3, back);
+    expect(mounted).toEqual({ first: 53, last: 76 });
+    for (let frame = 0; frame < 20; frame += 1) mounted = windowFor(flat, 3000, 400, mounted, 0, 3, back);
     expect(mounted).toEqual(back);
-    expect(windowFor(flat, 2000, 400, mounted, 0, 3, back)).toBe(mounted);
+    expect(windowFor(flat, 3000, 400, mounted, 0, 3, back)).toBe(mounted);
     // With no rows to grow back to, the ones far out are let go again.
-    for (let frame = 0; frame < 20; frame += 1) mounted = windowFor(flat, 2000, 400, mounted, 0, 3);
-    expect(mounted).toEqual({ first: 20, last: 69 });
+    for (let frame = 0; frame < 20; frame += 1) mounted = windowFor(flat, 3000, 400, mounted, 0, 3);
+    expect(mounted).toEqual({ first: 20, last: 89 });
   });
 
   test("rows mounted before a let-go that lie inside the margin change nothing", () => {

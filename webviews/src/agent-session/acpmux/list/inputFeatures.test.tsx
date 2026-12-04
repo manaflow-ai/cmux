@@ -166,6 +166,7 @@ const { tabStops } = await import("../../../ui/tabReach");
 const { readerScroll, releaseReaderScroll } = await import("../summary/heldWhileScrolling");
 const { webSwapHold } = await import("../../../pages/shared/webSwap");
 const { JUMP_LATEST } = await import("../transcriptSelectors");
+const { followTrace } = await import("../followTrace");
 const { MOTION_MS } = await import("../../../motion/scale.generated");
 
 afterAll(async () => {
@@ -251,9 +252,15 @@ async function mount(list: List, given: Partial<VirtualTranscriptProps> = {}) {
   const scroller = doc.querySelector<HTMLElement>(".acpmux-scroll")!;
   // A wheel's target is the first box on its path that scrolls (scrollers.ts `wheelTarget`).
   scroller.style.overflowY = "auto";
+  /// The browser's own move of the view by `delta` px. No event comes with it.
+  const move = (delta: number) => {
+    // scroll-writer-ok: the reader's own scroll, as a browser moves the view.
+    scroller.scrollTop += delta;
+  };
   const mounted = {
     list,
     root,
+    move,
     main,
     dock,
     render,
@@ -292,8 +299,7 @@ async function mount(list: List, given: Partial<VirtualTranscriptProps> = {}) {
         const event = new dom.window.WheelEvent("wheel", { bubbles: true, deltaY: delta });
         Object.defineProperty(event, "timeStamp", { value: now });
         (scroller.querySelector(".acpmux-row") ?? scroller).dispatchEvent(event);
-        // scroll-writer-ok: the reader's own scroll, as a browser moves the view.
-        scroller.scrollTop += delta;
+        move(delta);
         scroller.dispatchEvent(new dom.window.Event("scroll"));
       });
       await settle();
@@ -593,6 +599,104 @@ for (const list of LISTS) {
         expect(chat.scroller.scrollTop).toBe(scrollerEnd(chat.scroller));
         expect(chat.following.at(-1)).toBe(true);
       });
+  });
+
+  // A scrollbar's thumb dragged after a pause, or any move no input comes before: the first step is
+  // a frame callback's write of the offset, its scroll event a frame away, and nothing reads the
+  // offset in between. The frame paints the rows mounted at rest
+  // (test/transcript-scroll-no-blank.test.ts "drag", round 0 frame 0, in a browser).
+  describe(`a view at rest on the ${list} list`, () => {
+    test("holds the history over it: a first step of three viewports up lands on rows that are drawn", async () => {
+      const chat = await mount(list);
+      // The history mounts after the open's first frames: over a few frames on the anchored list, in
+      // a task after two frames on the shipped list (`deferHistory`).
+      await settle(30);
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      // Past every hold of the open: the reader's input and the frame guard are quiet.
+      now += 2_000;
+      await settle(4);
+      chat.move(-3 * VIEWPORT);
+      const drawn = [...chat.scroller.querySelectorAll<HTMLElement>(".acpmux-row")].map(screenY);
+      // Rows from over the view's top to under its foot, with no scroll event and no frame since the step.
+      expect(Math.min(...drawn)).toBeLessThanOrEqual(0);
+      expect(Math.max(...drawn)).toBeGreaterThanOrEqual(VIEWPORT);
+      expect(chat.inView().length).toBeGreaterThan(3);
+    });
+  });
+
+  // `debug.agent_pane action=chat_state` and the browser tests (transcript-scrolled-up-stays-*,
+  // transcript-scroll-before-wheel, transcript-follow) read whether a chat follows, and what turned
+  // following on, from the follow trace (followTrace.ts).
+  describe(`the follow trace on the ${list} list`, () => {
+    const press = async (target: EventTarget, init: KeyboardEventInit) => {
+      await act(async () => {
+        target.dispatchEvent(new dom.window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+      });
+    };
+    /// A reader parked 300 px up, their input's hold over. `arms`: the paths the trace was told since
+    /// (it keeps the last 20, so they are told apart by the last one it held by then).
+    const parked = async () => {
+      const chat = await mount(list);
+      expect(followTrace.snapshot().following).toBe(true);
+      await chat.wheel(-300);
+      now += 1_100;
+      await settle();
+      const last = followTrace.snapshot().arms.at(-1);
+      const arms = () => {
+        const all = followTrace.snapshot().arms;
+        return all.slice(last ? all.indexOf(last) + 1 : 0);
+      };
+      return { chat, arms };
+    };
+
+    test("says a reader scrolled up does not follow, and arms nothing while the reply streams on", async () => {
+      const { chat, arms } = await parked();
+      const up = followTrace.snapshot();
+      expect(up.following).toBe(false);
+      expect(up.scrollTop).toBe(chat.scroller.scrollTop);
+      // The scroll that stopped it: from the end, to where the reader is.
+      const top = chat.scroller.scrollTop;
+      expect(up.stops.at(-1)).toMatchObject({ top, previous: top + 300, clientHeight: VIEWPORT });
+      for (let chunk = 1; chunk <= 3; chunk += 1) {
+        await chat.render({ rows: turnView(turnsOf(TURNS + chunk), new Set()) });
+        await settle();
+      }
+      const after = followTrace.snapshot();
+      expect(after.following).toBe(false);
+      expect(arms()).toEqual([]);
+      expect(after.totalHeight).toBeGreaterThan(up.totalHeight);
+    });
+
+    test("names the reader's own scroll back to the end, with the wheel that made it", async () => {
+      const { chat, arms } = await parked();
+      await chat.wheel(10_000);
+      const after = followTrace.snapshot();
+      expect(after.following).toBe(true);
+      expect(arms().map((arm) => arm.path)).toEqual(["reader-scroll"]);
+      expect(arms()[0]!.input).toStartWith("wheel ");
+    });
+
+    test("names End, Jump to latest and a send", async () => {
+      const ways: [string, (chat: Mounted) => Promise<unknown>][] = [
+        ["end-key", () => press(doc.body, { key: "End" })],
+        ["jump", () => act(async () => doc.querySelector<HTMLButtonElement>(JUMP_LATEST)!.click())],
+        ["send", (chat) => chat.render({ sends: 1 })],
+      ];
+      for (const [path, take] of ways) {
+        const { chat, arms } = await parked();
+        await take(chat);
+        await settle(60);
+        const after = followTrace.snapshot();
+        expect(after.following).toBe(true);
+        expect(arms().map((arm) => arm.path)).toEqual([path]);
+        await act(async () => chat.root.unmount());
+        chat.main.remove();
+        open = undefined;
+        now += 10_000;
+      }
+    });
   });
 
   describe(`a scroll of one px on the ${list} list`, () => {
