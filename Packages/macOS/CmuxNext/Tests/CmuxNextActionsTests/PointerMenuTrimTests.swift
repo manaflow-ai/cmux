@@ -57,7 +57,7 @@ struct PointerMenuTrimTests {
         // library can be older than that change, so the test expects the id exactly when the catalog has it. When
         // the pinned library has the row, a change puts the id into `retained` and takes these 2 lines out.
         let pinned: Set<ActionID> = ActionCatalog.all.contains { $0.id == "cloud.team.copyLink" } ? ["cloud.team.copyLink"] : []
-        // Point at Element is in no right-click menu (chat_menu_appearance.rs); a pinned catalog older than that
+        // Point at Element is in no right-click menu (point_at_element_removed.rs); a pinned catalog older than that
         // change still places it here.
         #expect(shown.subtracting(["agentPane.togglePointerInspector"]) == retained.union(pinned))
         for id in Self.tabTrimmed {
@@ -93,7 +93,7 @@ struct PointerMenuTrimTests {
             "customize.open",
         ]
         // New ▸ Kind ▸ place: the four kind submenus and their forty places (NewPlacementActionCatalog).
-        // Point at Element is in no right-click menu (chat_menu_appearance.rs); a pinned catalog older than that
+        // Point at Element is in no right-click menu (point_at_element_removed.rs); a pinned catalog older than that
         // change still places it here.
         #expect(shown.subtracting(["agentPane.togglePointerInspector"])
             == retained.union(ActionID.newPlacementSubmenus).union(ActionID.newPlacementActions))
