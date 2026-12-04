@@ -1759,8 +1759,16 @@ def size_yield_leg(simctl, udid, bundle_id, phone_env, rpc, out, phone_shot, not
         r = rpc("debug.window_snapshot", {"path": path}, timeout=60)
         return f"screens/{name}.png" if isinstance(r, dict) and not r.get("error") else f"no Mac snapshot ({r})"
 
+    # Read the Mac's own grid with no phone on the terminal. The legs before this one leave the phone open on
+    # it (theme-file shows the live terminal), so the grid read then is the phone's claim: run after12
+    # (2026-12-04) read 53x37 here while the phone held 53x40 ("resize 53x40" in its log), and every path
+    # then waited for a grid narrower than the phone's own 53 columns, so the leg never timed a leave.
+    held = grid()
+    subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+    time.sleep(SIZE_YIELD_BOUND)  # a closed phone gives the grid back within the lease
     mac = grid()
-    note(f"- size-yield: the Mac's terminal at {mac[0]}x{mac[1]} before the phone opens it")
+    note(f"- size-yield: the Mac's terminal at {mac[0]}x{mac[1]} with no phone on it "
+         f"({held[0]}x{held[1]} with the earlier legs' phone still open)")
     video = os.path.join(out, "size-yield.mp4")
     rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec", "h264", "--force", video],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
