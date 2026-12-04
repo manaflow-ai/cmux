@@ -22,7 +22,7 @@ final class AgentChatGalleryUITests: XCTestCase {
     func testEveryState() {
         let env = ProcessInfo.processInfo.environment
         var ids = scenarioIDs().filter { !$0.hasPrefix("motion-") }
-        // The Mac display-plan transcripts have their own test (testMacPlan) unless named here.
+        // The Mac display-plan transcripts have their own tests (testMacPlanLight, testMacPlanDark) unless named here.
         if let only = list(env["CMUX_CHAT_GALLERY_ONLY"]) { ids = ids.filter(only.contains) } else { ids = ids.filter { !$0.hasPrefix("mac-") } }
         let sizes = list(env["CMUX_CHAT_GALLERY_SIZES"]) ?? ["default", "ax5"]
         let looks = list(env["CMUX_CHAT_GALLERY_LOOKS"]) ?? ["light", "dark"]
@@ -39,12 +39,19 @@ final class AgentChatGalleryUITests: XCTestCase {
     /// for" open, light and dark: the bottom of the chat, then a page at a time up to its top, for the
     /// side-by-side with the Mac pane's captures of the same transcripts. Attachments are named
     /// `macplan__<scenario>__<appearance>__p<page>` (page 0 is the bottom).
+    /// Light and dark run as two tests, so a launch that times out on a busy host costs one look's
+    /// frames, not both (an XCUIApplication launch failure ends its test).
     @MainActor
-    func testMacPlan() {
+    func testMacPlanLight() { macPlan(looks: ["light"]) }
+
+    @MainActor
+    func testMacPlanDark() { macPlan(looks: ["dark"]) }
+
+    @MainActor
+    private func macPlan(looks: [String]) {
         let env = ProcessInfo.processInfo.environment
         var ids = scenarioIDs().filter { $0.hasPrefix("mac-") }
         if let only = list(env["CMUX_CHAT_GALLERY_ONLY"]) { ids = ids.filter(only.contains) }
-        let looks = list(env["CMUX_CHAT_GALLERY_LOOKS"]) ?? ["light", "dark"]
         XCTAssertFalse(ids.isEmpty, "the gallery lists the Mac display-plan transcripts")
         for look in looks {
             XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
