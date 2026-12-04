@@ -8,7 +8,10 @@ import XCTest
 ///
 /// Each test is one cell: a fresh launch on the paged strip (`CMUX_MOBILE_MOCK_STRIP`, three
 /// generated tabs: terminal `t-strip-g0`, agent `t-strip-g1`, terminal `t-strip-g2`), an arrival,
-/// then one way in to the keyboard. A cell passes when the keyboard comes up and the letters typed
+/// then one way in to the keyboard. Arrivals: the workspace opened from the list, strip flings,
+/// chip taps, the quick slide's dock, New Tab > New Terminal, the background and back, the tab grid
+/// and back, the tab menu, and a cold launch that restores the workspace (most with the keyboard up
+/// before, as it is while one types). A cell passes when the keyboard comes up and the letters typed
 /// on it reach the terminal (the mock shell's received bytes) or the composer (its field's value).
 /// Every step logs one `CMUX_KBD_P0` line with the app's probe (`-cmux-kbd-p0-probe`, label
 /// `kbd.p0.probe`): TabsKit's `swiping`, `menuOpen`, `editing`, `pageInteractive`, each live page's
@@ -63,6 +66,7 @@ final class TerminalKeyboardP0UITests: XCTestCase {
         // The keyboard up on the first tab, as it is when one switches while typing.
         tapTerminal(app)
         _ = app.keyboards.firstMatch.waitForExistence(timeout: 4)
+        dismissKeyboardTip(app)
         step(app, "first-tab-keyboard")
         for n in 1...2 {
             mark("fling-\(n)")
@@ -129,6 +133,128 @@ final class TerminalKeyboardP0UITests: XCTestCase {
         check(app, typing: "ls", into: .terminal)
     }
 
+    /// Keyboard up, the app to the background and back, then a tap on the terminal.
+    @MainActor
+    func testCell7AfterBackgroundForeground() throws {
+        let app = open(cell: "c7-background")
+        keyboardUpFirst(app)
+        mark("home")
+        XCUIDevice.shared.press(.home)
+        pause(2)
+        mark("activate")
+        app.activate()
+        pause(2)
+        step(app, "foreground")
+        dismissKeyboard(app)
+        tapTerminal(app)
+        check(app, typing: "ls", into: .terminal)
+    }
+
+    /// Chip taps (the strip's next chip, twice) to the second terminal, then a tap on it.
+    @MainActor
+    func testCell8AfterChipTaps() throws {
+        let app = open(cell: "c8-chip-taps")
+        keyboardUpFirst(app)
+        for id in ["t-strip-g1", "t-strip-g2"] {
+            let chip = app.buttons["tabs.strip.chip.\(id)"].firstMatch
+            mark("tap-chip-\(id)")
+            if chip.exists { chip.tap() } else { fling(app) }
+            pause(1.4)
+            step(app, "after-chip-\(id)")
+        }
+        XCTAssertEqual(activeID(app), "t-strip-g2", "\(cell): the chip taps land on the second terminal")
+        dismissKeyboard(app)
+        tapTerminal(app)
+        check(app, typing: "ls", into: .terminal)
+    }
+
+    /// Keyboard up, the tab grid (Tabs) and back (Done), then a tap on the terminal.
+    @MainActor
+    func testCell9AfterTabGrid() throws {
+        let app = open(cell: "c9-tab-grid")
+        keyboardUpFirst(app)
+        let tabs = app.buttons["Tabs"].firstMatch
+        XCTAssertTrue(tabs.waitForExistence(timeout: 5), "\(cell): the Tabs button\n\(app.debugDescription)")
+        mark("open-grid")
+        tabs.tap()
+        pause(1.5)
+        step(app, "grid")
+        let done = app.buttons["tabs.overview.done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5), "\(cell): the grid's Done\n\(app.debugDescription)")
+        mark("grid-done")
+        if done.exists { done.tap() }
+        pause(1.5)
+        step(app, "back-from-grid")
+        dismissKeyboard(app)
+        tapTerminal(app)
+        check(app, typing: "ls", into: .terminal)
+    }
+
+    /// Keyboard up, the active chip's tab menu opened and closed, then a tap on the terminal.
+    @MainActor
+    func testCell10AfterTabMenu() throws {
+        let app = open(cell: "c10-tab-menu")
+        keyboardUpFirst(app)
+        let strip = app.descendants(matching: .any)["tabs.strip"]
+        mark("tap-active-chip")
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY)).tap()
+        pause(1.2)
+        step(app, "tab-menu")
+        mark("close-menu")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        pause(1.0)
+        step(app, "menu-closed")
+        dismissKeyboard(app)
+        tapTerminal(app)
+        check(app, typing: "ls", into: .terminal)
+    }
+
+    /// A cold launch that restores the workspace (no `-cmux-mobile-no-restore`), then a tap on the terminal.
+    @MainActor
+    func testCell11AfterColdRestore() throws {
+        let first = open(cell: "c11-cold-restore")
+        keyboardUpFirst(first)
+        mark("terminate")
+        first.terminate()
+        let app = XCUIApplication()
+        configure(app, restore: true)
+        mark("relaunch")
+        app.launch()
+        app.passFirstRunSetup()
+        if !app.descendants(matching: .any)["tabs.strip"].waitForExistence(timeout: 15) {
+            record("CMUX_KBD_P0_SOFT cell=\(cell) restoredIntoWorkspace=false")
+            let row = app.buttons["workspace.row.ws-strip"]
+            if row.waitForExistence(timeout: 20) { row.tap() }
+        }
+        XCTAssertTrue(app.textViews["terminal.composer.field"].waitForExistence(timeout: 15), "\(cell): the restored terminal page")
+        pause(1.5)
+        step(app, "restored")
+        dismissKeyboard(app)
+        tapTerminal(app)
+        check(app, typing: "ls", into: .terminal)
+    }
+
+    /// The keyboard up on the first terminal before the arrival, as it is while one types.
+    @MainActor
+    private func keyboardUpFirst(_ app: XCUIApplication) {
+        step(app, "arrived")
+        tapTerminal(app)
+        _ = app.keyboards.firstMatch.waitForExistence(timeout: 4)
+        dismissKeyboardTip(app)
+        step(app, "first-tab-keyboard")
+    }
+
+    /// The system keyboard's one-time "Speed up your typing" tip covers the keys: put it away.
+    @MainActor
+    private func dismissKeyboardTip(_ app: XCUIApplication) {
+        let next = app.buttons["Continue"].firstMatch
+        if next.waitForExistence(timeout: 1.0), next.isHittable {
+            mark("keyboard-tip-continue")
+            next.tap()
+            pause(0.5)
+        }
+    }
+
     // MARK: Steps
 
     private enum Target: String { case terminal, composer, either }
@@ -137,6 +263,7 @@ final class TerminalKeyboardP0UITests: XCTestCase {
     @MainActor
     private func check(_ app: XCUIApplication, typing token: String, into target: Target) {
         let keyboard = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+        dismissKeyboardTip(app)
         step(app, "keyboard-\(keyboard ? "up" : "missing")")
         var typed = false
         var reached = "none"
@@ -206,13 +333,7 @@ final class TerminalKeyboardP0UITests: XCTestCase {
     private func open(cell: String) -> XCUIApplication {
         self.cell = cell
         let app = XCUIApplication()
-        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
-        app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP_TABS"] = "3"
-        app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore", "-cmux-kbd-p0-probe",
-                                "-cmux-mobile-term-no-intro",
-                                "-cmuxMobile.settings.appearance", "dark",
-                                "-cmuxMobile.settings.horizontalTabs", "<true/>"]
+        configure(app, restore: false)
         mark("launch")
         app.launch()
         app.passFirstRunSetup()
@@ -224,6 +345,17 @@ final class TerminalKeyboardP0UITests: XCTestCase {
         XCTAssertTrue(app.textViews["terminal.composer.field"].waitForExistence(timeout: 15), "the terminal page's composer")
         pause(1.5)
         return app
+    }
+
+    @MainActor
+    private func configure(_ app: XCUIApplication, restore: Bool) {
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP_TABS"] = "3"
+        app.launchArguments += ["-cmux-kbd-p0-probe", "-cmux-mobile-term-no-intro",
+                                "-cmuxMobile.settings.appearance", "dark",
+                                "-cmuxMobile.settings.horizontalTabs", "<true/>"]
+        if !restore { app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"] }
     }
 
     // MARK: Probe and records
