@@ -1023,7 +1023,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             // composer while the chat was starting (it said "send again in a moment") comes along.
             if !store.isPending(workspaceID), let early = surfaces[Self.placeholderTabID(of: workspaceID)], early !== surface,
                !early.text.isEmpty || !early.attachments.isEmpty {
-                if surface.text.isEmpty { surface.text = early.text }
+                surface.text = Self.carriedDraft(early.text, into: surface.text)
                 surface.attachments = early.attachments + surface.attachments
                 early.text = ""
                 early.attachments = []
@@ -1038,6 +1038,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
         case .browser, .simulator: break
         }
         if !store.isPending(workspaceID) { focusOnOpen = false }
+    }
+
+    /// The placeholder's draft carried into the Mac's tab's composer: both kept (the placeholder's
+    /// first), never one dropped. Before, a composer that already held text lost the placeholder's.
+    nonisolated static func carriedDraft(_ early: String, into current: String) -> String {
+        if current.isEmpty { return early }
+        if early.isEmpty || current == early { return current }
+        return early + "\n\n" + current
     }
 
     /// The opening tab of a workspace this phone is creating (`WorkspaceCreator.placeholder`).

@@ -128,6 +128,10 @@ public enum AgentSessionEvent: Hashable, Sendable {
     case status(AgentSessionSummary.Status)
     /// A call the source made for the person failed (refused allow, trust gate, link down).
     case clientError(String)
+    /// The phone is starting the chat's session itself (an agent tab the Mac never sent a
+    /// message in): the turn `turnId` shows `label` ("Starting Claude…", "Waiting for <Mac>…")
+    /// in place of "Working" until the session runs it; nil clears it.
+    case startState(turnId: String, label: String?)
     /// A prompt that never reached the agent (an attachment upload failed, the
     /// link was down): the composer gets the draft back with the reason.
     /// `promptID` is the prompt's acpmux id: sent again with it, the Mac runs it at most once.

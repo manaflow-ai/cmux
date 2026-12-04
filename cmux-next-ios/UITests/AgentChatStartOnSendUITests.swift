@@ -1,0 +1,159 @@
+import XCTest
+
+/// Aziz, 2026-12-03 (I28): "I can't even kickstart sessions unless the session is started on mac."
+/// An agent tab no one sent a message in now starts from the phone's first message
+/// (`-cmux-mobile-demo start-on-send`, a scripted Mac's `agent-session-start`, then the demo
+/// agent): the message shows at once with "Starting Claude…", the chat streams, and its approval
+/// is answered on the phone. The other scripts cover the home-folder question, a folder above
+/// home and a failed start (the draft comes back), an offline Mac and an older Mac. Every state is captured light and dark.
+final class AgentChatStartOnSendUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    @MainActor
+    func testFirstMessageStartsTheChatFromThePhoneAndItsApprovalIsAnswered() {
+        for dark in [false, true] {
+            let app = launch("bound", dark: dark)
+            let mode = dark ? "dark" : "light"
+            attach(app, "unbound-\(mode)")
+            send("Fix the failing build", in: app)
+            // At once: the person's message and the start's words, before the Mac answered.
+            XCTAssertTrue(app.staticTexts["Fix the failing build"].waitForExistence(timeout: 3), "the message shows at once\n\(app.debugDescription)")
+            XCTAssertTrue(text(app, "Starting Claude").waitForExistence(timeout: 3), "the turn says it is starting\n\(app.debugDescription)")
+            attach(app, "starting-\(mode)")
+            // The chat runs on the started session: the agent streams, then asks.
+            let allow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Allow'")).firstMatch
+            XCTAssertTrue(text(app, "Starting Claude").waitForNonExistence(timeout: 20), "the start ends\n\(app.debugDescription)")
+            attach(app, "streaming-\(mode)")
+            XCTAssertTrue(allow.waitForExistence(timeout: 60), "the agent's approval shows on the phone\n\(app.debugDescription)")
+            attach(app, "approval-\(mode)")
+            allow.tap()
+            XCTAssertTrue(allow.waitForNonExistence(timeout: 20), "the approval is answered\n\(app.debugDescription)")
+            attach(app, "approval-answered-\(mode)")
+            app.terminate()
+        }
+    }
+
+    @MainActor
+    func testTheHomeFolderAsksFirstAsOnTheMac() {
+        for dark in [false, true] {
+            let app = launch("home", dark: dark)
+            let mode = dark ? "dark" : "light"
+            send("Tidy my dotfiles", in: app)
+            let useHome = app.buttons["Use Home Folder"].firstMatch
+            XCTAssertTrue(useHome.waitForExistence(timeout: 20), "the home-folder question shows\n\(app.debugDescription)")
+            XCTAssertTrue(text(app, "Start in your home folder?").exists, "it asks as the Mac does\n\(app.debugDescription)")
+            attach(app, "home-ask-\(mode)")
+            useHome.tap()
+            XCTAssertTrue(useHome.waitForNonExistence(timeout: 10), "the question is answered")
+            XCTAssertTrue(text(app, "Starting Claude").waitForNonExistence(timeout: 30), "the chat starts in home\n\(app.debugDescription)")
+            attach(app, "home-started-\(mode)")
+            app.terminate()
+        }
+    }
+
+    @MainActor
+    func testAFolderAboveHomeGivesTheDraftBack() {
+        for dark in [false, true] {
+            let app = launch("above-home", dark: dark)
+            let mode = dark ? "dark" : "light"
+            send("Look around", in: app)
+            XCTAssertTrue(text(app, "can’t start in /Users").waitForExistence(timeout: 20), "the Mac's words show\n\(app.debugDescription)")
+            let field = app.textViews["chat.composer.field"]
+            XCTAssertTrue(field.waitForExistence(timeout: 10))
+            XCTAssertEqual(field.value as? String, "Look around", "the draft came back\n\(app.debugDescription)")
+            attach(app, "above-home-\(mode)")
+            app.terminate()
+        }
+    }
+
+    @MainActor
+    func testAFailedStartGivesTheDraftBack() {
+        for dark in [false, true] {
+            let app = launch("fail", dark: dark)
+            let mode = dark ? "dark" : "light"
+            send("Ship it", in: app)
+            XCTAssertTrue(text(app, "isn’t installed").waitForExistence(timeout: 20)
+                          || text(app, "isn't installed").waitForExistence(timeout: 1), "the Mac's reason shows\n\(app.debugDescription)")
+            let field = app.textViews["chat.composer.field"]
+            XCTAssertTrue(field.waitForExistence(timeout: 10), "the composer is there")
+            XCTAssertEqual(field.value as? String, "Ship it", "the draft came back\n\(app.debugDescription)")
+            attach(app, "error-\(mode)")
+            app.terminate()
+        }
+    }
+
+    @MainActor
+    func testAnOfflineMacHoldsTheMessage() {
+        for dark in [false, true] {
+            let app = launch("stay-offline", dark: dark, pause: "1")
+            let mode = dark ? "dark" : "light"
+            send("Run the tests", in: app)
+            XCTAssertTrue(text(app, "Waiting for MacBook Pro").waitForExistence(timeout: 15), "it waits for the Mac\n\(app.debugDescription)")
+            XCTAssertTrue(app.staticTexts["Run the tests"].exists, "the message stays in the chat")
+            attach(app, "offline-mac-\(mode)")
+            app.terminate()
+        }
+    }
+
+    @MainActor
+    func testAnOlderMacKeepsTheDraft() {
+        for dark in [false, true] {
+            let app = launch("older", dark: dark)
+            let mode = dark ? "dark" : "light"
+            XCTAssertTrue(text(app, "hasn’t started in this tab").waitForExistence(timeout: 20), "the old banner\n\(app.debugDescription)")
+            attach(app, "older-mac-\(mode)")
+            send("Hello", in: app)
+            let field = app.textViews["chat.composer.field"]
+            XCTAssertTrue(field.waitForExistence(timeout: 10))
+            let kept = NSPredicate(format: "value == 'Hello'")
+            XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: kept, object: field)], timeout: 10), .completed,
+                           "the draft stays\n\(app.debugDescription)")
+            attach(app, "older-mac-draft-\(mode)")
+            app.terminate()
+        }
+    }
+
+    // MARK: Helpers
+
+    @MainActor
+    private func launch(_ script: String, dark: Bool, pause: String = "2") -> XCUIApplication {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_START_SCRIPT"] = script
+        app.launchEnvironment["CMUX_MOBILE_START_PAUSE"] = pause
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "start-on-send",
+                                "-cmuxMobile.settings.appearance", dark ? "dark" : "light"]
+        app.launch()
+        return app
+    }
+
+    @MainActor
+    private func send(_ message: String, in app: XCUIApplication) {
+        let collapsed = app.buttons["agentChat.composer.collapsed"]
+        let field = app.textViews["chat.composer.field"]
+        if !field.waitForExistence(timeout: 20), collapsed.exists { collapsed.tap() }
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "the composer\n\(app.debugDescription)")
+        for _ in 0..<5 where !((field.value(forKey: "hasKeyboardFocus") as? Bool) ?? false) {
+            field.tap()
+            _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)], timeout: 2)
+        }
+        field.typeText(message)
+        app.buttons["Send"].firstMatch.tap()
+    }
+
+    @MainActor
+    private func text(_ app: XCUIApplication, _ fragment: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", fragment)).firstMatch
+    }
+
+    @MainActor
+    private func attach(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+}
