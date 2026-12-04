@@ -960,9 +960,12 @@ supervise_one() {
   echo "ios-live supervise: $(date -u +%FT%TZ) $device_name: $cause -> $how ($ms ms, $result)"
 }
 
-# Every person slot, and every slot someone holds. Each in its own process (its own root) under its own lock.
+# Every person slot, and every slot someone holds. Each in its own process (its own root) under its own lock. The disk
+# cap first: a relaunch on a loaded host can take 40 min (cmux11s-mac-mini, 2026-12-04: 2303611 ms), and the cap must not
+# wait behind it (its trim runs detached).
 supervise_all() {
   local d n
+  disk_cap_tick
   for d in "$base_root"/people/*/; do
     [[ -f "$d/person.json" ]] || continue
     n="$(basename "$d")"
@@ -983,7 +986,6 @@ o = json.load(open(sys.argv[1]))
 sys.exit(0 if o.get("until", 0) > time.time() and o.get("owner") != sys.argv[2] else 1)' "$d/lease/owner.json" "$cap_owner" 2>/dev/null || continue
     (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
-  disk_cap_tick
   warm_tick
 }
 
