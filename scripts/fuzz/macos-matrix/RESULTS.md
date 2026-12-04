@@ -7,41 +7,80 @@ basics (fresh home), upgrade (the older build's data, then the bundle swapped) a
 aws-m4pro-6 (macOS 26.5.2), aws-m4pro-5, ultra2 (macOS 27.0), Tart 2.40.1, Cirrus Labs vanilla images pinned by
 digest in images.json. A tag that boots a later point release is listed as "tag (boots)".
 
-| Release | Boots (build) | Basics | Upgrade | Fuzz | Notes |
-|---------|---------------|--------|---------|------|-------|
-| 14.0 | 14.0 (23A339) | PASS; FAIL with the hook step | PASS | PASS | Crash E below: the daemon aborts after a hook |
+| Release | Boots (build) | Basics | Upgrade | Fuzz (fixed tour, canary) | Notes |
+|---------|---------------|--------|---------|---------------------------|-------|
+| 14.0 | 14.0 (23A339) | PASS; hook: daemon abort (Crash E) | PASS | PASS | Crash E fixed at cause; proved in a 14.0 VM |
 | 14.1 tag | 14.3 (23D56) | PASS | PASS | PASS | |
 | 14.2 | - | - | - | - | no public image |
 | 14.3 tag | 14.4 (23E214) | PASS | PASS | PASS | |
-| 14.4.1 tag | 14.5 (23F79) | FAIL (old hook check) | PASS | PASS | rerun pending |
-| 14.5 | 14.5 (23F79) | PASS | FAIL new_launch | PASS | see "Upgrade: new build exits 0" |
+| 14.4.1 tag | 14.5 (23F79) | PASS (rerun) | PASS | PASS | |
+| 14.5 | 14.5 (23F79) | PASS | FAIL new_launch | PASS | Upgrade: open |
 | 14.6 tag | 14.7.4 (23H420) | PASS | PASS | PASS | |
 | 14.6.1 | 14.6.1 (23G93) | PASS | PASS | PASS | |
-| 14.7.6 | 14.7.6 (23H626) | PASS | PASS | PASS | |
+| 14.7.6 | 14.7.6 (23H626) | PASS | PASS | FAIL canary end | ranker pick bug (fixed at cause) |
 | 14.7.7 | 14.7.7 (23H723) | PASS | PASS | PASS | |
 | 14.8 | 14.8 (23J21) | PASS | PASS | PASS | |
 | 14.8.3 | 14.8.3 (23J220) | PASS | PASS | PASS | |
 | 14.8.7 | 14.8.7 (23J520) | PASS | PASS | PASS | |
-| 15.0 tag | 15.0.1 | PASS | FAIL new_launch (aws-m4pro-5) | PASS | |
-| 15.1 | 15.1.1 | PASS | FAIL (aws-m4pro-5); PASS (ultra2) | PASS | |
+| 15.0 tag | 15.0.1 | PASS | FAIL new_launch (aws-m4pro-5) | FAIL canary end | palette did not open: title typed into the composer (open) |
+| 15.1 tag | 15.1.1 | PASS | FAIL (aws-m4pro-5); PASS (ultra2) | PASS | |
 | 15.1.1 | 15.1.1 (24B91) | PASS | PASS | PASS | |
-| 15.2 tag | 15.3.1 (24D70) | PASS | FAIL new_launch | PASS | |
-| 15.3.2 | 15.3.2 (24D81) | PASS | FAIL new_launch | PASS | |
+| 15.2 tag | 15.3.1 (24D70) | PASS | FAIL new_launch | PASS | Upgrade: open |
+| 15.3.2 | 15.3.2 (24D81) | PASS | FAIL new_launch | PASS | Upgrade: open |
 | 15.4 | 15.4 (24E248) | PASS | PASS | PASS | |
-| 15.4.1 to 15.7.7 | | | | | running |
+| 15.4.1 | 15.4.1 | PASS | PASS | PASS | |
+| 15.5 | 15.5 | PASS | PASS | PASS | |
+| 15.6 | 15.6 | PASS | FAIL new_launch: SIGKILL Code Signature Invalid | PASS | Upgrade: open |
+| 15.6.1 | 15.6.1 | PASS | PASS | PASS | |
+| 15.7 | 15.7 | PASS | PASS | PASS | |
+| 15.7.3 | 15.7.3 | PASS (upgrade run; basics boot lost to a third VM, fixed) | PASS | PASS | |
+| 15.7.7 | 15.7.7 | PASS | PASS | PASS | |
 | 26.0 | 26.0 | PASS | PASS | PASS | |
 | 26.1 | 26.1 | PASS | PASS | PASS | |
-| 26.2, 26.3 | | FAIL (old hook check) | PASS | PASS | rerun pending |
-| 26.4 | | FAIL (Settings OCR) | | | rerun pending |
-| 26.5 | | FAIL (Settings OCR) | FAIL (quit, exit 137) | | rerun pending |
-| 26.6.1 | 26.6.1 | PASS | PASS | PASS | |
-| 26.6.2 | 26.6.2 | FAIL (omnibar OCR) | | | rerun pending |
-| 27.0 | 27.0 (26A428) | PASS on rerun (first: Home OCR) | PASS on rerun (first: quit, exit 137) | PASS | |
+| 26.2 | 26.2 | PASS (rerun) | PASS | PASS | |
+| 26.3 | 26.3 | PASS (rerun) | PASS | FAIL input check (late Cmd+N, harness fixed) | |
+| 26.4 | 26.4 | PASS (rerun) | PASS | FAIL canary end | ranker pick bug (fixed at cause) |
+| 26.5 | 26.5 | PASS (rerun) | PASS (rerun; first: quit hang, exit 137) | FAIL canary end | ranker pick bug; quit hang: open |
+| 26.6.1 | 26.6.1 | PASS | PASS | FAIL canary end | ranker pick bug (fixed at cause) |
+| 26.6.2 | 26.6.2 | PASS (rerun) | PASS | PASS | |
+| 27.0 | 27.0 (26A428) | PASS on rerun | PASS on rerun (first: quit, exit 137) | FAIL canary end | ranker pick bug (fixed at cause) |
 | 27.2 | - | - | - | - | needs a macOS 27.2 host |
+
+No crash and no main-thread hang over 2 s in any fuzz run (0 crash reports, 0 hang reports, 0 relaunches).
+"Fuzz" is the run with the fixed tour and the palette canary (sweep work-v2, plus work-tour for 26.x). The 26.x
+column is updated by the work-v3 rerun on aws-m4pro-9 (the first v2 pass had no disk room).
 
 Renders (render_diff.py over every tour shot): within each major, 0 surfaces differ on 14 and 15; on 26 the only
 two flags are 0-byte shots (a capture that failed, not a frame). Across majors every surface differs by about the
 same amount (wallpaper, Dock, and the tour's own state); no surface is blank on any release.
+
+### Palette bug: a learned pick ran the wrong command for the full title (fixed at cause)
+
+- The palette canary at the end of the fuzz ran no command on 14.7.6, 26.4, 26.5, 26.6.1 and 27.0: typing "New
+  Workspace" and Return opened "New Workspace with Browser Profile" (shot: the profile chooser is open).
+- Cause: learned picks are stored for the first 8 characters of the query ("new work"). After the fuzz picked the
+  profile row twice, the lift put it above the row whose whole title is the query. The lift came with the Rust
+  ranker, d2abf8b2ee4a (lawrencecchen, 2026-10-12).
+- Fix: 6d11e1d0e9af. A query longer than the stored start that is another row's whole title keeps that row first;
+  a pick for the whole short query ("new tab") still wins. `tests/learned_picks.rs` fails on the old ranker; the
+  402-request TypeScript corpus is unchanged.
+
+### Harness guards added this run
+
+- Palette canary (5170b44b5823, f8a20fed8973): at start and end the fuzz runs "New Workspace" from the palette and
+  checks the workspace count; no change fails the run ("harness="). A missing canary also fails.
+- One-key chords: a key spec that is not modifiers plus one known key is refused before the run.
+- Input check waits up to 10 s per keysym (8c047206164d): 26.3 failed only because Cmd+N landed after 2 s.
+- sweep.sh claims stay until the run ends (d16ddd3d028e): a release ran twice on one host.
+- vm.sh host-wide VM slots (79c0d66d99cd) and last-VM-out keychain relock (9387f59b604c): a third VM failed
+  ("The number of VMs exceeds the system limit"), and a relock during another VM's boot could fail it.
+
+### Open: upgrade new_launch on 14.5, 15.2, 15.3.2, 15.6 (not fixed)
+
+- The harness swaps the bundle with `rm -rf` and `ditto` at the same path, then launches. On 15.6 the new build
+  was killed at `_dyld_start` with "SIGKILL (Code Signature Invalid)" (Taskgated Invalid Signature); on the others
+  it exited with no report. The same releases pass on other runs (15.1 passes on ultra2). Not yet classified as a
+  cmux bug or a harness artifact of the in-place swap; the updater replaces the bundle differently.
 
 ### Harness bug: named keys typed their letters (fixed at cause)
 
@@ -62,6 +101,9 @@ same amount (wallpaper, Dock, and the tour's own state); no surface is blank on 
   through cleanup") calls `proc_signal_with_audittoken`, which libsystem_kernel on 14.0 does not export. ld64 binds
   it lazily, so the binary loads and the call aborts.
 - Fix: 159b132a3f96 looks the function up with dlsym once and falls back to `kill(2)` after the same identity check.
+- Proof in a 14.0 (23A339) VM, the daemon run headless with the same producer, hook and append: the nightly's
+  `bin/cmux` (imports `_proc_signal_with_audittoken`) ran the hook, then aborted (`dyld: missing symbol called`,
+  exit 134); the fixed build (no such import) ran the hook and stayed alive.
   Class fix: `macho_minos.py exports` checks every import of every Mach-O against the real 14.0 export list
   (`scripts/ci/macos-floor/exports-14.0.bin`, 195,875 symbols of 211 libraries, dumped from the 14.0 guest).
 
