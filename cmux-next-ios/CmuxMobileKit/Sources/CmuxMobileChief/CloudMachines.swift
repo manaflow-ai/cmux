@@ -1,3 +1,5 @@
+import CmuxMobileDesign
+import CmuxMobileModel
 import Foundation
 import Observation
 
@@ -224,6 +226,15 @@ public final class CloudMachinesModel {
     public var failure: String?
     /// The last action's note ("Waiting for your approval in the Feed.").
     public var notice: String?
+    /// A refresh that could not reach cmux Cloud while the page keeps its rows: said only once the
+    /// outage has lasted ``QuietStatusGate/threshold`` (Leo, 2026-11-16: "obviously if it isn't
+    /// interactive im not connected"). A refusal the person must act on stays in ``failure``, at once.
+    @ObservationIgnored let unreachedQuiet = QuietStatusGate()
+    private var unreached: String?
+    /// The alert's text: an action's refusal at once, a refresh that could not reach the service
+    /// only past the hold.
+    public var shownFailure: String? { failure ?? (unreachedQuiet.isShown ? unreached : nil) }
+    public func dismissFailure() { failure = nil; unreached = nil }
 
     @ObservationIgnored private let account: @MainActor () -> AccountCloud?
     @ObservationIgnored var newKey: () -> String = { UUID().uuidString.lowercased() }
@@ -276,11 +287,20 @@ public final class CloudMachinesModel {
             plan = (try? await planned).flatMap(CloudMachinePlan.parse) ?? plan
             if let value = try? await saved { snapshots = CloudMachineSnapshot.list(value) }
             phase = .loaded
+            unreached = nil
+            unreachedQuiet.update(down: false)
         } catch is CancellationError {
             phase = before
         } catch {
             let message = Self.message(error)
-            if machines.isEmpty { phase = .failed(message) } else { failure = message }
+            if machines.isEmpty {
+                phase = .failed(message)
+            } else if AccountCloud.isUnreachable(error) {
+                unreached = message
+                unreachedQuiet.update(down: true)
+            } else {
+                failure = message
+            }
         }
     }
 
@@ -404,7 +424,9 @@ public final class CloudMachinesModel {
             restore()
         } catch let failure as AccountCloud.Failure where failure.code == "approval.pending" {
             restore()
-            notice = String(localized: "Approve it in your Feed to finish.")
+            // The request waits in the Feed; while it is hidden (FeedGate), at the Mac app's.
+            notice = FeedGate.isEnabled() ? String(localized: "Approve it in your Feed to finish.")
+                : String(localized: "Approve it in cmux on your Mac to finish.")
         } catch {
             restore()
             failure = Self.message(error)

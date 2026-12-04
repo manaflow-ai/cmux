@@ -1,3 +1,4 @@
+import Foundation
 #if os(iOS)
 import CmuxSpinner
 import CmuxTabsKit
@@ -22,6 +23,22 @@ extension TabsKitTheme {
         tabs.colors.overviewTop = TabsKitTheme.Colors.pair(0xF2F2F7, 0x1C1C1E)
         tabs.colors.overviewBottom = TabsKitTheme.Colors.pair(0xE5E5EA, 0x000000)
         tabs.colors.accent = TabsKitTheme.Colors.pair(0x1C1C1E, 0x636366)
+        // The bar under the status bar (Leo 2026-11-23: "we keep the "safari" esque thing. but we
+        // move it to the top"): the bottom is the composer's, and Back stays one tap away with
+        // the keyboard up.
+        tabs.metrics.barEdge = .top
+        #if DEBUG
+        // Gallery variants of the top bar's placement (TopBarGalleryUITests); the shipped one is `grid`.
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-cmux-mobile-topbar-variant"), args.indices.contains(i + 1) {
+            switch args[i + 1] {
+            case "edge": tabs.metrics.topBarGap = 0; tabs.metrics.topSideInset = 12
+            case "airy": tabs.metrics.topBarGap = 10; tabs.metrics.topSideInset = 24
+            case "safari": tabs.metrics.topBarGap = 2; tabs.metrics.topSideInset = tabs.metrics.sideInset
+            default: break
+            }
+        }
+        #endif
         return tabs
     }
 }
@@ -30,7 +47,7 @@ extension TabsKitTheme {
 /// `AppStore.openingTab` says (the tab left on screen when it was open before in this
 /// launch, else its layout's top-left pane's). Pushed full screen from the Workspaces
 /// list with the navigation bar hidden and, by the shell, the root tab bar (SPEC 3.1: full
-/// screen surfaces own the bottom edge). Ways back to the list: the
+/// screen surfaces own the bottom edge). Ways back to the list: the top
 /// toolbar's back chevron (a tab without page history), the system edge
 /// swipe, the grid's leading back circle, and "All Workspaces" in the page menu.
 public struct WorkspaceScreen: View {
@@ -45,6 +62,13 @@ public struct WorkspaceScreen: View {
     @State private var renamePlaceholder = "Name"
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    /// Developer switch `devswitch.shell.toolbarPlacement`: one toolbar at the top, or the bottom thumb row.
+    @AppStorage(CmuxMobilePreferences.Key.toolbarPlacement) private var toolbarPlacementName = CmuxMobilePreferences.defaultToolbarPlacement
+    private var toolbarPlacement: WorkspaceToolbarPlacement { .named(toolbarPlacementName) }
+    /// Settings › Horizontal tabs: the top bar's paged strip of the active tab's pane.
+    @AppStorage(CmuxMobilePreferences.Key.horizontalTabs) private var horizontalTabs = CmuxMobilePreferences.defaultHorizontalTabs
+    /// Developer switch `devswitch.tabs.quickSlide`: the strip's quick slide prototype.
+    @AppStorage(CmuxMobilePreferences.Key.quickSlide) private var quickSlide = CmuxMobilePreferences.defaultQuickSlide
     #if DEBUG
     private let director = WorkspaceDemoDirector.shared
     #endif
@@ -71,19 +95,27 @@ public struct WorkspaceScreen: View {
 
     private var source: WorkspaceTabsSource { holder.source(makeSource) }
 
+    private var tabsTheme: TabsKitTheme {
+        var theme = TabsKitTheme.mobile
+        theme.metrics.controlsEdge = toolbarPlacement.controlsEdge
+        theme.metrics.toolbarStyle = horizontalTabs ? .pagedTabs : .address
+        theme.metrics.quickSlide = TabsKitQuickSlide(rawValue: quickSlide) ?? .off
+        return theme
+    }
+
     public var body: some View {
         TabsView(source: source, isShowingOverview: $showsGrid)
-            .tabsKitTheme(.mobile)
+            .tabsKitTheme(tabsTheme)
             .overlay(alignment: .top) {
                 // Select Tabs puts its Close | More where Back is.
                 if showsGrid, !source.isSelectingTabs {
-                    WorkspaceGridHeader(source: source).transition(.opacity.animation(.easeOut(duration: 0.2).unlessReduceMotion))
+                    WorkspaceGridHeader(source: source, placement: toolbarPlacement).transition(.opacity.animation(.easeOut(duration: 0.2).unlessReduceMotion))
                 }
             }
             // The workspace's own toast (TabsKit's is never fed: it covers the title and
             // Back), placed by `ToastPlacement`: on a page at the top, under the status bar,
             // where a page has no controls and the keyboard never reaches; in the grid just
-            // above its bottom controls.
+            // above its bottom controls (at the bottom edge with them in its top row).
             .overlay { toast }
             // The Mac created the tab (+ in the grid or the page menu): open it.
             .onChange(of: source.openedTab) { _, id in
@@ -107,6 +139,7 @@ public struct WorkspaceScreen: View {
             // The grid's view stays "visible" in the background: its refresh stops here.
             // Inactive (Control Center, the app switcher's first moment) still shows it.
             .onChange(of: scenePhase) { _, phase in source.sceneActiveChanged(phase != .background) }
+            .onDisappear { source.screenDisappeared() }
             #if DEBUG
             .onChange(of: director.serial) { run(director.command) }
             #endif
@@ -180,7 +213,8 @@ public struct WorkspaceScreen: View {
     }
 
     private var toast: some View {
-        let placement = ToastPlacement(screen: showsGrid ? .grid : .page)
+        // With the grid's controls in its top row there is no bottom bar to clear.
+        let placement = ToastPlacement(screen: showsGrid ? .grid : .page, gridControls: toolbarPlacement == .top ? 0 : 56)
         return ZStack(alignment: showsGrid ? .bottom : .top) {
             if let title = source.pendingTabTitle {
                 // A tab on its way: the grid keeps its cards until the Mac lists it.
@@ -348,6 +382,9 @@ private struct InteractivePopEnabler: UIViewControllerRepresentable {
 /// on a Mac publish, not the workspace screen and the tabs under it.
 struct WorkspaceGridHeader: View {
     let source: WorkspaceTabsSource
+    /// `top`: TabsKit puts New and Done on this row's trailing side (two circles, not More's one),
+    /// so the centered title leaves room for them, and the subtitle carries the grid's count.
+    var placement: WorkspaceToolbarPlacement = .bottom
     /// TabsKit's top-control metrics, so Back matches More and the bottom bar.
     private let metrics = TabsKitTheme.mobile.metrics
 
@@ -358,7 +395,12 @@ struct WorkspaceGridHeader: View {
                 Text(macLine).font(.footnote).foregroundStyle(theme.colors.label2.color)
             }
             .lineLimit(1)
+            // A navigation title's size: past xLarge the title would outgrow the 48 pt control row
+            // and push Back off the row New, Done and More sit on (VoiceOver still reads it whole).
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .frame(maxWidth: 220)
+            // Clear of the trailing group on both sides, so it stays centered: Back is 48 pt, New and Done 104.
+            .padding(.horizontal, placement == .top ? 2 * metrics.overviewTopControl + 8 + 8 : 0)
             HStack {
                 Button {
                     source.exit()
@@ -375,6 +417,8 @@ struct WorkspaceGridHeader: View {
                 Spacer()
             }
         }
+        // One control row tall, like TabsKit's top row, so Back stays level with its trailing controls.
+        .frame(height: metrics.overviewTopControl)
         .padding(.horizontal, 20)
         .padding(.top, 4)
     }

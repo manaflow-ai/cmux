@@ -37,7 +37,7 @@ fi
 # refs/heads starts no workflow. The branch stays the fallback for a remote that refuses other refs.
 # CMUX_BASE_AUTOFIX_COMPILE_REFS overrides the list (space separated; <sha12> is replaced).
 refs_tpl="${CMUX_BASE_AUTOFIX_COMPILE_REFS:-refs/autofix-compile/<sha12> refs/heads/autofix-compile/<sha12>}"
-read -r -a refs <<<"${refs_tpl//<sha12>/${sha:0:12}}"
+read -r -a refs < <(printf '%s\n' "${refs_tpl//<sha12>/${sha:0:12}}")
 ((${#refs[@]})) || { echo "::error::compile gate: CMUX_BASE_AUTOFIX_COMPILE_REFS names no ref; no verdict" >&2; exit 2; }
 # A refusal can also be one-off, so every ref is tried again before the gate gives up.
 push_attempts="${CMUX_BASE_AUTOFIX_COMPILE_PUSH_ATTEMPTS:-3}"

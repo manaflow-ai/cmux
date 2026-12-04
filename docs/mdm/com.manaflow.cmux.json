@@ -1130,6 +1130,12 @@
       "title" : "Codex Model for New Chats",
       "type" : "string"
     },
+    "agents.desktopSessions.enabled" : {
+      "default" : true,
+      "description" : "Lists the chats open in the Claude and Codex desktop apps on this Mac beside your own. Each one takes messages by its own name.",
+      "title" : "Show Desktop App Chats",
+      "type" : "boolean"
+    },
     "agents.env" : {
       "default" : {
 
@@ -3695,6 +3701,17 @@
       "minimum" : 0,
       "title" : "Keep Neighbor Tabs Awake",
       "type" : "number"
+    },
+    "browser.learnedWebKitSites" : {
+      "default" : [
+
+      ],
+      "description" : "Sites whose protected audio or video did not play in Chromium. They open in WebKit. Remove one to try Chromium again.",
+      "items" : {
+        "type" : "string"
+      },
+      "title" : "Sites Moved to WebKit",
+      "type" : "array"
     },
     "browser.links.cmdClick" : {
       "default" : "backgroundTab",
@@ -6773,10 +6790,28 @@
       "title" : "More Screenshot Folders",
       "type" : "array"
     },
+    "sessions.agentResumeNeverAsk" : {
+      "description" : "Agents cmux never asks about turning on resume, such as [\"antigravity\"]. Nested; see `cmux settings schema` for its shape.",
+      "items" : {
+        "maxLength" : 64,
+        "minLength" : 1,
+        "type" : "string"
+      },
+      "maxItems" : 64,
+      "title" : "Never Offer Resume For",
+      "type" : "array",
+      "uniqueItems" : true
+    },
     "sessions.allowFullAccess" : {
       "default" : true,
       "description" : "Off, cmux won't switch an agent into a mode that skips approvals.",
       "title" : "Allow Full-Access Modes",
+      "type" : "boolean"
+    },
+    "sessions.askAgentResume" : {
+      "default" : true,
+      "description" : "When an agent without resume support starts in a terminal, cmux asks once to turn it on.",
+      "title" : "Offer Resume for Other Agents",
       "type" : "boolean"
     },
     "sessions.keepAwake" : {

@@ -25,6 +25,10 @@ extension BrowserChromeView {
         set { extensionToolbar.menuHandler = newValue }
     }
 
+    /// Reads the bound tab's extension host again (``BrowserExtensionActionHosting/showsExtensionToolbar``): a tab whose
+    /// extensions came after it was bound (the New Tab page's bar, made before Chromium ran) shows its Extensions button.
+    public func refreshExtensionHost() { extensionToolbar.bind(tab) }
+
     /// Opens the Extensions (puzzle) bubble of a Chromium tab; an open bubble stays open.
     public func showExtensionsMenu() { extensionToolbar.openMenu() }
 

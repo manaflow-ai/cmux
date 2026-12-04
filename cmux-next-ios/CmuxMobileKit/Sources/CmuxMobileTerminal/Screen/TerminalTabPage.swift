@@ -101,8 +101,8 @@ public struct TerminalTabPage: View {
             // Not attached: the page as last seen on this phone, as it was (a
             // warm surface keeps its own rows, live and scrollable, under
             // nothing). A skeleton only for a terminal never opened here. No
-            // status over the content or by the composer: the title pill's
-            // subtitle says it after 10 s (`TerminalModel.connectionLine`).
+            // status over the content: the connection's line is by the
+            // composer after 10 s (`TerminalModel.connectionLine`).
             .overlay {
                 Group {
                     if model.connectionState.keepsWarmFrame {
@@ -154,8 +154,8 @@ public struct TerminalTabCard: View {
     private var cardContent: some View {
         GeometryReader { geo in
             ZStack(alignment: .top) {
-                Color(uiColor: (model.hostTheme ?? CmuxMobileTerminalThemes.shared.theme(for: model.hostMacID))?.backgroundColor
-                    ?? CmuxMobileGhosttyApp.background)
+                // The page's ground (`pageBackground`, which the top bar's band paints too).
+                Color(uiColor: model.pageBackground)
                 let started = model.controller?.started == true
                 let content = TerminalCardContent.choose(sessionStarted: started,
                                                          connecting: model.connectionState.cardShowsConnecting(sessionStarted: started),

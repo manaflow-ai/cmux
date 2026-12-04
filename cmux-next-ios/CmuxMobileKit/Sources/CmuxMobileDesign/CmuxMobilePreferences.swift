@@ -13,9 +13,9 @@ public enum CmuxMobilePreferences {
         /// Settings → Terminal → Jump to Bottom Button (CMUX-10): off removes the
         /// terminal's Jump to bottom row above the composer.
         public static let terminalJumpToBottom = "cmuxMobile.settings.terminalJumpToBottom"
-        /// Settings → Terminal → Terminal and Chat Toggle (off by default; Leo, 2026-11-17: "the
-        /// toggle js just so a** rn it needs more baking tiem"): on, a Claude Code or Codex tab's
-        /// page menu offers Show Chat / Show Terminal where both faces work.
+        /// The Terminal and Chat toggle (on by default, no Settings row): on, a Claude Code or Codex
+        /// tab's page menu offers Show Chat / Show Terminal where both faces work. A launch argument
+        /// (`-cmuxMobile.settings.terminalChatToggle NO`) or a test turns it off.
         public static let terminalChatToggle = "cmuxMobile.settings.terminalChatToggle"
         /// Settings → Transport → Ultra mode (off, auto, always); read at each dial (`FFIMacLinkDialer`).
         public static let ultra = "cmuxMobile.settings.ultra"
@@ -30,8 +30,19 @@ public enum CmuxMobilePreferences {
         public static let followUp = "cmuxMobile.settings.followUp"
         /// Workspaces → one line per workspace (the Mac's Compact Workspace List).
         public static let compactWorkspaceList = "cmuxMobile.settings.compactWorkspaceList"
+        /// Settings → Horizontal Tabs (on by default in this dogfood lane): a workspace's top bar shows the
+        /// active tab's pane's tabs as a paged strip of chips (Conductor's iPhone toolbar) in place of the
+        /// title capsule. The tab grid stays.
+        public static let horizontalTabs = "cmuxMobile.settings.horizontalTabs"
+        /// Developer switch: how the horizontal tabs' strip jumps many tabs at once (a quick
+        /// slide, `TabsKitQuickSlide`'s raw values): `off`, `rail`, `scrub`, `drop`, `fling`, `dock`.
+        public static let quickSlide = "devswitch.tabs.quickSlide"
         /// Long-press menu items the person hid (Settings → Long-Press Menus), by item id.
         public static let hiddenMenuItems = "cmuxMobile.settings.hiddenMenuItems"
+        /// Developer switch `shell.toolbarPlacement`: where a workspace's chrome sits around its top
+        /// bar. `top`: one toolbar at the top (the page's ‹ › dock under Back, the grid's New and
+        /// Done in its top row). `bottom`: the thumb row at the bottom edge, as before.
+        public static let toolbarPlacement = "devswitch.shell.toolbarPlacement"
     }
 
     /// The terminal's font size in points when the person never changed it.
@@ -42,8 +53,31 @@ public enum CmuxMobilePreferences {
     public static let defaultKeyClicks = true
     public static let defaultPredictiveEcho = true
     public static let defaultTerminalJumpToBottom = true
-    public static let defaultTerminalChatToggle = false
+    public static let defaultTerminalChatToggle = true
     public static let defaultDismissKeyboardAfterSend = true
+    /// The toolbar placement a build starts with: one toolbar at the top in DEV builds (Aziz,
+    /// 2026-12-03: "move the toolbar to the top since a lot of tasks like the horizontal tabs rely
+    /// on it"), the bottom thumb row in release builds until it is picked.
+    #if DEBUG
+    public static let defaultToolbarPlacement = "top"
+    #else
+    public static let defaultToolbarPlacement = "bottom"
+    #endif
+    public static let defaultHorizontalTabs = true
+    /// The quick slide a build starts with: the fisheye dock in DEV builds (Aziz, 2026-12-03, on
+    /// the hold-and-scrub strip: "I expected something smoother and more elaborate"), off in
+    /// release builds until one is picked.
+    #if DEBUG
+    public static let defaultQuickSlide = "dock"
+    #else
+    public static let defaultQuickSlide = "off"
+    #endif
+
+    /// Whether a workspace's top bar shows the paged strip of its pane's tabs.
+    public static func horizontalTabs(_ defaults: UserDefaults = .standard) -> Bool {
+        // `bool(forKey:)` also reads a launch argument's "NO"/"YES" string.
+        defaults.object(forKey: Key.horizontalTabs) == nil ? defaultHorizontalTabs : defaults.bool(forKey: Key.horizontalTabs)
+    }
     /// `FollowUpBehavior.steer.rawValue`: a message sent while the agent works
     /// interrupts it instead of waiting for the turn to end.
     public static let steerFollowUp = "steer"
@@ -67,7 +101,7 @@ public enum CmuxMobilePreferences {
             ? defaultTerminalJumpToBottom : defaults.bool(forKey: Key.terminalJumpToBottom)
     }
 
-    /// Whether a Claude Code or Codex tab offers Show Chat / Show Terminal (off by default).
+    /// Whether a Claude Code or Codex tab offers Show Chat / Show Terminal (on by default).
     public static func terminalChatToggle(_ defaults: UserDefaults = .standard) -> Bool {
         // `bool(forKey:)` also reads a launch argument's "NO"/"YES" string.
         defaults.object(forKey: Key.terminalChatToggle) == nil

@@ -1,5 +1,6 @@
 // swift-tools-version: 6.2
 
+import Foundation
 import PackageDescription
 
 // CmuxMobileKit: every module of the cmux-next-ios app. See ../PLAN.md.
@@ -11,6 +12,7 @@ let package = Package(
         .library(name: "CmuxMobileShell", targets: ["CmuxMobileShell"]),
         .library(name: "CmuxMobileModel", targets: ["CmuxMobileModel"]),
         .library(name: "CmuxMobileDesign", targets: ["CmuxMobileDesign"]),
+        .library(name: "CmuxMobileListKit", targets: ["CmuxMobileListKit"]),
         .library(name: "CmuxMobileTransport", targets: ["CmuxMobileTransport"]),
         .library(name: "CmuxMobileMarkdown", targets: ["CmuxMobileMarkdown"]),
         .library(name: "CmuxMobileDiff", targets: ["CmuxMobileDiff"]),
@@ -31,6 +33,7 @@ let package = Package(
         .library(name: "CmuxMobileScreenSharing", targets: ["CmuxMobileScreenSharing"]),
     ],
     dependencies: [
+        .package(path: "../../Packages/Shared/CmuxEgress"),
         .package(path: "../../Packages/Shared/CmuxGhosttyKit"),
         .package(path: "../../Packages/Shared/CmuxAgentQuestion"),
         // A message's preview words (MessagePreview), shared with the Mac's Home.
@@ -66,13 +69,16 @@ let package = Package(
         .package(path: "../../Packages/Shared/CmuxTheme"),
     ],
     targets: [
-        .target(name: "CmuxMobileDesign", dependencies: [.product(name: "CmuxSpinner", package: "CmuxSpinner"), .product(name: "CmuxTheme", package: "CmuxTheme")], resources: [.process("Resources")]),
+        // The small shared list kit (cmux-next-ios/docs/infinite-lists.md): window math, the anchor ledger
+        // and read-ahead sizing. Foundation only; it draws nothing.
+        .target(name: "CmuxMobileListKit"),
+        .target(name: "CmuxMobileDesign", dependencies: ["CmuxMobileListKit", .product(name: "CmuxSpinner", package: "CmuxSpinner"), .product(name: "CmuxTheme", package: "CmuxTheme")], resources: [.process("Resources")]),
         // Push payloads, notification buttons, the App Group outbox and chat
         // snapshots: Foundation and UserNotifications only, so the notification
         // extensions link it without the app's modules (verify/rich-push.md).
         .target(name: "CmuxMobileNotifications"),
         // CMUXAuthCore: CMUXBuildSpace, the dev build's X-Cmux-Build-Space header.
-        .target(name: "CmuxMobileModel", dependencies: [.product(name: "CMUXAuthCore", package: "CMUXAuthCore")], resources: [.process("Resources")]),
+        .target(name: "CmuxMobileModel", dependencies: [.product(name: "CmuxEgress", package: "CmuxEgress"), .product(name: "CMUXAuthCore", package: "CMUXAuthCore")], resources: [.process("Resources")]),
         .binaryTarget(name: "CmuxMobileLinkFFIFFI", path: "Frameworks/CmuxMobileLinkFFI.xcframework"),
         .target(
             name: "CmuxMobileLinkFFI",
@@ -80,7 +86,8 @@ let package = Package(
             path: "Sources/CmuxMobileLinkFFI",
             // uniffi's generated Swift is not Swift 6 concurrency-clean.
             swiftSettings: [.swiftLanguageMode(.v5)],
-            linkerSettings: [.linkedFramework("Security"), .linkedFramework("SystemConfiguration")]
+            // CFNetwork: the system's proxy settings and PAC (cmux-mobile-link egress/apple.rs).
+            linkerSettings: [.linkedFramework("Security"), .linkedFramework("SystemConfiguration"), .linkedFramework("CFNetwork")]
         ),
         .target(name: "CmuxMobileTransport", dependencies: [.target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS]))]),
         // Markdown: native block renderer for transcripts, WKWebView renderer (pooled) for the Feed and math.
@@ -106,17 +113,23 @@ let package = Package(
         ]),
         .target(
             name: "CmuxMobileAuth",
-            dependencies: [
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxMobileModel",
-                .product(name: "CmuxAuthRuntime", package: "CmuxAuthRuntime"),
                 .product(name: "CMUXAuthCore", package: "CMUXAuthCore"),
-                .product(name: "StackAuth", package: "stack-auth-swift-sdk-prerelease"),
+                .product(name: "CmuxAuthRuntime", package: "CmuxAuthRuntime"),
+                .product(name: "CmuxEgress", package: "CmuxEgress"),
                 .product(name: "CmuxMobileBilling", package: "CmuxMobileBilling"),
+                .product(name: "StackAuth", package: "stack-auth-swift-sdk-prerelease"),
             ]
         ),
         .target(
             name: "CmuxMobileOnboarding",
-            dependencies: [.product(name: "CmuxSpinner", package: "CmuxSpinner"), "CmuxMobileDesign", "CmuxMobileModel", "CmuxMobileAuth"],
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxMobileAuth",
+                "CmuxMobileDesign",
+                "CmuxMobileModel",
+                .product(name: "CmuxSpinner", package: "CmuxSpinner"),
+            ],
             resources: [.process("Resources")]
         ),
         .target(name: "CmuxMobileSettings", dependencies: [.product(name: "CmuxSpinner", package: "CmuxSpinner"), "CmuxMobileDesign", "CmuxMobileModel", "CmuxMobileAuth", "CmuxMobileOnboarding", "CmuxMobileRealtime", "CmuxMobileScreenSharing", .product(name: "CmuxMobileBillingUI", package: "CmuxMobileBilling", condition: .when(platforms: [.iOS])), .product(name: "CmuxConnectivityTelemetry", package: "CmuxConnectivityTelemetry")], resources: [.process("Resources")]),
@@ -137,6 +150,7 @@ let package = Package(
         // Home: the Messages-style conversation list and the Chief chat over CmuxConversation.
         // CmuxMobileBrowserStream: the info page's Computer card streams a Cloud machine's screen.
         .target(name: "CmuxMobileChief", dependencies: [
+            .product(name: "CmuxEgress", package: "CmuxEgress"),
             .product(name: "CmuxSpinner", package: "CmuxSpinner"),
             .product(name: "CmuxChiefList", package: "CmuxChiefList"),
             "CmuxMobileDesign", "CmuxMobileModel", "CmuxMobileTransport", "CmuxMobileAgentChat", "CmuxMobileMarkdown", "CmuxMobileArtifacts", "CmuxMobileNotifications",
@@ -152,6 +166,7 @@ let package = Package(
         // Live data: device registry, presence, the Mac link state machine, the
         // daemon tree, acpmux chats, Feed events and Chief over the link.
         .target(name: "CmuxMobileLive", dependencies: [
+            .product(name: "CmuxEgress", package: "CmuxEgress"),
             "CmuxMobileDesign", "CmuxMobileModel", "CmuxMobileTransport", "CmuxMobileAgentChat", "CmuxMobileArtifacts", "CmuxMobileFeed", "CmuxMobileChief", "CmuxMobileTerminal",
             "CmuxMobileBrowserStream", "CmuxMobileNotifications",
             // The classic app's leftovers after an update (ClassicLeftovers): the plan is Rust's.
@@ -166,18 +181,21 @@ let package = Package(
             name: "CmuxMobileTerminal",
             // libghostty ships for iOS only here; macOS `swift test` builds the
             // portable parts (session, detector, extractor, input) without it.
-            dependencies: [
-                .product(name: "CmuxSpinner", package: "CmuxSpinner"),
-                "CmuxMobileDesign", "CmuxMobileArtifacts", "CmuxMobileTransport", "CmuxMobileRealtime",
-                // Predictive local echo: the shared Rust engine (cmux-terminal-prediction).
-                .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxMobileArtifacts",
+                "CmuxMobileDesign",
+                "CmuxMobileRealtime",
+                "CmuxMobileTransport",
                 .product(name: "CmuxGhosttyKit", package: "CmuxGhosttyKit", condition: .when(platforms: [.iOS])),
                 .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
+                .product(name: "CmuxSpinner", package: "CmuxSpinner"),
+                // Predictive local echo: the shared Rust engine (cmux-terminal-prediction).
+                .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
             ]
         ),
         // Live Chief calls and agent voice mode, portable part: the Realtime API's events and session
         // configs, the call's and voice mode's state machines, the speech filter and tools, the OpenAI key in the Keychain (Foundation and Security only).
-        .target(name: "CmuxMobileRealtime"),
+        .target(name: "CmuxMobileRealtime", dependencies: [.product(name: "CmuxEgress", package: "CmuxEgress")]),
         // Screen Sharing (Settings → Screen Sharing): the account's Macs from the device hub,
         // the approval flow and the full-screen viewer (CmuxScreenKitUI) of a Mac's screen.
         .target(name: "CmuxMobileScreenSharing", dependencies: [
@@ -186,30 +204,51 @@ let package = Package(
             .product(name: "CmuxDeviceHub", package: "CmuxDeviceHub"),
             .product(name: "CmuxScreenKit", package: "CmuxScreenKit", condition: .when(platforms: [.iOS])),
             .product(name: "CmuxScreenKitUI", package: "CmuxScreenKit", condition: .when(platforms: [.iOS])),
+            // The RFB handshake's rules (ScreenSharingVNCRules): cmux-vnc's `vnc_json`.
+            .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
         ]),
         // Chief calls: the Action Button voice note (recorder, on-device transcriber, delivery to Chief)
         // and the live call (WebRTC link to the Realtime API, call screen, Chief's tools).
         .target(
             name: "CmuxMobileVoice",
-            dependencies: [
-                .product(name: "CmuxSpinner", package: "CmuxSpinner"),
-                "CmuxMobileChief", "CmuxMobileModel", "CmuxMobileDesign", "CmuxMobileRealtime",
-                // libwebrtc for live Chief calls: CmuxVNCWebRTC's, the one build the app links.
-                .product(name: "WebRTC", package: "CmuxVNCWebRTC", condition: .when(platforms: [.iOS])),
-                // The process's libwebrtc field trials (WebRTCFieldTrials), set before the call's factory.
-                .product(name: "CmuxVNCWebRTC", package: "CmuxVNCWebRTC", condition: .when(platforms: [.iOS])),
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxMobileChief",
+                "CmuxMobileDesign",
+                "CmuxMobileModel",
+                "CmuxMobileRealtime",
                 .product(name: "CmuxChiefVoiceCore", package: "CmuxChiefVoiceCore"),
                 .product(name: "CmuxConversationCore", package: "CmuxConversation"),
+                .product(name: "CmuxSpinner", package: "CmuxSpinner"),
+                // The process's libwebrtc field trials (WebRTCFieldTrials), set before the call's factory.
+                .product(name: "CmuxVNCWebRTC", package: "CmuxVNCWebRTC", condition: .when(platforms: [.iOS])),
+                // libwebrtc for live Chief calls: CmuxVNCWebRTC's, the one build the app links.
+                .product(name: "WebRTC", package: "CmuxVNCWebRTC", condition: .when(platforms: [.iOS])),
             ],
             resources: [.process("Resources")]
         ),
         .target(
             name: "CmuxMobileShell",
-            dependencies: [
-                .product(name: "CmuxSpinner", package: "CmuxSpinner"),
-                "CmuxMobileDesign", "CmuxMobileModel", "CmuxMobileAuth", "CmuxMobileOnboarding", "CmuxMobileSettings",
-                "CmuxMobileAgentChat", "CmuxMobileFeed", "CmuxMobileTransport", "CmuxMobileWorkspaces", "CmuxMobileChief", "CmuxMobileLive", "CmuxMobileTerminal",
-                "CmuxMobileBrowserStream", "CmuxMobileNotifications", "CmuxMobileVoice", "CmuxMobileRealtime", "CmuxMobileScreenSharing",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxMobileAgentChat",
+                "CmuxMobileAuth",
+                "CmuxMobileBrowserStream",
+                "CmuxMobileChief",
+                "CmuxMobileDesign",
+                "CmuxMobileFeed",
+                "CmuxMobileLive",
+                "CmuxMobileModel",
+                "CmuxMobileNotifications",
+                "CmuxMobileOnboarding",
+                "CmuxMobileRealtime",
+                "CmuxMobileScreenSharing",
+                "CmuxMobileSettings",
+                "CmuxMobileTerminal",
+                "CmuxMobileTransport",
+                "CmuxMobileVoice",
+                "CmuxMobileWorkspaces",
+                .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
+                .product(name: "CmuxConnectivityTelemetry", package: "CmuxConnectivityTelemetry"),
+                .product(name: "CmuxDeviceHub", package: "CmuxDeviceHub"),
                 .product(name: "CmuxMobileBilling", package: "CmuxMobileBilling"),
                 .product(name: "CmuxMobileBillingUI", package: "CmuxMobileBilling", condition: .when(platforms: [.iOS])),
                 .product(name: "CmuxDeviceHub", package: "CmuxDeviceHub"),
@@ -218,6 +257,7 @@ let package = Package(
                 .product(name: "CmuxConnectivityTelemetry", package: "CmuxConnectivityTelemetry"),
             ]
         ),
+        .testTarget(name: "CmuxMobileListKitTests", dependencies: ["CmuxMobileListKit"]),
         .testTarget(name: "CmuxMobileRealtimeTests", dependencies: ["CmuxMobileRealtime"]),
         .testTarget(name: "CmuxMobileVoiceTests", dependencies: [
             "CmuxMobileVoice", "CmuxMobileChief", "CmuxMobileModel",
@@ -248,6 +288,8 @@ let package = Package(
         ]),
         .testTarget(name: "CmuxMobileLiveTests", dependencies: [
             "CmuxMobileLive", "CmuxMobileChief", "CmuxMobileNotifications", "CmuxMobileTransport", "CmuxMobileModel", "CmuxMobileAgentChat", "CmuxMobileFeed", "CmuxMobileTerminal", "CmuxMobileDesign", "CmuxMobileMarkdown",
+            // NewWorkspaceToolbarButtonTests: the Workspaces list's toolbar on screen.
+            "CmuxMobileWorkspaces",
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
             .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
             .product(name: "CmuxConnectivityTelemetry", package: "CmuxConnectivityTelemetry"),
@@ -275,3 +317,109 @@ let package = Package(
     ],
     swiftLanguageModes: [.v6]
 )
+
+#if os(Linux)
+// The Linux package job (swift-linux-packages.yml, group ios-kit) builds and tests the modules that need no
+// UI framework, and no binary target (the gitignored CmuxMobileLinkFFI.xcframework, libghostty, WebRTC).
+// Only that job sets CMUX_SWIFTPM_TARGET_LINUX: the fleet reads this manifest on Linux hosts to build for
+// iOS and macOS, and keeps the whole package. cmux-next-ios-kit.yml skips these test targets on the Mac.
+if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
+    let linuxModules: Set<String> = [
+        "CmuxMobileAuth", "CmuxMobileModel", "CmuxMobileNotifications", "CmuxMobileRealtime",
+        "CmuxMobileTransport", "CmuxMobileLive", "CmuxMobileWorkspaces",
+    ]
+    let linuxTests = Set(linuxModules.map { $0 + "Tests" })
+    package.products.removeAll { !linuxModules.contains($0.name) }
+    package.targets.removeAll { !linuxModules.contains($0.name) && !linuxTests.contains($0.name) }
+    for target in package.targets {
+        target.dependencies.removeAll {
+            if case .targetItem(name: "CmuxMobileLinkFFI", condition: _) = $0 { return true }
+            return false
+        }
+    }
+    // CmuxMobileAuth is the iOS-only coordinator and its Apple frameworks, so leave those package
+    // products out of the Linux projection instead of making Linux resolve the app's auth graph.
+    if let auth = package.targets.first(where: { $0.name == "CmuxMobileAuth" }) {
+        auth.dependencies = [
+            "CmuxMobileModel",
+            .product(name: "StackAuth", package: "stack-auth-swift-sdk-prerelease"),
+        ]
+    }
+    if let authTests = package.targets.first(where: { $0.name == "CmuxMobileAuthTests" }) {
+        authTests.dependencies = ["CmuxMobileAuth", "CmuxMobileModel"]
+    }
+    // The main-thread hang watchdog (Hangs/: Darwin thread suspension, os_unfair_lock, MetricKit) is the
+    // app's alone; nothing else in the model uses it, so Linux leaves it and its suite out.
+    if let model = package.targets.first(where: { $0.name == "CmuxMobileModel" }) {
+        model.exclude += ["Hangs"]
+    }
+    if let modelTests = package.targets.first(where: { $0.name == "CmuxMobileModelTests" }) {
+        modelTests.exclude += ["MainThreadHangWatchdogTests.swift"]
+    }
+    // Keep the production connection controller and launch state, without their UI clients.
+    // Resolve paths from the manifest, independent of the caller's working directory.
+    let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    func project(_ name: String, directory: String, sources: [String], dependencies: [Target.Dependency]) throws {
+        guard let target = package.targets.first(where: { $0.name == name }) else { return }
+        let entries = try FileManager.default.contentsOfDirectory(atPath: packageRoot.appendingPathComponent(directory).path)
+        // The 2026-11-22 tree lacks some files the later Linux shape listed: keep the ones present.
+        let present = sources.filter { entries.contains($0) }
+        target.exclude = entries.filter { !present.contains($0) }.sorted()
+        target.sources = present
+        target.dependencies = dependencies
+    }
+    try project("CmuxMobileLive", directory: "Sources/CmuxMobileLive", sources: [
+        "ClockInstants.swift", "LinkConnectivityEvents.swift", "LinkController.swift", "LinkMachine.swift",
+        "LinkPairingRetry.swift", "LinkServiceFailure.swift", "MacDiscoveryPoll.swift", "PresenceTiming.swift", "ReliabilityLinuxShims.swift",
+        "RetryBounds.swift",
+    ], dependencies: [
+        "CmuxMobileModel", "CmuxMobileTransport",
+        .product(name: "CmuxConnectivityTelemetry", package: "CmuxConnectivityTelemetry"),
+    ])
+    try project("CmuxMobileWorkspaces", directory: "Sources/CmuxMobileWorkspaces", sources: [
+        "WorkspacesLaunchState.swift",
+    ], dependencies: ["CmuxMobileModel"])
+    try project("CmuxMobileLiveTests", directory: "Tests/CmuxMobileLiveTests", sources: [
+        "AwakeDeadline.swift", "BackgroundDiscoveryTests.swift", "ConnectionContractScenarioTests.swift", "ConnectivityMatrixTests.swift", "LinkRecoveryTests.swift",
+        "LinkClockDriver.swift", "LinkTestClock.swift", "PairingRetryTests.swift", "TickRandom.swift",
+    ], dependencies: ["CmuxMobileLive", "CmuxMobileModel", "CmuxMobileTransport"])
+    try project("CmuxMobileWorkspacesTests", directory: "Tests/CmuxMobileWorkspacesTests", sources: [
+        "WorkspacesLaunchStateTests.swift",
+    ], dependencies: ["CmuxMobileWorkspaces", "CmuxMobileModel"])
+    package.dependencies = [
+        .package(path: "../../Packages/Shared/CMUXAuthCore"),
+        .package(path: "../../Packages/Shared/CmuxConnectivityTelemetry"),
+        .package(path: "../../Packages/Shared/CmuxEgress"),
+        .package(path: "../../vendor/stack-auth-swift-sdk-prerelease"),
+        // CryptoKit's API for CmuxMobileNotifications (`import Crypto` where CryptoKit is absent).
+        .package(url: "https://github.com/apple/swift-crypto.git", exact: "3.15.1"),
+    ]
+    for target in package.targets where target.name == "CmuxMobileNotifications" || target.name == "CmuxMobileNotificationsTests" {
+        target.dependencies.append(.product(name: "Crypto", package: "swift-crypto"))
+    }
+    // RFD 0051 route 2: the Swift binding over the Linux build of the Rust FFI, opt-in so the ios-kit
+    // job above is unchanged. rust/scripts/build-linux-ffi.sh builds libcmux_mobile_link_ffi.a,
+    // generates the uniffi header into the system-library directory, and sets this. No Apple
+    // framework linker settings; the binary target stays the Apple platforms' module.
+    // The opt-in graph is only the binding and its test: once CmuxMobileLinkFFI is a Linux module,
+    // `#if canImport(CmuxMobileLinkFFI)` turns on in CmuxMobileTransport (FFIMacLink.swift), which
+    // does not depend on it there, so building the portable modules alongside would fail.
+    if ProcessInfo.processInfo.environment["CMUX_MOBILE_LINK_FFI_LINUX"] == "1" {
+        package.products.removeAll()
+        package.targets = [
+            .systemLibrary(name: "CmuxMobileLinkFFIFFI", path: "Sources/CmuxMobileLinkFFIFFILinux"),
+            .target(
+                name: "CmuxMobileLinkFFI",
+                dependencies: ["CmuxMobileLinkFFIFFI"],
+                path: "Sources/CmuxMobileLinkFFI",
+                swiftSettings: [.swiftLanguageMode(.v5)]
+            ),
+            .testTarget(
+                name: "CmuxMobileLinkFFILinuxTests",
+                dependencies: ["CmuxMobileLinkFFI", .product(name: "Crypto", package: "swift-crypto")],
+                path: "Tests/CmuxMobileLinkFFILinuxTests"
+            ),
+        ]
+    }
+}
+#endif

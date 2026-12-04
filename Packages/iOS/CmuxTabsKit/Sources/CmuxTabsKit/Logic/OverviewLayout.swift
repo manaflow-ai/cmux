@@ -15,6 +15,9 @@ struct OverviewLayout: Equatable, Sendable {
     /// The first `pinned` items are pinned: Safari shows them as capsules
     /// (177 x 30, two per row, 16 pt apart) above the grid.
     var pinned: Int = 0
+    /// The grid's New and Done sit in its top row (`TabsKitTheme.Metrics.controlsEdge`): no
+    /// bottom bar, so the cards scroll down to the home indicator.
+    var controlsAtTop = false
 
     static let pinnedHeight: CGFloat = 30
 
@@ -60,7 +63,20 @@ struct OverviewLayout: Equatable, Sendable {
         let bottom = size.height - max(safeBottom, 20) - 4
         return CGRect(x: 0, y: bottom - Self.control, width: size.width, height: Self.control)
     }
-    var bottomPadding: CGFloat { size.height - barRect.minY + 12 }
+    /// The grid's top row with the controls there (`controlsAtTop`): the 48 pt row 4 pt under the safe
+    /// area, as the host's Back and title.
+    var topRowY: CGFloat { safeTop + 4 }
+    /// The trailing group (New, Done) in the top row: two 48 pt circles 8 pt apart, 20 pt from the edge.
+    var topTrailingRect: CGRect {
+        let w = 2 * Self.control + 8
+        return CGRect(x: size.width - 20 - w, y: topRowY, width: w, height: Self.control)
+    }
+    /// What the zooming page must not cover: the bottom bar, or the top row's trailing group.
+    var controlsRect: CGRect { controlsAtTop ? topTrailingRect : barRect }
+    var bottomPadding: CGFloat { size.height - bottomLimit + 12 }
+    /// The lowest screen y a card's title row may reach and still count as fully shown: the
+    /// bottom bar's top, or the bottom safe area with no bottom bar.
+    var bottomLimit: CGFloat { controlsAtTop ? size.height - max(safeBottom, 20) : barRect.minY }
     var rows: Int { (count - pinned + 1) / 2 }
     var contentHeight: CGFloat { top + CGFloat(rows) * pitch - Self.rowGap + bottomPadding }
     var maxOffset: CGFloat { max(0, contentHeight - size.height) }
@@ -95,9 +111,33 @@ struct OverviewLayout: Equatable, Sendable {
         (0..<count).first { card($0).insetBy(dx: -8, dy: -16).contains(point) }
     }
 
+    /// This layout holding at least `index + 1` cards. The zoom's card end
+    /// and the live page's card take the grid's own layout through this, so
+    /// they land on the slot the grid draws (one tab plus the new tab's
+    /// placeholder is two cards, not the lone centred card).
+    func holding(_ index: Int) -> OverviewLayout {
+        var grid = self
+        grid.count = max(count, index + 1)
+        return grid
+    }
+
     func zoomEndpoint(_ index: Int, contentOrigin: CGPoint?, fallbackOffset: CGFloat) -> CGRect {
         let origin = contentOrigin ?? CGPoint(x: 0, y: -fallbackOffset)
         return card(index).offsetBy(dx: origin.x, dy: origin.y)
+    }
+
+    /// `rect` (screen, at the grid's resting scale) where the grid draws it
+    /// now: scaled about the screen's center as the grid's settle animation
+    /// scales it (`TabTransitionVariant.gridScale`, the same function the
+    /// grid's `scaleEffect` uses). The zoom aims at this, computed in the same
+    /// frame, so the page lands on its cell as the neighbours do, with no
+    /// frame-late origin read through the scale.
+    func zoomScaled(_ rect: CGRect, shown: Double, variant: TabTransitionVariant = .safari) -> CGRect {
+        let k = CGFloat(variant.gridScale(shown: shown))
+        guard k != 1 else { return rect }
+        let cx = size.width / 2, cy = size.height / 2
+        return CGRect(x: cx + (rect.minX - cx) * k, y: cy + (rect.minY - cy) * k,
+                      width: rect.width * k, height: rect.height * k)
     }
 
     /// Whether the card and its title row are fully on screen between the
@@ -105,7 +145,7 @@ struct OverviewLayout: Equatable, Sendable {
     func isFullyVisible(_ index: Int, offset: CGFloat) -> Bool {
         let r = screenFrame(index, offset: offset)
         // Below the top controls: 4 pt under the safe area, one bar control tall.
-        return r.minY >= safeTop + 4 + Self.control && r.maxY + Self.titleRow <= barRect.minY
+        return r.minY >= safeTop + 4 + Self.control && r.maxY + Self.titleRow <= bottomLimit
     }
 
     /// Scroll offset before zooming a page into card `index` (page -> grid,

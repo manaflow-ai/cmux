@@ -131,6 +131,12 @@ class Jobs(unittest.TestCase):
         self.assertIn("LAB-FAIL daemon x0.1 idle: god attach p95 over budget", fails)
         self.assertTrue(all(len(line) <= lab.LOG_LINE for line in fails))
 
+    def test_a_panic_message_outside_the_log_tail_is_kept(self):
+        """Run 47244232091: the restart gate's message (restart_ms, split) sat before 30 lines of daemon log."""
+        msg = 'Daemon restart -> chat attach exceeded 2 s: 4229 ms; split={"shutdownMs":1473}'
+        log = "\n".join(["thread 'god' panicked at tests/god_daemon.rs:1379:9:", msg] + ["daemon log"] * 60)
+        self.assertIn(msg, lab.failure_lines(101, log))
+
     def test_a_killed_compiler_names_its_signal(self):
         """Runs 46145570589, 46148652685: rustc was SIGKILLed and the job log showed only warnings."""
         died = ("  process didn't exit successfully: `/home/runner/.rustup/toolchains/x/bin/rustc --crate-name acpmux "

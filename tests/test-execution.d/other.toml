@@ -772,6 +772,10 @@ path = "tests/test_merged_before_compile.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_merged_compile_gate.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_migrate_journey_key.py"
 lane = "linux-guard"
 
@@ -1422,7 +1426,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_testflight_build_checkers.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_testflight_build_checkers.py"
 
 [[test]]
 path = "tests/test_tour_requirements.py"
