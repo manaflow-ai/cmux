@@ -96,6 +96,23 @@ impl<E: Executor> Service<E> {
         Some(grant.budget.saturating_sub(self.spent.get(grant_id).copied().unwrap_or(0)))
     }
 
+    /// The computers of the caller's grant, released ones included, by id. A read: it needs a
+    /// live grant for the caller but not a current epoch.
+    pub fn list(&self, caller: &Caller, now_ms: u64) -> Result<Value, Refusal> {
+        let grant = self.grants.get(&caller.grant_id).ok_or(Refusal::UnknownGrant)?;
+        authorize(grant, caller, false, now_ms)?;
+        let mut computers: Vec<Value> = self
+            .computers
+            .iter()
+            .filter(|(_, c)| c.grant_id == grant.grant_id)
+            .map(|(id, c)| {
+                json!({"compute": id, "repo": c.repo, "vcpu": c.vcpu, "retain": c.retain, "released": c.released})
+            })
+            .collect();
+        computers.sort_by(|a, b| a["compute"].as_str().cmp(&b["compute"].as_str()));
+        Ok(json!({"computers": computers, "budget_left": self.budget_left(&grant.grant_id)}))
+    }
+
     /// One tool call. Writes need `key`; the same key with the same call answers the same.
     pub fn call(
         &mut self,
