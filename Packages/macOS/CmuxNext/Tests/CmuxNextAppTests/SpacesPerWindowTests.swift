@@ -8,6 +8,7 @@ import CmuxNextPalette
 @testable import CmuxNextSettings
 import CmuxNextTestSupport
 import Foundation
+import Observation
 import Testing
 
 /// Lawrence 2026-12-03: "let's decouple spaces from windows. each window should have its own space. should not show
@@ -71,7 +72,10 @@ struct SpacesPerWindowTests {
         #expect(try await fixture.stripHidden(c), "a window with one space shows the space strip")
     }
 
-    /// Relaunch and crash recovery read the saved records: each window comes back on its space, with its spaces.
+    /// Relaunch and crash recovery read the saved records: each window comes back on its space, with its spaces. While the
+    /// launch runs (the saved windows not installed yet) a window's spaces come from its launch list (`provisional`), so the
+    /// strip, the title and Next Space never drop to the current space alone. The steps are `WindowManager.restore`'s; its
+    /// daemon read is not run here.
     @Test func eachWindowComesBackOnItsOwnSpace() async throws {
         let fixture = try await Fixture()
         defer { fixture.close() }
@@ -84,6 +88,11 @@ struct SpacesPerWindowTests {
         let relaunch = try await Fixture(opening: false)
         defer { relaunch.close() }
         let restored = relaunch.services.windows
+        restored.registry.isLaunching = true
+        let launching = WindowState(record: try #require(saved.first { $0.id == fixture.a.state.id }), focusInput: relaunch.services.focusInput)
+        restored.registry.provisional[launching.id] = ["a1", "a2"]
+        #expect(relaunch.bar(launching) == [Self.home, Self.work.rawValue], "during the launch window A lists \(relaunch.bar(launching))")
+        restored.registry.clearProvisional()
         _ = restored.registry.apply { registry in
             registry = WindowRegistry(records: saved)
             return WindowRegistry.Changes()
@@ -94,6 +103,28 @@ struct SpacesPerWindowTests {
         #expect(relaunch.bar(a) == [Self.home, Self.work.rawValue], "window A came back with \(relaunch.bar(a))")
         #expect(relaunch.bar(b) == [Self.home, Self.play.rawValue], "window B came back with \(relaunch.bar(b))")
         #expect(Set(restored.registry.members(of: a.id)) == ["a1", "a2"] && Set(restored.registry.members(of: b.id)) == ["b1", "b2"])
+    }
+
+    /// Two windows over 2,000 workspaces in 10 spaces, A with the ones in spaces 0-4: a window's spaces read the
+    /// workspace list at most twice a pass however many workspaces it owns (field hang 68046daecf), also when the walk
+    /// never finds every space.
+    @Test func aWindowsSpacesReadTheWorkspaceListOncePerDaemon() throws {
+        let services = try RoomLookupScaleTests.services(2_000)
+        services.windows.ordersWindowsIn = false
+        let store = services.machines.local.store, rooms = RoomLookupScaleTests.rooms
+        let low = store.workspaces.filter { Int($0.key!.rawValue.dropFirst())! % 10 < 5 }.map(\.id)
+        let high = store.workspaces.map(\.id).filter { !Set(low).contains($0) }
+        let a = try #require(services.windows.openWindow(workspaces: low, frame: CGRect(x: 120, y: 120, width: 900, height: 600)))
+        let b = try #require(services.windows.openWindow(workspaces: high, frame: CGRect(x: 160, y: 120, width: 900, height: 600)))
+        defer { for controller in [a, b] { controller.teardown(); controller.window?.close() } }
+        let reads = store.workspaceListReads
+        let spaces = withObservationTracking { services.windows.spaces(of: a.state) } onChange: {}
+        #expect(store.workspaceListReads - reads <= 2, "a window's spaces read the list \(store.workspaceListReads - reads) times for 1,000 workspaces")
+        #expect(Set(spaces).isSuperset(of: rooms.prefix(5)) && spaces.allSatisfy { rooms.prefix(5).contains($0) || $0 == a.state.profileID },
+                "window A lists \(spaces.map(\.rawValue))")
+        let other = services.windows.spaces(of: b.state)
+        #expect(Set(other).isSuperset(of: rooms.suffix(5)) && other.allSatisfy { rooms.suffix(5).contains($0) || $0 == b.state.profileID },
+                "window B lists \(other.map(\.rawValue))")
     }
 
     @MainActor
