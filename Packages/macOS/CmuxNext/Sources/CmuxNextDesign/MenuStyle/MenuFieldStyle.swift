@@ -2,7 +2,7 @@ public import AppKit
 public import CmuxNextDesignTokens
 
 /// A Debug menu choice the command palette lists (Cmd-Shift-P "<name>: <value>"), one row per value.
-public nonisolated protocol MenuDebugChoice: CaseIterable, RawRepresentable, Equatable where RawValue == String {
+public nonisolated protocol MenuDebugChoice: CaseIterable, RawRepresentable, Equatable, Sendable where RawValue == String {
     /// The value's name in the palette.
     var title: String { get }
     /// One line on the value.
