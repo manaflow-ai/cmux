@@ -51,7 +51,7 @@ public final class ChatBenchRecorder {
     private var token: FrameClock.Token?
     private var window: Window?
     private var results: [ChatBenchPhaseResult] = []
-    private var stateLabel: UILabel?
+    private var lastState: String?
     private var frameCount = 0
     private var peakMemoryMB = 0.0
     private var finished = false
@@ -182,7 +182,7 @@ public final class ChatBenchRecorder {
             break
         }
         if frameCount % 10 == 0 {
-            updateState(in: win, probe: probe, moving: moving, rows: rows.count, phase: w.phase)
+            updateState(probe: probe, moving: moving, rows: rows.count, phase: w.phase)
         }
         window = w
         if w.done { end() }
@@ -377,28 +377,30 @@ public final class ChatBenchRecorder {
         try? data.write(to: caches, options: .atomic)
         if let path = settings.outputPath { try? data.write(to: URL(fileURLWithPath: path), options: .atomic) }
         log.notice("CMUX_CHAT_BENCH done \(String(decoding: data, as: UTF8.self), privacy: .public)")
-        stateLabel?.accessibilityLabel = "done=1"
+        writeState("done=1")
     }
 
     // MARK: State for the UI test
 
-    /// `chat.bench.state`: a 1 pt label the UI test reads between phases (pages waiting, motion, position).
-    private func updateState(in win: UIWindow, probe: (any ChatBenchProbe)?, moving: Bool, rows: Int, phase: String) {
-        if stateLabel?.window == nil {
-            let label = UILabel(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
-            label.isAccessibilityElement = true
-            label.accessibilityIdentifier = "chat.bench.state"
-            label.textColor = .clear
-            label.isUserInteractionEnabled = false
-            win.addSubview(label)
-            stateLabel = label
-        }
+    /// `<CMUX_MOBILE_CHAT_BENCH_OUT>.state`: one line the UI test reads between gestures (pages waiting,
+    /// motion, position). A file, not an accessibility element: an XCTest query snapshots the app's
+    /// whole tree on its main thread, which costs the frames being measured (and timed out on a busy app).
+    private func updateState(probe: (any ChatBenchProbe)?, moving: Bool, rows: Int, phase: String) {
         let position = probe.map { String(format: "%.3f", Double($0.benchPosition)) } ?? "-"
         let probeName = probe.map { String(describing: type(of: $0)) } ?? "none"
-        let state = ["phase=\(phase)", "held=\(ChatBenchFixture.pagesHeld)", "delivered=\(ChatBenchFixture.pagesDelivered)",
-                     "moving=\(moving ? 1 : 0)", "pos=\(position)", "rows=\(rows)", "probe=\(probeName)"].joined(separator: " ")
-        if stateLabel?.accessibilityLabel != state { stateLabel?.accessibilityLabel = state }
+        writeState(["phase=\(phase)", "held=\(ChatBenchFixture.pagesHeld)", "delivered=\(ChatBenchFixture.pagesDelivered)",
+                    "moving=\(moving ? 1 : 0)", "pos=\(position)", "rows=\(rows)", "probe=\(probeName)"].joined(separator: " "))
     }
+
+    private func writeState(_ state: String) {
+        guard state != lastState, let path = settings.outputPath else { return }
+        lastState = state
+        let url = URL(fileURLWithPath: path + ".state")
+        let data = Data(state.utf8)
+        Self.stateQueue.async { try? data.write(to: url, options: .atomic) }
+    }
+
+    private static let stateQueue = DispatchQueue(label: "dev.cmux.mobile.chat-bench.state", qos: .utility)
 
     // MARK: Geometry
 

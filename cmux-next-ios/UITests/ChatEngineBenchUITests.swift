@@ -50,14 +50,14 @@ final class ChatEngineBenchUITests: XCTestCase {
         defer {
             app.terminate()
             try? FileManager.default.removeItem(atPath: out)
+            try? FileManager.default.removeItem(atPath: out + ".state")
         }
-        let composer = waitForComposer(app)
-        XCTAssertNotNil(composer, "the bench chat opens (engine \(engine))\n\(app.debugDescription)")
+        let composer = try XCTUnwrap(waitForComposer(app), "the bench chat opens (engine \(engine))\n\(app.debugDescription)")
         // The open phase ends by itself a second after the rows settle (8 s at most).
         pause(9)
         shot(app, "\(engine)-1-open")
         // A chat with turns shows the collapsed "Reply to" capsule; a tap expands and focuses it.
-        let fieldPoint = center((composer ?? app.windows.firstMatch).frame)
+        let fieldPoint = center(composer)
 
         // Streaming, followed at the bottom; then the reader drags up and holds still.
         signal("stream")
@@ -70,9 +70,8 @@ final class ChatEngineBenchUITests: XCTestCase {
         pause(3)
 
         // Jump to Bottom (the button is found before the phase: a query costs the app frames).
-        let jump = app.buttons["Jump to bottom"].firstMatch
-        if jump.waitForExistence(timeout: 5) {
-            let point = center(jump.frame)
+        if let jump = waitForFrame(app.buttons["Jump to bottom"].firstMatch, in: app, timeout: 5) {
+            let point = center(jump)
             signal("jump")
             tap(app, point)
             pause(2.5)
@@ -115,13 +114,13 @@ final class ChatEngineBenchUITests: XCTestCase {
         shot(app, "\(engine)-5-flung")
 
         // Older pages landing under a still reader.
-        let state = app.descendants(matching: .any)["chat.bench.state"].firstMatch
         signal("loadOlder")
         var released = 0
         var steps: [String] = []
         for _ in 0..<60 where released < 3 {
-            let now = read(state)
-            steps.append(state.exists ? state.label : "no state")
+            let line = readState(out)
+            let now = values(line)
+            steps.append(line ?? "no state")
             if (now["held"] ?? 0) > 0 {
                 if now["moving"] == 0 {
                     signal("release")
@@ -184,7 +183,7 @@ final class ChatEngineBenchUITests: XCTestCase {
         ]
         for (name, arguments) in variants {
             let app = launch(engine, out: nil, arguments: arguments)
-            XCTAssertNotNil(waitForComposer(app), "the bench chat opens (engine \(engine), \(name))")
+            XCTAssertNotNil(waitForComposer(app), "the bench chat opens (engine \(engine), \(name))\n\(app.debugDescription)")
             pause(6)
             shot(app, "looks-\(engine)-\(name)-1-newest")
             fling(app, towardOlder: true)
@@ -221,19 +220,42 @@ final class ChatEngineBenchUITests: XCTestCase {
         return app
     }
 
-    /// The chat's composer once the chat is open: its field, or the collapsed "Reply to" capsule a
-    /// chat with turns shows until tapped.
+    /// The bench chat's composer once its transcript has landed: the collapsed "Reply to" capsule a chat
+    /// with turns shows until tapped. The rig's tab opens empty for a moment (its expanded field) before the
+    /// mock session attaches and replays the bench history, so the field counts only after 30 s with no
+    /// capsule. Its frame in the app's coordinates.
     @MainActor
-    private func waitForComposer(_ app: XCUIApplication, timeout: TimeInterval = 120) -> XCUIElement? {
-        let field = app.descendants(matching: .any)["chat.composer.field"].firstMatch
+    private func waitForComposer(_ app: XCUIApplication, timeout: TimeInterval = 120) -> CGRect? {
         let capsule = app.descendants(matching: .any)["agentChat.composer.collapsed"].firstMatch
+        let field = app.descendants(matching: .any)["chat.composer.field"].firstMatch
         let deadline = Date().addingTimeInterval(timeout)
+        let fieldCounts = Date().addingTimeInterval(min(30, timeout / 2))
         while Date() < deadline {
-            if capsule.exists, capsule.isHittable { return capsule }
-            if field.exists, field.isHittable { return field }
+            if let frame = onScreen(capsule, in: app) { return frame }
+            if Date() > fieldCounts, let frame = onScreen(field, in: app) { return frame }
             pause(0.5)
         }
         return nil
+    }
+
+    @MainActor
+    private func waitForFrame(_ element: XCUIElement, in app: XCUIApplication, timeout: TimeInterval) -> CGRect? {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if let frame = onScreen(element, in: app) { return frame }
+            pause(0.25)
+        }
+        return nil
+    }
+
+    /// The element's frame when it is on screen, else nil. A snapshot, never `exists` then `isHittable` or
+    /// `frame`: those are separate queries, and an element that goes between them fails the test
+    /// (the empty chat's field gave way to the bench chat's capsule mid-check, engine B, 2026-12-04).
+    @MainActor
+    private func onScreen(_ element: XCUIElement, in app: XCUIApplication) -> CGRect? {
+        guard let frame = try? element.snapshot().frame, frame.width > 1, frame.height > 1 else { return nil }
+        guard let window = try? app.windows.firstMatch.snapshot().frame else { return frame }
+        return window.contains(CGPoint(x: frame.midX, y: frame.midY)) ? frame : nil
     }
 
     /// Names a recorder phase (`ChatBenchRecorder`): a Darwin notification, since the app runs in its
@@ -284,12 +306,15 @@ final class ChatEngineBenchUITests: XCTestCase {
         start.press(forDuration: 0.01, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
     }
 
-    /// `chat.bench.state`'s numbers (`held=1 moving=0 ...`).
-    @MainActor
-    private func read(_ state: XCUIElement) -> [String: Double] {
-        guard state.exists else { return [:] }
+    /// The recorder's state line (`<out>.state`: `phase=loadOlder held=1 moving=0 ...`). A file the app
+    /// writes, so reading it costs the app nothing (an XCTest query snapshots its tree on its main thread).
+    private func readState(_ out: String) -> String? {
+        FileManager.default.contents(atPath: out + ".state").map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    private func values(_ line: String?) -> [String: Double] {
         var values: [String: Double] = [:]
-        for part in state.label.split(separator: " ") {
+        for part in (line ?? "").split(separator: " ") {
             let pair = part.split(separator: "=", maxSplits: 1)
             if pair.count == 2, let value = Double(pair[1]) { values[String(pair[0])] = value }
         }
