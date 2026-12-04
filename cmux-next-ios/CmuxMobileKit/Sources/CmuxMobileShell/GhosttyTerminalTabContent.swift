@@ -241,6 +241,12 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// Voice mode's source for a tab's terminal (its agent's Feed events in, typed prompts out).
     var voiceSourceProvider: (@MainActor (WorkspaceTab, Workspace, TerminalModel) -> (any AgentVoiceSource)?)?
     var uploaderProvider: (@MainActor (WorkspaceTab, _ macID: String) -> (@MainActor (LinkUpload.Payload, String) async throws -> String)?)?
+    #if DEBUG
+    /// DEBUG (`ws-terminal-states`): the kept frame a host built with none of its own starts with.
+    var demoLastFrame: UIImage?
+    /// DEBUG (`ws-terminal-states`): the link state every new host holds from its first frame.
+    var demoConnection: TerminalConnectionState?
+    #endif
     /// DEBUG mock mode (Settings → Developer → Mock): tabs with no live
     /// session run the scripted mock. Ignored outside DEBUG builds.
     var mockDataEnabled = false
@@ -294,7 +300,8 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         let mock = mockDataEnabled && live == nil && sessionProvider == nil
         let session = TerminalSessionChoice.session(live: live, mockDataEnabled: mock, reviewDemo: mock && reviewDemo,
                                                     macName: macName?(workspace), programName: tab.title,
-                                                    buffersInput: tab.isProvisional)
+                                                    buffersInput: tab.isProvisional,
+                                                    hold: (DaemonTerminalSession.inputHoldLimit, DaemonTerminalSession.inputHoldBytes))
         let artifacts = live == nil ? nil : artifactSourceProvider?(tab, workspace.macID)
         let model = TerminalModel(
             session: session,
@@ -302,12 +309,17 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             title: tab.title
         )
         model.hostMacID = workspace.macID
+        #if DEBUG
+        if let demoConnection { model.demoConnection(demoConnection) }
+        #endif
         model.reconnect = { [weak self, weak session] in
             self?.reconnect?(workspace.macID)
             (session as? DaemonTerminalSession)?.reconnect()
             self?.liveDataChanged()
         }
-        model.uploader = live == nil ? nil : uploaderProvider?(tab, workspace.macID)
+        // A placeholder's composer sends attachments too: it is the same composer, whole from
+        // the first frame (the upload goes over the Mac's link, as the live page's does).
+        model.uploader = uploaderProvider?(tab, workspace.macID)
         model.voiceSource = voiceSourceProvider?(tab, workspace, model)
         // The page shown already keeps opening links where it did (R1-0 swaps the host in place).
         model.linkOpener = previous?.model.linkOpener
@@ -315,9 +327,18 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         let draftKey = ComposerDraftStore.key(macID: workspace.macID, tabID: tab.id)
         // What was typed into a tab opened here before its Mac made it (keys, and composer sends,
         // which a waiting session keeps as keys) goes to the Mac's terminal, sent, not put back.
-        if live != nil, let previous, let waiting = previous.model.session as? PendingTerminalSession, waiting.buffersInput {
-            model.sendOnceAttached(waiting.takeBuffered())
-            previous.model.forgetHeldSend()
+        if live != nil, let previous, let waiting = previous.model.session as? PendingTerminalSession {
+            if waiting.buffersInput {
+                model.sendOnceAttached(waiting.takeBuffered())
+                previous.model.forgetHeldSend()
+            } else {
+                // A tab of the Mac's whose page came before its session (a cold launch, the
+                // Mac's tree still coming): its key row and composer took input like a live
+                // page's, and what was typed goes to the Mac's terminal as keys typed while it
+                // attaches do, only within the same hold (never a command long after it was
+                // typed, D5); else the page says "not sent".
+                model.takeOverTyped(from: previous.model)
+            }
         }
         if let previous { model.adoptComposer(from: previous.model) }
         model.restoreDraft(drafts?.text(for: draftKey))
@@ -329,6 +350,10 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         // still of its never-attached surface is a blank page (`TerminalFrameKeep`).
         var frame = key.flatMap { lastFrames.removeValue(forKey: $0) ?? framesBeingWritten[$0] } ?? previous?.model.frameToKeep()
         if frame == nil, let key, let data = frameStore?.load(key) { frame = UIImage(data: data) }
+        #if DEBUG
+        // The terminal state demos (`ws-terminal-states`): the page as a cold launch keeps it.
+        if frame == nil { frame = demoLastFrame }
+        #endif
         model.restoreLastFrame(frame)
         if live != nil, let frameStore, let key {
             // The next cold launch shows what was on screen last (R2-5), not
