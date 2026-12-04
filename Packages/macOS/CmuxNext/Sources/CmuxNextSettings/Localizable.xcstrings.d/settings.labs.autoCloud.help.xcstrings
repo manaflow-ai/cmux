@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.labs.autoCloud.help" : {
+      "comment" : "Settings > Advanced > Labs: help under the AutoCloud toggle. Auto is the name of the place choice; keep it untranslated.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Offer Auto as a place for chats: it runs each chat on this Mac or in the Cloud."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اعرض «Auto» كمكان للمحادثات: يشغّل كل محادثة على هذا الـ Mac أو في السحابة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ponudi Auto kao mjesto za razgovore: pokreće svaki razgovor na ovom Macu ili u Cloudu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tilbyd Auto som sted for chats: den kører hver chat på denne Mac eller i Cloud."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto als Ort für Chats anbieten: Jeder Chat läuft auf diesem Mac oder in der Cloud."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ofrecer Auto como lugar para los chats: ejecuta cada chat en este Mac o en la nube."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Proposer Auto comme emplacement des discussions : chaque discussion s’exécute sur ce Mac ou dans le Cloud."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Offri Auto come posizione per le chat: esegue ogni chat su questo Mac o nel Cloud."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャットの場所として Auto を表示します。各チャットをこの Mac またはクラウドで実行します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ផ្តល់ Auto ជាទីតាំងសម្រាប់ការជជែក៖ វាដំណើរការការជជែកនីមួយៗនៅលើ Mac នេះ ឬក្នុង Cloud។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "채팅 위치로 Auto를 제공합니다. 각 채팅을 이 Mac 또는 클라우드에서 실행합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tilby Auto som sted for chatter: den kjører hver chat på denne Macen eller i Cloud."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oferuj Auto jako miejsce czatów: uruchamia każdy czat na tym Macu lub w chmurze."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oferecer Auto como local para os chats: executa cada chat neste Mac ou na nuvem."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Предлагать Auto как место для чатов: каждый чат запускается на этом Mac или в облаке."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดง Auto เป็นตำแหน่งสำหรับแชท: เรียกใช้แต่ละแชทบน Mac เครื่องนี้หรือในคลาวด์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sohbetler için konum olarak Auto’yu sun: her sohbeti bu Mac’te veya Bulut’ta çalıştırır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пропонувати Auto як місце для чатів: кожен чат працює на цьому Mac або в хмарі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cung cấp Auto làm nơi chạy cuộc trò chuyện: chạy từng cuộc trò chuyện trên máy Mac này hoặc trên Cloud."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 Auto 作为聊天的位置：每个聊天在这台 Mac 或云端运行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將 Auto 作為聊天的位置：每個聊天在這台 Mac 或雲端執行。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
