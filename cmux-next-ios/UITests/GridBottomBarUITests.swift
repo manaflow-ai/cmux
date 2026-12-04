@@ -68,10 +68,14 @@ final class GridBottomBarUITests: XCTestCase {
         let screen = app.windows.firstMatch.frame
         let low = screen.height * 0.8
         func onBar(_ e: XCUIElement) -> Bool { e.exists && e.frame.width > 0 && e.frame.minY > low }
-        let new = app.buttons.matching(NSPredicate(format: "label == 'New' OR label == 'New Tab'")).allElementsBoundByIndex.first(where: onBar)
+        // The narrowest match: the bar's glass group can carry a button's label across the whole row.
+        func button(_ format: String) -> XCUIElement? {
+            app.buttons.matching(NSPredicate(format: format)).allElementsBoundByIndex.filter(onBar).min { $0.frame.width < $1.frame.width }
+        }
+        let new = button("label == 'New' OR label == 'New Tab'")
         let text = n == 1 ? "1 Tab" : "\(n) Tabs"
         let count = app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", text)).allElementsBoundByIndex.first(where: onBar)
-        let done = app.buttons.matching(NSPredicate(format: "label == 'Done'")).allElementsBoundByIndex.first(where: onBar)
+        let done = button("label == 'Done'")
         print("CMUX_GRID_BAR \(p) new=\(new?.frame ?? .zero) count=\(count?.frame ?? .zero) done=\(done?.frame ?? .zero)")
         guard let new, let count, let done else {
             return XCTFail("\(p): the bottom bar's (+), \"\(text)\" and Done\n\(app.debugDescription)")

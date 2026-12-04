@@ -8,6 +8,12 @@ import UIKit
 /// button, so a swipe that starts on it still pages the strip; its tap asks this anchor, a UIKit
 /// button under the chip whose primary action is the menu, to present it. The menu is built when it
 /// opens (`UIDeferredMenuElement`), not on each frame of a strip drag.
+///
+/// The anchor never takes a touch itself: a UIKit view under SwiftUI content is what UIKit's hit test
+/// finds, so an interactive anchor took the chip's tap and neither menu opened (Aziz's phone,
+/// 2026-12-04: "tapping a tab in the horizontal paged scroll doesn't give me a context menu"). It
+/// takes touches only while its menu is up, and it is out of the accessibility tree (it had made a
+/// second element with the chip's identifier).
 struct ChipMenuAnchor: UIViewRepresentable {
     /// Bumped by each tap on the active chip: a new value presents the menu.
     var request: Int
@@ -18,6 +24,7 @@ struct ChipMenuAnchor: UIViewRepresentable {
     func makeUIView(context: Context) -> AnchorButton {
         let button = AnchorButton()
         button.lastRequest = request
+        button.isUserInteractionEnabled = false
         return button
     }
 
@@ -63,11 +70,14 @@ struct ChipMenuAnchor: UIViewRepresentable {
             shown = false
             attempt += 1
             let mine = attempt
+            // Interactive only for the menu's own presentation and life (see the type's note).
+            isUserInteractionEnabled = true
             performPrimaryAction()
             Task { @MainActor [weak self] in
                 // Bounded: one check, a moment after the tap.
                 try? await Task.sleep(for: .milliseconds(350))
                 guard let self, self.attempt == mine, !self.shown else { return }
+                self.isUserInteractionEnabled = false
                 self.onPresented(false)
             }
         }
@@ -79,6 +89,13 @@ struct ChipMenuAnchor: UIViewRepresentable {
             guard !shown else { return }
             shown = true
             onPresented(true)
+        }
+
+        override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                             willEndFor configuration: UIContextMenuConfiguration,
+                                             animator: (any UIContextMenuInteractionAnimating)?) {
+            super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
+            isUserInteractionEnabled = false
         }
 
         #if DEBUG

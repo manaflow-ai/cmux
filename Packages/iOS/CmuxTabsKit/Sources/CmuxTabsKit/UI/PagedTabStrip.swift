@@ -385,7 +385,7 @@ struct PagedTabStrip: View {
             if isActive {
                 // The New Tab chip the strip rests on opens its menu again; a tab's chip opens the
                 // tab's menu (natively, from the chip).
-                if entry.isNewTab { go(to: index) } else { menuRequest += 1 }
+                if entry.isNewTab { go(to: index) } else { trace = "menu tap"; menuRequest += 1 }
             } else {
                 trace = "tap \(index) from \(activeIndex)"
                 go(to: index)
@@ -423,6 +423,9 @@ struct PagedTabStrip: View {
                     trace = native ? "menu native" : "menu fallback"
                     if !native { onActiveTap() }
                 }
+                // The chip's own button takes the tap; the anchor only presents (ChipMenuAnchor).
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
         }
         // No glass of its own: the strip's one highlight sits under the chip in the middle. A chip's
