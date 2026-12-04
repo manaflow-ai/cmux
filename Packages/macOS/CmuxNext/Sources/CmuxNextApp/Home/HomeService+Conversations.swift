@@ -18,8 +18,7 @@ extension HomeService {
         return HomeComposer(perform: { try await store.perform($0) }, describe: { RefusalStrings.describe($0) }, peopleMessagingEnabled: { HomeTunables.peopleMessaging.value })
     }
 
-    /// Hides every cloud Chief too (`hiddenChiefs`): Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
-    func visibleHomeRows(_ rows: [InboxRow]) -> [InboxRow] { ChiefProfilePagePolicy.visibleRows(rows, archived: directory.hiddenChiefs, me: homeStore.me?.id, mainChief: TopHomePageView.chief(self).map(ConversationID.init(rawValue:)) ?? chiefRoster.main) }
+    func visibleHomeRows(_ rows: [InboxRow]) -> [InboxRow] { ChiefProfilePagePolicy.visibleRows(rows, archived: directory.hiddenChiefs(keeping: chiefFollow.cloudAgent), me: homeStore.me?.id, mainChief: TopHomePageView.chief(self).map(ConversationID.init(rawValue:)) ?? chiefRoster.main) }  // hiddenChiefs: every cloud Chief but one already moved to. Cloud Chiefs and Chief computers are out of scope for now (local chiefs only); revisit later.
 
     /// The people New Message offers: team members, then people of the
     /// user's DMs, then the user's Chiefs (not archived ones, which the list

@@ -37,6 +37,21 @@ struct HomeChiefFollowTests {
         #expect(follow.prefersLocal(true) == false, "this Mac's Chief no longer answers, whatever the Engine row says")
     }
 
+    /// Cloud Chiefs are off for now (local chiefs only), but a Chief that already moved to cmux Cloud is the
+    /// person's Chief until they move it back: Home keeps that one cloud Chief and hides the rest.
+    @Test func aChiefThatMovedToCloudIsTheOneCloudChiefHomeKeeps() {
+        let moved = HomeChiefFollow(whereabouts: ChiefWhereabouts(movedTo: "cloud:https://api.cmux.dev/agent_moved"),
+                                    chiefs: chiefs, reachableHost: nil)
+        #expect(moved.cloudAgent == "agent_moved")
+        let unread = HomeChiefFollow(whereabouts: ChiefWhereabouts(movedTo: "cloud:https://api.cmux.dev/agent_new"),
+                                     chiefs: chiefs, reachableHost: nil)
+        #expect(unread.cloudAgent == nil, "no record yet: nothing to keep")
+        #expect(HomeChiefFollow(whereabouts: .thisMac, chiefs: chiefs, reachableHost: nil).cloudAgent == nil)
+        let host = HomeChiefFollow(whereabouts: ChiefWhereabouts(movedTo: "ssh:lawrence@cmux-mini:~/.cmux/chief/default"),
+                                   chiefs: chiefs, reachableHost: (host: "CMUX-MINI", conversation: "conv_mini"))
+        #expect(host.cloudAgent == nil)
+    }
+
     @Test func movedToCloudBeforeItsRecordIsReadHomeLeavesThisMac() {
         let follow = HomeChiefFollow(whereabouts: ChiefWhereabouts(movedTo: "cloud:https://api.cmux.dev/agent_new"),
                                      chiefs: chiefs, reachableHost: nil)
