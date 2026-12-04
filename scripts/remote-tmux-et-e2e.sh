@@ -61,9 +61,11 @@ log "=== attaching session '$SESSION' over the et transport"
 # with `kex_exchange_identification: Connection reset by peer`.
 #
 # The CLI gives up on a response after 15 seconds unless told otherwise, and the attach can take
-# longer: its own deadline is 60 seconds, and it pauses for up to two more minutes while a login
-# waits for a security-key tap. The subshell keeps the longer budget to this one call.
-RESULT="$(export CMUXTERM_CLI_RESPONSE_TIMEOUT_SEC=200; cli rpc remote.tmux.attach \
+# longer. It answers within RemoteTmuxController.controlAttachCeiling, 240 seconds: its 60-second
+# deadline, two minutes for a login waiting on a security-key tap, and a fresh 60 seconds after the
+# login. The budget is 20 seconds over that so the attach's own answer arrives first. The subshell
+# keeps the longer budget to this one call.
+RESULT="$(export CMUXTERM_CLI_RESPONSE_TIMEOUT_SEC=260; cli rpc remote.tmux.attach \
   "{\"host\":\"$HOST\",\"session\":\"$SESSION\",\"transport\":\"et\",\"transport_port\":$PORT}" 2>&1)"
 log "attach result: $(printf '%s' "$RESULT" | head -c 300)"
 

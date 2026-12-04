@@ -86,6 +86,8 @@ ALLOW=(
   "Bound on a transport's own login after it prints a prompt. A login nobody answers keeps the process and its pipes open and emits nothing, so there is no event to wait on. Control mode, the process exiting and teardown all cancel it first."
   "Sources/RemoteTmuxController+Attach.swift:waitOutFirstAttachDeadline:try await clock.sleep(for: limit)"
   "First-attach deadline for a mirror that never publishes a topology. A stream that stays silent emits nothing to wait on; publishing ends the wait first. While a connection holds for its transport's own login the wait is on that hold's end, an edge, not on the clock."
+  "Sources/RemoteTmuxController.swift:attachControlStreamWhenReady:try await clock.sleep(for: ceiling)"
+  "Overall bound on remote.tmux.attach, logins included, so it answers inside the client's fixed budget. A reused connection that keeps reconnecting starts a new login hold on every attempt, and nothing marks the last one. Control mode, the deadline and cancellation all end it first."
   "Sources/RemoteTmuxViewConnection.swift:wait:private var timer: DispatchSourceTimer?"
   "The one-shot timer behind RemoteTmuxRetryDelay, which only scheduleBringupRetry uses for its bounded backoff; cancelling the task releases it"
 )

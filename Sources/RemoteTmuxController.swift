@@ -190,7 +190,8 @@ final class RemoteTmuxController {
     /// ``waitOutFirstAttachDeadline(_:connections:clock:)``). A login that needs a security-key
     /// tap can take longer than `deadline` and is still working. Past the deadline the attach is
     /// cancelled, which kills a preflight ssh still running, and this throws
-    /// ``RemoteTmuxAttachDeadlineExceeded``.
+    /// ``RemoteTmuxAttachDeadlineExceeded``. It throws the same past ``controlAttachCeiling``,
+    /// which logins do not pause.
     func attachControlStreamWhenReady(
         host: RemoteTmuxHost,
         sessionName: String,
@@ -210,6 +211,18 @@ final class RemoteTmuxController {
                 }, clock: clock)
                 return .deadlinePassed
             }
+            // The deadline above can pause again and again: a reused connection that is
+            // reconnecting starts a new login hold on every attempt. The caller waits on a fixed
+            // budget, so the attach answers by the ceiling however many logins it sat through.
+            let ceiling = Self.controlAttachCeiling(deadline: deadline)
+            group.addTask { @MainActor in
+                do {
+                    try await clock.sleep(for: ceiling)
+                } catch {
+                    return .deadlinePassed
+                }
+                return .ceilingPassed
+            }
             defer { group.cancelAll() }
             return try await group.next() ?? .deadlinePassed
         }
@@ -218,6 +231,8 @@ final class RemoteTmuxController {
             return sshArgv
         case .deadlinePassed:
             throw RemoteTmuxAttachDeadlineExceeded(deadline: deadline)
+        case .ceilingPassed:
+            throw RemoteTmuxAttachDeadlineExceeded(deadline: Self.controlAttachCeiling(deadline: deadline))
         }
     }
 
@@ -225,9 +240,21 @@ final class RemoteTmuxController {
     /// waits by default, not counting a transport's own login.
     static let controlAttachDeadline: Duration = .seconds(60)
 
+    /// The longest ``attachControlStreamWhenReady(host:sessionName:createIfMissing:deadline:clock:)``
+    /// waits in all, logins included: the deadline, one login window, and the fresh deadline a
+    /// finished login gets. A first attach with one login fits inside it. A caller that waits on
+    /// a fixed budget, such as `cmux rpc` through `CMUXTERM_CLI_RESPONSE_TIMEOUT_SEC`, needs more
+    /// than this to hear the attach's answer.
+    static let controlAttachCeiling: Duration = controlAttachCeiling(deadline: controlAttachDeadline)
+
+    static func controlAttachCeiling(deadline: Duration) -> Duration {
+        deadline * 2 + RemoteTmuxControlConnection.defaultTransportLoginWindow
+    }
+
     private enum ControlAttachOutcome: Sendable {
         case attached([String]?)
         case deadlinePassed
+        case ceilingPassed
     }
 
     private func attachControlStreamUnbounded(
@@ -280,6 +307,11 @@ final class RemoteTmuxController {
                 stopCachedConnectionIfCurrent(connection, host: host, sessionName: sessionName)
             }
             try Task.checkCancellation()
+            // A transport that signs in by itself ends a first attach whose login went unanswered,
+            // and the prompt it latched says the host wants a sign-in, as a mirror's attach reports.
+            if connection.exited, connection.isAwaitingCredentials {
+                throw RemoteTmuxError.authenticationRequired(host.destination)
+            }
             throw RemoteTmuxError.unreachable("tmux control stream ended before attach for \(host.destination)")
         }
         return nil

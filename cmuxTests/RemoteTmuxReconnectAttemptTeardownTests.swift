@@ -638,8 +638,8 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
 
         let (task, outcome) = startAttach(controller, host: host, clock: clock)
         defer { task.cancel() }
-        // The login window and the attach deadline.
-        try #require(await waitForSleepers(clock, count: 2), "the attach deadline never started")
+        // The login window, the attach deadline and the attach ceiling.
+        try #require(await waitForSleepers(clock, count: 3), "the attach deadline never started")
         clock.advance(by: RemoteTmuxController.controlAttachDeadline)
         try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
             outcome.result != nil
@@ -959,10 +959,7 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
         }, "the next reconnect attempt never prompted")
         #expect(outcome.result == nil, "the attach gave up before its ceiling")
 
-        // To 240 seconds in all: the deadline, one login window, and the fresh deadline a finished
-        // login gets.
-        attachClock.advance(by: RemoteTmuxController.controlAttachDeadline
-            + RemoteTmuxControlConnection.defaultTransportLoginWindow)
+        attachClock.advance(by: RemoteTmuxController.controlAttachCeiling - RemoteTmuxController.controlAttachDeadline)
         try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { outcome.result != nil },
                      "the attach was still waiting past its ceiling")
         guard case let .failure(error) = outcome.result else {
@@ -990,7 +987,8 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
 
         let (task, outcome) = startAttach(controller, host: host, clock: clock)
         defer { task.cancel() }
-        try #require(await waitForSleepers(clock, count: 1), "the attach deadline never started")
+        // The attach deadline and the attach ceiling.
+        try #require(await waitForSleepers(clock, count: 2), "the attach deadline never started")
         clock.advance(by: RemoteTmuxController.controlAttachDeadline)
         try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { outcome.result != nil },
                      "the attach outlived its deadline")
