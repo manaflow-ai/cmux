@@ -2183,7 +2183,12 @@ fn send_prompt(
                     }
                 }
             }
-            Err(link_wait::SendFailure::NotSent(_)) => progress.sending = false,
+            // Why the link did not take it, in the answer (cmux#73990: every Cloud start's link send was refused and
+            // nothing said why; the exec route then cost 2-12 s more).
+            Err(link_wait::SendFailure::NotSent(reason)) => {
+                answer.set("link_unsent", json!(super::wire::sanitize_remote_text(&reason)));
+                progress.sending = false;
+            }
         }
     }
     // Settings the link did not set (no tab, a refusal) or a prompt too long for it: set before the exec send.
@@ -2485,7 +2490,7 @@ fn wait_turn(
             if slice == 0 {
                 return wait_timeout(request, machine_id, session, Some(baseline), answer);
             }
-            let poll = format!("{GUEST_PRELUDE}{}", turn_wait_script(session, slice, seen));
+            let poll = format!("{GUEST_PRELUDE}{}", turn_wait_script(session, slice, seen, baseline));
             match exec(runner, machine_id, &poll) {
                 Ok(stdout) => sections(&stdout),
                 Err(error)
@@ -2621,13 +2626,18 @@ type Sections = std::collections::HashMap<String, String>;
 /// That first wait's output (`@@started`: a status line when it resolved) and exit (`@@startedexit`) tell
 /// [`waited_for_start`] whether the machine's CLI serves it; an older one refuses `--until running` at once and
 /// the caller falls back to pausing between reads. Each `acp wait` blocks on the daemon's events, never a poll.
-pub(super) fn turn_wait_script(session: &str, slice: u64, seen: bool) -> String {
+///
+/// `after`: the newest turn before the send. A turn after it may have run whole before this read (a short reply,
+/// a link wait that gave up late): `--until running` would then block its whole slice on a turn that already
+/// ended (production 2026-12-04: every `cmux chat --on vm --wait` answered its reply 22.7 s after the turn
+/// ended, cmux#73990). So the script reads the history first and skips the start wait when it already shows one.
+pub(super) fn turn_wait_script(session: &str, slice: u64, seen: bool, after: u64) -> String {
     if seen {
         turn_end_script(session, &slice.to_string())
     } else {
         format!(
             "e=$(( $(date +%s) + {slice} )); {}",
-            start_then_end_script(session, &slice.to_string())
+            start_then_end_script(session, &slice.to_string(), Some(after))
         )
     }
 }
@@ -2635,14 +2645,29 @@ pub(super) fn turn_wait_script(session: &str, slice: u64, seen: bool) -> String 
 /// The send's own wait ([`send_prompt`]): [`turn_wait_script`] for a turn not seen yet, ending at the send exec's
 /// `$e`, set by its first command, with `$s` the seconds left of it when the wait starts (at least one).
 fn sent_turn_wait_script(session: &str) -> String {
-    start_then_end_script(session, "\"$s\"")
+    // The send ran in this same exec a moment before: its turn cannot have ended before this wait starts.
+    start_then_end_script(session, "\"$s\"", None)
 }
 
-/// The wait for the sent turn to start in at most `first` seconds, then for its end before `$e`.
-fn start_then_end_script(session: &str, first: &str) -> String {
+/// The wait for the sent turn to start in at most `first` seconds, then for its end before `$e`. With `after`
+/// (the newest turn before the send), a history that already shows a later turn skips the start wait
+/// ([`turn_wait_script`]): `@@started` then says `seen` and `@@startedexit` 0, as a start wait that resolved.
+fn start_then_end_script(session: &str, first: &str, after: Option<u64>) -> String {
     let sid = shell_quote(session);
+    let wait_start = format!("o=$(\"$c\" acp wait {sid} --timeout {first} --until running 2>/dev/null)");
+    let wait_start = match after {
+        // Any `seq` past `after` in the newest turn (its own is one of them): a nested one only makes this read
+        // skip the start wait, and the read after it waits again.
+        Some(after) => format!(
+            "t=$(\"$c\" acp history {sid} --json -n 1 2>/dev/null | grep -o '\"seq\": *[0-9]*' \
+             | grep -o '[0-9]*$' | sort -n | tail -n 1); \
+             if [ \"${{t:-0}}\" -gt {after} ]; then o='{session_line} seen'; else {wait_start}; fi",
+            session_line = session.replace('\'', ""),
+        ),
+        None => wait_start,
+    };
     format!(
-        "o=$(\"$c\" acp wait {sid} --timeout {first} --until running 2>/dev/null); \
+        "{wait_start}; \
          echo \"@@startedexit $?\"; echo @@started; printf '%s\\n' \"$o\" | head -c 512; \
          s=$(( e - $(date +%s) )); [ \"$s\" -ge 1 ] || s=1; {}",
         turn_end_script(session, "\"$s\"")
