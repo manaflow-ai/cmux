@@ -218,10 +218,10 @@ final class PushPreviewCaptureUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_DEV_SERVICE_PUSH"] = Self.json(pushes)
         app.launchArguments = ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore"]
         app.launch()
-        if first {
-            let allow = springboard.alerts.buttons["Allow"].firstMatch
-            if allow.waitForExistence(timeout: 12) { allow.tap() }
-        }
+        // The stand-in posts once notifications are allowed: on a new simulator the first
+        // launch asks, and a cold first launch can take a while to show the alert.
+        let allow = springboard.alerts.buttons["Allow"].firstMatch
+        if allow.waitForExistence(timeout: first ? 30 : 3) { allow.tap() }
     }
 
     /// The lock screen with the batch on it: locked, then woken (not unlocked).

@@ -359,6 +359,10 @@ mode="${1:-build}"
 #                    every App Store build is (project.yml): on the iPad it runs in compatibility
 #                    mode, the layout a person and App Review get. Debug alone also targets iPad
 #                    (for the iPad mini foldable stand-in), a two-pane layout nobody installs.
+#   textsize=SIZE    the UI tests' iPhone at that Dynamic Type size before they run (`simctl ui
+#                    content_size`): ax5 (accessibility-extra-extra-extra-large), ax1..ax4, or a
+#                    simctl size name (large is the default). Springboard's banners and the
+#                    notification extensions follow it, which an app launch argument can't do.
 #   reducemotion=1   Reduce Motion on in every simulator of the step, before the app first launches
 #                    (`defaults write com.apple.Accessibility ReduceMotionEnabled` inside the booted
 #                    simulator), read back there and written to SUMMARY.md; the DEBUG app logs
@@ -367,6 +371,7 @@ mode="${1:-build}"
 # reducemotion.
 sim_device=""
 reduce_motion=0
+text_size=""
 family_settings=()
 if [[ $# -gt 1 ]]; then
   sim_rest=()
@@ -378,6 +383,18 @@ if [[ $# -gt 1 ]]; then
         device_pattern='^[A-Za-z0-9][A-Za-z0-9 ,._()-]*$'
         [[ "$sim_device" =~ $device_pattern ]] ||
           { echo "cmux-next-ios-sim.sh: device= wants an iPhone device type name, e.g. device=iPhone,16e (or device=ipad-13), got '$sim_device'" >&2; exit 2; } ;;
+      textsize=*)
+        [[ -z "$text_size" ]] || { echo "cmux-next-ios-sim.sh: textsize= given twice" >&2; exit 2; }
+        case "${arg#textsize=}" in
+          ax1) text_size=accessibility-medium ;;
+          ax2) text_size=accessibility-large ;;
+          ax3) text_size=accessibility-extra-large ;;
+          ax4) text_size=accessibility-extra-extra-large ;;
+          ax5) text_size=accessibility-extra-extra-extra-large ;;
+          extra-small|small|medium|large|extra-large|extra-extra-large|extra-extra-extra-large|accessibility-*)
+            text_size="${arg#textsize=}" ;;
+          *) echo "cmux-next-ios-sim.sh: textsize= wants ax1..ax5 or a simctl content_size, got '$arg'" >&2; exit 2 ;;
+        esac ;;
       reducemotion=1) reduce_motion=1 ;;
       reducemotion=*) echo "cmux-next-ios-sim.sh: reducemotion takes only reducemotion=1, got '$arg'" >&2; exit 2 ;;
       *) sim_rest+=("$arg") ;;
@@ -2162,6 +2179,15 @@ if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 ]]; then
     xcrun simctl bootstatus "$ui_udid" -b >/dev/null
   fi
   [[ $reduce_motion -eq 0 ]] || sim_boot_reduce_motion "$ui_udid" "UI test"
+  if [[ -n "$text_size" ]]; then
+    xcrun simctl boot "$ui_udid" >/dev/null 2>&1 || true
+    xcrun simctl bootstatus "$ui_udid" -b >/dev/null
+    if xcrun simctl ui "$ui_udid" content_size "$text_size"; then
+      note "- text size: $text_size on the UI tests' iPhone (simctl ui content_size: $(xcrun simctl ui "$ui_udid" content_size 2>/dev/null | head -1))"
+    else
+      note "- text size: FAIL: simctl ui content_size $text_size"; exit 3
+    fi
+  fi
   if [[ -n "$parity_base" ]]; then
     # ux-parity: both runs see the same clock and bars, and start with no app data (a warm pool iPhone may
     # hold an earlier step's app).

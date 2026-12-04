@@ -52,11 +52,15 @@ struct SimulatedServiceExtension {
         }
         // A fresh simulator was never asked: ask first (a no-op once answered), so the push shows.
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in
-            for (index, body) in bodies.enumerated() { post(body, index: index) }
+            // Oldest first, each a moment after the one before (in this process: a time-interval
+            // trigger under a second never fired in a capture), so Notification Center keeps their order.
+            for (index, body) in bodies.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5 * Double(index)) { post(body) }
+            }
         }
     }
 
-    private static func post(_ body: [String: Any], index: Int) {
+    private static func post(_ body: [String: Any]) {
         let content = UNMutableNotificationContent()
         let aps = body["aps"] as? [String: Any]
         if let alert = aps?["alert"] as? [String: Any] {
@@ -81,9 +85,7 @@ struct SimulatedServiceExtension {
             ?? service.inert(content, trust: keys?.trust()) ?? service.categorized(content) ?? content
         // The extension's last step too: a chat muted on this phone arrives quietly.
         let opened = PushChatMutes.live().quieted(served) ?? served
-        // Oldest first: each a moment after the one before, so Notification Center keeps their order.
-        let trigger = index == 0 ? nil : UNTimeIntervalNotificationTrigger(timeInterval: 0.4 * Double(index), repeats: false)
-        let request = UNNotificationRequest(identifier: "dev-service-push-\(UUID().uuidString)", content: opened, trigger: trigger)
+        let request = UNNotificationRequest(identifier: "dev-service-push-\(UUID().uuidString)", content: opened, trigger: nil)
         UNUserNotificationCenter.current().add(request) { error in
             if let error { Logger(subsystem: "dev.cmux.mobile", category: "push").error("simulated service push: \(String(describing: error), privacy: .public)") }
         }
