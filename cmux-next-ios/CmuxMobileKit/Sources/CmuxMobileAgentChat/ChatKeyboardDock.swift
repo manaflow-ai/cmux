@@ -742,7 +742,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         chaseTime = link.targetTimestamp
         let target = bottomOffset.y
         let maxLag = chase.mode == .jump ? CGFloat.infinity : view.bounds.height * ChatFollowChase.maxLagShare
-        let y = chase.step(from: scrollView.contentOffset.y, toward: target, dt: dt, maxLag: maxLag)
+        let from = scrollView.contentOffset.y
+        let y = chase.step(from: from, toward: target, dt: dt, maxLag: maxLag)
+        chaseStepped?(min(max(dt, 0), ChatFollowChase.maxFrameSeconds), y - from)
         self.chase = chase
         chaseDrawnAt = CACurrentMediaTime()
         lastChaseMotion = chase.mode == .jump ? .jump : .follow
@@ -1327,6 +1329,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// Reduce Motion: a jump lands at once, with the transcript shown
     /// throughout. Tests set it.
     var reducesMotion: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
+
+    /// Each step the chase draws, with the time it covers (its frame's, at most
+    /// `ChatFollowChase.maxFrameSeconds`): the follow's speed by its own clock (tests).
+    var chaseStepped: ((_ seconds: Double, _ step: CGFloat) -> Void)?
 
     /// The transcript's list and whether a tapped disclosure's line is held (tests).
     var transcriptList: ChatTranscriptList { list }

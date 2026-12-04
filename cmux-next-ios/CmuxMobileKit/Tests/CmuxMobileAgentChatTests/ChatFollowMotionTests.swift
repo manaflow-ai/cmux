@@ -13,7 +13,7 @@ import UIKit
 /// store change in a main-actor task, which a test holding the main actor never lets run.
 @MainActor
 @Suite(.serialized) struct ChatFollowMotionTests {
-    /// One drawn frame: when it was drawn, the transcript's offset, and the newest row's place then.
+    /// One drawn frame: when it is shown, the transcript's offset, and the newest row's place then.
     struct Frame {
         var time: CFTimeInterval
         var offset: CGFloat
@@ -46,7 +46,9 @@ import UIKit
             // What this frame commits: the layout pass that runs before the commit, run now.
             scroll.window?.layoutIfNeeded()
             let bottom = scroll.contentSize.height + scroll.contentInset.bottom - scroll.bounds.height
-            frames.append(Frame(time: link.timestamp, offset: scroll.contentOffset.y, bottom: bottom))
+            // The time the frame is shown, the clock the chase steps by (`chaseFrame`): a frame aimed
+            // two vsyncs out carries two steps, and its time says so.
+            frames.append(Frame(time: link.targetTimestamp, offset: scroll.contentOffset.y, bottom: bottom))
         }
     }
 
@@ -67,6 +69,20 @@ import UIKit
         /// Each display frame for `seconds`.
         func drawn(_ seconds: Double) async -> [Frame] {
             await FrameRecorder(scroll).record(for: seconds)
+        }
+
+        /// The fastest step the chase drew while `body` ran, per 60 Hz frame of the time it covers
+        /// (its own clock: two display links on a loaded main thread do not fire in step, so a
+        /// recorder's frame can hold two of the chase's steps; iPhone 16e run, 2026-12-04: 80 pt =
+        /// 44 + 36), and how many steps it drew.
+        func chaseSpeed(while body: () async -> Void) async -> (fastest: CGFloat, steps: Int, log: String) {
+            var steps: [(seconds: Double, step: CGFloat)] = []
+            controller.chaseStepped = { steps.append(($0, $1)) }
+            await body()
+            controller.chaseStepped = nil
+            let speeds = steps.map { abs($0.step) / CGFloat(max($0.seconds, 1.0 / 120) * 60) }
+            let log = steps.map { String(format: "%.0fms:%.1f", $0.seconds * 1000, $0.step) }.joined(separator: " ")
+            return (speeds.max() ?? 0, steps.count, log)
         }
 
         /// A frame's worth of waiting, laid out.
@@ -105,20 +121,6 @@ import UIKit
         zip(path, path.dropFirst()).dropFirst(skip).map { abs($1 - $0) }.max() ?? 0
     }
 
-    /// The largest step a 60 Hz frame took. A frame drawn late (a loaded simulator host misses
-    /// frames: the iPhone 16e run of 2026-12-04 drew steps of 161 and 75 pt between ones near half
-    /// that) carries the chase's steps for the frames it missed (`ChatFollowChase.maxFrameSeconds`),
-    /// so it counts per 60 Hz frame it spans. `start`: the offset before the first frame (that step
-    /// counts whole).
-    static func largestStepPerFrame(_ frames: [Frame], from start: CGFloat? = nil) -> CGFloat {
-        var largest = zip(start.map { [$0] } ?? [], frames.prefix(1)).map { abs($1.offset - $0) }.max() ?? 0
-        for (a, b) in zip(frames, frames.dropFirst()) {
-            let spans = max(1, ((b.time - a.time) * 60).rounded())
-            largest = max(largest, abs(b.offset - a.offset) / CGFloat(spans))
-        }
-        return largest
-    }
-
     @Test func jumpToBottomFromFarUpAnimatesTheLastScreen() async throws {
         let transcript = try await transcript()
         defer { transcript.window.isHidden = true }
@@ -127,19 +129,22 @@ import UIKit
         let start = transcript.scroll.contentOffset.y
         #expect(start < transcript.scroll.bounds.height)
 
-        transcript.controller.scrollTranscript(toTop: false, animated: true)
-        // The cut: one screen short of the newest row, drawn before the chase's first frame.
-        let cut = transcript.scroll.contentOffset.y
+        var cut: CGFloat = 0
+        var drawn: [Frame] = []
+        let speed = await transcript.chaseSpeed {
+            transcript.controller.scrollTranscript(toTop: false, animated: true)
+            // The cut: one screen short of the newest row, drawn before the chase's first frame.
+            cut = transcript.scroll.contentOffset.y
+            drawn = await transcript.drawn(1.2)
+        }
         #expect(abs(transcript.bottomY - cut - transcript.scroll.bounds.height) < 40, "cut \(cut), bottom \(transcript.bottomY)")
-        let drawn = await transcript.drawn(1.2)
         let path = [cut] + drawn.map(\.offset)
         let bottom = transcript.bottomY
         #expect(abs(path.last! - bottom) < 1, "lands on the newest row: \(path.last!) of \(bottom)")
         // Animated: many frames between the cut and the newest row, none of them a snap.
         let moving = zip(path, path.dropFirst()).filter { abs($1 - $0) > 0.5 }.count
         #expect(moving >= 10, "frames that moved: \(moving) in \(path)")
-        let largest = Self.largestStepPerFrame(drawn, from: cut)
-        #expect(largest < ChatFollowStepMeter.jumpSnap, "largest step a 60 Hz frame \(largest) in \(path)")
+        #expect(speed.fastest < ChatFollowStepMeter.jumpSnap, "fastest chase step per 60 Hz frame \(speed.fastest): \(speed.log)")
         #expect(zip(path, path.dropFirst()).allSatisfy { $1 >= $0 - 0.5 }, "one way: \(path)")
     }
 
@@ -152,17 +157,21 @@ import UIKit
         let start = transcript.scroll.contentOffset.y
         #expect(bottom - start > 200, "scrolled up: \(start) of \(bottom)")
 
-        transcript.controller.scrollTranscript(toTop: false, animated: true)
+        var called: CGFloat = 0
+        var drawn: [Frame] = []
+        let speed = await transcript.chaseSpeed {
+            transcript.controller.scrollTranscript(toTop: false, animated: true)
+            called = transcript.scroll.contentOffset.y
+            drawn = await transcript.drawn(1.2)
+        }
         // No cut and no snap in the call itself: the chase draws the move.
-        #expect(abs(transcript.scroll.contentOffset.y - start) < 1, "the call moved nothing: \(transcript.scroll.contentOffset.y) from \(start)")
-        let drawn = await transcript.drawn(1.2)
+        #expect(abs(called - start) < 1, "the call moved nothing: \(called) from \(start)")
         let path = [start] + drawn.map(\.offset)
         #expect(abs(path.last! - transcript.bottomY) < 1)
         let moving = zip(path, path.dropFirst()).filter { abs($1 - $0) > 0.5 }.count
         #expect(moving >= 10, "frames that moved: \(moving) in \(path)")
         // A jump's frame may move up to `jumpSnap` (the spring's peak over a screen is about 84 pt at 60 Hz).
-        let largest = Self.largestStepPerFrame(drawn, from: start)
-        #expect(largest < ChatFollowStepMeter.jumpSnap, "largest step a 60 Hz frame \(largest) in \(path)")
+        #expect(speed.fastest < ChatFollowStepMeter.jumpSnap, "fastest chase step per 60 Hz frame \(speed.fastest): \(speed.log)")
         #expect(zip(path, path.dropFirst()).allSatisfy { $1 >= $0 - 0.5 }, "one way: \(path)")
     }
 
@@ -192,16 +201,20 @@ import UIKit
         _ = await transcript.frames(1.5)
         let before = transcript.scroll.contentOffset.y
         #expect(abs(before - transcript.bottomY) < 1, "on the newest row")
-        transcript.store.apply(.batch(SmoothChatTests.turn(121)))
-        let drawn = await transcript.drawn(1.5)
+        var drawn: [Frame] = []
+        let speed = await transcript.chaseSpeed {
+            transcript.store.apply(.batch(SmoothChatTests.turn(121)))
+            drawn = await transcript.drawn(1.5)
+        }
         let path = [before] + drawn.map(\.offset)
         let bottom = transcript.bottomY
         #expect(bottom - before > 60, "the new turn is taller than a line: \(bottom - before)")
         #expect(abs(path.last! - bottom) < 1, "rests on the new newest row: \(path.last!) of \(bottom)")
         let moving = zip(path, path.dropFirst()).filter { abs($1 - $0) > 0.5 }.count
         #expect(moving >= 6, "rose over frames, not in one: \(path)")
-        let largest = Self.largestStepPerFrame(drawn, from: before)
-        #expect(largest < ChatFollowStepMeter.snap, "largest step a 60 Hz frame \(largest) in \(path)")
+        // At most a snap's worth for each 60 Hz frame of time it covers.
+        #expect(speed.steps >= 6, "the chase drew \(speed.steps) steps")
+        #expect(speed.fastest < ChatFollowStepMeter.snap, "fastest chase step per 60 Hz frame \(speed.fastest): \(speed.log)")
         #expect(zip(path, path.dropFirst()).allSatisfy { $1 >= $0 - 0.5 }, "never back down: \(path)")
     }
 

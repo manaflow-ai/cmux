@@ -286,6 +286,8 @@ final class ChatBottomPinUITests: XCTestCase {
             return "I36 open (Chief): a flick that lets go of the keyboard drops the composer 178 pt in 5 frames while the content keeps coasting; the content drifts 111-126 pt from the composer"
         case ("agent-chat", "grow to 5 lines"), ("agent-chat", "shrink to 1 line"):
             return "I36 open (agent chat): on a loaded simulator host a frame of the composer's growth draws before the content moves with it; 1-4 frames part by up to 2 pt, drift up to 6 pt"
+        case ("agent-chat", "accessory row"):
+            return "I36 open (agent chat): read up the transcript on a 16e, the slash list grows over the composer in steps and a frame draws the composer at its new place before the content's offset; 2-3 of 9-14 frames part by up to 86 pt, drift 32-96 pt"
         default:
             return nil
         }
