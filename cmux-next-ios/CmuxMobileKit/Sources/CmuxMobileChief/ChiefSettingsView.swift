@@ -264,7 +264,7 @@ public struct ChiefSettingsView: View {
                 }
             } else if session.engineProblem == nil {
                 // The spinner trails, as on Try Again: the text keeps the rows' x (no icons here).
-                HStack { Text("Asking Chief on the Mac…").foregroundStyle(.secondary); Spacer(); CmuxSpinner() }
+                HStack { Text("Asking Chief on the Mac…").foregroundStyle(.secondary); Spacer(); CmuxSpinner(role: .connecting) }
             }
             // A failed read never replaces the model: it is said under it,
             // with Try Again (the page also retries on its own).
@@ -278,7 +278,7 @@ public struct ChiefSettingsView: View {
                 } label: {
                     HStack {
                         Text("Try Again")
-                        if retrying { Spacer(); CmuxSpinner() }
+                        if retrying { Spacer(); CmuxSpinner(role: .button) }
                     }
                 }
                 .disabled(retrying)
@@ -585,7 +585,7 @@ struct ChiefQuickAction: View {
             ZStack {
                 Circle().fill(Color(uiColor: .tertiarySystemFill))
                 if busy {
-                    CmuxSpinner()
+                    CmuxSpinner(role: .button)
                 } else {
                     Image(systemName: symbol)
                         .font(.body)
@@ -768,7 +768,7 @@ struct ChiefFieldEditor: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 if saving {
-                    CmuxSpinner()
+                    CmuxSpinner(role: .button)
                 } else {
                     Button("Save") { Task { await commit() } }
                         .disabled(!canSave)
