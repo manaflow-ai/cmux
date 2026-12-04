@@ -26,7 +26,7 @@ import Testing
         #expect(geometry.top(of: "a") == 10)
         #expect(geometry.top(of: "b") == 120)
         #expect(geometry.top(of: "c") == 180)
-        #expect(geometry.contentHeight == 180 + 200 + 24)
+        #expect(geometry.contentHeight == CGFloat(180 + 200 + 24))
         #expect(geometry.indexPath(of: "c") == IndexPath(item: 0, section: 1))
         #expect(geometry.id(at: IndexPath(item: 1, section: 0)) == "b")
     }
@@ -55,7 +55,7 @@ import Testing
             .init(id: "t2", rows: nil),
         ])
         let moved = geometry.top(of: "c")! - anchor.top
-        #expect(moved == 10 + 300 + 6 + 40, "the offset moves by the page's height, so c stays on screen where it was")
+        #expect(moved == CGFloat(10 + 300 + 6 + 40), "the offset moves by the page's height, so c stays on screen where it was")
     }
 
     @Test func aGrowingRowAboveTheReaderMovesTheAnchorByItsGrowth() {
@@ -81,7 +81,7 @@ import Testing
         #expect(!geometry.set([.init(id: "t1", rows: nil), .init(id: "t2", rows: nil)]), "nothing changed")
         geometry.set([.init(id: "t1", rows: nil), .init(id: "t2", rows: [row("c", 200), row("d", 30)])])
         #expect(geometry.section("t1")!.version == t1)
-        #expect(geometry.top(of: "d") == 180 + 200 + 10)
+        #expect(geometry.top(of: "d") == CGFloat(180 + 200 + 10))
     }
 
     @Test func aRowThatMovesToANewFirstTurnIsFoundThere() {
@@ -102,7 +102,7 @@ import Testing
         geometry.set([.init(id: "t2", rows: nil)])
         #expect(!geometry.contains("a"))
         #expect(geometry.top(of: "c") == 10)
-        #expect(geometry.contentHeight == 10 + 200 + 24)
+        #expect(geometry.contentHeight == CGFloat(10 + 200 + 24))
     }
 
     @Test func visibleRowsAreFoundByTheirFrames() {
@@ -120,6 +120,6 @@ import Testing
         #expect(geometry.contentHeight == before - 6)
         geometry.set([.init(id: "t1", rows: nil), .init(id: "t2", rows: nil), .init(id: "t3", rows: [row("e", 20)])])
         #expect(geometry.section("t2")!.height == 210, "t2 is no longer last: no trailing gap")
-        #expect(geometry.section("t3")!.height == 10 + 20 + 18)
+        #expect(geometry.section("t3")!.height == CGFloat(10 + 20 + 18))
     }
 }
