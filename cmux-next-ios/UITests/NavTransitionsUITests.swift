@@ -24,7 +24,7 @@ final class NavTransitionsUITests: XCTestCase {
 
     @MainActor
     private func workspaceOpenAndBack(appearance: String, prefix: String = "") {
-        let app = launch(tab: "workspaces", appearance: appearance)
+        let app = launch(tab: "workspaces", extra: ["-cmux-mobile-navmorph-probe"], appearance: appearance)
         let row = app.buttons["workspace.row.ws-cmux"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "ws-cmux row\n\(app.debugDescription)")
         let page = app.descendants(matching: .any)["workspace.ws-cmux"]
@@ -33,8 +33,10 @@ final class NavTransitionsUITests: XCTestCase {
         flow("ws-open-tap") { row.tap() }
         XCTAssertTrue(page.waitForExistence(timeout: 10), "the workspace opens")
         barSidesShown(app, "after the push")
+        listBarHandedOff(app, "push", "the push from the list")
         flow("ws-back-button") { self.back(app).tap() }
         XCTAssertTrue(row.waitForExistence(timeout: 10), "Back returns to the list")
+        listBarHandedOff(app, "pop", "Back to the list")
 
         flow("ws-open-tap-2") { row.tap() }
         XCTAssertTrue(page.waitForExistence(timeout: 10))
@@ -225,6 +227,21 @@ final class NavTransitionsUITests: XCTestCase {
         input()
         pause(settle)
         print("NAVT flow=\(id) event=end t=\(String(format: "%.3f", Date().timeIntervalSince1970))")
+    }
+
+    /// The list's bar handed its glass to the morph while the page moved (I38, the 937676da
+    /// recording: the list's bar stayed fully up over the morph for the whole push, then went at
+    /// once with Back and Tabs popping in after it). The app keeps the last push or pop frame by
+    /// frame (`workspaces.navmorph.probe`, WorkspaceNavMorphTrace): the morph followed the page
+    /// over several frames, and on none where its glass was solid was the list's bar still drawn.
+    @MainActor
+    private func listBarHandedOff(_ app: XCUIApplication, _ kind: String, _ when: String) {
+        let probe = app.descendants(matching: .any)["workspaces.navmorph.probe"].firstMatch
+        XCTAssertTrue(probe.waitForExistence(timeout: 3), "the nav morph probe is installed")
+        let value = probe.value as? String ?? ""
+        print("NAVT morph \(kind): \(value)")
+        XCTAssertTrue(value.hasPrefix("\(kind) done"), "\(when): the morph followed it (\(value))")
+        XCTAssertTrue(value.contains("handoff=ok"), "\(when): the list's bar faded under the morph while the page moved (\(value))")
     }
 
     /// The workspace's own Back and Tabs circles are on screen and take taps: the bar morph

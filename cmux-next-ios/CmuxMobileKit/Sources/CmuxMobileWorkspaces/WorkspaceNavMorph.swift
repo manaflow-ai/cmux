@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// The Workspaces list's bar becoming the workspace's across the push, and back across the pop
 /// (I38, Aziz 2026-12-03: "we should keep the push navigation transition, but you should do
@@ -90,5 +91,85 @@ public struct WorkspaceNavMorphMath: Equatable, Sendable {
     public static func progress(probeX x: CGFloat, span: CGFloat) -> CGFloat {
         guard span > 0 else { return 1 }
         return min(max(x / span, 0), 1)
+    }
+
+    /// The progress the workspace page's place shows: it rests at 0 on the workspace and off
+    /// the trailing edge (`width`) on the list, so 1 at 0 and 0 at `width`.
+    public static func progress(pageX x: CGFloat, width: CGFloat) -> CGFloat {
+        guard width > 0 else { return 1 }
+        return min(max(1 - x / width, 0), 1)
+    }
+}
+
+/// One push or pop between the list and a workspace as it showed, frame by frame: how far the
+/// morph was and how much of the list's bar was still drawn (its effective on-screen opacity,
+/// read from the presentation layers, not the value the morph asked for). The log and the DEBUG
+/// probe (`workspaces.navmorph.probe`) report it, and `NavTransitionsUITests` checks the
+/// hand-off from it: the 937676da recording showed the list's bar fully up over the morph for
+/// the whole push, then gone at once with Back and Tabs popping in after it.
+public struct WorkspaceNavMorphTrace: Equatable, Sendable {
+    /// Where a frame's progress came from: the probe riding the transition, the page's own
+    /// place, the finger of an interactive pop, or the transition's clock.
+    public enum Source: String, Sendable, CaseIterable {
+        case probe, page, finger, clock
+    }
+
+    public struct Frame: Equatable, Sendable {
+        public var progress: CGFloat
+        /// The list's bar on screen: 1 fully drawn, 0 gone.
+        public var listBar: CGFloat
+        public var source: Source
+
+        public init(progress: CGFloat, listBar: CGFloat, source: Source) {
+            self.progress = progress
+            self.listBar = listBar
+            self.source = source
+        }
+    }
+
+    public var push: Bool
+    public var frames: [Frame] = []
+    /// Frames on which no source could say where the transition was.
+    public var misses = 0
+    public var finished = false
+    public var cancelled = false
+    /// DEBUG builds: what drew the list's bar halfway through, for the probe.
+    public var note = ""
+
+    public init(push: Bool) {
+        self.push = push
+    }
+
+    /// Past this the morph's glass is solid (`handOver`, with a frame's slack): the list's bar
+    /// must be gone by then.
+    static let solid: CGFloat = WorkspaceNavMorphMath.handOver + 0.1
+
+    /// The frames strictly between the two ends: the ones the eye sees move.
+    public var between: [Frame] { frames.filter { $0.progress > 0.02 && $0.progress < 0.98 } }
+
+    /// The hand-off showed: the morph followed the transition over several frames, and on none
+    /// of them where its glass was solid was the list's bar still drawn.
+    public var handOffShown: Bool {
+        let moving = between
+        guard moving.count >= 3 else { return false }
+        guard moving.contains(where: { $0.progress >= Self.solid }) else { return false }
+        return !moving.contains { $0.progress >= Self.solid && $0.listBar > 0.05 }
+    }
+
+    /// One line for the log and the probe, e.g.
+    /// `push done frames=14 between=12 miss=1 src=probe:14 bar@solid=0.00 bar@start=1.00 handoff=ok`.
+    public var summary: String {
+        let moving = between
+        let sources = Source.allCases.compactMap { source -> String? in
+            let n = frames.filter { $0.source == source }.count
+            return n > 0 ? "\(source.rawValue):\(n)" : nil
+        }.joined(separator: ",")
+        let solidBar = moving.filter { $0.progress >= Self.solid }.map(\.listBar).max()
+        let edge = push ? frames.first : frames.last
+        func format(_ value: CGFloat?) -> String { value.map { String(format: "%.2f", Double($0)) } ?? "-" }
+        let state = finished ? (cancelled ? "cancelled" : "done") : "running"
+        return "\(push ? "push" : "pop") \(state) frames=\(frames.count) between=\(moving.count) miss=\(misses) "
+            + "src=\(sources.isEmpty ? "-" : sources) bar@solid=\(format(solidBar)) bar@list=\(format(edge?.listBar)) "
+            + "handoff=\(handOffShown ? "ok" : "missing")" + (note.isEmpty ? "" : " note=\(note)")
     }
 }

@@ -108,5 +108,57 @@ import Testing
         #expect(WorkspaceNavMorphMath.progress(probeX: 1200, span: 1000) == 1)
         #expect(WorkspaceNavMorphMath.progress(probeX: 10, span: 0) == 1)
     }
+
+    /// The page's place reads the same progress: off the trailing edge on the list, at 0 on
+    /// the workspace.
+    @Test func progressFollowsThePage() {
+        #expect(WorkspaceNavMorphMath.progress(pageX: 402, width: 402) == 0)
+        #expect(WorkspaceNavMorphMath.progress(pageX: 0, width: 402) == 1)
+        #expect(WorkspaceNavMorphMath.progress(pageX: 201, width: 402) == 0.5)
+        #expect(WorkspaceNavMorphMath.progress(pageX: -12, width: 402) == 1)
+        #expect(WorkspaceNavMorphMath.progress(pageX: 10, width: 0) == 1)
+    }
+
+    /// A push as the 937676da recording showed it (17 Pro, dark): the morph's progress never
+    /// left the list, and the list's bar stayed fully drawn until the push ended. The trace
+    /// says the hand-off is missing.
+    @Test func traceFlagsTheListBarStayingUp() {
+        var stuck = WorkspaceNavMorphTrace(push: true)
+        stuck.misses = 30
+        stuck.finished = true
+        #expect(!stuck.handOffShown)
+        #expect(stuck.summary.hasSuffix("handoff=missing"))
+
+        // Progress moved, but the bar's own alpha was put back each frame: still up at 0.8.
+        var stomped = WorkspaceNavMorphTrace(push: true)
+        for step in 0...20 {
+            let p = CGFloat(step) / 20
+            stomped.frames.append(.init(progress: p, listBar: 1, source: .probe))
+        }
+        stomped.finished = true
+        #expect(!stomped.handOffShown)
+        #expect(stomped.summary.contains("bar@solid=1.00"))
+    }
+
+    /// The hand-off as it should show: the bar fades on the frames the glass fades in, and is
+    /// gone while the page is still moving. A pop runs it backwards.
+    @Test func traceSeesTheHandOff() {
+        for push in [true, false] {
+            var trace = WorkspaceNavMorphTrace(push: push)
+            for step in 0...20 {
+                let p = CGFloat(push ? step : 20 - step) / 20
+                trace.frames.append(.init(progress: p, listBar: WorkspaceNavMorphMath.listBarOpacity(at: p, reduceMotion: false),
+                                          source: .probe))
+            }
+            trace.finished = true
+            #expect(trace.handOffShown, "push \(push)")
+            #expect(trace.summary == "\(push ? "push" : "pop") done frames=21 between=19 miss=0 src=probe:21 bar@solid=0.00 bar@list=1.00 handoff=ok")
+        }
+        // Too few frames between the ends (it jumped): not a hand-off anyone saw.
+        var jump = WorkspaceNavMorphTrace(push: true)
+        jump.frames = [.init(progress: 0, listBar: 1, source: .clock), .init(progress: 0.6, listBar: 0, source: .clock),
+                       .init(progress: 1, listBar: 0, source: .clock)]
+        #expect(!jump.handOffShown)
+    }
 }
 #endif

@@ -27,6 +27,8 @@ public final class WorkspaceNavMorph {
     /// The list's bar buttons on screen where they rest: Teams, and Filter with New Workspace.
     var listLeading: CGRect?
     var listTrailing: CGRect?
+    /// The last push or pop as it showed, frame by frame (the log and the DEBUG probe).
+    @ObservationIgnored public internal(set) var lastTrace: WorkspaceNavMorphTrace?
 
     public init() {}
 
@@ -71,6 +73,9 @@ public struct WorkspaceNavMorphOverlay: View {
     }
 
     public var body: some View {
+        #if DEBUG
+        WorkspaceNavMorphProbe(morph: morph)
+        #endif
         if morph.running, let sides = morph.sides {
             GeometryReader { proxy in
                 let origin = proxy.frame(in: .global).origin
@@ -152,14 +157,29 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
         /// screen is the transition's progress.
         private var probe: UIView?
         private static let span: CGFloat = 1000
+        /// The transition being followed, held until it ends: its finger (an interactive pop)
+        /// and its clock are the progress when no layer carries its animation.
+        private var coordinator: UIViewControllerTransitionCoordinator?
+        /// The workspace page's view in the transition's container: its place is the progress
+        /// when the probe carries no animation.
+        private weak var page: UIView?
+        private var pushing = true
+        /// When the transition's animations began (its alongside block ran, else when it was
+        /// found), and where the clock picks up after the finger lets go of an interactive pop.
+        private var clockStart: CFTimeInterval?
+        private var clockFrom: CGFloat = 0
+        private var clockTo: CGFloat = 1
+        private var clockDuration: CFTimeInterval = 0.5
         /// The stack's bar while the list's title and buttons fade under the morph.
         private weak var bar: UINavigationBar?
+        /// The list's own bar buttons, to read how much of them shows (`listBarShown`).
+        private var listItemViews: [Weak] = []
         private var barFaded = false
         private var reduceMotion = false
         private var settledAt: CFTimeInterval = 0
-        /// Frames the progress was read on, and the frames it could not be (no animation yet).
-        private var reads = 0
-        private var misses = 0
+        private var trace: WorkspaceNavMorphTrace?
+
+        struct Weak { weak var view: UIView? }
 
         override func loadView() {
             view = UIView()
@@ -191,15 +211,31 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
 
         /// A push from the list's root or a pop back to it, animated: follow it.
         private func follow(push: Bool) {
-            guard let morph, let navigation = navigationController, let coordinator = navigation.transitionCoordinator,
-                  coordinator.isAnimated, let root = navigation.viewControllers.first,
-                  coordinator.viewController(forKey: push ? .from : .to) === root else { return }
-            if push { Self.readListBar(root.navigationItem, bar: navigation.navigationBar, into: morph) }
+            guard let morph, let navigation = navigationController else {
+                morphLog.notice("\(push ? "push" : "pop", privacy: .public) not followed: no navigation controller")
+                return
+            }
+            guard let coordinator = navigation.transitionCoordinator, coordinator.isAnimated,
+                  let root = navigation.viewControllers.first,
+                  coordinator.viewController(forKey: push ? .from : .to) === root else {
+                morphLog.notice("\(push ? "push" : "pop", privacy: .public) not followed: coordinator \(navigation.transitionCoordinator != nil), animated \(navigation.transitionCoordinator?.isAnimated ?? false)")
+                return
+            }
+            if push { readListBar(root.navigationItem, bar: navigation.navigationBar, into: morph) }
             reduceMotion = UIAccessibility.isReduceMotionEnabled
+            pushing = push
             let start: CGFloat = push ? 0 : 1
             morph.begin(progress: start)
-            reads = 0
-            misses = 0
+            trace = WorkspaceNavMorphTrace(push: push)
+            self.coordinator = coordinator
+            page = coordinator.view(forKey: push ? .to : .from)
+            // The clock starts now unless the alongside block runs later, when the transition's
+            // animations begin (an alongside block added after they began runs at once, with no
+            // animation: the probe then never moves, and the page or the clock tells instead).
+            clockStart = CACurrentMediaTime()
+            clockFrom = start
+            clockTo = 1 - start
+            clockDuration = max(coordinator.transitionDuration, 0.1)
             bar = navigation.navigationBar
             fadeBar(progress: start)
             probe?.removeFromSuperview()
@@ -209,32 +245,93 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
             probe.alpha = 0
             coordinator.containerView.addSubview(probe)
             self.probe = probe
-            morphLog.notice("\(push ? "push" : "pop", privacy: .public) begins, interactive \(coordinator.isInteractive), duration \(coordinator.transitionDuration), list bar \(String(describing: morph.listLeading), privacy: .public) \(String(describing: morph.listTrailing), privacy: .public), sides \(String(describing: morph.sides), privacy: .public)")
+            morphLog.notice("\(push ? "push" : "pop", privacy: .public) begins, interactive \(coordinator.isInteractive), duration \(coordinator.transitionDuration), curve \(coordinator.completionCurve.rawValue), list bar \(String(describing: morph.listLeading), privacy: .public) \(String(describing: morph.listTrailing), privacy: .public), sides \(String(describing: morph.sides), privacy: .public)")
             startLink()
-            let animates = coordinator.animate(alongsideTransition: { _ in
+            coordinator.notifyWhenInteractionChanges { [weak self] context in
+                let cancelled = context.isCancelled
+                let done = context.percentComplete
+                MainActor.assumeIsolated { self?.fingerLifted(cancelled: cancelled, percentComplete: done) }
+            }
+            let animates = coordinator.animate(alongsideTransition: { [weak self] _ in
                 probe.frame.origin.x = (1 - start) * Self.span
+                MainActor.assumeIsolated { self?.clockStart = CACurrentMediaTime() }
             }, completion: { [weak self] context in
                 let cancelled = context.isCancelled
                 MainActor.assumeIsolated {
                     probe.removeFromSuperview()
                     morphLog.notice("\(push ? "push" : "pop", privacy: .public) ends, cancelled \(cancelled)")
-                    self?.settle(onWorkspace: push != cancelled)
+                    self?.settle(onWorkspace: push != cancelled, cancelled: cancelled)
                 }
             })
-            if !animates { settle(onWorkspace: push) }
+            if !animates {
+                morphLog.notice("\(push ? "push" : "pop", privacy: .public): the alongside animation was not queued")
+                settle(onWorkspace: push)
+            }
+        }
+
+        /// An interactive pop's finger let go: the rest runs on the clock, from where it was to
+        /// the list (or back to the workspace when cancelled).
+        private func fingerLifted(cancelled: Bool, percentComplete: CGFloat) {
+            guard let morph, morph.running, !morph.handingOff else { return }
+            let pop = !pushing
+            let done = min(max(percentComplete, 0), 1)
+            clockFrom = morph.progress
+            clockTo = cancelled ? (pop ? 1 : 0) : (pop ? 0 : 1)
+            clockDuration = max((coordinator?.transitionDuration ?? 0.35) * Double(cancelled ? done : 1 - done), 0.12)
+            clockStart = CACurrentMediaTime()
+        }
+
+        /// Where the transition is now, and what said so: the probe riding it, else the page's
+        /// own place, else the finger, else the clock. Nil before its animations begin.
+        private func readProgress() -> (progress: CGFloat, source: WorkspaceNavMorphTrace.Source)? {
+            // Until the transition's animation is committed a layer already reads its end:
+            // only a layer that carries an animation tells where it is.
+            func moving(_ view: UIView?) -> CALayer? {
+                guard let layer = view?.layer, !(layer.animationKeys() ?? []).isEmpty else { return nil }
+                return layer.presentation()
+            }
+            if let shown = moving(probe) {
+                return (WorkspaceNavMorphMath.progress(probeX: shown.frame.minX, span: Self.span), .probe)
+            }
+            // The push moves the page or a view that holds it: read where the page shows, through
+            // the presentation tree, while any layer from it up to the container is animating.
+            if let page, let container = coordinator?.containerView, page.isDescendant(of: container) {
+                var view: UIView? = page
+                var animating = false
+                while let current = view, current !== container, !animating {
+                    animating = !(current.layer.animationKeys() ?? []).isEmpty
+                    view = current.superview
+                }
+                if animating, let shown = page.layer.presentation(), let box = container.layer.presentation() {
+                    let x = shown.convert(shown.bounds, to: box).minX
+                    return (WorkspaceNavMorphMath.progress(pageX: x, width: container.bounds.width), .page)
+                }
+            }
+            if let coordinator, coordinator.isInteractive {
+                let done = min(max(coordinator.percentComplete, 0), 1)
+                return (pushing ? done : 1 - done, .finger)
+            }
+            guard let clockStart else { return nil }
+            let t = min(max((CACurrentMediaTime() - clockStart) / clockDuration, 0), 1)
+            // A critically damped spring, settled by the transition's end, like UIKit's push.
+            let w = 7.0
+            let eased = CGFloat(1 - (1 + w * t) * exp(-w * t)) / CGFloat(1 - (1 + w) * exp(-w))
+            return (clockFrom + (clockTo - clockFrom) * min(eased, 1), .clock)
         }
 
         @objc private func tick() {
             guard let morph else { return stopLink() }
             if morph.running, !morph.handingOff {
-                // Until the transition's animation is committed the probe's layer already
-                // reads its end: wait for it to move.
-                guard let layer = probe?.layer, !(layer.animationKeys() ?? []).isEmpty,
-                      let shown = layer.presentation() else { misses += 1; return }
-                reads += 1
-                let progress = WorkspaceNavMorphMath.progress(probeX: shown.frame.minX, span: Self.span)
-                morph.progress = progress
-                fadeBar(progress: progress)
+                guard let read = readProgress() else {
+                    trace?.misses += 1
+                    return
+                }
+                morph.progress = read.progress
+                fadeBar(progress: read.progress)
+                trace?.frames.append(.init(progress: read.progress, listBar: listBarShown(), source: read.source))
+                #if DEBUG
+                if trace?.note.isEmpty == true, abs(read.progress - 0.5) < 0.2 { trace?.note = describeListBar() }
+                #endif
                 return
             }
             let since = CACurrentMediaTime() - settledAt
@@ -246,12 +343,19 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
             if !morph.running, !barFaded { stopLink() }
         }
 
-        private func settle(onWorkspace: Bool) {
+        private func settle(onWorkspace: Bool, cancelled: Bool = false) {
             guard let morph, morph.running, !morph.handingOff else { return }
             probe?.removeFromSuperview()
             probe = nil
+            coordinator = nil
             settledAt = CACurrentMediaTime()
-            morphLog.notice("settles on the \(onWorkspace ? "workspace" : "list", privacy: .public): progress read on \(self.reads) frames, \(self.misses) without an animation")
+            if var trace {
+                trace.finished = true
+                trace.cancelled = cancelled
+                morph.lastTrace = trace
+                morphLog.notice("settles on the \(onWorkspace ? "workspace" : "list", privacy: .public): \(trace.summary, privacy: .public)")
+                self.trace = nil
+            }
             if onWorkspace {
                 // The list's bar stays faded until the stack hides it (`tick`).
                 fadeBar(progress: 1)
@@ -279,6 +383,28 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
             barFaded = false
         }
 
+        /// How much of the list's bar is on screen now: its buttons' (else the bar's) opacity on
+        /// screen, every view up to the window: an animating layer as it is drawn this frame
+        /// (UIKit's own fades), else the value set on it (this frame's `fadeBar`).
+        private func listBarShown() -> CGFloat {
+            func shown(_ view: UIView) -> CGFloat {
+                guard view.window != nil else { return 0 }
+                var opacity: CGFloat = 1
+                var current: UIView? = view
+                while let layerView = current {
+                    if layerView.isHidden { return 0 }
+                    let layer = layerView.layer
+                    let animating = !(layer.animationKeys() ?? []).isEmpty
+                    opacity *= CGFloat((animating ? layer.presentation() : nil)?.opacity ?? layer.opacity)
+                    current = layerView.superview
+                }
+                return opacity
+            }
+            let items = listItemViews.compactMap(\.view)
+            if !items.isEmpty { return items.map(shown).max() ?? 0 }
+            return bar.map(shown) ?? 0
+        }
+
         private func startLink() {
             guard link == nil else { return }
             let link = CADisplayLink(target: self, selector: #selector(tick))
@@ -294,7 +420,8 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
         /// The list's Teams button and its trailing group (Filter or View Options, and New
         /// Workspace) on screen, read while they rest, before the push moves them: from the list's
         /// bar items (`UIBarButtonItem.frame(in:)`), else from the bar's views by their labels.
-        static func readListBar(_ item: UINavigationItem, bar: UINavigationBar, into morph: WorkspaceNavMorph) {
+        /// Their views are kept to read how much of the list's bar shows (`listBarShown`).
+        private func readListBar(_ item: UINavigationItem, bar: UINavigationBar, into morph: WorkspaceNavMorph) {
             guard let window = bar.window else { return }
             func union(_ items: [UIBarButtonItem]) -> CGRect? {
                 var all: CGRect?
@@ -308,35 +435,88 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
             let trailingItems = (item.rightBarButtonItems ?? []) + item.trailingItemGroups.flatMap(\.barButtonItems)
             var leading = union(leadingItems)
             var trailing = union(trailingItems)
-            if leading == nil || trailing == nil {
-                func visit(_ view: UIView) {
-                    guard !view.isHidden, view.alpha > 0.01 else { return }
-                    let frame = view.convert(view.bounds, to: nil)
-                    if view.accessibilityLabel == "Teams", frame.width >= 30, leading == nil {
-                        leading = frame
-                        return
-                    }
-                    if let id = view.accessibilityIdentifier,
-                       ["workspaces.filter", "workspaces.viewOptions", "workspaces.new"].contains(id), frame.width >= 30 {
-                        trailing = trailing.map { $0.union(frame) } ?? frame
-                        return
-                    }
-                    view.subviews.forEach(visit)
+            var leadingView: CGRect?
+            var trailingViews: CGRect?
+            var views: [Weak] = []
+            func visit(_ view: UIView) {
+                guard !view.isHidden, view.alpha > 0.01 else { return }
+                let frame = view.convert(view.bounds, to: nil)
+                if view.accessibilityLabel == "Teams", frame.width >= 30 {
+                    leadingView = leadingView ?? frame
+                    views.append(Weak(view: view))
+                    return
                 }
-                visit(bar)
+                if let id = view.accessibilityIdentifier,
+                   ["workspaces.filter", "workspaces.viewOptions", "workspaces.new"].contains(id), frame.width >= 30 {
+                    trailingViews = trailingViews.map { $0.union(frame) } ?? frame
+                    views.append(Weak(view: view))
+                    return
+                }
+                view.subviews.forEach(visit)
             }
+            visit(bar)
+            listItemViews = views
+            leading = leading ?? leadingView
+            trailing = trailing ?? trailingViews
             // The bar's items reach under the status bar or off screen only in a layout we don't
             // know: grow the circle in place then.
             let screen = window.bounds
             morph.listLeading = leading.flatMap { screen.contains($0) ? $0 : nil }
             morph.listTrailing = trailing.flatMap { screen.contains($0) ? $0 : nil }
-            morphLog.notice("list bar items: leading \(leadingItems.count) \(String(describing: leading), privacy: .public), trailing \(trailingItems.count) \(String(describing: trailing), privacy: .public)")
+            morphLog.notice("list bar items: leading \(leadingItems.count) \(String(describing: leading), privacy: .public), trailing \(trailingItems.count) \(String(describing: trailing), privacy: .public), \(views.count) views")
             #if DEBUG
-            if leading == nil || trailing == nil { morphLog.notice("list bar: \(Self.dump(bar), privacy: .public)") }
+            if leading == nil || trailing == nil || views.isEmpty { morphLog.notice("list bar: \(Self.dump(bar), privacy: .public)") }
             #endif
         }
 
         #if DEBUG
+        /// Halfway through: the bar, the list's buttons and every other copy of them on screen
+        /// (a transition can draw them outside the bar), each with its opacity on screen.
+        private func describeListBar() -> String {
+            func name(_ view: UIView) -> String { String(String(describing: type(of: view)).prefix(22)) }
+            func effective(_ view: UIView) -> String {
+                var opacity: CGFloat = 1
+                var current: UIView? = view
+                while let v = current {
+                    if v.isHidden { return "hid" }
+                    let animating = !(v.layer.animationKeys() ?? []).isEmpty
+                    opacity *= CGFloat((animating ? v.layer.presentation() : nil)?.opacity ?? v.layer.opacity)
+                    current = v.superview
+                }
+                return String(format: "%.2f", Double(opacity))
+            }
+            var parts: [String] = []
+            if let bar { parts.append("bar a=\(String(format: "%.2f", Double(bar.alpha))) eff=\(effective(bar)) win=\(bar.window != nil ? 1 : 0)") }
+            let known = listItemViews.compactMap(\.view)
+            if let first = known.first {
+                var chain: [String] = []
+                var current: UIView? = first.superview
+                while let v = current, chain.count < 6 {
+                    chain.append(name(v) + (v.alpha < 1 ? "@\(String(format: "%.2f", Double(v.alpha)))" : ""))
+                    current = v.superview
+                }
+                parts.append("item eff=\(effective(first)) inBar=\(bar.map { first.isDescendant(of: $0) } == true ? 1 : 0) up=\(chain.joined(separator: ">"))")
+            }
+            var copies: [String] = []
+            func visit(_ view: UIView, depth: Int) {
+                guard depth < 40, copies.count < 4 else { return }
+                let frame = view.convert(view.bounds, to: nil)
+                let label = view.accessibilityLabel ?? ""
+                let id = view.accessibilityIdentifier ?? ""
+                let cls = name(view)
+                let isItem = label == "Teams" || ["workspaces.filter", "workspaces.viewOptions", "workspaces.new"].contains(id)
+                let isCopy = (cls.contains("Snapshot") || cls.contains("Portal") || cls.contains("Transition"))
+                    && frame.minY < 140 && frame.height < 200 && frame.width > 40
+                if (isItem && !known.contains(where: { $0 === view })) || isCopy {
+                    copies.append("\(cls)\(label.isEmpty ? "" : "[\(label)]") y=\(Int(frame.minY)) w=\(Int(frame.width)) eff=\(effective(view))")
+                }
+                view.subviews.forEach { visit($0, depth: depth + 1) }
+            }
+            if let window = view.window { visit(window, depth: 0) }
+            if !copies.isEmpty { parts.append("other=" + copies.joined(separator: ";")) }
+            return parts.joined(separator: " | ")
+        }
+
         static func dump(_ view: UIView, depth: Int = 0) -> String {
             guard depth < 14 else { return "" }
             let frame = view.convert(view.bounds, to: nil)
@@ -349,4 +529,71 @@ struct WorkspaceNavMorphDriver: UIViewControllerRepresentable {
         #endif
     }
 }
+#if DEBUG
+/// UI tests only (`-cmux-mobile-navmorph-probe`): one accessibility element on the window,
+/// `workspaces.navmorph.probe`, whose value is the last push or pop between the list and a
+/// workspace as it showed (`WorkspaceNavMorphTrace.summary`), or "none". The hand-off happens in
+/// a few hundred milliseconds, faster than a UI test can query, so the app keeps it for the
+/// test to read after the transition.
+struct WorkspaceNavMorphProbe: View {
+    static let isEnabled = CommandLine.arguments.contains("-cmux-mobile-navmorph-probe")
+    let morph: WorkspaceNavMorph
+
+    var body: some View {
+        if Self.isEnabled {
+            Installer(morph: morph).frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+
+    private struct Installer: UIViewRepresentable {
+        let morph: WorkspaceNavMorph
+        func makeUIView(context: Context) -> InstallerView { InstallerView(morph: morph) }
+        func updateUIView(_ view: InstallerView, context: Context) {}
+    }
+
+    /// Puts one probe on its window (above everything, no touches).
+    final class InstallerView: UIView {
+        weak var morph: WorkspaceNavMorph?
+
+        init(morph: WorkspaceNavMorph) {
+            self.morph = morph
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard let window, let morph else { return }
+            if let probe = window.subviews.compactMap({ $0 as? ProbeView }).first {
+                probe.morph = morph
+                return
+            }
+            let probe = ProbeView(frame: CGRect(x: 0, y: 0, width: 2, height: 2))
+            probe.morph = morph
+            window.addSubview(probe)
+        }
+    }
+
+    final class ProbeView: UIView {
+        weak var morph: WorkspaceNavMorph?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            isAccessibilityElement = true
+            accessibilityIdentifier = "workspaces.navmorph.probe"
+            accessibilityLabel = "Nav morph probe"
+            accessibilityTraits = .staticText
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override var accessibilityValue: String? {
+            get { morph?.lastTrace?.summary ?? "none" }
+            set {}
+        }
+    }
+}
+#endif
 #endif
