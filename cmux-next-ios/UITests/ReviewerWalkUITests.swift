@@ -56,6 +56,13 @@ final class ReviewerWalkUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "\(look): the shell shows\n\(app.debugDescription)")
         pause(3)
         shot(app, "home")
+        // The demo Mac has no live list: Home must not say it is loading or connecting (2.1).
+        for note in ["home.note.loading", "home.note.connecting"] {
+            let spinner = app.descendants(matching: .any)[note].firstMatch
+            if !spinner.waitForNonExistence(timeout: 5) {
+                finding("\(look): Home still shows \(note) (\(spinner.label)) 8 s after launch")
+            }
+        }
         let tabs = app.tabBars.firstMatch.buttons.allElementsBoundByIndex.map(\.label)
         note("\(look): tab bar = \(tabs)")
         for hidden in ["Feed"] where tabs.contains(hidden) { finding("\(look): the tab bar shows \(hidden)") }
