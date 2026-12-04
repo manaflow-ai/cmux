@@ -229,7 +229,7 @@ public final class AgentChatSurface {
         get {
             if !restingStackLoaded {
                 restingStackLoaded = true
-                storedRestingStack = UserDefaults.standard.data(forKey: restingStackKey)
+                storedRestingStack = restingStackDefaults.data(forKey: restingStackKey)
                     .flatMap { try? JSONDecoder().decode(ChatRestingStack.self, from: $0) }
             }
             return storedRestingStack
@@ -238,9 +238,11 @@ public final class AgentChatSurface {
             restingStackLoaded = true
             guard newValue != storedRestingStack else { return }
             storedRestingStack = newValue
-            UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: restingStackKey)
+            restingStackDefaults.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: restingStackKey)
         }
     }
+    /// Where `lastRestingStack` is kept (tests: a suite of their own).
+    static var restingStackDefaults: UserDefaults = .standard
     private static var storedRestingStack: ChatRestingStack?
     private static var restingStackLoaded = false
     private static let restingStackKey = "cmux.chat.restingStack.v1"
