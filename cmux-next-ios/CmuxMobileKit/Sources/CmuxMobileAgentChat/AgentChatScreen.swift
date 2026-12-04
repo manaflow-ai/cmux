@@ -256,10 +256,12 @@ public final class AgentChatSurface {
         let stack = placementStack
         return max(0, stack.height + stack.bottomGap) + ChatTranscriptController.contentGap
     }
-    /// Window y the bottom stack may not rise above: under the transcript's header and,
-    /// for the pushed chat, inside the dock's host. The transcript sets it as it lays
-    /// out; the composer's slash-command list scrolls inside the room below it.
-    var stackCeiling: CGFloat?
+    /// The height the bottom stack may take: from where the dock puts its bottom (over the
+    /// keyboard, or at its resting place) up to the transcript's header and, for the pushed
+    /// chat, the dock host's top. The transcript sets it as it lays out, from the keyboard,
+    /// the header and the resting place alone, so nothing the stack draws moves it; the
+    /// composer's slash-command list scrolls inside what it leaves over the composer card.
+    var stackRoom: CGFloat?
     /// The live transcript's scroll view (jump to bottom, demos).
     @ObservationIgnored weak var scroller: (any ChatTranscriptScrolling)?
     /// The bottom stack's height as drawn, once per frame while it animates
@@ -761,7 +763,8 @@ public struct AgentChatBottomStack: View {
     var bottomPadding: CGFloat = 8
     @State private var reportedHeight: CGFloat = 0
     /// The composer's top in the stack: what the stack shows over it (an error,
-    /// queued prompts) and their spacing.
+    /// queued prompts) and their spacing. In the stack's own space, measured from its top,
+    /// so the composer's height (its slash list) never moves it.
     @State private var composerOffset: CGFloat = 0
     nonisolated private static let stackSpace = "AgentChatBottomStack"
     /// The composer field's focus (a UITextView that follows it both ways).
@@ -830,7 +833,7 @@ public struct AgentChatBottomStack: View {
                                  expandOnAppear: surface.replyInsteadOfPermission,
                                  placeholderOverride: replying ? "Tell \(store.summary.agentName) what to do instead" : nil,
                                  denyingPermission: replying,
-                                 suggestionsCeiling: surface.stackCeiling.map { $0 + composerOffset },
+                                 suggestionsRoom: surface.stackRoom.map { max(0, $0 - composerOffset) },
                                  cmuxCommands: CmuxSlashCommand.allCases.filter { $0 != .fork || surface.tabActions != nil },
                                  runCmuxCommand: { [surface, store] command, args in
                                      await surface.run(command, args: args, store: store)
