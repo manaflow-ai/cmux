@@ -38,6 +38,8 @@ struct NewTabSpareStaysInWindowTests {
         var keptKeyboard = false
         /// Why the pool refused the page that the close before this press gave it; nil: it took the page.
         var refusal: String?
+        /// The page the pool took back was hidden in its parking view before this press took it.
+        var parkedHidden = false
     }
 
     /// What the shown New Tab page asks of the app's tip records (`tips.state`) before its tab closes: it reads
@@ -126,6 +128,7 @@ struct NewTabSpareStaysInWindowTests {
         for pair in 1...pairs {
             var keptKeyboard = false
             var refusal: String?
+            var parkedHidden = false
             for request in tips ?? [] { _ = await shown.model.respond(to: .featureTips(request)) }
             if releasedWithTheKeyboard {
                 let taker = KeyTaker(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
@@ -145,6 +148,8 @@ struct NewTabSpareStaysInWindowTests {
                 if !pool.recycle(shown) {
                     refusal = pool.lastRecycleRefusal ?? "no reason"
                     try #require(tips != nil, "fixture: pair \(pair): the pool refused the closed page (\(refusal ?? ""))")
+                } else {
+                    parkedHidden = shown.isHiddenOrHasHiddenAncestor
                 }
             }
             // Cmd-T: the pool hands out its oldest spare and the pane shows it. With no spare (the pool refused the
@@ -154,7 +159,7 @@ struct NewTabSpareStaysInWindowTests {
             let taken = try #require(spare ?? made(NewTabPage.sparePage(services)), "fixture: pair \(pair): no page")
             presses.append(Press(samePage: taken === shown, inWindow: taken.window === window,
                                  inParking: taken.superview != nil && taken.superview?.superview === window.contentView,
-                                 keptKeyboard: keptKeyboard, refusal: refusal))
+                                 keptKeyboard: keptKeyboard, refusal: refusal, parkedHidden: parkedHidden))
             pane.view.install(taken)
             try #require(taken.superview === pane.view.contentHost, "fixture: pair \(pair): the pane does not show the page")
             if !pages.contains(where: { $0 === taken }) { pages.append(taken) }
@@ -178,6 +183,18 @@ struct NewTabSpareStaysInWindowTests {
             """)
         let elsewhere = presses.filter { !$0.inParking }.count
         #expect(elsewhere == 0, "\(elsewhere) of \(pairs) presses took a spare that was not in the pool's parking view: the key's view insert depends on the spare's history")
+    }
+
+    /// A closed page the pool takes back parks as a spare the pool made: out of sight in the parking view, not hidden.
+    /// Its pane hid it when it stopped showing it; hidden, its page held the pushes it was owed (the interface scale,
+    /// the status look) until the Cmd-T that took it unhid it, and sent them all in the key's turn. Every press after
+    /// the first (the pool's open still settles, so it takes no picture that would unhide the page) found it hidden.
+    @Test(.timeLimit(.minutes(2)), arguments: [3, 12])
+    func aClosedPageParksAsASpareNotHidden(pairs: Int) async throws {
+        let presses = try await Self.presses(pairs: pairs)
+        try #require(presses.count == pairs, "fixture: \(presses.count) presses, not \(pairs)")
+        let hidden = presses.enumerated().filter { $0.element.parkedHidden }.map { $0.offset + 1 }
+        #expect(hidden.isEmpty, "presses \(hidden) of \(pairs) took a closed page that waited hidden in the pool's parking view: its held pushes went in the key's turn")
     }
 
     /// CMD-T BUDGET 3 (2026-11-10): on a default profile (Show Feature Tips on) the pool refused EVERY closed New Tab
