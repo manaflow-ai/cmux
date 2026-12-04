@@ -90,9 +90,9 @@ extension WindowManager {
         return claims.pending[workspaceID].map(value.isIncognito) ?? false
     }
 
-    /// `isIncognito(workspace:)` from this workspace's own facts (no workspace list or whole registry read, F6).
+    /// `isIncognito(workspace:)` from this workspace's own facts (no workspace list or whole registry read, F6; `value` only for a pending claim).
     func isIncognito(workspace w: WorkspaceModel) -> Bool {
-        w.ephemeral || (registry.incognitoByWorkspace[w.id] ?? claims.pending[w.id].map(registry.value.isIncognito) ?? false)
+        w.ephemeral || (registry.incognitoByWorkspace[w.id] ?? claims.pending[w.id].map { registry.value.isIncognito($0) } ?? false)
     }
 
     /// True when window `windowID` is incognito.
