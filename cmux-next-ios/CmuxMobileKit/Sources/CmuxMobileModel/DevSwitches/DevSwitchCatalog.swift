@@ -36,5 +36,6 @@ extension DevSwitches {
         .uiSpinnerButton,
         .uiSpinnerThinking,
         .uiSpinnerConnecting,
+        .stressMockAgents,
     ]
 }
