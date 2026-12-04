@@ -36,9 +36,8 @@ open class LiveResizeHoldingView: NSView {
         didSet { heldMask = nil }
     }
 
-    // Not isolated, so a subclass's `nonisolated deinit` (WorkspaceContentView, cx-t7hu) overrides the same isolation.
-    // #72807 reverted this with #72746 for an unrelated red, and the NEXT nightly's Release build then failed on
-    // WorkspaceContentView.swift:63 ("nonisolated deinitializer 'deinit' has different actor isolation", run 47262057604).
+    // Not isolated, so a subclass may declare a `nonisolated deinit` (cx-t7hu). WorkspaceContentView no longer needs one
+    // (its task is an OwnedTask) since #72807's revert of this line broke the NEXT nightly's Release build (run 47262057604).
     nonisolated deinit {}
 
     override open func resize(withOldSuperviewSize oldSize: NSSize) {
