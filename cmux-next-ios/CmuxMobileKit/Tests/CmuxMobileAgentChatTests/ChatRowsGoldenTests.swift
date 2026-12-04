@@ -31,6 +31,21 @@ import UIKit
         return store
     }
 
+    /// The list in a window, as a reader sees it: off one, PagedList applies its first update and
+    /// holds every later one until the list is back on screen (`PagedListController.update`), so a
+    /// list read off screen after a reload shows the rows it had. Keep the window until the reads end.
+    static func onScreen(_ list: ChatTranscriptList) -> UIWindow {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+        let host = UIViewController()
+        window.rootViewController = host
+        window.isHidden = false
+        host.view.addSubview(list.collectionView)
+        list.collectionView.frame = host.view.bounds
+        list.boundsMayHaveChanged()
+        list.collectionView.layoutIfNeeded()
+        return window
+    }
+
     static func shown(_ list: ChatTranscriptList) -> [String] {
         list.collectionView.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
         list.boundsMayHaveChanged()
@@ -103,6 +118,8 @@ import UIKit
         store.nextFrame = nil
         store.apply(.batch((0..<(AgentChatStore.windowTrigger + 6)).flatMap { SmoothChatTests.turn($0) }))
         let list = ChatTranscriptList(store: store, surface: AgentChatSurface())
+        let window = Self.onScreen(list)
+        defer { window.isHidden = true }
         _ = Self.shown(list)
         list.spillIfResting()
         list.reload()
