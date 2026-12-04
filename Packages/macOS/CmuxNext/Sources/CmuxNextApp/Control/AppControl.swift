@@ -698,10 +698,10 @@ final class AppControl {
                 guard let services else { return .value(.null) }
                 return .value(DebugSidebarGroupDrag.run(call.params, services: services))
             },
-            // `debug.views_at {x, y}`: every view of the main window over a window point, with its layer's moves and masks.
+            // `debug.views_at {x, y}`: every view of the main window over a window point, with its layer's moves and masks; `{class}`: every view of that class, parked or not.
             .mainActor("debug.views_at") { [weak services] call in
                 guard let window = services?.windows.controllers.first?.window else { return .value(.object(["error": .string("no window")])) }
-                return .value(CmuxNextSettings.JSONValue(foundation: ViewsAtReport.report(in: window, x: call.params["x"]?.doubleValue ?? 0, y: call.params["y"]?.doubleValue ?? 0)) ?? .null)
+                return .value(CmuxNextSettings.JSONValue(foundation: call.params["class"]?.stringValue.map { ViewsAtReport.views(ofClass: $0, in: window) } ?? ViewsAtReport.report(in: window, x: call.params["x"]?.doubleValue ?? 0, y: call.params["y"]?.doubleValue ?? 0)) ?? .null)
             },
             // `debug.view_key {view, key, modifiers?, window?}`: a real key-down/up into a
             // named view made first responder; `debug.focus_ring`: the sidebar's ring (cx-tupd).
