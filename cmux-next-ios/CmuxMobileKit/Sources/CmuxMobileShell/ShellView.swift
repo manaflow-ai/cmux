@@ -88,7 +88,7 @@ struct ShellView: View {
                 store.macLinkDiagnostics[mac.id] = phase.diagnosticLine(macName: mac.name, block: block)
             }
             #endif
-            if let tab = options.initialTab.flatMap(RootTab.init(rawValue:)) { shell.tab = tab }
+            if let tab = options.initialTab.flatMap(RootTab.init(rawValue:)) { shell.tab = RootTab.available(tab, feedEnabled: shell.feedEnabled) }
             if let page = options.settingsPage.flatMap(SettingsRoute.init(name:)) {
                 shell.tab = .settings
                 shell.settingsPath = [page]
@@ -213,7 +213,7 @@ struct ShellView: View {
             #if DEBUG
             if let demo = options.demo { await DemoDriver(shell: shell).run(demo) }
             await ListStressRig.runIfConfigured(shell: shell)
-            await DebugLaunch.run(selectTab: { shell.tab = $0 })
+            await DebugLaunch.run(selectTab: { if $0 == .feed { shell.showFeedForDemo() } else { shell.tab = $0 } })
             #endif
         }
     }
@@ -231,7 +231,8 @@ private struct NotificationRouteObserver: ViewModifier {
                 if let route = NotificationRouter.shared.pending, shell.open(route) { NotificationRouter.shared.opened() }
             }
             .onChange(of: shell.tab) { _, tab in
-                if tab != .feed { NotificationRouter.shared.userNavigated() }
+                // A route waits on the Feed (Home without it): going elsewhere drops it.
+                if tab != shell.routeFallbackTab { NotificationRouter.shared.userNavigated() }
             }
     }
 }

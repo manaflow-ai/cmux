@@ -9,11 +9,15 @@ import Foundation
 extension DevSwitches {
     /// The catalog's switches in picker order (``DevSwitches/all``).
     static let catalog: [DevSwitch] = [
+        .shellToolbarPlacement,
         .tabsHistory,
         .tabsLiveNeighbors,
         .tabsNewTabMenu,
         .tabsNewTabNow,
         .tabsQuickSlide,
         .billingEnabled,
+        // The Feed tab, its routes and its loads (FeedGate): hidden by default; release builds ignore the switch.
+        // Declared in FeedGate.swift, which reads its own default; `switch.sh` lists only literal switches.
+        FeedGate.devSwitch,
     ]
 }
