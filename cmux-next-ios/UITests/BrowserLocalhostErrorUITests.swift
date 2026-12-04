@@ -29,7 +29,10 @@ final class BrowserLocalhostErrorUITests: XCTestCase {
             // The phone tried the page, the Mac refused it, and the tab went back to the mirror.
             let mirrored = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "then mirrored")).firstMatch
             XCTAssertTrue(mirrored.waitForExistence(timeout: 25), "back to the mirror\n\(app.debugDescription)")
-            pause(3)
+            // The demo draws the Mac's page on the stream page (a frame for the shot, not asserted).
+            let macPage = app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", "demo-mac-page")).firstMatch
+            if !macPage.waitForExistence(timeout: 15) { add(XCTAttachment(string: "no demo Mac page\n\(app.debugDescription)")) }
+            pause(2)
             attach(app, "new-automatic-\(look)")
             app.terminate()
         }

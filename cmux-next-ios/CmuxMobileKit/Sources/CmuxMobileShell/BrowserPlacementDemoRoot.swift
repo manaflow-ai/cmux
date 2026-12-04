@@ -190,13 +190,15 @@ private final class BrowserPlacementDemoFixture {
 
     /// A streamed page shows the Mac's synthetic page inside the real stream view.
     func prepareCapture() {
-        guard !isOnPhone,
-              let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
-                .flatMap(\.windows).first(where: \.isKeyWindow) else { return }
-        // Every stream page in the window that has none yet: a page made again after the tab went
-        // back to the mirror is a new view.
-        for page in pages(in: window) where page.viewWithTag(Self.backdropTag) == nil {
+        guard !isOnPhone else { return }
+        // Every stream page in every window that has none yet: a page made again after the tab went
+        // back to the mirror is a new view, and the phone's web page before it can leave another
+        // window key.
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        for page in windows.flatMap({ pages(in: $0) }) where page.viewWithTag(Self.backdropTag) == nil {
             page.addSubview(makeBackdrop(page.bounds))
+            // For the UI test: the shot waits until the Mac's page is drawn.
+            page.accessibilityValue = "demo-mac-page"
         }
     }
 
