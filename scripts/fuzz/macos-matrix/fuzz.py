@@ -42,10 +42,44 @@ NAMED_KEYS = (
        "cmd+=", "cmd+-", "cmd+0", "cmd+opt+left", "cmd+opt+right", "cmd+opt+up", "cmd+opt+down",
        "esc", "return", "tab", "shift+tab", "up", "down", "left", "right", "cmd+a", "cmd+c", "cmd+v"]
 )
-TOUR = [  # scripted feature tour run before the random walk (palette titles)
-    "Settings…", "New Workspace", "Split Right", "Split Down", "New Browser Tab", "Home",
-    "Toggle Sidebar", "New Tab", "Window Style", "Wallpaper", "Check for Updates", "What's New",
-    "Extensions", "Markdown", "New Workspace Group", "Close Tab",
+def _p(title: str, shot: str | None = None) -> dict:
+    return {"kind": "palette", "title": title, **({"shot": shot} if shot else {})}
+
+
+def _k(chord: str, shot: str | None = None) -> dict:
+    return {"kind": "key", "chord": chord, **({"shot": shot} if shot else {})}
+
+
+# The scripted tour of every main surface, run before the random walk. A step with "shot" leaves
+# shot-<name>.png: the same names on every macOS, so a render diff compares one surface across releases
+# (render_diff.py). Palette titles are the action table's (web/data/next-docs/palette-reference.generated.json).
+TOUR = [
+    _k("esc", "launch"),
+    _p("Go to Chief", "home-chief"), _p("Show/Hide Chief", "chief-panel"), _p("Show/Hide Chief"),
+    _p("New Message…", "composer"), _k("esc"),
+    _p("New Workspace", "workspace-new"),
+    {"kind": "type", "text": "echo tour-$((6*7)); printf '\\e[1;31mred\\e[0m bold\\n'\n", "shot": "terminal"},
+    _p("Split Right", "split-right"), _p("Split Down", "split-down"), _p("Equalize Splits", "splits-equal"),
+    _p("New Agent Chat to the Right", "agent-chat"), _k("esc"),
+    _p("New Browser Tab", "browser-tab"), {"kind": "type", "text": "about:blank\n"},
+    _p("New Tab Page", "new-tab-page"), _k("esc"),
+    _k("cmd+f", "find"), {"kind": "type", "text": "tour"}, _k("esc"),
+    _k("cmd+shift+p", "palette"), _k("esc"), _k("cmd+p", "go-to-workspace"), _k("esc"),
+    _p("Search Everything…", "search-everything"), _k("esc"),
+    _p("Settings…", "settings"),
+    *[_k("down", f"settings-{i:02d}") for i in range(1, 15)],
+    _k("cmd+w"),
+    _p("Toggle Sidebar", "sidebar-hidden"), _p("Toggle Sidebar", "sidebar-shown"),
+    {"kind": "screenclick", "fx": 0.045, "fy": 0.008, "shot": "menu-app"}, _k("esc"),
+    {"kind": "screenclick", "fx": 0.10, "fy": 0.008, "shot": "menu-file"}, _k("esc"),
+    {"kind": "drag", "fx0": 0.5, "fy0": 0.06, "fx1": 0.3, "fy1": 0.06, "shot": "tab-drag"},
+    {"kind": "drag", "fx0": 0.995, "fy0": 0.5, "fx1": 0.8, "fy1": 0.5, "shot": "window-resize"},
+    _p("New Window", "window-new"), _p("Close Window"),
+    _p("New Space", "space-new"), _p("Next Space"),
+    _p("New Workspace Group", "group-new"), _p("What's New", "whats-new"), _k("esc"),
+    _p("Extensions", "extensions"), _k("esc"), _p("Markdown"), _p("Window Style"), _p("Wallpaper"),
+    _p("Toggle Full Screen", "full-screen"), _p("Toggle Full Screen"),
+    _p("Close Tab", "tour-end"),
 ]
 SKIP_WORDS = ("quit", "update", "uninstall", "restartsocket", "signout", "logout", "relaunch",
               "terminate", "cloud", "firewall", "snapshot", "billing", "purchase", "subscribe",
@@ -341,6 +375,10 @@ def run_step(step: dict, g: Guest, vnc: RFB) -> str:
             vnc.drag(px(step["fx0"]), py(step["fy0"]), px(step["fx1"]), py(step["fy1"]))
         else:
             vnc.scroll(px(step["fx"]), py(step["fy"]), step["down"])
+    elif k == "screenclick":
+        # A point of the whole screen (the menu bar), in fractions of the VNC frame.
+        vnc.click(int(step["fx"] * vnc.width), int(step["fy"] * vnc.height), False, 1)
+        vnc.settle()
     elif k == "esc":
         vnc.chord("esc")
     elif k == "wait":
@@ -505,7 +543,7 @@ def main() -> int:
     if o.replay:
         steps = [json.loads(l)["step"] for l in open(o.replay) if l.strip()]
     else:
-        tour = [] if o.no_tour else [{"kind": "palette", "title": t} for t in TOUR]
+        tour = [] if o.no_tour else [dict(t) for t in TOUR]
         # Planned lazily from the seeded generator: the same seed gives the same sequence however
         # long the run is. --minutes without --steps runs until the time is up.
         count = o.steps if o.steps is not None else (None if o.minutes > 0 else 1000)

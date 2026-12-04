@@ -1,0 +1,218 @@
+{
+ "comment": "Every macOS release sweep.sh runs (one image each, pulled, run and deleted in turn). Public Cirrus Labs vanilla images (login admin/admin, no Xcode). A tag is listed only when its upload is after Apple's release of that version, so it holds the release build, not a beta (the `15.0` tag is a July 2024 beta, 24A5289g; `15.0-rc` is the release). The run records each guest's sw_vers build. No image exists for 14.2, 14.4, 14.7, 15.3 (patch releases 14.4.1, 14.7.6, 15.3.2 stand for their minor); 14.2 needs an IPSW-built image.",
+ "missing_minors": [
+  "14.2"
+ ],
+ "releases": [
+  {
+   "version": "14.0",
+   "ref": "ghcr.io/cirruslabs/macos-sonoma-vanilla@sha256:ce5f9cdb5fabffddf19ccfa66f16b3c8e8641d271e4edf9475488b86f061b852",
+   "disk_gb": 21,
+   "uploaded": "2023-09-20T12:52:00Z"
+  },
+  {
+   "version": "14.1",
+   "ref": "ghcr.io/cirruslabs/macos-sonoma-vanilla:14.1",
+   "disk_gb": 21,
+   "uploaded": "2024-01-23T19:33:37Z"
+  },
+  {
+   "version": "14.3",
+   "ref": "ghcr.io/cirruslabs/macos-sonoma-vanilla:14.3",
+   "disk_gb": 22,
+   "uploaded": "2024-03-07T19:15:17Z"
+  },
+  {
+   "version": "14.4.1",
+   "ref": "ghcr.io/cirruslabs/macos-sonoma-vanilla:14.4.1",
+   "disk_gb": 22,
+   "uploaded": "2024-05-13T19:07:56Z"
+  },
+  {
+   "version": "14.5",
+   "ref": "ghcr.io/cirruslabs/macos-sonoma-vanilla:14.5",
+   "disk_gb": 22,
+   "uploaded": "2024-07-17T17:58:15Z"
+  },
+  {
+   "version": "14.6",
+   "ref": "ghcr.io/cirruslabs/macos-sonoma-vanilla:14.6",
+   "disk_gb": 26,
+   "uploaded": "2025-02-15T22:08:52Z"
+  },
+  {
+   "version": "14.6.1",
+   "ref": "ghcr.io/cirruslabs/macos-sonoma-vanilla:14.6.1",
+   "disk_gb": 22,
+   "uploaded": "2024-09-19T01:10:05Z"
+  },
+  {
+   "version": "14.7.6",
+   "ref": "ghcr.io/cirruslabs/macos-sonoma-vanilla:14.7.6",
+   "disk_gb": 26,
+   "uploaded": "2025-06-24T15:12:14Z"
+  },
+  {
+   "version": "14.7.7",
+   "ref": "ghcr.io/cirruslabs/macos-sonoma-vanilla:14.7.7",
+   "disk_gb": 26,
+   "uploaded": "2025-08-07T10:31:17Z"
+  },
+  {
+   "version": "14.8",
+   "ref": "ghcr.io/cirruslabs/macos-sonoma-vanilla:14.8",
+   "disk_gb": 26,
+   "uploaded": "2025-09-16T19:50:59Z"
+  },
+  {
+   "version": "14.8.3",
+   "ref": "ghcr.io/cirruslabs/macos-sonoma-vanilla:14.8.3",
+   "disk_gb": 26,
+   "uploaded": "2025-12-16T15:11:34Z"
+  },
+  {
+   "version": "14.8.7",
+   "ref": "ghcr.io/cirruslabs/macos-sonoma-vanilla:14.8.7",
+   "disk_gb": 26,
+   "uploaded": "2026-06-04T06:42:23Z"
+  },
+  {
+   "version": "15.0",
+   "ref": "ghcr.io/cirruslabs/macos-sequoia-vanilla:15.0-rc",
+   "disk_gb": 23,
+   "uploaded": "2024-10-06T00:51:19Z"
+  },
+  {
+   "version": "15.1",
+   "ref": "ghcr.io/cirruslabs/macos-sequoia-vanilla:15.1",
+   "disk_gb": 23,
+   "uploaded": "2024-11-20T03:38:52Z"
+  },
+  {
+   "version": "15.1.1",
+   "ref": "ghcr.io/cirruslabs/macos-sequoia-vanilla:15.1.1",
+   "disk_gb": 23,
+   "uploaded": "2024-12-04T21:44:39Z"
+  },
+  {
+   "version": "15.2",
+   "ref": "ghcr.io/cirruslabs/macos-sequoia-vanilla:15.2",
+   "disk_gb": 27,
+   "uploaded": "2025-02-15T21:33:45Z"
+  },
+  {
+   "version": "15.3.2",
+   "ref": "ghcr.io/cirruslabs/macos-sequoia-vanilla:15.3.2",
+   "disk_gb": 27,
+   "uploaded": "2025-03-21T19:26:57Z"
+  },
+  {
+   "version": "15.4",
+   "ref": "ghcr.io/cirruslabs/macos-sequoia-vanilla:15.4",
+   "disk_gb": 27,
+   "uploaded": "2025-04-01T18:04:44Z"
+  },
+  {
+   "version": "15.4.1",
+   "ref": "ghcr.io/cirruslabs/macos-sequoia-vanilla:15.4.1",
+   "disk_gb": 27,
+   "uploaded": "2025-05-04T17:52:00Z"
+  },
+  {
+   "version": "15.5",
+   "ref": "ghcr.io/cirruslabs/macos-sequoia-vanilla:15.5",
+   "disk_gb": 27,
+   "uploaded": "2025-06-24T15:42:49Z"
+  },
+  {
+   "version": "15.6",
+   "ref": "ghcr.io/cirruslabs/macos-sequoia-vanilla:15.6",
+   "disk_gb": 27,
+   "uploaded": "2025-08-07T11:24:09Z"
+  },
+  {
+   "version": "15.6.1",
+   "ref": "ghcr.io/cirruslabs/macos-sequoia-vanilla:15.6.1",
+   "disk_gb": 27,
+   "uploaded": "2025-08-29T15:37:40Z"
+  },
+  {
+   "version": "15.7",
+   "ref": "ghcr.io/cirruslabs/macos-sequoia-vanilla:15.7",
+   "disk_gb": 28,
+   "uploaded": "2025-09-16T20:26:07Z"
+  },
+  {
+   "version": "15.7.3",
+   "ref": "ghcr.io/cirruslabs/macos-sequoia-vanilla:15.7.3",
+   "disk_gb": 28,
+   "uploaded": "2025-12-16T15:17:06Z"
+  },
+  {
+   "version": "15.7.7",
+   "ref": "ghcr.io/cirruslabs/macos-sequoia-vanilla:15.7.7",
+   "disk_gb": 29,
+   "uploaded": "2026-06-04T06:10:01Z"
+  },
+  {
+   "version": "26.0",
+   "ref": "ghcr.io/cirruslabs/macos-tahoe-vanilla:26.0",
+   "disk_gb": 29,
+   "uploaded": "2025-09-25T17:24:18Z"
+  },
+  {
+   "version": "26.1",
+   "ref": "ghcr.io/cirruslabs/macos-tahoe-vanilla:26.1",
+   "disk_gb": 29,
+   "uploaded": "2025-12-05T14:33:15Z"
+  },
+  {
+   "version": "26.2",
+   "ref": "ghcr.io/cirruslabs/macos-tahoe-vanilla:26.2",
+   "disk_gb": 29,
+   "uploaded": "2025-12-16T20:21:55Z"
+  },
+  {
+   "version": "26.3",
+   "ref": "ghcr.io/cirruslabs/macos-tahoe-vanilla:26.3",
+   "disk_gb": 29,
+   "uploaded": "2026-02-13T15:43:13Z"
+  },
+  {
+   "version": "26.4",
+   "ref": "ghcr.io/cirruslabs/macos-tahoe-vanilla:26.4",
+   "disk_gb": 29,
+   "uploaded": "2026-04-05T17:20:08Z"
+  },
+  {
+   "version": "26.5",
+   "ref": "ghcr.io/cirruslabs/macos-tahoe-vanilla:26.5",
+   "disk_gb": 29,
+   "uploaded": "2026-06-04T05:30:42Z"
+  },
+  {
+   "version": "26.6.1",
+   "ref": "ghcr.io/cirruslabs/macos-tahoe-vanilla:26.6.1",
+   "disk_gb": 30,
+   "uploaded": "2026-08-07T15:54:12Z"
+  },
+  {
+   "version": "26.6.2",
+   "ref": "ghcr.io/cirruslabs/macos-tahoe-vanilla:26.6.2",
+   "disk_gb": 29,
+   "uploaded": "2026-08-18T16:32:51Z"
+  },
+  {
+   "version": "27.0",
+   "ref": "ghcr.io/cirruslabs/macos-golden-gate-vanilla:27.0",
+   "disk_gb": 36,
+   "uploaded": "2026-09-21T22:18:07Z"
+  },
+  {
+   "version": "27.2",
+   "ref": "ghcr.io/cirruslabs/macos-golden-gate-vanilla:27.2",
+   "disk_gb": 35,
+   "uploaded": "2026-10-31T04:32:12Z"
+  }
+ ]
+}

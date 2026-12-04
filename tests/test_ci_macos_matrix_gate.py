@@ -893,6 +893,22 @@ class DailyMatrix(unittest.TestCase):
             jobs = {7: [dict(job, name="macos-matrix-nightly")]}
             self.assertFalse(gate.due(runs, lambda r: jobs[r], "macos-matrix-nightly", "8")[0], job)
 
+    def test_a_success_that_checked_nothing_does_not_count(self):
+        """Run 47262057604 (2026-12-04): the gate ended in success with "nothing to check" and every later run
+        that day was not due, so no nightly-next build was checked on any macOS that day."""
+        gate = self._gate()
+        steps_skipped = [{"name": "Every supported macOS passed on a host of the pool", "conclusion": "success"},
+                         {"name": gate.PASSED_MARKER, "conclusion": "skipped"}]
+        jobs = {7: [{"name": "macos-matrix-nightly", "status": "completed", "conclusion": "success",
+                     "steps": steps_skipped}]}
+        self.assertTrue(gate.due([{"id": 7}], lambda r: jobs[r], "macos-matrix-nightly", "8")[0])
+        jobs[7][0]["steps"][1]["conclusion"] = "success"
+        self.assertFalse(gate.due([{"id": 7}], lambda r: jobs[r], "macos-matrix-nightly", "8")[0])
+
+    def test_the_marker_step_name_is_the_workflow_s(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        self.assertIn("- name: " + self._gate().PASSED_MARKER + "\n", text)
+
     def test_own_run_and_cancelled_do_not_count(self):
         gate = self._gate()
         runs = [{"id": 8}, {"id": 9}]

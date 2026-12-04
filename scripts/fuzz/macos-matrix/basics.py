@@ -19,6 +19,10 @@ Steps (each one ok/FAIL in result.json, with a VNC screenshot shot-<step>.png):
   omnibar    Cmd+T (VNC keys) opens the New Tab omnibar, typed text shows in it on screen
   split      Split Right (pane split --right) adds a pane to the workspace
   settings   Cmd+, opens Settings: the screen shows its sections
+  hook       a session journal hook (/usr/bin/touch of a marker file) runs once for an appended event:
+             the daemon starts it in a process scope and ends that scope (the macOS kill path: process
+             identity and audit-token signals), the marker appears, the app still answers and its
+             terminal still runs a command
   restore    Cmd+Q quits (answering a quit confirmation with Return), the app relaunches, and
              the workspaces, the terminal and the browser tab come back (workspace and tab lists)
   alive      the relaunched app answers a ping within 10 s
@@ -57,7 +61,9 @@ QUIT_DEADLINE = 30  # s
 REPORT_DEADLINE = 30  # s: ReportCrash writes a report up to ~20 s after a death
 REPORT_MINIMUM = 15  # s
 REQUIRED_STEPS = ("launch", "first_run", "home", "terminal", "browser", "omnibar", "split", "settings",
-                  "restore", "alive", "quit")
+                  "hook", "restore", "alive", "quit")
+HOOK_KIND = "plugin.matrix.ping"
+HOOK_MARK = "/tmp/cmux-matrix-hook-ran"  # the hook's one process (no fork in a macOS hook scope) touches it
 # A one-file HTTP server in the guest's system perl (smoke.py's).
 PERL_HTTP = (
     "my $s = IO::Socket::INET->new(LocalAddr => q(127.0.0.1), LocalPort => $ARGV[0], Listen => 8, ReuseAddr => 1) or die $!;"
@@ -218,6 +224,10 @@ class Basics:
         g = self.g
         self.result["os"] = g.sh("sw_vers -productVersion").stdout.strip()
         self.result["os_build"] = g.sh("sw_vers -buildVersion").stdout.strip()
+        # Which releases export the call the 14.0 daemon abort was about (scripts/ci/macos-floor).
+        has = g.sh("dyld_info -exports /usr/lib/system/libsystem_kernel.dylib 2>/dev/null"
+                   " | grep -c '_proc_signal_with_audittoken$'")
+        self.result["os_exports_proc_signal_with_audittoken"] = has.stdout.strip() not in ("", "0")
         plist = shlex.quote(g.app + "/Contents/Info.plist")
         self.result["app_version"] = g.sh(f"/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' {plist}").stdout.strip()
         g.sh(": >/tmp/cmux-fuzz-app.log")
@@ -240,6 +250,9 @@ class Basics:
         chat = next((t for t in (self.cli("tab", "list", "--workspace", home_ws["id"]) if home_ws else []) or []
                      if isinstance(t, dict) and t.get("content_kind") == "conversation"), None)
         seen = self.sees(r"\bChief\b", 30)
+        if not seen:  # OCR of a frame mid-animation can miss it (27.0, 2026-12-04: the shot shows Chief): one more look
+            self.front()
+            seen = self.sees(r"\bChief\b", 20)
         self.step("home", bool(home_ws) and bool(chat) and seen,
                   {"home_workspace": (home_ws or {}).get("id"), "chief_tab": (chat or {}).get("id"),
                    "chief_page": ((chat or {}).get("extra") or {}).get("conversation"), "screen_shows_chief": seen})
@@ -313,9 +326,52 @@ class Basics:
         for t in new_tabs:  # Settings opens as a tab (Open Settings in: Tab): close it by its id
             self.cli("tab", t, "close")
 
+        self.hook(term)
         self.restore()
         ms = g.ping_ms(10)
         self.step("alive", ms is not None and ms < 10000, {"pid": g.pid(), "ping_answered": ms is not None and ms < 10000})
+
+    def hook(self, term: str | None) -> None:
+        """One journal hook delivery: the session daemon runs /usr/bin/true in a UnixProcessScope and drops
+        the scope, which stops and signals the scope's root (the code that aborted the daemon on macOS 14.0,
+        where libsystem_kernel lacks proc_signal_with_audittoken)."""
+        stamp = str(int(time.time() * 1000))
+        producer = {"producer_id": "matrix", "namespace": "plugin.matrix", "manifest_version": 1,
+                    "max_sensitivity": "metadata", "permissions": ["journal.append.plugin.matrix"],
+                    "events": [{"kind": HOOK_KIND, "schema_version": 1, "class": "observation", "replay": "advisory",
+                                "sensitivity": "metadata",
+                                "payload_schema": {"type": "object", "required": ["n"],
+                                                   "properties": {"n": {"type": "string"}},
+                                                   "additionalProperties": False}}]}
+        manifest = {"hook_id": "matrix_hook", "manifest_version": 1, "filter": {"kinds": [HOOK_KIND]},
+                    "exec": {"argv": ["/usr/bin/touch", HOOK_MARK], "timeout_ms": 5000, "max_parallel": 1},
+                    "delivery": {"start": "tail", "retry": {"max_attempts": 1, "backoff_ms": 0}},
+                    "permissions": ["journal.read"]}
+        event = {"producer_id": "matrix", "manifest_version": 1, "kind": HOOK_KIND, "schema_version": 1,
+                 "subjects": [], "payload": {"n": stamp}}
+        self.g.sh(f"rm -f {HOOK_MARK}")
+        put_p = self.cli("session", "current", "journal", "producer", "put", "--idempotency-key", "matrix-producer-v1",
+                         "--manifest-json", json.dumps(producer))
+        put_h = self.cli("session", "current", "journal", "hook", "put", "--idempotency-key", "matrix-hook-v1",
+                         "--manifest-json", json.dumps(manifest))
+        appended = self.cli("session", "current", "journal", "append", "--idempotency-key", "matrix-ping-" + stamp,
+                            "--event-json", json.dumps(event))
+
+        def delivered():
+            if self.g.sh(f"test -e {HOOK_MARK}").returncode != 0:
+                return None
+            return "ran"
+        outcome = self.wait(delivered, 60)
+        listed = self.cli("session", "current", "journal", "hook", "list", timeout=30)
+        journal = self.cli("session", "current", "journal", "read", "--from", "beginning", "--kinds",
+                           "hook.delivery.completed,hook.delivery.failed,hook.delivery.abandoned", timeout=30)
+        ms = self.g.ping_ms(10)
+        sent = self.cli("terminal", term, "send", "--text", ECHO_COMMAND, "--wait", "prompt", "--timeout", "30s",
+                        timeout=60) if term else {"error": "no terminal"}
+        self.step("hook", outcome == "ran" and ms is not None and ms < 10000 and "error" not in sent,
+                  {"producer": put_p, "hook": put_h, "append": appended, "delivery": outcome,
+                   "hook_list": json.dumps(listed)[-1500:], "journal": json.dumps(journal)[-1500:],
+                   "app_ping_ms": ms, "terminal_after": sent})
 
     @staticmethod
     def find_id(value, prefix: str) -> str | None:
@@ -391,6 +447,12 @@ class Basics:
             gone = self.exit_status() is not None and g.pid() is None
             if not gone:
                 g.sh(f"sample {pid} 3 -file /tmp/cmux-matrix-quit.sample.txt >/dev/null 2>&1; kill -9 {pid}", timeout=30)
+                # Keep the hang's evidence: the main thread's stack at the moment Quit did not end the app.
+                open(os.path.join(self.out, "quit-hang.sample.txt"), "w").write(
+                    g.sh("cat /tmp/cmux-matrix-quit.sample.txt 2>/dev/null", timeout=30).stdout)
+                self.result.setdefault("findings", []).append(
+                    {"kind": "quit-hang", "detail": f"Quit and End Everything left pid {pid} running {QUIT_DEADLINE} s",
+                     "sample": "quit-hang.sample.txt"})
             status = self.exit_status()
             self.step("quit", gone and status == 0, {"run": reply, "exit_status": status})
         elif "launch" in self.result["steps"]:

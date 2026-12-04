@@ -82,12 +82,29 @@ MISSING_GRACE_S = 300
 DUE_MAX_RUNS = 60
 
 
+PASSED_MARKER = "macOS matrix passed"
+
+
 def matrix_ran(job: Mapping[str, Any] | None) -> bool:
-    """A matrix job that checked (or is checking) a build: running, or finished with success or failure."""
+    """A matrix job that checked (or is checking) a build: running, failed, or passed. A success counts only with
+    its PASSED_MARKER step done: the gate also ends in success with verdict none when it had nothing to check
+    (no DMG handed over), and that run did not check today's build. On 2026-12-04 such a run (47262057604,
+    "nothing to check") made every later run of the day `not-due`, so no build was checked that day."""
     if job is None:
         return False
-    return job.get("status") == "in_progress" or (job.get("status") == "completed"
-                                                  and job.get("conclusion") in ("success", "failure"))
+    if job.get("status") == "in_progress":
+        return True
+    if job.get("status") != "completed":
+        return False
+    if job.get("conclusion") == "failure":
+        return True
+    if job.get("conclusion") != "success":
+        return False
+    steps = job.get("steps")
+    if not isinstance(steps, list):  # an old response without steps: the success counts, as before
+        return True
+    return any(isinstance(st, Mapping) and st.get("name") == PASSED_MARKER and st.get("conclusion") == "success"
+               for st in steps)
 
 
 def due(runs: Iterable[Mapping[str, Any]], jobs_of: Callable[[Any], list], job_name: str,

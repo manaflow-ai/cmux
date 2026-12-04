@@ -89,7 +89,8 @@ cmux Yours" sheet closes with Esc when it shows), `home` (the Home workspace wit
 screen shows Chief), `terminal` (a terminal tab runs `echo cmux-matrix-$((6*7))`, the screen read has the
 output), `browser` (a browser tab loads a page served in the guest, and the screen shows it), `omnibar`
 (Cmd+T opens the New Tab omnibar and typed text shows in it), `split` (Split Right adds a pane), `settings`
-(Cmd+, shows Settings' sections), `restore` (Cmd+Q, its "Quit cmux?" confirmed by a second Cmd+Q, then a
+(Cmd+, shows Settings' sections), `hook` (a session journal hook runs one process for an appended event, so
+the daemon starts and ends a process scope: the macOS signal path that aborted the daemon on 14.0), `restore` (Cmd+Q, its "Quit cmux?" confirmed by a second Cmd+Q, then a
 relaunch brings back the same workspaces, terminals and browser tabs), `alive`, `quit`. A crash report fails
 the run. Steps that read the screen allow for OCR and VNC faults: the VZ VNC server drops a key or stalls a
 frame at times, so a quit whose keys did not arrive falls back to the same Quit action over the CLI and says
@@ -144,6 +145,46 @@ remaining majors; a FAIL does not, so one nightly names every macOS it breaks. E
 The 27.2 image unpacks to 34.7 GB (`images_disk_on_host_kb`). One checked nightly downloads about 120 GB and takes
 about 90 minutes, so the matrix bounds how often a nightly can publish. The decisions, the limits and the trade-off
 are in `docs/ci/nightly-workflow-notes/2026-12-03-macos-matrix-nightly.md`.
+
+### Upgrade suite (an older build's user data)
+
+`vm.sh --suite upgrade --from OLD BUILD` (OLD: a .dmg, .zip, .app or `nightly:N`) checks what a person who
+updates keeps. `upgrade.py` runs the older build first: it makes a workspace, a terminal tab that ran a command,
+a browser tab and a split, and quits as a person quits. Then the new build replaces it at the same path (as the
+updater does) and must launch on that data, show the same workspaces and named tabs, run a command in a new
+terminal, answer a ping and quit cleanly. Steps: old_launch, old_state, old_quit, swap, new_launch,
+new_restore, new_terminal, alive, quit. A new_launch FAIL records the guest's processes, sockets, signature and
+system log lines for the app, so the FAIL names its cause.
+
+### Every release: sweep.sh
+
+`versions.json` names every macOS release from 14.0 to the newest 27.x, one Tart image each (public cirruslabs
+images by tag; 14.0 by digest). A release without an image is listed in `missing_minors`; a tag whose guest is a
+later minor (the 14.1 tag boots 14.3) is reported with its real `sw_vers`. On a Tart host:
+
+```
+sweep.sh run --build NEW.zip --from OLD.zip [--versions 14.0,15.0,...] [--lanes 2] [--suites basics,upgrade,fuzz]
+             [--minutes 10] [--seed 1]
+sweep.sh status            # one line per release: state, real OS and build, each suite's verdict
+```
+
+Each lane pulls one release, runs each suite, then deletes the clone and the image, so a host holds at most its
+lanes' images (about 25 GB each), never the whole matrix. A pull that would take the disk under `--floor-gb`
+(100) is refused (`noroom`); a release newer than the host is `needs-newer-host`. The fuzz suite uses a fixed
+seed and `--hang-ms 2000`, so a failure replays with the same seed. Results: `WORK/sweep/results/<v>/<suite>.tgz`.
+
+`render_diff.py ROOT` compares each tour surface (`shot-<surface>.png`) across releases: `blank` is one flat
+color, `differs` is far from the newest release's shot of the same surface (a candidate for a person to look at).
+
+### Exports suite (the floor's real symbol list)
+
+`vm.sh --suite exports --libraries FILE --majors 14.0 BUILD` runs `dyld_info -exports` in the guest on every
+library in FILE (`scripts/ci/macho_minos.py linked APP` lists the ones the app loads; add the SDK's public
+libraries), follows re-exports, and writes `exports.txt.gz` with the guest's `sw_vers`.
+`macho_minos.py exports --dump exports.txt.gz` turns it into `scripts/ci/macos-floor/exports-<version>.bin`
+(+ `.json`): every exported symbol, C and Objective-C included. With it, `macho_minos.py scan` checks every strong
+import and every strong library load against the exact floor release. The 14.0 list found
+`_proc_signal_with_audittoken`, which libproc.h declares with no availability and 14.0 does not export.
 
 ### Onboarding suite (ON1)
 
