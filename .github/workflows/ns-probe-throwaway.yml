@@ -1,0 +1,20 @@
+# Throwaway (lane/ns-bench only; never merged): which Namespace labels does this repository get a runner for?
+name: ns-probe (throwaway)
+on:
+  push:
+    branches: [lane/ns-bench]
+    paths: [.github/workflows/ns-probe-throwaway.yml]
+permissions:
+  contents: read
+jobs:
+  linux-small:
+    runs-on: nscloud-ubuntu-24.04-amd64-2x4
+    timeout-minutes: 5
+    steps:
+      - run: nproc; uname -a
+  mac-small:
+    runs-on: nscloud-macos-tahoe-arm64-6x14
+    timeout-minutes: 10
+    steps:
+      - run: |
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; sw_vers; ls -d /Applications/Xcode*.app
