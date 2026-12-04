@@ -119,7 +119,7 @@ struct TerminalChatHandOffTests {
         let tab = TabModel(TabSnapshot(surface: SurfaceID(rawValue: 1)))
         tab.agent = AgentStatus(surface: SurfaceID(rawValue: 1), state: .idle, session: "c-1", agent: "antigravity")
         #expect(!TerminalChatHandler.facts(tab, services: services).facts.busy)
-        #expect(TerminalChatHandler.facts(tab, services: services).facts.cannotEndAgent)
+        #expect(!TerminalChatHandler.facts(tab, services: services).facts.handsOver)
         #expect(!TerminalChatHandler.endsAgent(of: tab, services: services))
         tab.agent = AgentStatus(surface: SurfaceID(rawValue: 1), state: .working, session: "c-1", agent: "antigravity")
         #expect(TerminalChatHandler.facts(tab, services: services).facts.busy)

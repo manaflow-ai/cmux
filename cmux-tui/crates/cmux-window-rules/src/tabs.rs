@@ -416,10 +416,13 @@ pub struct ToggleFacts {
     /// terminal running the session, such a chat is only a chat and offers no toggle (Leo,
     /// 2026-11-17: "just... stop showijg the toggle on gui").
     pub cannot_start_terminal: bool,
-    /// A terminal: the device asking cannot end the agent that runs in it (the phone; a Mac
-    /// whose terminal runs on another machine). A session its chat cannot follow
-    /// ([`follows_terminal`]) is then not one that device opens as a chat.
-    pub cannot_end_agent: bool,
+    /// The device asking runs the hand-off: for a terminal, it can end the agent that runs in it;
+    /// for a chat, it can give the chat's conversation to a terminal it starts. False (the
+    /// default) on a device that cannot (the phone; a Mac whose terminal runs on another
+    /// machine) and in an app built before the hand-off, which sends no such fact: a session its
+    /// chat cannot follow ([`follows_terminal`]) then switches nowhere, and a chat that follows
+    /// a terminal only watches it, the answers such an app always had.
+    pub hands_over: bool,
     /// A chat: its agent runs work in the background that ends with it (a process it started, a
     /// subagent; acpmux's `workingBelow`).
     pub background_work: bool,
@@ -535,7 +538,7 @@ pub fn terminal_chat_toggle(facts: &ToggleFacts) -> TerminalChatToggle {
                 let follows = follows_terminal(&harness);
                 // Two processes never run one conversation its chat cannot follow: with no way
                 // to end the terminal's agent, this device has no chat of it.
-                if !follows && facts.cannot_end_agent {
+                if !follows && !facts.hands_over {
                     return TerminalChatToggle::UnsupportedHarness;
                 }
                 // One tab: the terminal a hand-off opened gives its place back to its chat. A
@@ -543,7 +546,7 @@ pub fn terminal_chat_toggle(facts: &ToggleFacts) -> TerminalChatToggle {
                 // turn it can follow is never cut off. Its own chat that asks for the
                 // conversation takes it, with the question for a turn.
                 let takes_over = !follows
-                    || (!facts.cannot_end_agent
+                    || (facts.hands_over
                         && (facts.asks_back || (facts.own_terminal && !facts.busy)));
                 let cuts_turn = takes_over && facts.busy;
                 TerminalChatToggle::ToChat { harness, session, takes_over, cuts_turn }
@@ -586,8 +589,9 @@ pub fn terminal_chat_toggle(facts: &ToggleFacts) -> TerminalChatToggle {
     if facts.held {
         return TerminalChatToggle::NoTerminal;
     }
-    // Nothing here can start the terminal: the chat is only a chat.
-    if facts.cannot_start_terminal {
+    // Nothing here can start the terminal: the chat is only a chat. The same for a conversation
+    // only one process runs, where this device does not run the hand-off.
+    if facts.cannot_start_terminal || !(follows_terminal(&harness) || facts.hands_over) {
         return TerminalChatToggle::NoTerminal;
     }
     // Mid-turn too: the new terminal waits for the turn instead of cutting it off.

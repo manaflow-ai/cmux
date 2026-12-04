@@ -106,13 +106,10 @@ fn route(facts: &TerminalChatFacts) -> TerminalChatToggle {
         running: facts.running,
         // The phone has no `acpmux resume-here`: a chat no terminal runs is only a chat.
         cannot_start_terminal: true,
-        // The phone ends no program on the Mac: a terminal whose chat would have to take the
-        // conversation over (Antigravity) is only a terminal here. The Mac's own Switch to Chat
-        // hands it over.
-        cannot_end_agent: true,
-        // The phone starts no terminal, so it has nothing better than the terminal that reports
-        // the session: it shows that one, as before, for a chat its terminal holds or not.
-        held: facts.running,
+        // `hands_over` stays false: the phone ends no program on the Mac, so a terminal whose
+        // chat would have to take the conversation over (Antigravity) is only a terminal here.
+        // The Mac's own Switch to Chat hands it over. `held` stays false too: the phone does not
+        // know whether a terminal holds such a chat, so it shows no terminal for it, as before.
         ..ToggleFacts::default()
     })
 }
@@ -370,6 +367,22 @@ mod tests {
     // Leo, 2026-11-17: "bro this is pretty goofy / why is this even a behaviour that happens /
     // just... stop showijg the toggle on gui." A chat no terminal runs is only a chat on the
     // phone (it cannot start a terminal): no toggle, so no tap lands on a face that cannot show.
+    /// The phone does not run the hand-off: an Antigravity conversation, which only one process
+    /// runs, offers no toggle on its terminal or on its chat, as before the Mac's hand-off.
+    #[test]
+    fn an_antigravity_tab_offers_no_toggle_on_the_phone() {
+        for agent in ["antigravity", "agy"] {
+            let facts = terminal(Some(agent), Some("conv-1"));
+            assert!(!terminal_chat_faces(facts.clone()).offered, "{facts:?}");
+            assert_eq!(terminal_chat_swap(facts, TabFace::Terminal, TabFace::Chat), TerminalChatSwap::Stay);
+        }
+        for running in [false, true] {
+            let facts = chat("antigravity", Some("conv-1"), running);
+            assert!(!terminal_chat_faces(facts.clone()).offered, "{facts:?}");
+            assert_eq!(terminal_chat_swap(facts, TabFace::Chat, TabFace::Terminal), TerminalChatSwap::Stay);
+        }
+    }
+
     #[test]
     fn a_chat_no_terminal_runs_shows_no_toggle() {
         for facts in [chat("claude", Some("h-3"), false), chat("codex", Some("h-3"), false)] {

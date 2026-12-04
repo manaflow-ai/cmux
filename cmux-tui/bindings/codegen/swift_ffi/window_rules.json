@@ -345,7 +345,7 @@
     "tabs::ToggleFacts": {
       "swift": "WindowRules.ToggleFacts",
       "fields": {"hand_off": {"type": "HandOff?"}},
-      "init": "terminal = false, chat = false, agent, session, running = false, busy = false, handOff = nil, handOffOpen = false, now = 0, cannotStartTerminal = false, cannotEndAgent = false, backgroundWork = false, held = false, ownTerminal = false, asksBack = false"
+      "init": "terminal = false, chat = false, agent, session, running = false, busy = false, handOff = nil, handOffOpen = false, now = 0, cannotStartTerminal = false, handsOver = false, backgroundWork = false, held = false, ownTerminal = false, asksBack = false"
     },
     "tabs::TerminalChatToggle": {
       "swift": "WindowRules.TerminalChatToggle",

@@ -204,11 +204,13 @@ fn terminal_chat_routes_by_session_and_harness() {
 
 #[test]
 fn toggle_swaps_a_session_between_its_terminal_and_its_chat() {
+    // The Mac that runs the hand-off: it ends a terminal's agent and starts a terminal.
     let facts = |terminal, chat, agent: Option<&str>, session: Option<&str>| ToggleFacts {
         terminal,
         chat,
         agent: agent.map(str::to_owned),
         session: session.map(str::to_owned),
+        hands_over: true,
         ..Default::default()
     };
     assert_eq!(
@@ -293,7 +295,7 @@ fn toggle_swaps_a_session_between_its_terminal_and_its_chat() {
         };
         assert_eq!(terminal_chat_toggle(&ToggleFacts { busy: true, ..own.clone() }), follows);
         assert_eq!(
-            terminal_chat_toggle(&ToggleFacts { cannot_end_agent: true, ..own.clone() }),
+            terminal_chat_toggle(&ToggleFacts { hands_over: false, ..own.clone() }),
             follows
         );
         assert_eq!(terminal_chat_toggle(&facts(true, false, Some(agent), Some("s"))), follows);
@@ -318,7 +320,7 @@ fn toggle_swaps_a_session_between_its_terminal_and_its_chat() {
                 takes(true)
             );
             assert_eq!(
-                terminal_chat_toggle(&ToggleFacts { cannot_end_agent: true, ..asks.clone() }),
+                terminal_chat_toggle(&ToggleFacts { hands_over: false, ..asks.clone() }),
                 follows
             );
         }
@@ -332,7 +334,7 @@ fn toggle_swaps_a_session_between_its_terminal_and_its_chat() {
     // A device that cannot end the terminal's agent has no chat of a session only one process
     // runs, and shows no switch on that terminal; a terminal its chat follows still switches.
     let cannot_end = |agent: &str| ToggleFacts {
-        cannot_end_agent: true,
+        hands_over: false,
         ..facts(true, false, Some(agent), Some("s"))
     };
     assert_eq!(
@@ -408,6 +410,93 @@ fn a_chat_no_terminal_runs_where_none_can_start_offers_no_toggle() {
     );
 }
 
+// The edges of the hand-off's facts: the session ids a terminal may name, a held chat of a harness
+// that follows its terminal, the order of a held chat and an open hand-off, a device that runs
+// the hand-off but cannot start a terminal, and an Antigravity chat that asks back.
+#[test]
+fn the_hand_offs_facts_at_their_edges() {
+    let terminal = |session: &str| terminal_chat(Some("claude"), Some(session));
+    assert!(matches!(terminal(&"a".repeat(128)), TerminalChat::Adopt { .. }));
+    assert!(matches!(terminal("conv_1-a"), TerminalChat::Adopt { .. }));
+    assert_eq!(terminal(&"a".repeat(129)), TerminalChat::NoSession);
+    assert_eq!(terminal("conv.1"), TerminalChat::NoSession);
+    assert_eq!(terminal("convé"), TerminalChat::NoSession);
+    let chat = |agent: &str| ToggleFacts {
+        chat: true,
+        agent: Some(agent.into()),
+        session: Some("s".into()),
+        hands_over: true,
+        now: 100.0,
+        ..Default::default()
+    };
+    // A held chat whose terminal is in no tab starts no second resume, whatever its harness.
+    for agent in ["claude", "antigravity"] {
+        assert_eq!(
+            terminal_chat_toggle(&ToggleFacts { held: true, ..chat(agent) }),
+            TerminalChatToggle::NoTerminal
+        );
+    }
+    // A hand-off still open wins over the held mark: its terminal shows.
+    let open = HandOff { deadline: 160.0, tab: Some("t-2".into()) };
+    assert_eq!(
+        terminal_chat_toggle(&ToggleFacts {
+            held: true,
+            hand_off: Some(open),
+            hand_off_open: true,
+            ..chat("antigravity")
+        }),
+        TerminalChatToggle::HandingOff { tab: Some("t-2".into()) }
+    );
+    assert_eq!(
+        terminal_chat_toggle(&ToggleFacts { cannot_start_terminal: true, ..chat("antigravity") }),
+        TerminalChatToggle::NoTerminal
+    );
+    // An Antigravity terminal's chat always takes the conversation over: asking back changes
+    // nothing there.
+    let agy = ToggleFacts {
+        terminal: true,
+        agent: Some("agy".into()),
+        session: Some("s".into()),
+        hands_over: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        terminal_chat_toggle(&ToggleFacts { asks_back: true, ..agy.clone() }),
+        terminal_chat_toggle(&agy)
+    );
+}
+
+// An app built before the hand-off sends none of its facts and reads none of its fields: it gets
+// the answers it always had, on the wire too. Antigravity switches nowhere there, a terminal's
+// chat only watches it, and a chat resumes in a terminal as before.
+#[test]
+fn an_app_without_the_hand_off_gets_the_answers_it_had() {
+    let old = |terminal: bool, agent: &str| ToggleFacts {
+        terminal,
+        chat: !terminal,
+        agent: Some(agent.into()),
+        session: Some("s".into()),
+        ..Default::default()
+    };
+    assert_eq!(terminal_chat_toggle(&old(true, "agy")), TerminalChatToggle::UnsupportedHarness);
+    assert_eq!(terminal_chat_toggle(&old(false, "antigravity")), TerminalChatToggle::NoTerminal);
+    for agent in ["claude", "codex"] {
+        let busy = ToggleFacts { busy: true, ..old(true, agent) };
+        for facts in [old(true, agent), busy] {
+            assert_eq!(
+                serde_json::to_value(terminal_chat_toggle(&facts)).ok(),
+                Some(serde_json::json!({"route": "toChat", "harness": agent, "session": "s"}))
+            );
+        }
+        assert_eq!(
+            serde_json::to_value(terminal_chat_toggle(&old(false, agent))).ok(),
+            Some(
+                serde_json::json!({"route": "resumeInTerminal", "harness": agent, "session": "s"})
+            )
+        );
+    }
+}
+
 #[test]
 fn toggle_from_a_chat_shows_its_terminal_or_hands_the_session_to_a_new_one() {
     let chat = ToggleFacts {
@@ -446,7 +535,12 @@ fn toggle_from_a_chat_shows_its_terminal_or_hands_the_session_to_a_new_one() {
     // that reports it runs it and shows. A chat that runs the conversation itself has no
     // terminal to show, whatever one still reports (an agent that ended with its app, a tab
     // restored at its shell): the switch hands it to a new terminal.
-    let agy = ToggleFacts { agent: Some("antigravity".into()), running: true, ..chat.clone() };
+    let agy = ToggleFacts {
+        agent: Some("antigravity".into()),
+        running: true,
+        hands_over: true,
+        ..chat.clone()
+    };
     // A held chat whose terminal is in no tab here starts no second resume: the terminal's
     // agent still runs the conversation, and acpmux would refuse the release.
     assert_eq!(

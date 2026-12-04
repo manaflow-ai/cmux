@@ -55,11 +55,12 @@ struct TerminalChatTests {
     @Test func aChatThatAsksForItsConversationTakesOverTheTerminalItFollows() {
         let rules = WindowRules()
         #expect(rules.terminalChatToggle(.init(terminal: true, agent: "claude", session: "s-1", busy: true)) == .toChat(harness: "claude", session: "s-1", takesOver: false, cutsTurn: false))
-        #expect(rules.terminalChatToggle(.init(terminal: true, agent: "claude", session: "s-1", busy: true, asksBack: true))
+        #expect(rules.terminalChatToggle(.init(terminal: true, agent: "claude", session: "s-1", busy: true, handsOver: true, asksBack: true))
             == .toChat(harness: "claude", session: "s-1", takesOver: true, cutsTurn: true))
-        #expect(rules.terminalChatToggle(.init(terminal: true, agent: "codex", session: "s-1", asksBack: true))
+        #expect(rules.terminalChatToggle(.init(terminal: true, agent: "codex", session: "s-1", handsOver: true, asksBack: true))
             == .toChat(harness: "codex", session: "s-1", takesOver: true, cutsTurn: false))
-        #expect(rules.terminalChatToggle(.init(terminal: true, agent: "codex", session: "s-1", cannotEndAgent: true, asksBack: true))
+        // Where this Mac cannot end the terminal's agent (`handsOver` false), the chat only follows it.
+        #expect(rules.terminalChatToggle(.init(terminal: true, agent: "codex", session: "s-1", asksBack: true))
             == .toChat(harness: "codex", session: "s-1", takesOver: false, cutsTurn: false))
     }
 
