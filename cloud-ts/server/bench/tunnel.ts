@@ -40,9 +40,10 @@ export async function openTunnel(bin: string, port: number, log?: (line: string)
         if (done) return void (over = true);
         if (host) {
           const text = dec.decode(value);
+          // (A request the client gave up on, e.g. an agent's extra dial attempt it closed, is not edge trouble: not logged.)
           // Trouble with the edge connection, not with a request to the server behind the tunnel.
           if (/Serve tunnel error|Connection terminated|Failed to dial|Register tunnel error|no recent network activity|Lost connection/.test(text)) drops.push(Date.now());
-          if (log) for (const line of text.split("\n")) if (/ (ERR|WRN) |Registered tunnel connection|Unregistered/.test(line)) log(`tunnel ${port}: ${line.trim()}`);
+          if (log) for (const line of text.split("\n")) if (/ (ERR|WRN) |Registered tunnel connection|Unregistered/.test(line) && !/context canceled|ended abruptly/.test(line)) log(`tunnel ${port}: ${line.trim()}`);
           continue;
         }
         buf += dec.decode(value);
