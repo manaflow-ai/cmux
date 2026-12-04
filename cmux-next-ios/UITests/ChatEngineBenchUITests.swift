@@ -17,6 +17,10 @@ import XCTest
 /// The recorder's JSON is the attachment `chat-bench-result` and the line `CMUX_CHAT_BENCH_JSON`.
 /// `testLooks*` takes the spot-check screenshots: light, dark and dark at the largest Dynamic Type.
 final class ChatEngineBenchUITests: XCTestCase {
+    /// Each phase signal and tap with its wall-clock time (the host's clock, which the simulator's
+    /// screen recording shares): the attachment `chat-bench-timeline` cuts frame strips from the video.
+    private var timeline: [String] = []
+
     override func setUp() {
         continueAfterFailure = false
     }
@@ -40,7 +44,9 @@ final class ChatEngineBenchUITests: XCTestCase {
     @MainActor
     private func bench(_ engine: String) throws {
         let out = "/tmp/cmux-chat-bench-\(UUID().uuidString).json"
+        timeline = []
         let app = launch(engine, out: out)
+        mark("launched")
         defer {
             app.terminate()
             try? FileManager.default.removeItem(atPath: out)
@@ -141,6 +147,10 @@ final class ChatEngineBenchUITests: XCTestCase {
             pause(0.5)
         }
         let result = try XCTUnwrap(data, "the recorder wrote its result to \(out)")
+        let marks = XCTAttachment(string: timeline.joined(separator: "\n"))
+        marks.name = "chat-bench-timeline"
+        marks.lifetime = .keepAlways
+        add(marks)
         let text = String(decoding: result, as: UTF8.self)
         let attachment = XCTAttachment(string: text)
         attachment.name = "chat-bench-result"
@@ -215,10 +225,16 @@ final class ChatEngineBenchUITests: XCTestCase {
     /// own process.
     @MainActor
     private func signal(_ name: String) {
+        mark("signal \(name)")
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                              CFNotificationName("dev.cmux.mobile.rig.bench.\(name)" as CFString), nil, nil, true)
         // Delivered on the app's main queue: let it arrive before the next gesture.
         pause(0.15)
+    }
+
+    @MainActor
+    private func mark(_ event: String) {
+        timeline.append(String(format: "%.3f %@", Date().timeIntervalSince1970, event))
     }
 
     @MainActor
@@ -230,6 +246,7 @@ final class ChatEngineBenchUITests: XCTestCase {
 
     @MainActor
     private func tap(_ app: XCUIApplication, _ point: CGVector) {
+        mark("tap \(Int(point.dx)),\(Int(point.dy))")
         app.coordinate(withNormalizedOffset: .zero).withOffset(point).tap()
     }
 
@@ -245,6 +262,7 @@ final class ChatEngineBenchUITests: XCTestCase {
     /// A fast fling: the finger moves down (toward older turns) or up (toward newer) and lets go.
     @MainActor
     private func fling(_ app: XCUIApplication, towardOlder: Bool) {
+        mark(towardOlder ? "fling older" : "fling newer")
         let (from, to): (CGFloat, CGFloat) = towardOlder ? (0.3, 0.72) : (0.72, 0.3)
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to))
