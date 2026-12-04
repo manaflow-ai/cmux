@@ -72,6 +72,47 @@ class WebTestsLandGateTest(unittest.TestCase):
         self.assertFalse([n for n in routed if n.startswith("web-tests-")])
 
 
+class LandGateStepsInThePrTierTest(unittest.TestCase):
+    """A land_gate step runs whenever pr-pipeline's linux job runs a pull request's route, whatever its tier.
+
+    cmux#70405 (73e50e22065c) deleted the composer status code and left 15 string keys no source names. Its landing
+    head (f839fcd516c7, router run 46589799404) found the step table unreadable on the router's sparse checkout, so the
+    router ran "the whole linux route" with no --only list; pr-pipeline.yml ran it as `--tier pr`, which left out every
+    `tier = "push"` step, webviews-checks (land_gate, check:catalog-unused) among them. The pull request merged with
+    that check never run, and feat-cmux-next's webviews checks were red until 8cdd738732d1. #71308, #71350 and #71301
+    landed type errors the same way (web-typecheck is land_gate and push tier too)."""
+
+    CULPRIT = [  # #70405's own change, as the router's changed-paths file lists it
+        "webviews/src/agent-session/acpmux/ComposerStatusDot.tsx",
+        "webviews/src/agent-session/acpmux/composerStatusModel.ts",
+        "webviews/test/check-status-outside-dot.test.ts",
+    ]
+
+    def test_the_culprits_land_gate_steps_run_on_the_pr_tier(self) -> None:
+        t = ci_steps.load()
+        routed = ci_steps.route(t, self.CULPRIT, pr_scope=True, tier="pr").get("linux", [])
+        self.assertIn("webviews-checks", routed)
+
+    def test_every_routed_land_gate_step_is_in_the_pr_tier_route(self) -> None:
+        t = ci_steps.load()
+        gates = [s for s in t.steps.values() if s.land_gate and s.job == "linux"]
+        self.assertTrue(any(s.tier == "push" for s in gates), "no push-tier land_gate step left to check")
+        full = ci_steps.route(t, None, tier="full")
+        pr = ci_steps.route(t, None, tier="pr")
+        for step in gates:
+            with self.subTest(step=step.name):
+                self.assertEqual(step.name in pr.get(step.job, []), step.name in full.get(step.job, []))
+
+    def test_a_push_tier_step_without_land_gate_stays_out_of_the_pr_tier(self) -> None:
+        t = ci_steps.load()
+        pr = ci_steps.route(t, None, tier="pr")
+        plain = [s for s in t.steps.values() if s.tier == "push" and not s.land_gate]
+        self.assertTrue(plain)
+        for step in plain:
+            with self.subTest(step=step.name):
+                self.assertNotIn(step.name, pr.get(step.job, []))
+
+
 class VmImagePinsLandGateTest(unittest.TestCase):
     """A change a web test reads runs that test on its landing head (vm-image-pins, land_gate). 11-28: #64653,
     #64833 and #63946 landed with every web check skipped, and vm-image-manifest / vm-image-cmux-vm-lock went red in
@@ -587,10 +628,12 @@ class NightlyGateTest(unittest.TestCase):
         # (ci/shell-guard-reads.txt, its `inputs_from`).
         self.assertEqual(only, ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
                                 "ios-link-echo-budget", "shell-guards-reading-changes", "phone-speed-icount"])
-        # A .sh file also routes two land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh) and
-        # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script).
+        # A .sh file also routes three land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh),
+        # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script) and, for one under
+        # scripts/, shell-no-here-strings (inputs scripts/**/*.sh).
         start, why, (jobs, only) = self.landing(["scripts/cmux-next/generate-third-party-notices.sh"])
-        gates = ["next-state-roots", "web-lint-hook-tests", "rust-notices", "bash32-scripts", "shell-guards-reading-changes"]
+        gates = ["next-state-roots", "web-lint-hook-tests", "rust-notices", "bash32-scripts", "shell-guards-reading-changes",
+                 "shell-no-here-strings"]
         self.assertIn(f"nightly gate: runs only {', '.join(gates)}", why["pr-pipeline.yml"])
         self.assertEqual((jobs, only), (["linux"], gates))
 
@@ -2865,8 +2908,11 @@ class MacJobTest(unittest.TestCase):
         # head-compile.sh's verdict tests on macOS awk (the compile-check-fleet job reads verdicts on a Mac): routed by
         # their own named files alone, no glob and no Swift tier, so the router has nothing to narrow.
         own_files = {"head-compile-verdicts-macos"}
+        # The CmuxNext CI target graph's --check needs swift package dump-package: routed by the manifest, the graph,
+        # the test sources and its script, and it asks for no Swift tier (no build, only the dump).
+        own_inputs = {"ci-target-graph"}
         self.assertEqual(sorted(s.name for s in steps),
-                         ["head-compile-verdicts-macos", "lifecycle-accounts-walk", "mac-fast-tier"])
+                         ["ci-target-graph", "head-compile-verdicts-macos", "lifecycle-accounts-walk", "mac-fast-tier"])
         for step in [s for s in steps if s.name in named_only]:
             with self.subTest(step=step.name):
                 first = step.run.strip().splitlines()[0]
@@ -2878,7 +2924,14 @@ class MacJobTest(unittest.TestCase):
                 for path in step.inputs:
                     self.assertTrue((ROOT / path).is_file(), path)
                 self.assertNotIn("mac_tiers.py", step.run)
-        steps = [s for s in steps if s.name not in named_only | own_files]
+        for step in [s for s in steps if s.name in own_inputs]:
+            with self.subTest(step=step.name):
+                self.assertTrue(step.inputs and step.blocks and step.land_gate)
+                for path in step.inputs:
+                    if "*" not in path:
+                        self.assertTrue((ROOT / path).is_file(), path)
+                self.assertNotIn("mac_tiers.py", step.run)
+        steps = [s for s in steps if s.name not in named_only | own_files | own_inputs]
         canary = ci_steps.load().steps["swift-canary"]
         for step in steps + [canary]:
             with self.subTest(step=step.name):
