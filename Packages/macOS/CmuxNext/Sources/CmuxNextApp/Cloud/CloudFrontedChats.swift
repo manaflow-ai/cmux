@@ -101,17 +101,16 @@ extension CloudFrontedChats {
     }
 
     /// The Cloud chat Mac tab `tab` shows in place, keyed by the machine whose store lists `tab`; nil for any other tab.
-    static func front(of tab: TabModel, services: AppServices) -> Front? {
-        let tabs = services.agentTabs
-        guard !tabs.frontedChats.isEmpty, let machine = tabs.daemonListing(tab)?.machineID else { return nil }; return tabs.frontedChats.front(of: AgentTabKey(machine: machine, key: tab.id))
+    func front(of tab: TabModel, services: AppServices) -> Front? {
+        guard !isEmpty, let machine = services.agentTabs.daemonListing(tab)?.machineID else { return nil }; return front(of: AgentTabKey(machine: machine, key: tab.id))
     }
 
     /// The Cloud tab Mac tab `tab` shows in place, as its machine's store lists it (nil once that machine is gone).
-    static func shown(by tab: TabModel, services: AppServices) -> TabModel? { front(of: tab, services: services).flatMap { services.machines.session($0.machine)?.daemon.store.tab(id: $0.key) } }
+    static func shown(by tab: TabModel, services: AppServices) -> TabModel? { services.agentTabs.frontedChats.front(of: tab, services: services).flatMap { services.machines.session($0.machine)?.daemon.store.tab(id: $0.key) } }
 
     /// Fallback title for a Mac tab fronting a Cloud chat whose machine isn't connected yet,
     /// so the tab strip shows the machine name (or "Cloud Chat") instead of "New Tab".
-    static func fallbackTitle(for tab: TabModel, services: AppServices) -> String? { front(of: tab, services: services).map { services.machines.machineName($0.machine) ?? "Cloud Chat" } }
+    static func fallbackTitle(for tab: TabModel, services: AppServices) -> String? { services.agentTabs.frontedChats.front(of: tab, services: services).map { services.machines.machineName($0.machine) ?? "Cloud Chat" } }
 }
 
 extension CloudStartChat {

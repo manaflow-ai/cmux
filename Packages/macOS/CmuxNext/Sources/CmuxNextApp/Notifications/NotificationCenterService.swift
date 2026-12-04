@@ -9,6 +9,7 @@ import CmuxNextKeys
 import CmuxNextMobileHost
 import CmuxNextNotifications
 import CmuxNextSettings
+import CmuxNextTabs
 import CmuxNextTerminal
 import CmuxNextWakeups
 import Observation
@@ -464,7 +465,7 @@ final class NotificationCenterService {
             finishedBursts.read(tab: tab.id)
             chiefPet?.read(tab: tab.id)
             // A Mac tab that shows a Cloud chat keeps that chat's banners under its machine too (`arriveFronted`).
-            desktop.withdraw(banners.removeValue(forKey: tab.id) ?? []); if let services, let machine = CloudFrontedChats.front(of: tab, services: services)?.machine { desktop.withdraw(banners.removeValue(forKey: Self.bannerKey(tab.id, machine: machine)) ?? []) }
+            desktop.withdraw(banners.removeValue(forKey: tab.id) ?? []); if let services, let machine = services.agentTabs.frontedChats.front(of: tab, services: services)?.machine { desktop.withdraw(banners.removeValue(forKey: Self.bannerKey(tab.id, machine: machine)) ?? []) }
         } else if let remote { desktop.withdraw(banners.removeValue(forKey: Self.bannerKey(tab.id, machine: remote.machineID)) ?? []) } // its own banners only
         let driver = remote == nil ? feedDriver : nil
         // Read now (dots, badges, Cmd-Opt-U) and kept while the daemon is down or restoring; the tree's echo settles
