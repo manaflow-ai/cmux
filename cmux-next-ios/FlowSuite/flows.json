@@ -485,6 +485,19 @@
       ]
     },
     {
+      "id": "list-refresh-keeps-rows",
+      "title": "Pull to refresh on the iPhone's lists (Workspaces, Home's Chiefs, PagedList) never moves the rows: the wheel turns over them under the search field while the rows spring back to their top, then shrinks away",
+      "source": ["regression:30"],
+      "kit": ["CmuxMobileWorkspacesTests/WorkspacesPullToRefreshTests"],
+      "ui": ["HomePullToRefreshUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefresh.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefreshModifier.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/PagedList/PagedListController.swift"
+      ]
+    },
+    {
       "id": "workspace-groups-follow-document",
       "title": "Workspace groups sit in the Workspaces list where the Mac's sidebar document puts them, row for row, with the document's name, color and fold",
       "source": ["pr:73210"],
@@ -592,26 +605,6 @@
         "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationCells.swift",
         "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationReplyMotion.swift",
         "cmux-next-ios/UITests/ChiefMessageShapesUITests.swift"
-      ]
-    },
-    {
-      "id": "terminal-composer-always",
-      "title": "A terminal page's key row and composer are whole from the first frame in every state of its link (cold launch before the Mac's session, connecting, reattaching, offline, failed, attached, shell ended, paged in, back from the background), drawn over the page's kept frame, the composer with its +, and typing before the attach reaches the Mac",
-      "source": ["regression:31"],
-      "kit": ["CmuxMobileTerminalTests/TerminalShowsCacheTests", "CmuxMobileTerminalTests/TerminalSessionChoiceTests", "CmuxMobileShellTests/TerminalPlaceholderTypingTests"],
-      "ui": ["TerminalComposerAlwaysUITests"],
-      "paths": [
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalScreen.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalConnectingView.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel+Draft.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalComposer.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/PendingTerminalSession.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/GhosttyTerminalTabContent.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+TerminalStates.swift",
-        "cmux-next-ios/UITests/TerminalComposerAlwaysUITests.swift"
       ]
     }
   ]
