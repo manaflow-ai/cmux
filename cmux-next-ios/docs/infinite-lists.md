@@ -45,13 +45,31 @@ Check: across a full pass, size computations per row stay at or under 1.2 (the p
 ## 7. Disk follows one policy
 
 Lists that benefit from it keep rows on disk in the shared list cache:
-- The cache lives in `Library/Caches`, so iOS may purge it, and it has a hard total cap with a quota for each list.
+- The cache lives in `Library/Caches`, so iOS may purge it. Its hard total cap is 200 MB, split into a quota for each list (table below).
 - The least recently used data goes first. The cache is trimmed when the device is low on disk or after a memory warning, and it is cleared on sign-out.
-- The cache never grows without bound. Settings › Developer shows each list's size against its quota.
+- The cache never grows without bound.
 
-Only lists where it pays use the cache: transcripts, the Feed, and long workspace and session histories.
+| Quota | Size |
+|---|---|
+| Chief transcripts (rows read ahead) | 64 MB |
+| Agent chat, subagent and Replay transcripts | 48 MB |
+| Feed | 24 MB |
+| Workspaces and session histories | 16 MB |
+| Window spill (rows dropped from memory, per run) | 32 MB |
+| Other lists | 16 MB |
 
-Check: a test fills each quota and confirms that the oldest data is evicted and the total never passes the cap. Sign-out leaves the cache directory empty.
+Saved chats are not a cache: iOS must not purge them. They stay in `Library/Application Support`, each store under its own hard cap, outside the 200 MB:
+
+| Store | Cap |
+|---|---|
+| Chief history database (`ConversationTranscriptCache`) | 256 MB |
+| Agent transcript cache (`AgentTranscriptCache`) | 48 MB |
+
+Every store above shows its size against its cap in Settings › Developer, and sign-out empties all of them. The app's list data never takes more than 504 MB of disk.
+
+Only lists where it pays use the shared cache: transcripts, the Feed, and long workspace and session histories.
+
+Check: a test fills each quota and confirms that the oldest data is evicted and no store passes its cap. Sign-out leaves every store empty.
 
 ## 8. The look does not change
 
