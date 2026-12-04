@@ -13,17 +13,26 @@ import UIKit
 /// jump back up (measured per frame on iOS 26.5 and 27 simulators,
 /// cmux-next-ios/verify/pull-to-refresh.md). Neither assigning the control as a
 /// plain subview nor switching the drawer's collapsing at the top keeps it in
-/// the list. This control stays in the list: the bar never moves, and its
-/// numbers are the ones UIKit's control uses when it does stay in a list (a
-/// search drawer that is always shown): 8 ticks that fill in clockwise as the
-/// list is pulled, a refresh at 186 pt of pull, a 60 pt slot under the field
-/// while it runs, then the slot closes under the resting rows and the wheel shrinks away.
+/// the list. This control stays in the list: the bar never moves. Its pull uses
+/// the numbers UIKit's control uses when it does stay in a list (a search drawer
+/// that is always shown): 8 ticks that fill in clockwise as the list is pulled,
+/// and a refresh at 186 pt of pull.
+///
+/// The refresh never moves the rows: it opens no slot above them. Once it starts,
+/// the wheel turns on a glass circle that stays `overlayCenter` points under the
+/// search field, over the rows, as they spring back to their top (and while they
+/// are scrolled), then shrinks away. A slot held open while the refresh ran moved
+/// every row down 60 pt and back up again (Aziz, 2026-12-03: "there's always a
+/// weird loading spinner at the top", with the rows shifting under it).
 @MainActor
 public final class ListPullToRefresh {
     /// Pull past the list's top that starts a refresh.
     public nonisolated static let triggerDistance: CGFloat = 186
-    /// The slot held open under the search field while a refresh runs.
-    public nonisolated static let slotHeight: CGFloat = 60
+    /// How far under the search field the turning wheel's centre stays while a refresh runs.
+    public nonisolated static let overlayCenter: CGFloat = 30
+    /// The gap a pulled wheel is centred in; pulled further, it rides `overlayCenter` under the
+    /// field, where it turns once the refresh starts (no jump between the two).
+    nonisolated static let pullRoom: CGFloat = overlayCenter * 2
 
     /// What a pull shows, from how far the list is pulled past its top.
     public struct Pull: Equatable, Sendable {
@@ -45,8 +54,6 @@ public final class ListPullToRefresh {
     private weak var scrollView: UIScrollView?
     private let action: () async -> Void
     private let indicator = ListRefreshIndicator()
-    /// The inset this control adds while a refresh runs (0 or `slotHeight`).
-    private var held: CGFloat = 0
     public private(set) var isRefreshing = false
 
     public init(scrollView: UIScrollView, action: @escaping () async -> Void) {
@@ -58,17 +65,13 @@ public final class ListPullToRefresh {
 
     /// Removes the indicator (the list lost its refresh).
     public func detach() {
-        stopSliding()
-        if held != 0, let scrollView {
-            scrollView.contentInset.top -= held
-            held = 0
-        }
         indicator.removeFromSuperview()
     }
 
-    /// How far the list is pulled past its top, under the bars and the search field.
+    /// How far the list is pulled past its top, under the bars and the search field
+    /// (negative: scrolled into the rows).
     private func distance(_ scrollView: UIScrollView) -> CGFloat {
-        -(scrollView.contentOffset.y + scrollView.adjustedContentInset.top - held)
+        -(scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
     }
 
     /// Call from `scrollViewDidScroll` and `scrollViewDidChangeAdjustedContentInset`
@@ -82,27 +85,6 @@ public final class ListPullToRefresh {
             if scrollView.isDragging, pull.triggers { begin() }
         }
         layout(scrollView, distance: distance)
-        // A slot left open by a refresh that ended while the list moved, when the list came to rest
-        // without `scrollViewDidEndDecelerating` (a scroll to an item stopped it).
-        if !isRefreshing, held != 0, slide == nil, !scrollView.isDragging, !scrollView.isDecelerating {
-            move(scrollView, inset: 0)
-        }
-    }
-
-    /// Call from `scrollViewWillEndDragging`: the finger lifts, so the list can
-    /// spring back into the slot (or out of it, when the refresh ended under the finger).
-    public func willEndDragging(targetContentOffset: UnsafeMutablePointer<CGPoint>) {
-        guard let scrollView else { return }
-        let wanted: CGFloat = isRefreshing ? Self.slotHeight : 0
-        guard wanted != held else { return }
-        // Changing the inset under a finger restarts UIKit's rubber band from the new top
-        // (the rows jump); with the finger up the bounce simply ends at the new top.
-        stopSliding()
-        let change = wanted - held
-        held = wanted
-        scrollView.contentInset.top += change
-        let top = -scrollView.adjustedContentInset.top
-        if targetContentOffset.pointee.y < top { targetContentOffset.pointee.y = top }
     }
 
     /// VoiceOver's three-finger scroll down at the top of the list, as `UIRefreshControl` answers it.
@@ -116,11 +98,7 @@ public final class ListPullToRefresh {
         guard let scrollView else { return }
         isRefreshing = true
         indicator.startSpinning()
-        // Pulled by a finger: the slot opens when it lifts (`willEndDragging`).
-        // Otherwise (VoiceOver) the list moves down to show the wheel.
-        if !scrollView.isDragging {
-            move(scrollView, inset: Self.slotHeight)
-        }
+        layout(scrollView, distance: distance(scrollView))
         Task { @MainActor [weak self] in
             await self?.action()
             self?.end()
@@ -128,161 +106,69 @@ public final class ListPullToRefresh {
     }
 
     private func end() {
-        guard isRefreshing, let scrollView else { return }
+        guard isRefreshing else { return }
         isRefreshing = false
-        indicator.stopSpinning()
-        // Under a finger the slot closes when it lifts (`willEndDragging`); while the
-        // list still springs back or coasts, when it comes to rest (`endedDecelerating`):
-        // a slide would fight UIKit's own animation of the offset.
-        guard !scrollView.isDragging, !scrollView.isDecelerating else { return }
-        move(scrollView, inset: 0)
-    }
-
-    /// Call from `scrollViewDidEndDecelerating`: the list came to rest, so a slot left
-    /// open by a refresh that ended while it moved closes now.
-    public func endedDecelerating() {
-        guard let scrollView, !isRefreshing, held != 0, slide == nil,
-              !scrollView.isDragging, !scrollView.isDecelerating else { return }
-        move(scrollView, inset: 0)
-    }
-
-    /// Opens or closes the slot with the rows moving with it, never jumping. The
-    /// list stays at its top every frame while the slot grows or shrinks: scrolling
-    /// the rows over the slot instead reads to the navigation bar as scrolling into
-    /// the list, and it collapses the search drawer; removing the slot at once lets
-    /// UIKit clamp the offset to the new top in one frame.
-    private func move(_ scrollView: UIScrollView, inset: CGFloat) {
-        stopSliding()
-        guard inset != held else { return }
-        // The top without the slot, read now with the search drawer open. Each frame rests
-        // the list there plus the slot; following the live inset instead would follow the
-        // drawer as it gives a little on each frame's scroll, settling with the field short.
-        let top = scrollView.adjustedContentInset.top - held
-        // At rest anywhere above the rows (in the slot, or at the top): the rows move with
-        // the slot. Scrolled into the rows: the slot is out of sight, so it just goes.
-        let resting = scrollView.contentOffset.y <= -top + 1
-        guard resting, !UIAccessibility.isReduceMotionEnabled, scrollView.window != nil else {
-            return setHeld(inset, in: scrollView, pinToTop: resting)
+        // It shrinks away where it is, over the rows: nothing under it moves.
+        indicator.stopSpinning { [weak self] in
+            guard let self, let scrollView = self.scrollView else { return }
+            self.layout(scrollView, distance: self.distance(scrollView))
         }
-        slide = Slide(from: held, to: inset, start: now, top: top,
-                      fromOffset: scrollView.contentOffset.y, written: scrollView.contentOffset.y)
-        guard steppedClock == nil else { return }
-        let link = CADisplayLink(target: SlideTarget(self), selector: #selector(SlideTarget.tick(_:)))
-        link.add(to: .main, forMode: .common)
-        slideLink = link
     }
 
-    /// The slot growing or shrinking, on the theme's smooth spring.
-    private struct Slide {
-        var from: CGFloat
-        var to: CGFloat
-        var start: CFTimeInterval
-        var top: CGFloat
-        /// Where the list was when the slide started, and where this slide last put it.
-        var fromOffset: CGFloat
-        var written: CGFloat
-    }
-
-    private var slide: Slide?
-    private var slideLink: CADisplayLink?
-    /// Tests: the clock a slide reads, with its frames drawn by `stepSlide()` instead of the
-    /// display link, so how many frames a slide takes does not hang on how busy the main thread is.
-    var steppedClock: (() -> CFTimeInterval)?
-    /// The slot is moving (tests).
-    var isSliding: Bool { slide != nil }
-    /// Draws the slide's next frame at `steppedClock`'s time (tests).
-    func stepSlide() { slideFrame() }
-    private var now: CFTimeInterval { steppedClock?() ?? CACurrentMediaTime() }
-
-    fileprivate func slideFrame() {
-        guard var slide, let scrollView else { return stopSliding() }
-        // A finger took the list, or something else moved it (a reveal, a scroll to an item):
-        // stop following the slot. A finger settles it when it lifts (`willEndDragging`);
-        // otherwise the rest of it goes with the offset left where it is.
-        guard !scrollView.isDragging else { return stopSliding() }
-        guard abs(scrollView.contentOffset.y - slide.written) < 0.5 else {
-            stopSliding()
-            return setHeld(slide.to, in: scrollView, pinToTop: false)
-        }
-        let spring = CmuxMobileTheme.standard.motion.smooth
-        let elapsed = now - slide.start
-        // A critically damped spring (bounce 0) settling within the spring's duration.
-        let omega = 2 * Double.pi / spring.duration
-        let progress = CGFloat(elapsed >= spring.duration ? 1 : 1 - (1 + omega * elapsed) * exp(-omega * elapsed))
-        setHeld(slide.from + (slide.to - slide.from) * progress, in: scrollView, pinToTop: false)
-        let target = -(slide.top + slide.to)
-        let offset = slide.fromOffset + (target - slide.fromOffset) * progress
-        scrollView.contentOffset.y = offset
-        slide.written = scrollView.contentOffset.y
-        self.slide = slide
-        if progress >= 1 { stopSliding() }
-    }
-
-    private func stopSliding() {
-        slideLink?.invalidate()
-        slideLink = nil
-        slide = nil
-    }
-
-    private func setHeld(_ value: CGFloat, in scrollView: UIScrollView, pinToTop: Bool) {
-        let change = value - held
-        held = value
-        scrollView.contentInset.top += change
-        if pinToTop { scrollView.contentOffset.y = -scrollView.adjustedContentInset.top }
-    }
-
-    /// The wheel sits in the gap above the rows: centred in it while the gap is
-    /// smaller than the slot, then in the slot right under the search field.
+    /// Pulling, the wheel sits in the gap above the rows: centred in it while the
+    /// gap is smaller than `pullRoom`, then right under the search field. Turning
+    /// (and shrinking away), it stays `overlayCenter` under the field, over the rows.
     private func layout(_ scrollView: UIScrollView, distance: CGFloat) {
         let gap = max(distance, 0)
-        // Refreshing, the wheel stays in its slot even when the rows are scrolled over it
-        // (out of sight under the bars); otherwise it shows only while there is a gap.
-        let visible = isRefreshing || (gap > 0 && (indicator.shownTicks > 0 || indicator.isCollapsing))
+        let overlays = isRefreshing || indicator.isCollapsing
+        let visible = overlays || (gap > 0 && indicator.shownTicks > 0)
         indicator.isHidden = !visible
         guard visible else { return }
         let size = ListRefreshIndicator.side
-        let slot = Self.slotHeight
-        // Content coordinates: the rows start at y = 0, the gap's top is at -gap. Pulling, the
-        // wheel is centred in the gap until it is a slot tall, then rides right under the field.
-        // Refreshing, it is in the slot (-slot/2) or, pulled further, under the field.
-        let centerY = isRefreshing ? min(-gap + slot / 2, -slot / 2) : -gap + min(gap, slot) / 2
+        // Content coordinates: the rows start at y = 0 and the search field's bottom is at -distance.
+        let centerY = overlays ? -distance + Self.overlayCenter : -gap + min(gap, Self.pullRoom) / 2
+        // Over the rows (and their headers) while it turns; behind them while pulled, as the native wheel.
+        indicator.layer.zPosition = overlays ? ListRefreshIndicator.overRows : 0
         indicator.bounds = CGRect(x: 0, y: 0, width: size, height: size)
         indicator.center = CGPoint(x: scrollView.bounds.midX, y: centerY)
     }
 }
 
-/// The slide's display-link target, so the link does not keep the control alive.
-@MainActor
-private final class SlideTarget: NSObject {
-    weak var owner: ListPullToRefresh?
-
-    init(_ owner: ListPullToRefresh) {
-        self.owner = owner
-    }
-
-    @objc func tick(_ link: CADisplayLink) {
-        guard let owner else { return link.invalidate() }
-        owner.slideFrame()
-    }
-}
-
 /// The refresh wheel: 8 rounded ticks around a centre, as `UIRefreshControl`
-/// draws them (30 pt across, measured on the iOS 27 simulator).
+/// draws them (30 pt across, measured on the iOS 27 simulator). While it turns
+/// over the rows it sits on a glass circle `side` across, so the rows under it
+/// never show through its ticks.
 @MainActor
 final class ListRefreshIndicator: UIView {
-    static let side: CGFloat = 30
+    static let side: CGFloat = 40
+    /// Above every row and header of the list (their layers' `zPosition` is their layout `zIndex`).
+    static let overRows: CGFloat = 1_000
     private static let count = 8
     private var ticks: [CAShapeLayer] = []
     private let wheel = CALayer()
+    /// The glass circle under the turning wheel; clear while the list is pulled.
+    private let chip: UIVisualEffectView = {
+        let chip = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+        chip.isUserInteractionEnabled = false
+        // Glass draws its own round shape: a clip would render it offscreen every frame the rows move.
+        chip.layer.cornerRadius = ListRefreshIndicator.side / 2
+        chip.layer.cornerCurve = .circular
+        chip.alpha = 0
+        return chip
+    }()
     private(set) var shownTicks = 0
     private(set) var isCollapsing = false
     private var collapse: UIViewPropertyAnimator?
+    /// The chip is shown (tests).
+    var showsChip: Bool { chip.alpha > 0 }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         accessibilityIdentifier = "list.refresh"
+        addSubview(chip)
+        // The wheel draws above the chip's layer.
         layer.addSublayer(wheel)
         for index in 0 ..< Self.count {
             let tick = CAShapeLayer()
@@ -310,6 +196,7 @@ final class ListRefreshIndicator: UIView {
         super.layoutSubviews()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        chip.frame = bounds
         wheel.frame = bounds
         for tick in ticks { tick.position = CGPoint(x: bounds.midX, y: bounds.midY) }
         CATransaction.commit()
@@ -338,6 +225,10 @@ final class ListRefreshIndicator: UIView {
         transform = .identity
         alpha = 1
         shownTicks = Self.count
+        // The glass comes in under the wheel as it starts over the rows.
+        let glassIn = CmuxMobileTheme.standard.motion.snap.animator()
+        glassIn.addAnimations { [chip] in chip.alpha = 1 }
+        glassIn.startAnimation()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (index, tick) in ticks.enumerated() {
@@ -357,8 +248,9 @@ final class ListRefreshIndicator: UIView {
         wheel.add(turn, forKey: "turn") // motion: allow activity indicator (shows work; discrete steps, as UIActivityIndicatorView)
     }
 
-    /// Done: the wheel shrinks away (fades under Reduce Motion), as `UIRefreshControl`'s does.
-    func stopSpinning() {
+    /// Done: the wheel and its glass shrink away (fade under Reduce Motion), as `UIRefreshControl`'s
+    /// wheel does; `done` runs once they are gone.
+    func stopSpinning(_ done: (() -> Void)? = nil) {
         isCollapsing = true
         let theme = CmuxMobileTheme.standard
         let animator = theme.motion.snap.animator()
@@ -371,6 +263,7 @@ final class ListRefreshIndicator: UIView {
         animator.addCompletion { [weak self] position in
             guard let self, position == .end else { return }
             self.reset()
+            done?()
         }
         collapse = animator
         animator.startAnimation()
@@ -382,6 +275,7 @@ final class ListRefreshIndicator: UIView {
         isCollapsing = false
         transform = .identity
         alpha = 1
+        chip.alpha = 0
         shownTicks = -1
         showTicks(0)
         isHidden = true
