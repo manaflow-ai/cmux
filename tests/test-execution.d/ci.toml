@@ -167,6 +167,10 @@ path = "tests/test_ci_check_test_struct_literals.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_access_levels.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_checkout_lean.py"
 lane = "linux-guard"
 
@@ -557,10 +561,6 @@ path = "tests/test_ci_ios_fast_dispatch.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_ios_link_ffi_inputs_key.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_ios_fast_verdict.py"
 lane = "linux-guard"
 
@@ -570,6 +570,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_launch_tti_intent.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_link_ffi_inputs_key.py"
 lane = "linux-guard"
 
 [[test]]
@@ -725,7 +729,15 @@ path = "tests/test_ci_macos_cross_shadow_jobs.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_macos_matrix_gate.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_macos_stubs.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_macos_tailnet_keeps_dns.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1011,6 +1023,14 @@ path = "tests/test_ci_post_merge_checks.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_post_merge_tooling_gap.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pr_context_shadow.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_pr_diff_first_parent.py"
 lane = "linux-guard"
 
@@ -1061,11 +1081,6 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_pr_runner_pool.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_pr_context_shadow.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_pr_context_shadow.py"
 
 [[test]]
 path = "tests/test_ci_pr_runs_cancel_superseded.py"
@@ -1467,7 +1482,16 @@ path = "tests/test_ci_sparse_checkout_runs.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_next_steps_after_checkout.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_next_steps_after_checkout.py"
+
+[[test]]
 path = "tests/test_ci_spec_checks.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_stable_next_ui_journey_viewers.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1476,10 +1500,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_standalone_files.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_stable_next_ui_journey_viewers.py"
 lane = "linux-guard"
 
 [[test]]

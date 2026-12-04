@@ -392,7 +392,7 @@ stapled_app_deadline_passed() {
   echo "Stapled-app DMG clock ($mode) for $STAPLED_DMG_NAME: $verdict (limit ${STAPLED_APP_FALLBACK_SECONDS}s)"
   case "$verdict" in
     passed\ *)
-      STAPLED_APP_FALLBACK_ID="$(awk '{print $2}' <<<"$verdict")"
+      STAPLED_APP_FALLBACK_ID="$(awk '{print $2}' < <(printf '%s\n' "$verdict"))"
       [ "$STAPLED_APP_FALLBACK_ID" != - ] || STAPLED_APP_FALLBACK_ID="unknown"
       return 0 ;;
   esac

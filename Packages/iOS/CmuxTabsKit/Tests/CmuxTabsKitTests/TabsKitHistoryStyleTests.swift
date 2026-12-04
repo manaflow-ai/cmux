@@ -21,6 +21,8 @@ struct TabsKitHistoryStyleTests {
         let defaults = UserDefaults(suiteName: "tabs-history-style-tests")!
         defaults.removePersistentDomain(forName: "tabs-history-style-tests")
         #expect(TabsKitHistoryStyle.current(defaults: defaults) == .dock)
+        // The developer switch `tabs.history` (CmuxMobileModel's DevSwitches catalog).
+        #expect(TabsKitHistoryStyle.defaultsKey == "devswitch.tabs.history")
     }
 
     /// Only today's Back walks the page; every prototype keeps Back for leaving.

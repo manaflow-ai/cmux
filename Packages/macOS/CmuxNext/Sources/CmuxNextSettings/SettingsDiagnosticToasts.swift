@@ -66,11 +66,26 @@ final class SettingsDiagnosticToasts {
 
     private func showPending() {
         let style = SettingsDiagnosticToastStyle.tunable.value
-        guard style != .off, let first = pending.first, let window = NSApp?.keyWindow ?? NSApp?.mainWindow else { return }
+        guard style != .off, let first = pending.first,
+              let window = Self.window(style: style, key: NSApp?.keyWindow, main: NSApp?.mainWindow,
+                                       ordered: NSApp?.orderedWindows ?? []) else { return }
         shown = show(first, more: pending.count > 1, style: style, in: window)
         notices.announced(pending)
         pending = []
         save()
+    }
+
+    /// The window a notice shows in. The key or main window; while the app is inactive it has neither
+    /// (AppKit reports both as nil), so a notice that stays until closed goes to the frontmost visible
+    /// window that can be main, where the person finds it on coming back. A 12-second toast keeps
+    /// waiting for a key window, since it would run out unseen in the background. Before this, a
+    /// refusal written while cmux was in the background (an agent's edit, the pair-e2e rig launched
+    /// with CMUX_NEXT_NO_ACTIVATE=1) showed nothing until a window became key.
+    static func window(style: SettingsDiagnosticToastStyle, key: NSWindow?, main: NSWindow?,
+                       ordered: [NSWindow]) -> NSWindow? {
+        if let window = key ?? main { return window }
+        guard style == .untilClosed else { return nil }
+        return ordered.first { $0.isVisible && $0.canBecomeMain && !$0.isMiniaturized }
     }
 
     private func save() {

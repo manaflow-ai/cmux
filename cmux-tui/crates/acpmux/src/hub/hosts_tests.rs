@@ -1229,3 +1229,47 @@ async fn a_first_unstarted_checkpoint_from_the_copies_matches_a_whole_read() {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+/// A turn adopted after a restart counts its stall from the newest sign its log keeps, the
+/// hub's own records among them (`turn_alive`, `turn_heard`, a retry the API answered), not
+/// from its last logged chunk: one host, 12-01 04:48:20, 26 turns heard at 04:46:02 were
+/// ended "no sign of work for 15m" 5 s after an exe swap. A retry with no answer is no sign.
+#[tokio::test]
+async fn adoption_counts_the_hubs_own_signs_of_work() {
+    for (kind, msg, counts) in [
+        ("turn_alive", json!({"turnId": format!("t{TURNS}")}), true),
+        ("turn_heard", json!({"turnId": format!("t{TURNS}")}), true),
+        (
+            "turn_retrying",
+            json!({"turnId": format!("t{TURNS}"), "attempt": 2, "errorStatus": 429}),
+            true,
+        ),
+        ("turn_retrying", json!({"turnId": format!("t{TURNS}"), "attempt": 2}), false),
+    ] {
+        let mut log = hosted_log();
+        log.push("mux", kind, msg.clone(), false);
+        let sign_at = log.records.last().unwrap().at;
+        let (hub, root) = hub_with(1, &log).await;
+        let session = hub.resolve("chat0").unwrap();
+        let heads = hub.open_work(&session, "inc");
+        let all = hub.open_work_reading(&session, "inc", |_, _, _| true);
+        assert_eq!(work_fields(&heads), work_fields(&all), "{kind} {msg}");
+        if counts {
+            assert_eq!(heads.heard_at, sign_at, "{kind} {msg}");
+        } else {
+            assert!(heads.heard_at < sign_at, "{kind} {msg}: {}", heads.heard_at);
+        }
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    // A closed turn's records leave no clock to an adopted idle chat.
+    let mut closed = hosted_log();
+    let last_start = closed.records.iter().rposition(|r| r.kind == "turn_started").unwrap();
+    closed.records.truncate(last_start);
+    closed.push("mux", "turn_alive", json!({"turnId": "t0"}), false);
+    let (hub, root) = hub_with(1, &closed).await;
+    let session = hub.resolve("chat0").unwrap();
+    assert!(hub.open_work(&session, "inc").turn.is_none());
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}

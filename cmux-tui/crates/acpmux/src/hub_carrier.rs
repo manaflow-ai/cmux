@@ -1770,7 +1770,7 @@ mod kept_hedge_tests;
 #[path = "hub_carrier_kept_prune_tests.rs"]
 mod kept_prune_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_carrier_by_name_tests.rs"]
 mod by_name_tests;
 

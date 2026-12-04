@@ -276,6 +276,7 @@ struct SubagentTranscriptScreen: View {
         self.probe = probe
     }
 
+    /// A file link in a subagent's answer opens its preview, as in the chat (#69265).
     private var openFile: OpenFileAction {
         let source = store.source.artifactSource
         return OpenFileAction { path, line in
@@ -285,8 +286,7 @@ struct SubagentTranscriptScreen: View {
 
     var body: some View {
         if let agent = store.subagent(subagentID) {
-            SubagentTranscriptRepresentable(store: store, subagentID: subagentID, probe: probe, newRows: newRows,
-                                            openFile: openFile) { nested = $0 }
+            SubagentTranscriptRepresentable(store: store, subagentID: subagentID, probe: probe, openFile: openFile, newRows: newRows) { nested = $0 }
                 .ignoresSafeArea(.container, edges: .bottom)
                 // Over the transcript's bottom, above the home indicator (the overlay keeps the
                 // safe area the transcript reaches under).
@@ -820,7 +820,7 @@ struct SessionArtifactsSheet: View {
     let surface: AgentChatSurface
 
     var body: some View {
-        let collected = store.artifacts
+        let collected = SessionArtifacts.collect(turns: store.turns, subagents: store.subagents, cwd: store.summary.cwd)
         ArtifactsBrowser(
             title: "Files and Artifacts",
             artifacts: collected.artifacts,

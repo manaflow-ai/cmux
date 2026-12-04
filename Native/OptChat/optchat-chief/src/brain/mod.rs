@@ -100,10 +100,18 @@ pub(crate) const HANDOFF_DEADLINE: std::time::Duration = std::time::Duration::fr
 
 /// How long a host whose binary was replaced waits for no turn to run: it
 /// still works, so only a turn that never ends brings the cut.
+/// How far a deadline may move before the brain's timer is armed again, and
+/// how long after a deadline the awake-clock backstop wait ends
+/// (`Brain::run`).
+const TIMER_SLACK: Duration = Duration::from_millis(250);
+
 pub(crate) const BINARY_REPLACED_WAIT: std::time::Duration =
     std::time::Duration::from_secs(24 * 60 * 60);
 
 pub enum Input {
+    /// The brain's timer is due (`sleep_clock::Timer`, or the wait's timeout
+    /// where there is none): everything due fires.
+    Tick,
     Daemon(Box<DaemonEvent>),
     Agents(Box<AgentEvent>),
     /// A turn worker settled the view and asks for its turn (None: nothing to
@@ -941,6 +949,9 @@ pub struct Brain {
     owner_stopped: bool,
     /// This turn's send was refused for length once; its next send posts.
     length_refused: bool,
+    /// That refused send, until a send of the turn posts: the turn's end
+    /// posts it as is (`post_refused_send`).
+    length_refused_send: Option<crate::tools::SendCall>,
     /// Subagents whose landed report this turn saw, with what landed
     /// (landed_told.rs): `sleep` and `stop` are refused once until a post
     /// of the turn names them.
@@ -1080,6 +1091,11 @@ pub struct Brain {
     /// stamps events): a subagent session that closed before it closed
     /// with the last host (`resume_closed`).
     born_ms: u64,
+    /// How long the machine has slept since boot, in ms
+    /// (`sleep_clock::slept_ms`); tests set their own (`set_sleep_clock`).
+    sleep_clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+    /// The sleeps this host has seen, so a late wake can say the Mac slept.
+    sleeps: crate::sleep_clock::Sleeps,
     /// Each running subagent's folded events (sub_watch.rs), by id: kept
     /// between ticks so each tick reads only the new events.
     watches: HashMap<String, crate::sub_watch::Watch>,
@@ -1320,6 +1336,7 @@ impl Brain {
             fatal: None,
             stop_wanted: false,
             length_refused: false,
+            length_refused_send: None,
             turn_landed: Vec::new(),
             turn_posts: String::new(),
             landed_refused: false,
@@ -1388,6 +1405,8 @@ impl Brain {
             machine_over: None,
             clock: Arc::new(now_ms),
             born_ms: now_ms(),
+            sleep_clock: Arc::new(crate::sleep_clock::slept_ms),
+            sleeps: Default::default(),
             watches: HashMap::new(),
             sub_close_on_finish: false,
             resume_policy: Some(crate::auto_resume::ResumePolicy::default()),
@@ -1673,6 +1692,26 @@ impl Brain {
         self.clock = clock;
     }
 
+    /// The clock of how long the machine has slept since boot, in ms
+    /// (`sleep_clock::slept_ms`): a late wake reads it to say why.
+    pub fn set_sleep_clock(&mut self, clock: Arc<dyn Fn() -> u64 + Send + Sync>) {
+        self.sleep_clock = clock;
+        self.sleeps = Default::default();
+        self.observe_sleep(now_ms());
+    }
+
+    /// Reads the sleep clock at wall time `now_ms`: a sleep since the last
+    /// read is kept as the span that ends now.
+    pub(super) fn observe_sleep(&mut self, now_ms: u64) {
+        let slept = (self.sleep_clock)();
+        self.sleeps.observe(slept, now_ms);
+    }
+
+    /// Why something due at `due_ms` comes only at `now_ms`.
+    pub(super) fn late_reason(&self, due_ms: u64, now_ms: u64) -> String {
+        crate::sleep_clock::late_reason(due_ms, now_ms, self.born_ms, self.sleeps.spans())
+    }
+
     /// Caps the subagents at work at once (None: no cap, the default).
     pub fn set_max_live(&mut self, limit: Option<usize>) {
         self.max_live = limit;
@@ -1744,6 +1783,26 @@ impl Brain {
     pub fn run(mut self, rx: Receiver<Input>) -> String {
         self.rearm_auto_resumes();
         self.rearm_watches();
+        // The timers wait on the clock that counts sleep (sleep_clock.rs): a
+        // wait on an Instant stands still while the Mac sleeps, so a wake due
+        // during a sleep came late by the whole sleep. Where the platform has
+        // no such clock, the wait falls back to `recv_timeout`.
+        let tick = self.tx.clone();
+        let mut timer = match crate::sleep_clock::Timer::start(
+            move || tick.send(Input::Tick).is_ok(),
+            self.log.clone(),
+        ) {
+            Ok(timer) => Some(timer),
+            Err(e) => {
+                (self.log)(&format!(
+                    "no timer that counts sleep ({e}): a wake due while the Mac sleeps comes late"
+                ));
+                None
+            }
+        };
+        // The deadline the timer holds; None: disarmed.
+        let mut armed: Option<Instant> = None;
+        self.observe_sleep(now_ms());
         loop {
             if let Some(fatal) = &self.fatal {
                 return fatal.clone();
@@ -1752,7 +1811,7 @@ impl Brain {
             // out of `next_timer`, which waits only for the outbox and resume.
             // So does the watch on permission requests nobody answers
             // (approvals.rs).
-            let timer = [
+            let deadline = [
                 self.next_timer(),
                 self.next_wake(),
                 self.next_automation_due(),
@@ -1765,34 +1824,79 @@ impl Brain {
             .into_iter()
             .flatten()
             .min();
-            let input = match timer {
-                Some(at) => match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
-                    Ok(input) => input,
-                    Err(RecvTimeoutError::Timeout) => {
-                        self.on_timer();
-                        self.fire_wakes_at(now_ms());
-                        self.fire_automations_at(now_ms());
-                        self.fire_reply_checks_at(now_ms());
-                        self.fire_outcome_checks_at(now_ms());
-                        self.fire_check_in();
-                        self.fire_cloud_checks_if_due();
-                        let now = (self.clock)();
-                        self.deny_overdue_permissions_at(now);
-                        continue;
+            // Arm the timer for a new deadline. The wall-clock deadlines are
+            // made again on each pass, a few microseconds apart: only a move
+            // past TIMER_SLACK re-arms it.
+            if let Some(t) = &timer {
+                let moved = match (deadline, armed) {
+                    (Some(a), Some(b)) => a.max(b) - a.min(b) > TIMER_SLACK,
+                    (a, b) => a.is_some() != b.is_some(),
+                };
+                if moved {
+                    let set = match deadline {
+                        Some(at) => t.arm(at.saturating_duration_since(Instant::now())),
+                        None => t.disarm(),
+                    };
+                    match set {
+                        Ok(()) => armed = deadline,
+                        Err(e) => {
+                            (self.log)(&format!(
+                                "arming the timer that counts sleep failed ({e}): waiting on the awake clock from now on"
+                            ));
+                            timer = None;
+                            armed = None;
+                        }
                     }
-                    Err(RecvTimeoutError::Disconnected) => return "input channel closed".into(),
-                },
+                }
+            }
+            // The timer's tick wakes this wait, at the deadline or as the Mac
+            // wakes past it. The awake-clock timeout stays as a backstop, a
+            // little after the deadline, so a lost tick never stalls the
+            // timers; without the timer it is the only wait.
+            let backstop = if timer.is_some() { TIMER_SLACK } else { Duration::ZERO };
+            let input = match deadline {
+                Some(at) => {
+                    let wait = at.saturating_duration_since(Instant::now()) + backstop;
+                    match rx.recv_timeout(wait) {
+                        Ok(input) => input,
+                        Err(RecvTimeoutError::Timeout) => Input::Tick,
+                        Err(RecvTimeoutError::Disconnected) => {
+                            return "input channel closed".into();
+                        }
+                    }
+                }
                 None => match rx.recv() {
                     Ok(input) => input,
                     Err(_) => return "input channel closed".into(),
                 },
             };
+            if matches!(input, Input::Tick) {
+                // A one-shot timer that fired holds no deadline.
+                armed = None;
+            }
+            self.observe_sleep(now_ms());
             self.step(input);
         }
     }
 
+    /// A timer is due (`Input::Tick`): fires everything due now. Each part
+    /// checks its own deadline, so an early tick (the Mac woke before an
+    /// awake-time deadline) fires only what is due.
+    fn on_tick(&mut self) {
+        self.on_timer();
+        self.fire_wakes_at(now_ms());
+        self.fire_automations_at(now_ms());
+        self.fire_reply_checks_at(now_ms());
+        self.fire_outcome_checks_at(now_ms());
+        self.fire_check_in();
+        self.fire_cloud_checks_if_due();
+        let now = (self.clock)();
+        self.deny_overdue_permissions_at(now);
+    }
+
     pub fn step(&mut self, input: Input) {
         match input {
+            Input::Tick => self.on_tick(),
             Input::Daemon(event) => self.on_daemon(*event),
             Input::Agents(event) => self.on_agents(*event),
             Input::Settled { reply, deferred } => {

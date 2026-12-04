@@ -50,9 +50,9 @@ extension SidebarItemRowView {
             badge.alphaValue = clears ? 0 : 1
         }
         activity.alphaValue = clears ? 0 : 1
-        // Unpin shows beside the more button, read only while the controls show (a tile at rest asks nothing). A row
-        // drawn with its pin is pinned, whatever the pin predicate answers (Leo 2026-11-29: "you cant unpin right now").
-        let unpins = shown && hoverMore != nil && onUnpin != nil && (info.leadingPin || isPinned?() == true)
+        // Unpin shows beside the more button while the controls show, unless the leading pin is its own Unpin (one pin per
+        // row, Lucas 2026-12-01; `layoutPinToggle` runs first). A row drawn with its pin is pinned, whatever the predicate.
+        let unpins = shown && hoverMore != nil && onUnpin != nil && pinToggle?.button.isHidden != false && (info.leadingPin || isPinned?() == true)
         if unpins, hoverUnpin == nil {
             // Unpin is an action, so it draws the struck-through pin, never the filled pinned mark (`applyPin`).
             let button = SidebarIconButton.rowControl(icon: .browserToolbarUnpin, label: Strings.unpinWorkspace)

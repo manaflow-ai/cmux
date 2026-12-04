@@ -174,6 +174,15 @@ import UIKit
         host.settle()
         let after = try #require(host.top(41))
         #expect(abs(after - before) <= 0.5, "the row being read moved \(after - before) pt when the list header grew")
+        // Off screen the header keeps the size it had until it is drawn again (UIKit sizes a cell as
+        // it comes into view): back at the top of the list it has its new height.
+        host.list.tracksInTests = true
+        for _ in 0 ..< 3 {
+            host.list.contentOffset.y = -host.list.adjustedContentInset.top
+            host.settle()
+        }
+        host.list.tracksInTests = false
+        host.settle()
         let header = try #require(host.list.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame.height)
         #expect(abs(header - 240) < 0.5, "the list header measured \(header) pt, not its new 240")
     }

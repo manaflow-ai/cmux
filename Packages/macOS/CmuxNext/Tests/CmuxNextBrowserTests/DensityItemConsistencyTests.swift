@@ -20,8 +20,7 @@ import Testing
             let t = preset.scaleFactor, o = preset.omnibarScaleFactor // Default's omnibar is Compact's
             func half(_ value: Double) -> Double { (value * 2).rounded() / 2 }
             return (preset, Expected(omnibar: preset == .cozy ? 34 : half(28 / 0.9 * o), tab: row, row: row, // Default: Chrome's 34 pt bar
-                                     omnibarRadius: preset == .cozy ? 17 : half(8 / 0.9 * o), cardRadius: preset == .cozy ? 16 : half(12 * o), // Default: Chrome 156
-                                     tabRadius: half(9 * t), rowRadius: half(9 * t)))
+                                     omnibarRadius: preset == .cozy ? 9.5 : half(8 / 0.9 * o), cardRadius: half(12 * o), tabRadius: half(9 * t), rowRadius: half(9 * t)))
         })
 
     private func inDensity(_ preset: DensityPreset, _ body: () throws -> Void) rethrows {

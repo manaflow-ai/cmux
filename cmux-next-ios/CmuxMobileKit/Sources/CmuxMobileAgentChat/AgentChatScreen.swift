@@ -41,6 +41,9 @@ public final class AgentChatSurface {
         // A release reloads with everything: nothing held is left to show.
         didSet { if !holdsTranscript { heldChangePending = false } }
     }
+    /// The grid card the held page zooms into, as a fraction of the page's width: the transcript's
+    /// bottom inset follows that zoom (`TranscriptZoomHold`).
+    @ObservationIgnored public var zoomCardScale: CGFloat?
     /// Bumped to apply what arrived while held, in one reload (the grid's
     /// card refresh, at most once a second after a change).
     private(set) var heldRefresh = 0
@@ -371,7 +374,7 @@ public final class AgentChatSurface {
         case .artifactsLayout(let grid):
             artifacts.grid = grid
         case .artifactsOpen(let reference):
-            let collected = store.artifacts
+            let collected = SessionArtifacts.collect(turns: store.turns, subagents: store.subagents, cwd: store.summary.cwd)
             if let artifact = collected.artifacts.first(where: { $0.reference == reference }) { artifacts.path = [artifact] }
         case .artifactsSource(let on):
             artifacts.showSource = on
@@ -413,6 +416,12 @@ public struct AgentChatScreen: View {
 
     public init(store: AgentChatStore) {
         self.store = store
+    }
+
+    /// A chat on a surface its host prepared (the DEBUG gallery's draft, attachments and open rows).
+    init(store: AgentChatStore, surface: AgentChatSurface) {
+        self.store = store
+        _surface = State(initialValue: surface)
     }
 
     public var body: some View {
@@ -675,7 +684,6 @@ struct AgentChatLoadingState: View {
         .multilineTextAlignment(.center)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("agentChat.loadingHistory")
-        .loadProbePlaceholder()
     }
 }
 
@@ -756,6 +764,8 @@ public struct AgentChatBottomStack: View {
     /// queued prompts) and their spacing.
     @State private var composerOffset: CGFloat = 0
     nonisolated private static let stackSpace = "AgentChatBottomStack"
+    /// The composer field's focus (a UITextView that follows it both ways).
+    @State private var composerFocused = false
 
     public init(store: AgentChatStore, surface: AgentChatSurface) {
         self.store = store
@@ -802,7 +812,6 @@ public struct AgentChatBottomStack: View {
                     .padding(16)
                     .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
                     .padding(.horizontal, 12)
-                    .chatReadyMarkOnShow()
                     .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 16)), removal: .opacity))
                 } else if let permission = store.pendingPermission, !surface.permissionBarHidden {
                     PermissionActionBar(request: permission.request, approvingOptionID: store.approvingOptionID) { option in
@@ -814,11 +823,10 @@ public struct AgentChatBottomStack: View {
                     .padding(12)
                     .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
                     .padding(.horizontal, 12)
-                    .chatReadyMarkOnShow()
                     .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 16)), removal: .opacity))
                 } else {
                     let replying = store.pendingPermission != nil && surface.replyInsteadOfPermission
-                    ChatComposer(store: store, text: $surface.text, attachments: $surface.attachments, focus: $surface.composerFocused, collapsible: store.hasTurns,
+                    ChatComposer(store: store, text: $surface.text, attachments: $surface.attachments, focus: $composerFocused, collapsible: store.hasTurns,
                                  expandOnAppear: surface.replyInsteadOfPermission,
                                  placeholderOverride: replying ? "Tell \(store.summary.agentName) what to do instead" : nil,
                                  denyingPermission: replying,
@@ -830,12 +838,6 @@ public struct AgentChatBottomStack: View {
                         .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named(Self.stackSpace)).minY }) { offset in
                             if composerOffset != offset { composerOffset = offset }
                         }
-                        // The layout-shift count: the drawn composer must not move or resize in
-                        // its dock on its own (the offline-send stall flipped it between one and
-                        // two rows every frame).
-                        .layoutShiftTracked(inHost: "composer")
-                        // Collapsed or open: the capsule a chat with turns opens on builds no text field.
-                        .chatReadyMarkOnShow()
                         .transition(.opacity)
                 }
             }
@@ -878,8 +880,7 @@ public struct AgentChatBottomStack: View {
             // drags that start above it).
             .simultaneousGesture(DragGesture(minimumDistance: 14).onChanged { value in
                 let t = value.translation
-                if surface.composerFocused, !ChatComposerTextView.isScrollingDraft,
-                   t.height > 14, t.height > abs(t.width) * 1.5 { surface.composerFocused = false }
+                if composerFocused, t.height > 14, t.height > abs(t.width) * 1.5 { composerFocused = false }
             })
         }
         .padding(.bottom, bottomPadding)
@@ -889,12 +890,18 @@ public struct AgentChatBottomStack: View {
         .onChange(of: store.pendingPermission?.request.id) { _, new in
             surface.replyInsteadOfPermission = false
             // Never pull the composer out from under someone typing.
-            let drafting = surface.composerFocused || !surface.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !surface.attachments.isEmpty
+            let drafting = composerFocused || !surface.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !surface.attachments.isEmpty
             surface.permissionDeferred = new != nil && drafting
         }
-        .onChange(of: surface.permissionBarHidden ? surface.composerFocused : nil) { previous, focused in
+        .onChange(of: surface.composerFocused) { _, focused in if composerFocused != focused { composerFocused = focused } }
+        .task {
+            // Opened focused (a new chat): the field exists once this appears.
+            if surface.composerFocused, !composerFocused { composerFocused = true }
+        }
+        .onChange(of: composerFocused) { _, focused in
+            if surface.composerFocused != focused { surface.composerFocused = focused }
             // Leaving "Reply instead" without typing brings the permission choices back.
-            if previous == true, focused == false, surface.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, surface.attachments.isEmpty {
+            if !focused, surface.permissionBarHidden, surface.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, surface.attachments.isEmpty {
                 withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { surface.showPermissionChoices() }
             }
         }
@@ -1012,8 +1019,6 @@ struct UserBubble: View {
                 .padding(.vertical, 11)
                 .foregroundStyle(Color.cmuxMobileChatBubbleText.map(AnyShapeStyle.init) ?? AnyShapeStyle(.primary))
                 .background(Color.cmuxMobileChatBubble, in: .rect(cornerRadius: 20, style: .continuous))
-                // A bubble with no words and no attachment is an empty grey bubble: never drawn.
-                .placeholderBound("chat.user.empty", .milliseconds(0), when: prompt.isEmpty && attachments.isEmpty)
                 .contentShape(.contextMenuPreview, .rect(cornerRadius: 20, style: .continuous))
                 .contextMenu {
                     Section(AgentTurn.menuTimestamp(promptAt)) {
@@ -1069,9 +1074,6 @@ struct SentAttachments: View {
     @State private var fetched: [String: Data] = [:]
     /// Thumbnails decoded off the main thread, by picture id (never decoded in a body).
     @State private var decoded: [String: UIImage] = [:]
-    /// Pictures whose bytes could not be read or decoded: their tile shows what they are (name,
-    /// size), not the waiting fill forever.
-    @State private var unreadable: Set<String> = []
     private let thumbnails = SentAttachmentThumbnails.shared
     @Environment(\.attachmentLoader) private var loader
 
@@ -1132,13 +1134,6 @@ struct SentAttachments: View {
         preview = FilePreviewRequest(artifacts: artifacts, source: source, start: ordered.firstIndex { $0.id == attachment.id } ?? 0)
     }
 
-    /// What a sent picture whose bytes cannot be read shows: its name, and its size when known.
-    static func lastKnown(_ attachment: AgentAttachment) -> String {
-        let name = attachment.name.isEmpty ? String(localized: "Photo") : attachment.name
-        guard let bytes = attachment.byteCount, bytes > 0 else { return name }
-        return "\(name)\n\(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))"
-    }
-
     @ViewBuilder
     private func thumbnail(_ attachment: AgentAttachment, size: CGSize) -> some View {
         let side = SentAttachmentThumbnails.side(size)
@@ -1150,21 +1145,6 @@ struct SentAttachments: View {
             if let picture, let image = decoded[picture.id]
                 ?? (picture.data ?? fetched[picture.id]).flatMap({ thumbnails.image(picture, data: $0, side: side) }) {
                 Image(uiImage: image).resizable().scaledToFill()
-            } else if let picture, unreadable.contains(picture.id) {
-                // Its bytes are not to be had: the last known of it (its name and size), never a
-                // waiting state.
-                Color.cmuxMobileFill.overlay {
-                    VStack(spacing: 4) {
-                        Image(systemName: attachment.video == nil ? "photo" : "film").font(.title3)
-                        Text(SentAttachments.lastKnown(attachment))
-                            .font(.caption2)
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                            .truncationMode(.middle)
-                    }
-                    .foregroundStyle(.secondary)
-                    .padding(8)
-                }
             } else {
                 Color.cmuxMobileFill.overlay {
                     Image(systemName: attachment.video == nil ? "photo" : "film").font(.title3).foregroundStyle(.secondary)
@@ -1184,14 +1164,8 @@ struct SentAttachments: View {
                 fetched[picture.id] = loaded
                 data = loaded
             }
-            guard !Task.isCancelled else { return }
-            guard let data else { unreadable.insert(picture.id); return }
-            guard decoded[picture.id] == nil else { return }
-            if let image = await thumbnails.decode(picture, data: data, side: side) {
-                decoded[picture.id] = image
-            } else if !Task.isCancelled {
-                unreadable.insert(picture.id)
-            }
+            guard let data, decoded[picture.id] == nil else { return }
+            if let image = await thumbnails.decode(picture, data: data, side: side) { decoded[picture.id] = image }
         }
         .accessibilityElement()
         .accessibilityLabel(Text(attachment.video.map { "Video, \(attachment.name), \(AgentVideo.length($0.durationMs))" }
@@ -1296,19 +1270,7 @@ struct RetryModelChoice {
     }
 
     /// The Mac's title (`turn.retryWith`).
-    static let title = "Retry with another model" // retry-prompt-ok: a choice of model, and a re-run turn spends tokens
-    static let systemImage = "arrow.triangle.2.circlepath"
-
-    /// The menu in a row: the live `Menu`, or in a still (`chatStill`) its label as a plain
-    /// button, which takes the same button and label styles (a `Menu` draws as `ImageRenderer`'s
-    /// yellow placeholder).
-    @ViewBuilder func control(still: Bool) -> some View {
-        if still {
-            Button {} label: { Label(Self.title, systemImage: Self.systemImage) }
-        } else {
-            menu
-        }
-    }
+    static let title = "Retry with another model"
 
     var menu: some View {
         Menu {
@@ -1324,7 +1286,7 @@ struct RetryModelChoice {
                 }
             }
         } label: {
-            Label(Self.title, systemImage: Self.systemImage)
+            Label(Self.title, systemImage: "arrow.triangle.2.circlepath")
         }
         .accessibilityIdentifier("chat.retryWithModel")
     }
@@ -1342,7 +1304,6 @@ struct AnswerActionRow: View {
     var polish: ChatPolishMenuButtons?
     let retry: () -> Void
     @State private var copied = false
-    @Environment(\.chatStill) private var still
 
     var body: some View {
         HStack(spacing: 0) {
@@ -1357,23 +1318,24 @@ struct AnswerActionRow: View {
             .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: copied) { _, new in
                 new && CmuxMobileTheme.standard.haptics.isEnabled
             }
-            if still {
-                // Share and More are UIKit controls, a placeholder in a still: their glyphs alone.
+            ShareLink(item: turn.answerMarkdown) {
                 IconActionLabel("square.and.arrow.up")
-            } else {
-                ShareLink(item: turn.answerMarkdown) {
-                    IconActionLabel("square.and.arrow.up")
-                }
-                .accessibilityLabel("Share")
             }
+            .accessibilityLabel("Share")
             if isLast {
-                IconAction("arrow.clockwise", label: "Retry", action: retry) // retry-prompt-ok: re-runs the turn (spends tokens); the person chooses
+                IconAction("arrow.clockwise", label: "Retry", action: retry)
             }
-            if still {
+            Menu {
+                Section(AgentTurn.menuTimestamp(turn.endedAt ?? turn.promptAt)) {
+                    Button("Copy as Markdown", systemImage: "text.document") { UIPasteboard.general.string = turn.answerMarkdown }
+                    Button("Retry", systemImage: "arrow.clockwise", action: retry)
+                    retryWith?.menu
+                    polish
+                }
+            } label: {
                 IconActionLabel("ellipsis")
-            } else {
-                moreMenu
             }
+            .accessibilityLabel("More")
             Spacer()
             if let duration = ToolWording().shown(turn.duration) {
                 Text(ToolWording().duration(duration)).font(.footnote.monospacedDigit()).foregroundStyle(.tertiary)
@@ -1387,20 +1349,6 @@ struct AnswerActionRow: View {
         .padding(.vertical, insetsTargets ? -6 : 0)
         .padding(.top, insetsTargets ? 2 : 0)
         .padding(.leading, -14)
-    }
-
-    private var moreMenu: some View {
-        Menu {
-            Section(AgentTurn.menuTimestamp(turn.endedAt ?? turn.promptAt)) {
-                Button("Copy as Markdown", systemImage: "text.document") { UIPasteboard.general.string = turn.answerMarkdown }
-                Button("Retry", systemImage: "arrow.clockwise", action: retry) // retry-prompt-ok: re-runs the turn (spends tokens); the person chooses
-                retryWith?.menu
-                polish
-            }
-        } label: {
-            IconActionLabel("ellipsis")
-        }
-        .accessibilityLabel("More")
     }
 }
 

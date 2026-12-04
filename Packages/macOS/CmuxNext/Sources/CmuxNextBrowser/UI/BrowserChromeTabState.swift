@@ -28,6 +28,11 @@ public final class BrowserChromeTabState: Sendable {
         get { loads.onPageCommitted }
         set { loads.onPageCommitted = newValue }
     }
+    /// Each new document the tab commits, with its URL and whether it replaced another page (`BrowserPageLoads.onNewDocument`).
+    public var onNewDocument: ((_ url: URL, _ replaces: Bool) -> Void)? {
+        get { loads.onNewDocument }
+        set { loads.onNewDocument = newValue }
+    }
     public var loadOverride: ((URL) -> Bool)? { didSet { chrome?.loadOverride = loadOverride } }
     public var onOpenURL: ((URL, OmnibarDisposition) -> Void)? { didSet { chrome?.onOpenURL = onOpenURL } }
     public var onTypedCommit: (() -> Void)? { didSet { chrome?.onTypedCommit = onTypedCommit } }
@@ -79,27 +84,34 @@ public final class BrowserChromeTabState: Sendable {
     public var accessory: (view: NSView, height: CGFloat)? {
         didSet { chrome?.setAccessoryView(accessory?.view, height: accessory?.height ?? 0) }
     }
-    /// A notice asked for while the tab did not show: it shows when the tab next shows.
-    var pendingNotice: (text: String, action: (title: String, run: () -> Void)?)?
+    /// The tab's notice, from ``showNotice(_:action:untilResolved:)`` until the person closes it
+    /// (`BrowserChromeView.closeNotice`), its time ends (one not `untilResolved`), or its condition ends
+    /// (``hideNotice(saying:)``). The tab holds it, shown or not: every chrome that binds the tab shows it, so a chrome
+    /// that goes takes none away (a pane torn down when its workspace hibernates; before, the rebuilt pane showed a
+    /// page that never loads with no word why).
+    var notice: (text: String, action: (title: String, run: () -> Void)?, untilResolved: Bool)?
 
-    /// Shows `text` over the tab's page now, or when the tab next shows.
-    public func showNotice(_ text: String, action: (title: String, run: () -> Void)? = nil) {
-        if let chrome { chrome.showNotice(text, action: action) } else { pendingNotice = (text, action) }
+    /// Shows `text` over the tab's page now, or when the tab next shows. It ends after its time
+    /// (`BrowserNoticeView.shownDuration`); `untilResolved` (a tab that waits for Chromium) has no time of its own: it
+    /// stays, on every pane that shows the tab, until the person closes it or ``hideNotice(saying:)``.
+    public func showNotice(_ text: String, action: (title: String, run: () -> Void)? = nil, untilResolved: Bool = false) {
+        notice = (text, action, untilResolved)
+        chrome?.showNotice(text, action: action, stays: untilResolved)
     }
 
     /// Takes the notice away, shown or waiting, while it still says `text` (a notice whose condition
     /// ended; one that says something else since stays).
     public func hideNotice(saying text: String) {
-        if pendingNotice?.text == text { pendingNotice = nil }
+        if notice?.text == text { notice = nil }
         if chrome?.noticeText == text { chrome?.hideNotice() }
     }
 
     /// The notice over the tab's page, shown or waiting (diagnostics, the import offer's check).
-    public var noticeText: String? { chrome?.noticeText ?? pendingNotice?.text }
+    public var noticeText: String? { chrome?.noticeText ?? notice?.text }
     /// The omnibar as the tab left it: its address, or the text typed and left there, with its selection.
     var omnibar: OmnibarState?
-    /// The find bar showed, with this query.
-    var find: String?
+    /// The find pill showed, with this query and match-case setting.
+    var find: (query: String, matchCase: Bool)?
     var isOmnibarHidden = false
     var wakingAddress: BrowserTabState?
     /// Whether this tab has the keyboard in its window: its page, address bar, find bar or docked DevTools.
@@ -198,13 +210,14 @@ struct BrowserChromeTabSwitch {
         if bar.controller.state.hasFocus { bar.controller.send(.focusLost) }
         state.omnibar = bar.controller.state
         if let shown = chrome.shownFindBar {
-            state.find = shown.query
+            state.find = (shown.pill.query, shown.pill.matchCase)
             shown.isHidden = true
         } else {
             state.find = nil
         }
+        // The notice stays with the tab (`BrowserChromeTabState.notice`): one shown on the chrome alone is the tab's now.
         if let notice = chrome.currentNotice, !notice.isDismissing {
-            state.pendingNotice = (notice.text, notice.action)
+            state.notice = (notice.text, notice.action, notice.stays)
             notice.stopTimer()  // its full time starts over when its tab shows again
             chrome.pageOverlays.remove(notice)
         }
@@ -229,11 +242,12 @@ struct BrowserChromeTabSwitch {
         chrome.loads = state.loads
     }
 
-    /// The tab's find bar, as it left it: shown with its query, not focused (the page keeps the keyboard).
+    /// The tab's find pill, as it left it: shown with its query, not focused (the page keeps the keyboard).
     private func restoreFind(_ state: BrowserChromeTabState) {
         guard let find = state.find else { return }
         let bar = chrome.findBar
-        bar.query = find
+        bar.pill.query = find.query
+        bar.pill.matchCase = find.matchCase
         bar.alphaValue = 1
         bar.isHidden = false
         chrome.needsLayout = true
