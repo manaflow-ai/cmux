@@ -83,6 +83,8 @@ extension PaneCommitMotion {
                 }
                 masks.append(mask)
             }
+            // A mask of a pane that cuts no more goes, and is the mask of no layer.
+            for mask in had.values { mask.mask = nil }
             guard let first = masks.first else {
                 Self.uncut(host)
                 cuts[ObjectIdentifier(host)] = nil
@@ -120,7 +122,11 @@ extension PaneCommitMotion {
             guard let animation = layer.animation(forKey: key) as? CABasicAnimation, animation.isAdditive, let path = animation.keyPath,
                   path == "position" || path == "bounds.size", key.hasSuffix("." + path), let value = animation.fromValue as? NSValue else { continue }
             let act = String(key.dropLast(path.count + 1))
-            var entry = found[act] ?? (point: .zero, size: .zero, template: animation)
+            // The act's start in absolute time (the render server set it at the act's commit; 0: not committed yet,
+            // so a copy added now begins at the same commit).
+            let template = (animation.copy() as? CABasicAnimation) ?? animation
+            if template.beginTime != 0 { template.beginTime = layer.convertTime(template.beginTime, to: nil) }
+            var entry = found[act] ?? (point: .zero, size: .zero, template: template)
             if path == "position" { entry.point = value.pointValue } else { entry.size = value.sizeValue }
             found[act] = entry
         }
@@ -140,6 +146,7 @@ extension PaneCommitMotion {
                                                                     ("bounds.size", NSValue(size: size), size != .zero)]
         for value in values where value.moves {
             guard let animation = template.copy() as? CABasicAnimation else { continue }
+            if animation.beginTime != 0 { animation.beginTime = part.convertTime(animation.beginTime, from: nil) }
             animation.keyPath = value.path
             animation.fromValue = value.from
             animation.toValue = value.path == "position" ? NSValue(point: .zero) : NSValue(size: .zero)
