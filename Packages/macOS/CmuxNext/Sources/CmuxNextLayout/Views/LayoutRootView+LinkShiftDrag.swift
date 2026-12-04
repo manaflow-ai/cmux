@@ -29,6 +29,8 @@ extension LayoutRootView {
     func linkDragHit(_ url: URL, at local: CGPoint, found: NSView?) -> NSView? {
         let shift = linkWatch.shiftHeld
         let target = shift ? linkShiftTarget(url, at: local) : nil
+        linkShift.last = "shift=\(shift) target=\(target.map { String(describing: $0) } ?? "none") pane=\(linkHintPane(at: local)?.rawValue ?? "none")"
+        linkShift.hits += 1
         noteLinkDrag(url, at: local, shift: shift)
         guard target != nil else { return found }
         linkShift.captures += 1
@@ -66,6 +68,7 @@ extension LayoutRootView {
         linkShift.seen = CACurrentMediaTime()
         defer { armLinkHintDeadline() }
         guard !shift, let pane = linkHintPane(at: local), linkTakes(url, at: .pane(pane, .right)), let rect = frame(of: pane) else {
+            if linkHint.isShowing { linkShift.hides["hit", default: 0] += 1 }
             linkHint.hide()
             return
         }
@@ -98,7 +101,7 @@ extension LayoutRootView {
         linkShift.timer.schedule(after: Self.linkHintLinger, reason: "link drag hint") { @MainActor [weak self] in
             guard let self else { return }
             let idle = CACurrentMediaTime() - self.linkShift.seen
-            if idle >= 1.4 { self.endLinkDragHint() } else { self.armLinkHintDeadline() }
+            if idle >= 1.4 { self.endLinkDragHint("deadline") } else { self.armLinkHintDeadline() }
         }
     }
 
@@ -107,12 +110,13 @@ extension LayoutRootView {
     func noteMonitoredForLinkDrag(_ event: NSEvent) {
         if Self.pressTypes.contains(event.type) { linkWatch.pressed(event) }
         if linkHint.isShowing, [.leftMouseDown, .rightMouseDown, .otherMouseDown, .mouseMoved, .keyDown].contains(event.type) {
-            endLinkDragHint()
+            endLinkDragHint("event \(event.type.rawValue)")
         }
     }
 
     /// The drag ended (a drop, a cancel, the pointer left): the hint fades out.
-    func endLinkDragHint() {
+    func endLinkDragHint(_ why: String = "drag ended") {
+        if linkHint.isShowing { linkShift.hides[why, default: 0] += 1 }
         linkHint.hide()
         linkShift.url = nil
         linkShift.takes = [:]
@@ -129,7 +133,9 @@ extension LayoutRootView {
     public func linkDragReport() -> [String: Any] {
         ["hint_showing": linkHint.isShowing, "hint_text": linkHint.isShowing ? linkHint.text : "",
          "hint_frame": linkHint.isShowing ? NSStringFromRect(linkHint.frame) : "", "shift_captures": linkShift.captures,
-         "pasteboard_reads": linkWatch.reads, "last_types": linkWatch.lastTypes, "highlight": dropHighlightShowing]
+         "pasteboard_reads": linkWatch.reads, "last_types": linkWatch.lastTypes, "highlight": dropHighlightShowing,
+         "link_hits": linkShift.hits, "last_hit": linkShift.last, "hint_hides": linkShift.hides, "no_button": linkWatch.noButton,
+         "no_drag": linkWatch.noDrag, "answers": linkShift.takes.map { "\($0.key)=\($0.value)" }]
     }
 }
 
@@ -141,4 +147,8 @@ struct LinkShiftDragState {
     var url: URL?
     var takes: [DropTarget: Bool] = [:]
     var captures = 0
+    /// What the `debug.drop_highlight` report shows of the last drags: link hit tests, the last one, hint hides by why.
+    var hits = 0
+    var last = ""
+    var hides: [String: Int] = [:]
 }

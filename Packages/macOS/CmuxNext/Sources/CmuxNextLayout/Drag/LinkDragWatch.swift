@@ -83,6 +83,9 @@ public final class LinkDragWatch {
     /// Pasteboard reads of drag contents, cumulative (`debug.drop_highlight` report), and the last drag's types.
     public private(set) var reads = 0
     public private(set) var lastTypes: [String] = []
+    /// Why reads answered nil, cumulative (`debug.drop_highlight` report): no button down, no drag since the press.
+    public private(set) var noButton = 0
+    public private(set) var noDrag = 0
 
     /// `board`, `buttons` and `flags` are injectable for tests (the drag pasteboard, `NSEvent.pressedMouseButtons`
     /// and `NSEvent.modifierFlags`).
@@ -110,13 +113,17 @@ public final class LinkDragWatch {
     /// press here or the last release) or it carries no link.
     public func liveLink() -> URL? {
         guard buttons() != 0 else {
+            noButton += 1
             if wasDown { countAtPress = board.changeCount }
             wasDown = false
             return nil
         }
         wasDown = true
         let count = board.changeCount
-        guard count != countAtPress else { return nil }
+        guard count != countAtPress else {
+            noDrag += 1
+            return nil
+        }
         if let cached, cached.count == count { return cached.payload.link }
         reads += 1
         lastTypes = (board.types ?? []).map(\.rawValue)
