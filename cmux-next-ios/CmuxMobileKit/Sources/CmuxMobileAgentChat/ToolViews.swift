@@ -43,7 +43,7 @@ struct ToolRowView: View {
             } label: {
                 header
             }
-            .buttonStyle(.cmuxPressFill)
+            .buttonStyle(.cmuxPressLine)
             // The 44 pt target overlaps the gaps between rows (a 32 pt row in the layout).
             .padding(.vertical, -6)
             if expanded {
@@ -89,8 +89,12 @@ struct ToolRowView: View {
                 }
             }
             Spacer(minLength: 4)
+            // A call that returned images shows the first at its edge until the row opens to them.
+            if !expanded, !call.isRunning, let image = call.images.first {
+                ToolImageEdge(image: image)
+            }
             if call.isRunning {
-                CmuxSpinner().controlSize(.mini)
+                CmuxSpinner(role: .thinking).controlSize(.mini)
             } else {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .semibold))
@@ -113,8 +117,13 @@ struct ToolOutputView: View {
     @State private var loadFailed = false
 
     var body: some View {
+        let images = call.images
         VStack(alignment: .leading, spacing: 4) {
-            card
+            // The images it returned come first, as on the Mac (ToolRow.tsx `ToolImages`).
+            if !images.isEmpty {
+                ToolImageStrip(images: images).padding(.leading, 26).padding(.bottom, 4)
+            }
+            card(hasImages: !images.isEmpty)
             if call.outputCut != nil {
                 if loadFailed {
                     Button("Couldn't load the full output. Try Again") {
@@ -137,8 +146,9 @@ struct ToolOutputView: View {
         }
     }
 
+    /// `hasImages`: the call returned images, so a call with no text shows them alone.
     @ViewBuilder
-    private var card: some View {
+    private func card(hasImages: Bool) -> some View {
         let output = call.outputText
         if call.kind == .execute {
             let command = call.command.map { "$ \($0)\n" } ?? ""
@@ -146,6 +156,8 @@ struct ToolOutputView: View {
         } else if !output.isEmpty {
             CodeCard(language: call.locations.first.map { ($0.path as NSString).pathExtension } ?? nil, code: output,
                      title: call.locations.first?.path ?? call.title, maxHeight: 12 * 19 + 60)
+        } else if hasImages {
+            EmptyView()
         } else {
             Text(call.isRunning ? "Loading output…" : "No output.")
                 .font(.footnote)
@@ -199,7 +211,7 @@ struct ToolGroupView: View {
                 .frame(minHeight: 44)
                 .contentShape(.rect)
             }
-            .buttonStyle(.cmuxPressFill)
+            .buttonStyle(.cmuxPressLine)
             .padding(.vertical, -6)
             // The header's 44 pt target overlaps the first call's: the header
             // wins, so a tap on it always closes the group.
@@ -279,7 +291,7 @@ struct ThoughtRow: View {
                 .frame(minHeight: 44)
                 .contentShape(.rect)
             }
-            .buttonStyle(.cmuxPressFill)
+            .buttonStyle(.cmuxPressLine)
             .padding(.vertical, -6)
             if expanded {
                 // Opened by the person: all of it. Opened because it is live: its newest
@@ -336,7 +348,7 @@ struct DiffSnippet: View {
             Text(added ? "Created" : "Edited").font(.footnote.weight(.medium))
             Text((path as NSString).lastPathComponent).font(.footnote.monospaced().weight(.medium)).foregroundStyle(.primary).lineLimit(1)
             Spacer(minLength: 4)
-            CmuxSpinner().controlSize(.mini)
+            CmuxSpinner(role: .thinking).controlSize(.mini)
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 16)

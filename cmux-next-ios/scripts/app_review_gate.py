@@ -151,8 +151,36 @@ COLLECTED_DATA_TYPES = {f"NSPrivacyCollectedDataType{name}" for name in (
 COLLECTED_DATA_PURPOSES = {f"NSPrivacyCollectedDataTypePurpose{name}" for name in (
     "ThirdPartyAdvertising", "DeveloperAdvertising", "Analytics", "ProductPersonalization", "AppFunctionality",
     "Other")}
+# 5.1.1 / ITMS-90683 from a built app: the bytes that mean a binary links the
+# microphone or speech recognition API. Release builds compile voice out (I56)
+# and carry neither key; a binary with any of these needs its key.
+VOICE_BINARY_MARKERS = {
+    "NSMicrophoneUsageDescription": (b"_OBJC_CLASS_$_AVAudioRecorder", b"_OBJC_CLASS_$_AVAudioApplication",
+                                     b"requestRecordPermission"),
+    "NSSpeechRecognitionUsageDescription": (b"_OBJC_CLASS_$_SFSpeechRecognizer",),
+}
+# 5.1.1: each Info.plist purpose string -> (the API that asks for it, what the prompt is for).
+# Both ways: an API the app links needs its key (privacy.purpose-string), and a key the
+# shipping code never asks for is a feature App Review cannot find (privacy.purpose-string-unused).
+# A purpose string missing here is one nobody can prove is used (privacy.purpose-string-unknown).
+PURPOSE_STRING_APIS = {
+    "NSCameraUsageDescription": (r"AVCaptureDevice|AVCaptureSession|DataScannerViewController|sourceType = \.camera\b", "camera"),
+    "NSMicrophoneUsageDescription": (r"AVAudioRecorder|AVAudioEngine|requestRecordPermission|AVAudioApplication\.requestRecordPermission", "microphone"),
+    "NSSpeechRecognitionUsageDescription": (r"SFSpeechRecognizer", "speech recognition"),
+    "NSPhotoLibraryUsageDescription": (r"PHPhotoLibrary\.(requestAuthorization|shared)", "photo library"),
+    # The share sheet's Save Image adds an image to Photos and asks for this key.
+    "NSPhotoLibraryAddUsageDescription": (r"UIImageWriteToSavedPhotosAlbum|PHAssetChangeRequest|"
+                                          r"UIActivityViewController\(activityItems: \[[^\]]*\bimage\b", "saving photos"),
+    "NSLocationWhenInUseUsageDescription": (r"CLLocationManager", "location"),
+    "NSContactsUsageDescription": (r"CNContactStore", "contacts"),
+    "NSCalendarsUsageDescription": (r"EKEventStore", "calendars"),
+    "NSBluetoothAlwaysUsageDescription": (r"CBCentralManager|CBPeripheralManager", "Bluetooth"),
+    "NSFaceIDUsageDescription": (r"LAContext|evaluatePolicy\(\.deviceOwnerAuthentication|\.biometry(Any|CurrentSet)\b|kSecAccessControlBiometry", "Face ID"),
+    "NSUserTrackingUsageDescription": (r"ATTrackingManager", "tracking"),
+    "NSLocalNetworkUsageDescription": (r"NWBrowser|NWListener|NetServiceBrowser|_udp|Bonjour", "local network"),
+}
 # 2.5.4: a UIBackgroundModes value the app declares must be used for its
-# purpose. Each mode -> the API that uses it (in any source the app links).
+# purpose. Each mode -> the API that uses it (in the code a shipping build compiles).
 BACKGROUND_MODE_APIS = {
     "audio": r"\.playback\b|\.playAndRecord\b|AVAudioSession\.Category\.(playback|playAndRecord)",
     "location": r"\bCLLocationManager\b",
@@ -167,7 +195,9 @@ BACKGROUND_MODE_APIS = {
     "push-to-talk": r"\bPTChannelManager\b",
 }
 # 2.5.1 (and the "unused entitlements" rejection): a capability the shipping
-# entitlements grant must be one the app uses. Entitlement -> the API that uses it.
+# entitlements grant must be one the app uses. Entitlement -> the API that uses it
+# (in the code a shipping build compiles). A key in neither this map nor
+# SIGNING_ENTITLEMENTS is one nobody can prove is used (entitlement.unknown).
 ENTITLEMENT_APIS = {
     "com.apple.developer.healthkit": r"\bHKHealthStore\b",
     "com.apple.developer.homekit": r"\bHMHomeManager\b",
@@ -186,7 +216,14 @@ ENTITLEMENT_APIS = {
     "com.apple.developer.devicecheck.appattest-environment": r"\bDCAppAttestService\b",
     "com.apple.developer.ClassKit-environment": r"\bCLSDataStore\b",
     "com.apple.security.application-groups": r"suiteName:|forSecurityApplicationGroupIdentifier",
+    # Universal links: the app opens the https links the domains hand it.
+    "com.apple.developer.associated-domains": r"NSUserActivityTypeBrowsingWeb|\.webpageURL\b",
+    "keychain-access-groups": r"\bkSecAttrAccessGroup\b",
 }
+# The entitlements code signing writes for every App Store build (the App ID, the team, the
+# debugger switch, TestFlight's beta reports): no capability, no API.
+SIGNING_ENTITLEMENTS = frozenset({"application-identifier", "com.apple.developer.team-identifier",
+                                  "get-task-allow", "beta-reports-active"})
 # ATS keys that weaken App Transport Security and need a written reason in App
 # Store Connect (NSAllowsArbitraryLoads itself is a blocker above).
 ATS_EXCEPTION_KEYS = ("NSAllowsArbitraryLoadsInWebContent", "NSAllowsArbitraryLoadsForMedia",
@@ -289,6 +326,7 @@ class Lint:
         self.findings: list[Finding] = []
         self.checked: list[str] = []
         self._texts: dict[Path, str] | None = None
+        self._shipped: dict[Path, str] | None = None
 
     def texts(self) -> dict[Path, str]:
         if self._texts is None:
@@ -798,34 +836,55 @@ class Lint:
 
     # --------------------------------------------------------------- plist
 
-    def check_info_plist(self, plist: dict, where: str) -> None:
+    def shipped_texts(self) -> dict[Path, str]:
+        """``linked_texts`` as a shipping build compiles them: no comments, no DEBUG-only code
+        (check-app-store-rules.py's ``shipped_swift``). The iPhone app keeps voice in DEBUG
+        code only (I56), so its microphone and speech keys follow that code, not the source
+        tree. A judged source without the filter keeps every line, which only asks for more."""
+        if self._shipped is None:
+            rules = self.store_rules()
+            shipped = getattr(rules, "shipped_swift", None)
+            linked = self.linked_texts()
+            self._shipped = linked if shipped is None else {path: shipped(text) for path, text in linked.items()}
+        return self._shipped
+
+    def check_info_plist(self, plist: dict, where: str, binaries: list[Path] | None = None) -> None:
+        """Purpose strings, both ways (PURPOSE_STRING_APIS). An API the app links needs its key;
+        a key needs an API the code a shipping build compiles uses. From a built app
+        (``binaries``), the microphone and speech keys follow what the binaries link
+        (VOICE_BINARY_MARKERS): a Release build with voice compiled out carries neither (I56)."""
         self.ran("info-plist")
-        usage = {
-            "NSCameraUsageDescription": (r"AVCaptureDevice|AVCaptureSession|DataScannerViewController", "camera"),
-            "NSMicrophoneUsageDescription": (r"AVAudioRecorder|AVAudioEngine|requestRecordPermission|AVAudioApplication\.requestRecordPermission", "microphone"),
-            "NSSpeechRecognitionUsageDescription": (r"SFSpeechRecognizer", "speech recognition"),
-            "NSPhotoLibraryUsageDescription": (r"PHPhotoLibrary\.(requestAuthorization|shared)", "photo library"),
-            "NSPhotoLibraryAddUsageDescription": (r"UIImageWriteToSavedPhotosAlbum|PHAssetChangeRequest", "saving photos"),
-            "NSLocationWhenInUseUsageDescription": (r"CLLocationManager", "location"),
-            "NSContactsUsageDescription": (r"CNContactStore", "contacts"),
-            "NSCalendarsUsageDescription": (r"EKEventStore", "calendars"),
-            "NSBluetoothAlwaysUsageDescription": (r"CBCentralManager|CBPeripheralManager", "Bluetooth"),
-            "NSFaceIDUsageDescription": (r"LAContext|evaluatePolicy\(\.deviceOwnerAuthentication|\.biometry(Any|CurrentSet)\b|kSecAccessControlBiometry", "Face ID"),
-            "NSUserTrackingUsageDescription": (r"ATTrackingManager", "tracking"),
-            "NSLocalNetworkUsageDescription": (r"NWBrowser|NWListener|NetServiceBrowser|_udp|Bonjour", "local network"),
-        }
         linked = self.linked_texts()
         joined = "\n".join(linked.values())
-        for key, (pattern, label) in usage.items():
-            uses = re.search(pattern, joined) is not None
+        shipped = "\n".join(self.shipped_texts().values())
+        for key, (pattern, label) in PURPOSE_STRING_APIS.items():
+            if key in VOICE_BINARY_MARKERS and binaries is not None:
+                uses = ships = any(marker in data for data in (b.read_bytes() for b in binaries if b.is_file())
+                                   for marker in VOICE_BINARY_MARKERS[key])
+            elif key in VOICE_BINARY_MARKERS:
+                uses = ships = re.search(pattern, shipped) is not None
+            else:
+                # Missing: any linked source asks (DEBUG code too). Unused: only shipped code counts.
+                uses = re.search(pattern, joined) is not None
+                ships = re.search(pattern, shipped) is not None
             value = plist.get(key)
             if uses and not value:
                 self.add("privacy.purpose-string", "5.1.1", "blocker",
                          f"the app uses the {label} API but {key} is missing", where)
-            elif value and (len(value) < 25 or re.fullmatch(r"(?i).*\b(needs?|requires?|wants?) (to )?(access|permission|use)\b.*", value)
+            elif value and not ships:
+                # 2.1 / 5.1.1: App Review looks for the feature a purpose string names
+                # (the "redundant permission" rejection).
+                self.add("privacy.purpose-string-unused", "5.1.1", "blocker",
+                         f"{key} is declared but no code a shipping build compiles uses the {label} API "
+                         f"({pattern}): remove the key, or ship the feature", where)
+            if value and (len(value) < 25 or re.fullmatch(r"(?i).*\b(needs?|requires?|wants?) (to )?(access|permission|use)\b.*", value)
                             or re.fullmatch(r"(?i)\s*(this app|the app|cmux) (uses|accesses|would like)\b.*", value)):
                 self.add("privacy.purpose-string-vague", "5.1.1", "warning",
                          f"{key} is too generic for App Review: {value!r}", where)
+        for key in sorted(k for k in plist if re.fullmatch(r"NS\w+UsageDescription", k) and k not in PURPOSE_STRING_APIS):
+            self.add("privacy.purpose-string-unknown", "5.1.1", "blocker",
+                     f"{key} is declared but the gate knows no API that asks for it: add it to "
+                     "PURPOSE_STRING_APIS with that API, or remove the key", where)
         # NSBonjourServices lists the service types the app browses or
         # advertises; dialing a LAN address (or a localhost NWListener) needs
         # only the purpose string, so the key is asked for only when Bonjour is.
@@ -929,14 +988,21 @@ class Lint:
                          "(ATTrackingManager)", rel)
 
     def check_entitlements_used(self, ents: dict, where: str) -> None:
-        """Every capability the shipping entitlements grant is one the app uses
-        (an unused HealthKit, iCloud or Apple Pay capability is a rejection)."""
+        """Every capability the shipping entitlements grant is one the code a shipping build
+        compiles uses (an unused HealthKit, iCloud or Apple Pay capability is a rejection), and
+        every key is one the gate knows (ENTITLEMENT_APIS, SIGNING_ENTITLEMENTS)."""
         self.ran("entitlements-used")
-        joined = "\n".join(self.linked_texts().values())
-        for key, pattern in ENTITLEMENT_APIS.items():
-            if key in ents and not re.search(pattern, joined):
+        shipped = "\n".join(self.shipped_texts().values())
+        for key in ents:
+            pattern = ENTITLEMENT_APIS.get(key)
+            if pattern is None:
+                if key not in SIGNING_ENTITLEMENTS:
+                    self.add("entitlement.unknown", "2.5.1", "blocker",
+                             f"{key} is granted but the gate knows no API that uses it: add it to "
+                             "ENTITLEMENT_APIS with that API, or drop it", where)
+            elif not re.search(pattern, shipped):
                 self.add("entitlement.unused", "2.5.1", "blocker",
-                         f"{key} is granted but no source the app links uses it ({pattern})", where)
+                         f"{key} is granted but no code a shipping build compiles uses it ({pattern})", where)
 
     def check_common_rejection_rules(self, plist: dict) -> None:
         """The common rejections (common-rejections.json) a source tree can
@@ -946,13 +1012,7 @@ class Lint:
         self.ran("common-rejection-rules")
         texts = self.linked_texts()
         joined = "\n".join(texts.values())
-        # 2.5.4: every background mode is used for its purpose.
-        for mode in plist.get("UIBackgroundModes") or []:
-            pattern = BACKGROUND_MODE_APIS.get(mode)
-            if pattern and not re.search(pattern, joined):
-                self.add("background.unused-mode", "2.5.4", "blocker",
-                         f"UIBackgroundModes declares {mode!r} but no source the app links uses it ({pattern})",
-                         PROJECT_YML)
+        self.check_background_modes(plist, PROJECT_YML)
         # ITMS-90809 / 2.5.1: UIWebView is no longer accepted.
         for path, text in texts.items():
             for lineno, line in enumerate(text.splitlines(), 1):
@@ -994,6 +1054,17 @@ class Lint:
             if not re.search(r"\{\{DEMO_ACCOUNT_[A-Z_]+\}\}|(?i:demo account)", text):
                 self.add("review-notes.sign-in", "2.1", "blocker",
                          "the App Review notes give no demo account or sign-in steps", notes_rel)
+
+    def check_background_modes(self, plist: dict, where: str) -> None:
+        """2.5.4: every background mode is used for its purpose by the code a shipping build
+        compiles (DEBUG-only voice code keeps no `audio` mode in a Release build)."""
+        shipped = "\n".join(self.shipped_texts().values())
+        for mode in plist.get("UIBackgroundModes") or []:
+            pattern = BACKGROUND_MODE_APIS.get(mode)
+            if pattern and not re.search(pattern, shipped):
+                self.add("background.unused-mode", "2.5.4", "blocker",
+                         f"UIBackgroundModes declares {mode!r} but no code a shipping build compiles uses it ({pattern})",
+                         where)
 
     def check_common_rejections(self) -> list[dict]:
         """Every entry of the common-rejections mapping is either gated by a
@@ -1076,7 +1147,10 @@ class Lint:
                 self.add("binary.source-commit", "2.1", "blocker",
                          f"the binary was built from {built or 'an unrecorded commit'}, not {expect_commit}: "
                          "it is not the build being judged", f"{app.name}/Info.plist")
-        self.check_info_plist(info, f"{app.name}/Info.plist")
+        binaries = [app / info.get("CFBundleExecutable", app.stem)]
+        binaries += sorted(p / p.stem for p in (app / "Frameworks").glob("*.framework")) if (app / "Frameworks").is_dir() else []
+        self.check_info_plist(info, f"{app.name}/Info.plist", binaries)
+        self.check_background_modes(info, f"{app.name}/Info.plist")
         if info.get("CmuxMobileAppleSignIn") not in ("YES", "1", True, "true"):
             self.add("binary.apple-sign-in", "4.8", "blocker",
                      f"CmuxMobileAppleSignIn is {info.get('CmuxMobileAppleSignIn')!r}: this binary hides Sign in with Apple "
@@ -1084,7 +1158,10 @@ class Lint:
         self.check_store_rules(app)
         if not any(app.rglob("PrivacyInfo.xcprivacy")):
             self.add("privacy.manifest", "5.1.2", "blocker", "no PrivacyInfo.xcprivacy in the bundle (required-reason APIs)", app.name)
-        self.check_entitlements(self.entitlements(app), f"{app.name} (signed entitlements)")
+        signed = self.entitlements(app)
+        self.check_entitlements(signed, f"{app.name} (signed entitlements)")
+        if self.strict:
+            self.check_entitlements_used(signed, f"{app.name} (signed entitlements)")
         for appex in sorted((app / "PlugIns").glob("*.appex")) if (app / "PlugIns").is_dir() else []:
             if not (appex / "PrivacyInfo.xcprivacy").is_file():
                 self.add("privacy.manifest", "5.1.2", "blocker",
