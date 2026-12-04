@@ -29,7 +29,7 @@ struct LinkReportSection: View {
         } header: {
             Text(String(localized: "mobile.link.section", defaultValue: "Connection", bundle: .module))
         } footer: {
-            Text(String(localized: "mobile.link.footer", defaultValue: "Updates live while this page is open. A direct path reaches your Mac without a relay. A TURN or HTTPS relay carries each keystroke through a server, which adds delay.", bundle: .module))
+            Text(String(localized: "mobile.link.footer", defaultValue: "A direct path reaches your Mac without a relay. A relay sends each keystroke through a server, which adds delay.", bundle: .module))
         }
         .task { await store.followLinkReports() }
     }

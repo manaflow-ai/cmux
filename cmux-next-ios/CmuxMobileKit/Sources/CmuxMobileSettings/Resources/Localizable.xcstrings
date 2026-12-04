@@ -326,15 +326,15 @@
     "mobile.link.footer": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Updates live while this page is open. A direct path reaches your Mac without a relay. A TURN or HTTPS relay carries each keystroke through a server, which adds delay."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Wird live aktualisiert, solange diese Seite geöffnet ist. Ein direkter Pfad erreicht deinen Mac ohne Relay. Ein TURN- oder HTTPS-Relay leitet jeden Tastenanschlag über einen Server, was Verzögerung verursacht."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Mis à jour en direct tant que cette page est ouverte. Un chemin direct atteint votre Mac sans relais. Un relais TURN ou HTTPS fait passer chaque frappe par un serveur, ce qui ajoute du délai."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "يتم التحديث مباشرةً طالما هذه الصفحة مفتوحة. يصل المسار المباشر إلى جهاز Mac دون مرحّل. أما مرحّل TURN أو HTTPS فيمرّر كل ضغطة مفتاح عبر خادم، مما يضيف تأخيرًا."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Se actualiza en directo mientras esta página está abierta. Una ruta directa llega a tu Mac sin relé. Un relé TURN o HTTPS lleva cada pulsación a través de un servidor, lo que añade retraso."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "此頁面開啟時會即時更新。直接路徑不經中繼即可連到你的 Mac；TURN 或 HTTPS 中繼會讓每次按鍵經過伺服器，因而增加延遲。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "此页面打开时实时更新。直连路径无需中继即可到达你的 Mac；TURN 或 HTTPS 中继会让每次按键经过服务器，从而增加延迟。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "이 페이지가 열려 있는 동안 실시간으로 업데이트됩니다. 직접 경로는 릴레이 없이 Mac에 연결됩니다. TURN 또는 HTTPS 릴레이는 모든 키 입력을 서버를 거쳐 전달하므로 지연이 늘어납니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "このページを開いている間はリアルタイムで更新されます。直接経路はリレーを使わずに Mac に届きます。TURN または HTTPS リレーではキー入力ごとにサーバーを経由するため、遅延が増えます。"}}
+        "en": {"stringUnit": {"state": "translated", "value": "A direct path reaches your Mac without a relay. A relay sends each keystroke through a server, which adds delay."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Ein direkter Pfad erreicht deinen Mac ohne Relay. Ein Relay leitet jeden Tastenanschlag über einen Server, was Verzögerung verursacht."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Un chemin direct atteint votre Mac sans relais. Un relais fait passer chaque frappe par un serveur, ce qui ajoute du délai."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يصل المسار المباشر إلى جهاز Mac دون مرحّل. أما المرحّل فيمرّر كل ضغطة مفتاح عبر خادم، مما يضيف تأخيرًا."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Una ruta directa llega a tu Mac sin relé. Un relé lleva cada pulsación a través de un servidor, lo que añade retraso."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "直接路徑不經中繼即可連到你的 Mac；中繼會讓每次按鍵經過伺服器，因而增加延遲。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "直连路径无需中继即可到达你的 Mac；中继会让每次按键经过服务器，从而增加延迟。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "직접 경로는 릴레이 없이 Mac에 연결됩니다. 릴레이는 모든 키 입력을 서버를 거쳐 전달하므로 지연이 늘어납니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "直接経路はリレーを使わずに Mac に届きます。リレーではキー入力ごとにサーバーを経由するため、遅延が増えます。"}}
       }
     },
     "mobile.link.median": {
