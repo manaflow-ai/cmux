@@ -541,6 +541,9 @@ final class FeedReturnProbe {
         }
         var settled: TimeInterval?, candidate: TimeInterval?, stable = 0
         var curve: [String] = []
+        // The head's net under the status bar's scroll (`watchStatusBarScroll`): its trace line, read each
+        // frame (the list's trace keeps 40 lines). Base has no such line.
+        var net = false
         var previous = table.contentOffset.y
         func sampleSettle() {
             let y = table.contentOffset.y
@@ -556,6 +559,7 @@ final class FeedReturnProbe {
         while Date().timeIntervalSince(t0) < 60 {
             sampleSettle()
             let t = Date().timeIntervalSince(t0)
+            if !net, table.accessibilityValue?.contains("status bar scroll stopped") == true { net = true }
             if t < 4 { curve.append("\(String(format: "%.3f", t)):\(Int(table.contentOffset.y - topOffset))") }
             if t >= nextMark {
                 path.append("\(String(format: "%.1f", t)):\(Int(table.contentOffset.y - topOffset))")
@@ -568,7 +572,7 @@ final class FeedReturnProbe {
             await pause(1.0 / 60)
         }
         let curveLabel = label.components(separatedBy: " before=").first ?? label
-        note("MEMCAP-CURVE \(curveLabel) [\(curve.joined(separator: " "))]")
+        note("MEMCAP-CURVE \(curveLabel) net=\(net ? "fired" : "quiet") [\(curve.joined(separator: " "))]")
         guard let landed, let start = first() else {
             note("MEMCAP-SLIDE \(label) landed=no atTop=\(list.control.atTop) offTop=\(Int(table.contentOffset.y - topOffset)) first=\(first()?.id ?? "none") \(spillLabel()) path=[\(path.suffix(30).joined(separator: " "))]")
             return
