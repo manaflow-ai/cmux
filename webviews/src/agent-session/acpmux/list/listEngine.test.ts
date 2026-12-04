@@ -2031,3 +2031,161 @@ describe("a hidden page's rows are let go (released)", () => {
     expect(rig.scroller.scrollTop).toBe(top);
   });
 });
+
+describe("a jump renders its rows in the task that asked for it", () => {
+  test("a cut to rows that are not mounted asks for the render at once, and waits for no frame", () => {
+    const rig = makeRig({ rows: makeRows(200) });
+    rig.render();
+    expect(rig.mountedIds()).not.toContain("row-20");
+    const revision = rig.engine.getRevision();
+    const frames = rig.pendingFrames;
+    expect(rig.engine.scrollToRow("row-20", 19)).toBe(true);
+    // The render is asked for now: the click's own task draws the rows, before the next frame begins.
+    expect(rig.engine.getRevision()).toBeGreaterThan(revision);
+    expect(rig.pendingFrames).toBeLessThanOrEqual(frames);
+    rig.render();
+    expect(rig.screenY("row-20")).toBe(35);
+  });
+
+  test("a jump back to the end does too", () => {
+    const rig = makeRig({ rows: makeRows(200) });
+    rig.render();
+    rig.engine.scrollToRow("row-20", 19);
+    rig.render();
+    expect(rig.mountedIds()).not.toContain("row-199");
+    const revision = rig.engine.getRevision();
+    expect(rig.engine.pin()).toBe(true);
+    expect(rig.engine.getRevision()).toBeGreaterThan(revision);
+  });
+});
+
+describe("a jump to a row its commit draws (a rail jump to history just read)", () => {
+  // The landing the prompt rail asks for: the row's top 35 px under the view's top, 19 px under the
+  // thread's padding (16 px).
+  const UNDER = 19;
+
+  test("lands on the row in the commit that draws it, and the row stays there as older rows land", () => {
+    const rig = makeRig({ rows: makeRows(40, 60) });
+    const places: unknown[] = [];
+    rig.engine.listen({ rested: (place) => places.push(place) });
+    rig.render();
+    expect(rig.engine.following).toBe(true);
+    // The row is not held yet: `scrollToRow` moves nothing, and the aim waits for its commit.
+    expect(rig.engine.scrollToRow("row-30", UNDER)).toBe(false);
+    const before = rig.scroller.scrollTop;
+    rig.update({ rows: makeRows(80, 20) }, () => expect(rig.engine.aimRow("row-30", UNDER)).toBe(true));
+    expect(rig.engine.following).toBe(false);
+    expect(rig.scroller.scrollTop).not.toBe(before);
+    expect(rig.screenY("row-30")).toBe(35);
+    // Row 30 is the eleventh of the rows: 10 x 58 = 580, and the view's top lies 19 px over it.
+    expect(places).toEqual([{ rowId: "row-29", offset: 39 }]);
+    // A page of older rows lands above, at other heights than estimated: the row does not move.
+    for (let index = 0; index < 20; index += 1) rig.setHeight(`row-${index}`, 90);
+    rig.update({ rows: makeRows(100) });
+    expect(rig.screenY("row-30")).toBe(35);
+    // Taken once: rows that come later go nowhere.
+    rig.engine.pin();
+    rig.update({ rows: makeRows(101) });
+    expect(rig.engine.following).toBe(true);
+  });
+
+  test("asked for before the page lands, it holds over commits that do not draw the row", () => {
+    const rows = makeRows(40, 60);
+    const rig = makeRig({ rows });
+    rig.render();
+    rig.engine.aimRow("row-30", UNDER);
+    rig.update({ rows: [...rows, ...makeRows(1, 100)] });
+    expect(rig.engine.following).toBe(true);
+    rig.update({ rows: makeRows(81, 20) });
+    expect(rig.engine.following).toBe(false);
+    expect(rig.screenY("row-30")).toBe(35);
+  });
+
+  test("a window that ends before the chat's latest row: the row lands, with the room under it kept", () => {
+    const rig = makeRig({ rows: makeRows(100, 1000), loadsOlder: true });
+    rig.render();
+    const height = rig.scroller.scrollHeight;
+    // The client holds the prompt's page alone now (direct.ts `jumpWindow`): no row of before is left.
+    rig.update({ rows: makeRows(12, 400), loadsNewer: true }, () => rig.engine.aimRow("row-402", UNDER));
+    expect(rig.engine.following).toBe(false);
+    expect(rig.screenY("row-402")).toBe(35);
+    expect(rig.mountedIds()).toContain("row-402");
+    // The content keeps its height: the rows that left are room under the window.
+    expect(rig.scroller.scrollHeight).toBe(height);
+    expect(rig.frame.newer.room).toBe(88 * 58);
+    // The view is near both ends of the window: a page is asked for each way, and neither moves the row.
+    expect(rig.events.nearTop.length).toBeGreaterThan(0);
+    expect(rig.events.nearEnd).toBeGreaterThan(0);
+    rig.update({ rows: makeRows(42, 370) });
+    expect(rig.screenY("row-402")).toBe(35);
+    rig.update({ rows: makeRows(72, 370) });
+    expect(rig.screenY("row-402")).toBe(35);
+    for (let frame = 0; frame < 10; frame += 1) rig.advance(16);
+    expect(rig.screenY("row-402")).toBe(35);
+    expect(rig.engine.following).toBe(false);
+  });
+
+  test("the first row of the rows rests at the content's top, and stays there when older rows land", () => {
+    const rig = makeRig({ rows: makeRows(100, 1000), loadsOlder: true });
+    rig.render();
+    rig.update({ rows: makeRows(30, 400), loadsNewer: true }, () => rig.engine.aimRow("row-400", UNDER));
+    expect(rig.scroller.scrollTop).toBe(0);
+    expect(rig.screenY("row-400")).toBe(16);
+    rig.update({ rows: makeRows(60, 370) });
+    expect(rig.screenY("row-400")).toBe(16);
+    expect(rig.scroller.scrollTop).toBe(30 * 58);
+  });
+
+  test("a jump to a held row at the content's top stays there too, when asked to", () => {
+    const rig = makeRig({ rows: makeRows(100, 400), loadsOlder: true });
+    rig.render();
+    rig.engine.scrollToRow("row-400", UNDER, 0, undefined, true);
+    rig.render();
+    expect(rig.screenY("row-400")).toBe(16);
+    rig.update({ rows: makeRows(130, 370) });
+    expect(rig.screenY("row-400")).toBe(16);
+    // Not asked to: the row goes on to its place once the content lets it.
+    rig.engine.scrollToRow("row-370", UNDER);
+    rig.render();
+    expect(rig.screenY("row-370")).toBe(16);
+    rig.update({ rows: makeRows(160, 340) });
+    expect(rig.screenY("row-370")).toBe(35);
+  });
+
+  test("the reader's input before the row comes drops it, and so does another jump", () => {
+    const rows = makeRows(40, 60);
+    const rig = makeRig({ rows });
+    rig.render();
+    rig.engine.aimRow("row-30", UNDER);
+    rig.scroller.dispatch("wheel", { deltaY: 10, deltaX: 0 });
+    rig.update({ rows: makeRows(80, 20) });
+    expect(rig.engine.following).toBe(true);
+    expect(rig.screenY("row-99")).toBe(400 - 7 - 50);
+    rig.engine.aimRow("row-10", UNDER);
+    rig.engine.scrollToRow("row-90");
+    rig.update({ rows: makeRows(100) });
+    expect(rig.screenY("row-90")).toBe(16);
+  });
+
+  test("the reader's scroll that no input was heard for (the scrollbar) drops it too", () => {
+    const rig = makeRig({ rows: makeRows(40, 60) });
+    rig.render();
+    rig.engine.aimRow("row-30", UNDER);
+    rig.scroll(-600, false);
+    const place = rig.engine.place();
+    rig.update({ rows: makeRows(80, 20) });
+    expect(rig.engine.place()).toEqual(place!);
+    expect(rig.mountedIds()).not.toContain("row-30");
+  });
+
+  test("another chat takes none of it, and a hidden view takes no aim", () => {
+    const rig = makeRig({ rows: makeRows(40, 60) });
+    rig.render();
+    rig.engine.aimRow("row-30", UNDER);
+    rig.update({ rows: makeRows(80, 20), sessionId: "other" });
+    expect(rig.engine.following).toBe(true);
+    rig.show(false);
+    rig.update({ viewHeight: 0 });
+    expect(rig.engine.aimRow("row-30", UNDER)).toBe(false);
+  });
+});

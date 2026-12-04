@@ -36,11 +36,13 @@ import { THREAD_TOP } from "../transcript/RowFrame";
 import { drawRowFrames } from "../transcript/rowFrames";
 import { mountedIndexOf } from "../transcript/rowIndex";
 import { type TranscriptReferences } from "../transcript/references";
+import { type TranscriptMover } from "../threadMinimap/transcriptMover";
 import { type TranscriptShellDeps, drawTranscriptShell } from "../transcript/transcriptShell";
 import { useHiddenRelease } from "../transcript/useHiddenRelease";
+import { useRestingDock } from "../useRestingDock";
 import { useLiveRows } from "../transcript/useLiveRows";
 import type { VirtualTranscriptProps } from "../VirtualTranscript";
-import { ListEngine } from "./listEngine";
+import { ListEngine, type ListGlide } from "./listEngine";
 import { ListEstimator } from "./listEstimate";
 import { useListArrivals } from "./useListArrivals";
 import { holdWebSwap } from "../../../pages/shared/webSwap";
@@ -59,6 +61,12 @@ import { useTurnPointer } from "./useTurnPointer";
 
 const NO_RANGES: readonly { first: number; last: number }[] = [];
 const nothing = () => {};
+/// A ride the prompt rail asks for goes the whole way: it is given only for a row that is drawn, so
+/// every row on the way is mounted.
+const WHOLE_WAY = Number.POSITIVE_INFINITY;
+
+/// What the prompt rail waits to be told: the row it sent the view to is drawn (its landing highlight).
+type RailDrawn = { rowId: string; run: (row: HTMLElement) => void; wanted: () => boolean };
 
 /// The shell as a component: its refs arrive as props, so the list's own render reads none.
 function ListShell(deps: TranscriptShellDeps) {
@@ -252,10 +260,39 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
       rested: (place) => onAnchor?.(place),
     });
   }, [engine, onLoadOlder, onAnchor, viewed, nearEnd]);
+  /// The prompt rail's moves (threadMinimap/transcriptMover.ts): the rail asks, and the engine makes
+  /// each one. Its layout effects run before the one below (it is drawn inside this list), so a jump
+  /// it asks for in the commit that draws its row is taken by that commit's pass (`aimRow`).
+  const railDrawn = useRef<RailDrawn | undefined>(undefined);
+  const [mover] = useState<TranscriptMover>(() => ({
+    toRow(rowId, under, ride, drawn) {
+      // `under` counts from the tab row's foot, the engine's from the thread's first row place.
+      const at = under - THREAD_TOP;
+      const node = engine.node(rowId);
+      const glide: ListGlide | undefined = ride && node ? { viewports: WHOLE_WAY, ...ride } : undefined;
+      railDrawn.current = undefined;
+      // A landing moves nothing after it: a row the content's top keeps short of its place stays there.
+      if (!engine.scrollToRow(rowId, at, 0, glide, true) && !engine.aimRow(rowId, at)) return false;
+      if (drawn && node) drawn(node);
+      else if (drawn) railDrawn.current = { rowId, run: drawn, wanted: engine.untilInput() };
+      return true;
+    },
+  }));
+  // Another chat's rail waits for no row of the last one.
+  useLayoutEffect(() => {
+    railDrawn.current = undefined;
+  }, [sessionId]);
   useLayoutEffect(() => {
     engine.adopt(frame);
     // Rows let go paint no frame: the client hears the row to keep from in the commit.
     if (frame.input.released) keepFrom();
+    // A row the rail waits for mounts with a new frame, and its row frame reported before this effect.
+    const waits = railDrawn.current;
+    if (!waits) return;
+    const node = waits.wanted() ? engine.node(waits.rowId) : undefined;
+    if (!node && waits.wanted()) return;
+    railDrawn.current = undefined;
+    if (node) waits.run(node);
   }, [engine, frame, keepFrom]);
   // WEB-SWAP: the chat reopens at the place it told (`onAnchor`), so a web update's reload waits
   // only for a place still to be told (pages/shared/webSwap.ts).
@@ -420,6 +457,9 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   });
   const height = box.height;
   const dockSpace = stack.space;
+  // The prompt rail's box ends over the bottom stack at its smallest for this height (the composer at
+  // rest), as on the shipped list: a composer that grows or a tray that opens leaves the rail where it is.
+  const restingSpace = useRestingDock(height, sessionId, dock, dockSpace);
   const room = frame.room.below;
   return (
     <>
@@ -466,12 +506,13 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
         room={room}
         railBox={{
           height: height - topInset,
-          foot: height - topInset - dockSpace,
+          foot: height - topInset - (restingSpace || dockSpace),
           live: height - topInset - dockSpace,
         }}
         paneWidth={box.paneWidth}
         width={box.width}
         minimapPlaced={minimapPlaced}
+        mover={mover}
         endReserve={endReserve}
         find={find}
         countReveal={countReveal}

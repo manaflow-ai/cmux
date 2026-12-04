@@ -270,6 +270,8 @@ export class ListEngine {
   /// place or the end. `left` runs from 1 to 0 on the curve, so a landing that moves is followed.
   private glide: { gap: number; left: number; start: number; ms: number; curve: CubicBezier } | undefined;
   private glideFrame: number | undefined;
+  /// A row the view goes to once a commit hands over a frame that holds it (`aimRow`).
+  private aim: { id: string; under: number; within: number; wanted: () => boolean } | undefined;
   /// The frame that ends a stop heard before its scroll (`heard`), if that scroll never comes.
   private heardFrame: number | undefined;
   /// The scroller is not shown: it reads 0 and takes no write.
@@ -504,12 +506,36 @@ export class ListEngine {
     const released = frame.input.released === true;
     if (released && !this.released) this.letGo();
     else if (!released && this.released) this.takeBack(frame);
+    const aimed = this.takeAim(frame);
     this.inCommit = true;
     try {
       this.pass(frame, false);
     } finally {
       this.inCommit = false;
     }
+    if (aimed) this.rest();
+  }
+
+  /// The row asked for before its rows came (`aimRow`) is in `frame`: the mode is set to it, so this
+  /// commit's pass puts the view there. Returns whether it was. An aim the reader's input came after
+  /// is dropped.
+  private takeAim(frame: ListFrame): boolean {
+    const aim = this.aim;
+    if (!aim) return false;
+    if (!aim.wanted()) {
+      this.aim = undefined;
+      return false;
+    }
+    const index = indexOfId(frame.input.rows, aim.id, 0);
+    if (index < 0 || frame.input.viewHeight <= 0) return false;
+    this.aim = undefined;
+    this.hold = undefined;
+    this.unheard();
+    this.dropGlide();
+    this.pinned = false;
+    this.delta = 0;
+    this.anchor = this.anchorFor(frame, aim.id, index, aim.under, aim.within, true);
+    return true;
   }
 
   /// Row `id` of the rows last drawn.
@@ -580,6 +606,7 @@ export class ListEngine {
   pin(glide?: ListGlide): boolean {
     if (!this.current || this.current.input.viewHeight <= 0) return false;
     const from = this.offset;
+    this.aim = undefined;
     this.hold = undefined;
     this.unheard();
     this.pinned = true;
@@ -749,6 +776,7 @@ export class ListEngine {
     const current = this.current;
     if (!current) return;
     this.stopGlide();
+    this.aim = undefined;
     this.hold = undefined;
     this.unheard();
     if (this.pinned) {
@@ -773,6 +801,7 @@ export class ListEngine {
     const index = indexOfId(rows, id, this.window.first);
     if (index < 0 || index >= count) return;
     this.stopGlide();
+    this.aim = undefined;
     const top = this.offset - current.room.above;
     let next = index + 1;
     while (next < count && geometry.heightAt(next) <= 0) next += 1;
@@ -830,20 +859,45 @@ export class ListEngine {
 
   /// Puts the point `within` px under row `id`'s top at `under` px under the view's top, and stops
   /// following. The row holds that place as rows above it are measured. With `glide` the view glides
-  /// there, and the landing moves with the row.
-  scrollToRow(id: string, under = 0, within = 0, glide?: ListGlide) {
+  /// there, and the landing moves with the row. `stays`: a row the content's top keeps short of that
+  /// place stays where it lands when rows come above it later (a page of older history), instead of
+  /// going on to the place: a jump that moves nothing after it lands.
+  scrollToRow(id: string, under = 0, within = 0, glide?: ListGlide, stays = false) {
     const current = this.current;
     if (!current || current.input.viewHeight <= 0) return false;
     const index = indexOfId(current.input.rows, id, this.window.first);
     if (index < 0) return false;
     const from = this.offset;
+    this.aim = undefined;
     this.hold = undefined;
     this.unheard();
     this.pinned = false;
     this.delta = 0;
-    this.anchor = { id, index, offset: within - under - current.room.above };
+    this.anchor = this.anchorFor(current, id, index, under, within, stays);
     this.holdFling();
     this.land(from, glide);
+    return true;
+  }
+
+  /// The anchor that puts the point `within` px under row `index`'s top at `under` px under the
+  /// view's top in `frame`. `stays`: at most as far as the content's top lets the view go.
+  private anchorFor(frame: ListFrame, id: string, index: number, under: number, within: number, stays: boolean) {
+    const above = frame.room.above;
+    const { geometry } = frame.layout;
+    const offset = within - under - above;
+    const top = stays && index < geometry.count ? -(geometry.topAt(index) + above) : -Infinity;
+    return { id, index, offset: Math.max(offset, top) };
+  }
+
+  /// `scrollToRow` for a row the rows do not hold yet, asked for while the commit that draws it is
+  /// under way or its page is on the way (a jump to history just read): the commit that hands over
+  /// a frame with the row puts the view there, before that frame paints, and the row stays where it
+  /// lands (`scrollToRow`'s `stays`). Until then the view stays as it is. Another jump or the
+  /// reader's next input drops it. False with no view to place.
+  aimRow(id: string, under = 0, within = 0): boolean {
+    const current = this.current;
+    if (!current || current.input.viewHeight <= 0) return false;
+    this.aim = { id, under, within, wanted: this.untilInput() };
     return true;
   }
 
@@ -872,6 +926,10 @@ export class ListEngine {
       this.restTimer = undefined;
     }
     this.pass(undefined, false, this.glide !== undefined);
+    // The rows at the new place render now, in the task that asked (a click, a key, a commit), not
+    // in the next frame's callbacks: there the mount came on top of that frame's own work, and a
+    // jump's first frame ran past its 16.7 ms (bench/thread-rail-jump.bench.ts, loaded click).
+    if (this.publishFrame !== undefined) this.publish();
     if (!this.glide) this.rest();
   }
 
@@ -913,6 +971,7 @@ export class ListEngine {
     this.pinned = true;
     this.anchor = undefined;
     this.hold = undefined;
+    this.aim = undefined;
     this.dropGlide();
     this.byHand = false;
     this.delta = 0;
@@ -1210,6 +1269,7 @@ export class ListEngine {
     this.movedAt = this.clock.now();
     this.expected = top;
     this.hold = undefined;
+    this.aim = undefined;
     this.dropGlide();
     this.unheard();
     if (userScrollIntent(node).scrolledByHand()) this.byHand = true;
@@ -1527,6 +1587,9 @@ export class ListEngine {
     const origin = layout.origin ?? 0;
     if (!input.loadsOlder || top - room.above - origin >= OLDER_VIEWPORTS * input.viewHeight) {
       if (!older.busy) older.asked = undefined;
+      // A chat drawn far from its first row has no ask of its open to hold back: a later one (a jump
+      // to a window of the chat) asks at once.
+      if (input.loadsOlder) older.painted = true;
       return;
     }
     // A chat's open reads older history after its newest rows have painted: asked from the open's
