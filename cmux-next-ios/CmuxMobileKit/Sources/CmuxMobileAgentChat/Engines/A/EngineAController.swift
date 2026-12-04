@@ -80,6 +80,10 @@ final class EngineAController: UIViewController, UIScrollViewDelegate, ChatTrans
         if let dock = context.dock { dockHost?.rootView = Self.measuring(dock) }
         list.contentChanged = { [weak self] in self?.contentChanged() }
         list.readerTop = { [weak self] in self?.readerTop ?? 0 }
+        list.readerMovesExpected = { [weak self] in
+            guard let self else { return false }
+            return self.scrollingToBottom || self.foldHolding || self.scrollView.layer.animationKeys()?.isEmpty == false
+        }
         list.collectionView.didLayout = { [weak self] in self?.transcriptLaidOut() }
         list.context.foldHold = TranscriptFoldHold(
             begin: { [weak self] in self?.holdForDisclosure() },
@@ -812,6 +816,10 @@ final class EngineAController: UIViewController, UIScrollViewDelegate, ChatTrans
             "settledInLayout": Double(list.settledNow),
             "anchorMoves": Double(list.anchorMoves),
             "reloadMs": Double(list.reloadTime.components.attoseconds) / 1e15 + Double(list.reloadTime.components.seconds) * 1000,
+            "readerMoves": Double(list.readerMoves),
+            "readerMoveMaxPt": Double(list.readerMoveMaxPt),
+            "readerMoveSumPt": Double(list.readerMoveSumPt),
+            "readerMoveCause": Double(list.readerMoveCause),
         ]
     }
 

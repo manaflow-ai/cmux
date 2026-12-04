@@ -14,6 +14,7 @@ import UIKit
 final class EngineACollectionView: UICollectionView {
     var willLayout: (() -> Void)?
     var didLayout: (() -> Void)?
+    var didLayoutList: (() -> Void)?
 
     /// Content insets are manual; the system top edge effect needs the transcript's top boundary.
     var edgeTopInset: CGFloat = 0 {
@@ -29,6 +30,7 @@ final class EngineACollectionView: UICollectionView {
     override func layoutSubviews() {
         willLayout?()
         super.layoutSubviews()
+        didLayoutList?()
         didLayout?()
     }
 }
@@ -121,6 +123,19 @@ final class EngineAList: NSObject, UICollectionViewDelegate, UICollectionViewDat
     private(set) var settledNow = 0
     private(set) var anchorMoves = 0
     private(set) var reloadTime: Duration = .zero
+    /// The reader's row moved on screen with no finger, coast or scroll animation (`watchReader`),
+    /// the largest such move, their sum, and the change that made the largest (``Change``).
+    private(set) var readerMoves = 0
+    private(set) var readerMoveMaxPt: CGFloat = 0
+    private(set) var readerMoveSumPt: CGFloat = 0
+    private(set) var readerMoveCause = 0
+
+    /// What changed the geometry last (the reader watch names it).
+    enum Change: Int {
+        case none = 0, reload, settle, native, measure, report, environment, fold, offset = 9
+    }
+    private var lastChange: Change = .none
+    private var watched: (id: String, y: CGFloat)?
 
     init(store: AgentChatStore, surface: AgentChatSurface) {
         self.store = store
@@ -145,6 +160,7 @@ final class EngineAList: NSObject, UICollectionViewDelegate, UICollectionViewDat
         collectionView.prefetchDataSource = self
         collectionView.selfSizingInvalidation = .disabled
         collectionView.willLayout = { [weak self] in self?.settleViewport() }
+        collectionView.didLayoutList = { [weak self] in self?.watchReader() }
         collectionView.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { [weak self] (_: EngineACollectionView, _: UITraitCollection) in
             self?.environmentChanged()
         }
@@ -505,6 +521,7 @@ final class EngineAList: NSObject, UICollectionViewDelegate, UICollectionViewDat
             shownTurns = shownTurns.filter { turnIDs.contains($0.key) }
             heldOnce.formIntersection(turnIDs)
         }
+        lastChange = .reload
         mutateGeometry {
             geometry.trailingGap = gap
             geometry.set(entries)
@@ -637,7 +654,8 @@ final class EngineAList: NSObject, UICollectionViewDelegate, UICollectionViewDat
     /// place on screen. The layout is invalidated once.
     func mutateGeometry(_ change: () -> Void) {
         let anchor = surface.following || !loaded || foldSprings > 0 ? nil
-            : geometry.anchor(top: readerTop(), bottom: readerTop() + collectionView.bounds.height)
+            : geometry.rows(from: readingLine, to: readingLine).first.map { (id: $0.id, top: $0.top) }
+                ?? geometry.anchor(top: readerTop(), bottom: readerTop() + collectionView.bounds.height)
         let before = geometry.contentHeight
         change()
         geometry.resolve()
@@ -650,6 +668,41 @@ final class EngineAList: NSObject, UICollectionViewDelegate, UICollectionViewDat
         }
         if abs(geometry.contentHeight - before) > 0.25 { contentChanged?() }
     }
+
+    /// After each layout pass: the row on the reading line (a third down the rows shown) must not
+    /// move on screen unless a finger, a coast or a scroll animation moves the transcript. A move
+    /// is counted with the change that made it (the bench reads the counts).
+    private func watchReader() {
+        guard loaded, collectionView.bounds.height > 0 else { return }
+        let change = lastChange
+        lastChange = .none
+        let offset = collectionView.contentOffset.y
+        let moving = collectionView.isTracking || collectionView.isDragging || collectionView.isDecelerating
+            || foldSprings > 0 || surface.following || readerMovesExpected()
+        guard let row = geometry.rows(from: readingLine, to: readingLine).first else { watched = nil; return }
+        let y = row.top - offset
+        if !moving, let watched, watched.id == row.id {
+            let moved = abs(y - watched.y)
+            if moved > 0.5 {
+                readerMoves += 1
+                readerMoveSumPt += moved
+                if moved > readerMoveMaxPt {
+                    readerMoveMaxPt = moved
+                    readerMoveCause = (change == .none ? Change.offset : change).rawValue
+                }
+            }
+        }
+        watched = (row.id, y)
+    }
+
+    /// Content y of the line a still reader reads: a third down the rows shown under the header.
+    private var readingLine: CGFloat {
+        let top = readerTop()
+        return top + (collectionView.bounds.height - (top - collectionView.contentOffset.y)) / 3
+    }
+
+    /// The controller scrolls the transcript on purpose (a jump, a find, the keyboard).
+    var readerMovesExpected: () -> Bool = { false }
 
     /// Before each layout pass: rows in or near the viewport take their real heights now (a native
     /// row's layout made here, a SwiftUI row measured), so none is drawn at an estimate.
@@ -667,6 +720,7 @@ final class EngineAList: NSObject, UICollectionViewDelegate, UICollectionViewDat
             heights.append((entry.id, weight.height))
             settledNow += 1
         }
+        lastChange = .settle
         mutateGeometry {
             for (id, height) in heights { geometry.setHeight(id, height, exact: true) }
         }
@@ -726,6 +780,7 @@ final class EngineAList: NSObject, UICollectionViewDelegate, UICollectionViewDat
             return
         }
         guard !heights.isEmpty else { pumpMeasure(); return }
+        lastChange = .native
         mutateGeometry {
             for (id, height) in heights { geometry.setHeight(id, height, exact: true) }
         }
@@ -752,6 +807,7 @@ final class EngineAList: NSObject, UICollectionViewDelegate, UICollectionViewDat
                     spent = CACurrentMediaTime() - begin
                 }
                 if !heights.isEmpty {
+                    self.lastChange = .measure
                     self.mutateGeometry {
                         for (id, height) in heights { self.geometry.setHeight(id, height, exact: true) }
                     }
@@ -788,6 +844,7 @@ final class EngineAList: NSObject, UICollectionViewDelegate, UICollectionViewDat
             heights.append((id, report.height))
         }
         guard !heights.isEmpty else { return }
+        lastChange = .report
         mutateGeometry {
             for (id, height) in heights { geometry.setHeight(id, height, exact: true) }
         }
