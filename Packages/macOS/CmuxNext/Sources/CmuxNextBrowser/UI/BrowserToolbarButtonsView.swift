@@ -254,11 +254,11 @@ public final class BrowserToolbarButtonsView: NSStackView {
         }
     }
 
-    /// Width of the buttons shown at collapse `level`.
-    func width(collapse level: Int) -> CGFloat {
+    /// Width of the buttons shown at collapse `level`, `button` square and `spacing` apart (the chrome's toolbar
+    /// metrics, on the window's pixels).
+    func width(collapse level: Int, button: CGFloat, spacing: CGFloat) -> CGFloat {
         let count = BrowserToolbarButton.allCases.filter { $0.isShown(at: level, facts, pinned: pinned) }.count
-        let scale = OmnibarStyle.scale(of: self)
-        return CGFloat(count) * OmnibarStyle.buttonSize(scale: scale) + CGFloat(max(0, count - 1)) * OmnibarStyle.buttonSpacing(scale: scale)
+        return CGFloat(count) * button + CGFloat(max(0, count - 1)) * spacing
     }
 
     @objc private func pressed(_ sender: NSButton) {
@@ -335,6 +335,11 @@ public final class BrowserToolbarButtonsView: NSStackView {
     /// button (`pinned`); choosing one calls `toggle`. Rows are disabled
     /// when `enabled` is false (a managed list).
     public func showInToolbarItem(enabled: Bool, toggle: @escaping (BrowserToolbarButton) -> Void) -> NSMenuItem {
+        Self.showInToolbarItem(pinned: pinned.map(\.rawValue), enabled: enabled, toggle: toggle)
+    }
+
+    /// Static variant for toolbars without a `BrowserToolbarButtonsView` instance (e.g. New Tab omnibar).
+    public static func showInToolbarItem(pinned: [String], enabled: Bool, toggle: @escaping (BrowserToolbarButton) -> Void) -> NSMenuItem {
         let item = NSMenuItem(title: BrowserToolbarButton.showInToolbarTitle, action: nil, keyEquivalent: "")
         // Every other More row has its icon; without one this row starts its text an empty icon slot in (Leo 2026-11-22).
         item.image = NSImage.menuSymbol("pin")
@@ -346,7 +351,7 @@ public final class BrowserToolbarButtonsView: NSStackView {
             let row = NSMenuItem(title: button.pinTitle, action: #selector(MenuTrampoline.fire), keyEquivalent: "")
             row.target = trampoline
             row.representedObject = trampoline // the item keeps its target alive
-            row.state = pinned.contains(button) ? .on : .off
+            row.state = pinned.contains(button.rawValue) ? .on : .off
             row.isEnabled = enabled
             submenu.addItem(row)
         }

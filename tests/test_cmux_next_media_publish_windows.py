@@ -52,9 +52,9 @@ class FakePrMedia:
     def tool_env(self):
         return {"PATH": "/usr/bin"}
 
-    def gif_argv(self, source, destination, fps, width):
+    def gif_passes(self, source, palette, destination, fps, width):
         self.gif_calls.append((source, destination, fps, width))
-        return ["ffmpeg", str(source), str(destination)]
+        return [["ffmpeg", str(source), str(palette)], ["ffmpeg", str(source), str(destination)]]
 
     def gif_attempts(self, widths, fps=None, source_rate=None):
         return publish.load_pr_media().gif_attempts(widths, fps, source_rate)
@@ -153,7 +153,7 @@ class MakeVideoTests(unittest.TestCase):
             mp4, gif = publish.make_video(Path(scratch), {"frames": [1, 2]}, Path(scratch), FakePrMedia(), run=run)
         self.assertIsNotNone(mp4)
         self.assertIsNotNone(gif)
-        self.assertEqual(envs, [{"PATH": "/usr/bin"}] * 2)
+        self.assertEqual(envs, [{"PATH": "/usr/bin"}] * 3)  # the mp4, then the gif's two passes
 
     def test_native_window_recording_keeps_its_real_timestamps(self):
         calls = []
@@ -304,11 +304,12 @@ class MakeVideoTests(unittest.TestCase):
             self.assertAlmostEqual(gif_duration, 2, delta=0.1)
 
     def test_palette_gif_command_uses_the_requested_fps_and_a_palette_pass(self):
-        command = publish.load_pr_media().gif_argv(Path("capture.mp4"), Path("tour.gif"), 50, 720)
-        self.assertIn("fps=50", command[command.index("-filter_complex") + 1])
-        graph = command[command.index("-filter_complex") + 1]
-        self.assertIn("palettegen", graph)
-        self.assertIn("paletteuse", graph)
+        palette, frames = publish.load_pr_media().gif_passes(Path("capture.mp4"), Path("p.png"), Path("tour.gif"),
+                                                              50, 720)
+        for command in (palette, frames):
+            self.assertIn("fps=50", command[command.index("-filter_complex") + 1])
+        self.assertIn("palettegen", palette[palette.index("-filter_complex") + 1])
+        self.assertIn("paletteuse", frames[frames.index("-filter_complex") + 1])
 
 
 if __name__ == "__main__":

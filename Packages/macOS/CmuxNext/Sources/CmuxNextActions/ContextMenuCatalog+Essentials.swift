@@ -114,6 +114,8 @@ nonisolated enum ContextMenuEssentials {
         .action("workspace.duplicate"), .action("moveWorkspaceToNewWindow"), .separator,
         .action("workspace.setIcon"), .action("editWorkspaceDescription"), .action("palette.workspaceStatus"),
         .action("markWorkspaceDone"), .separator,
+        // Dismiss Highlight shows only while the row rings (SidebarContextMenus, cx-epgo); #67066 had left it out.
+        .action("notifications.dismissHighlight"),
         .action("notifications.toggleWorkspaceMute"), .action("workspace.toggleKeepAwake"), .action("workspace.hibernate"), .separator,
         .action("reconnectWorkspace"), .separator,
         .action("palette.closeOtherWorkspaces"), .action("palette.closeWorkspacesBelow"),

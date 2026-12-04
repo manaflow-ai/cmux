@@ -143,6 +143,14 @@ public final class AgentPaneModel {
     @ObservationIgnored private var handoffSession: String?
     /// Shared web owns each compose's warm request; native only forwards it to Rust.
     @ObservationIgnored public var onCloudReservation: (@MainActor (AgentPaneCloudReservationRequest) async -> [String: Any])?
+    /// Called when the person picks or chooses a local folder on a composer with an active Cloud
+    /// reservation so the host can pre-warm that folder's projection cache and spare VM size.
+    @ObservationIgnored public var onCloudFolderChanged: (@MainActor (_ folder: String) -> Void)?
+    /// The local folder the person picked (`workspace.useFolder`) or chose (`workspace.chooseFolder`)
+    /// on this pane, if any.
+    public var composerFolder: String? { pickedFolder ?? chosenFolder }
+    /// Whether this pane currently holds an unsent Cloud compose reservation.
+    var hasActiveCloudReservation: Bool { cloudReservationComposeKey != nil && !cloudReservationSent }
     /// The one speculative Cloud lease this pane may own before its first chat. The page may
     /// retry the same compose key, but a second key must release the first one first.
     @ObservationIgnored private var cloudReservationComposeKey: String?
@@ -340,6 +348,10 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onTabRowToolMenuRequested: ((String, String?) -> Void)?
     /// Pops the app's Customizations menu at a point of the page (AgentPaneView); false when there is none.
     @ObservationIgnored public var onCustomizationsMenuRequested: ((CGPoint) -> Bool)?
+    /// Supplies host data for opening native New Tab omnibar menus (Extensions, Browser Profile, More).
+    @ObservationIgnored public var onNewTabToolbarMenu: (() -> AgentPaneNewTabToolbarMenuContext?)?
+    /// Maps a New Tab omnibar button's CSS rect into an AppKit anchor view (AgentPaneView).
+    @ObservationIgnored var onNewTabToolbarMenuRect: ((AgentPaneNewTabToolbarButton, CGRect) -> Bool)?
     /// Gets the composer's dictation requests (the pane's mic).
     @ObservationIgnored public var onDictation: ((AgentPaneDictationCommand) -> Void)?
     /// Takes back a long recording the pane's dictation gave the page, for chat `session`
@@ -681,8 +693,8 @@ public final class AgentPaneModel {
              .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .projectIcon, .completeFolder, .agentAvatar, .miniSubject, .chiefFace, .harnessSymbol, .attachmentSourceIcon, .environment(.list), .cloudMachine(.list), .cloudMachine(.freshList), .cloudMachine(.recoveryList), .cloudMachine(.prewarm),
              .sandboxState, .subagentShown, .dictationSources: break
         // The composer reports whether its harness takes audio on every mount (dictation.ts), and the
-        // header, project notice and New Tab project list read their state on mount: boot traffic too (HQ#5914).
-        case .dictation(.recordAudio), .tabState, .projectInstructions, .listProjects, .gitHub(.status), .gitHub(.repos): break
+        // header, project notice, git folder badge and New Tab project list read their state on mount: boot traffic too (HQ#5914).
+        case .dictation(.recordAudio), .tabState, .projectInstructions, .listProjects, .gitHub(.status), .gitHub(.repos), .git(.status), .githubRepository: break
         // Every page reads its tip records on mount (featureTipsModel.ts); counted as a touch, it
         // kept every subagent, side chat and sender open off the prewarmed page ("touched by
         // featureTips"), each one making a cold page instead.
@@ -1074,7 +1086,7 @@ public final class AgentPaneModel {
             } catch {
                 return AgentPaneReply.failure(code: "btw_failed", message: "Inline side question failed")
             }
-        case .paneAction, .moveToMachine, .diffTurn, .diffPatch, .preview, .setQuickActions, .tabState, .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .customizationsMenu, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .copyText, .sideChat, .subagentBack, .subagentPane, .subagentShown, .processTerminal, .chatTab, .offerOpen, .asksOpen, .asksAnswer, .newChatHere: return await respondToHeader(request)
+        case .paneAction, .moveToMachine, .diffTurn, .diffPatch, .preview, .setQuickActions, .tabState, .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .customizationsMenu, .newTabToolbarMenu, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .copyText, .sideChat, .subagentBack, .subagentPane, .subagentShown, .processTerminal, .chatTab, .offerOpen, .asksOpen, .asksAnswer, .newChatHere: return await respondToHeader(request)
         case .appAction(let id):
             // A row the page lists, never a person-only action (``AgentPaneOmnibar/Action/pageMayRun(_:)``): checked again here.
             guard AgentPaneOmnibar.Action.pageMayRun(id), let shown = newTab?.omnibar.actions.first(where: { $0.id == id }), let onAppAction else { return Self.unsupported("app.action") }

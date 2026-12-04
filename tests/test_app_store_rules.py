@@ -150,6 +150,20 @@ class BuiltApp(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("90683-purpose-string: uses SFSpeechRecognizer", result.stdout)
 
+    def test_a_release_app_without_voice_needs_no_voice_keys(self) -> None:
+        # I56: voice compiled out of Release, so neither key is there; WebRTC's playback session
+        # category is not the microphone API.
+        info = {k: v for k, v in CLEAN_INFO.items()
+                if k not in ("NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription", "UIBackgroundModes")}
+        result = check("--app", str(make_app(self.root, info=info, binary=b"_OBJC_CLASS_$_AVAudioPlayer _AVAudioSessionCategoryPlayAndRecord")))
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_a_record_permission_request_without_its_key_is_refused(self) -> None:
+        info = {k: v for k, v in CLEAN_INFO.items() if k != "NSMicrophoneUsageDescription"}
+        result = check("--app", str(make_app(self.root, info=info, binary=b"requestRecordPermissionWithCompletionHandler:")))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("uses requestRecordPermission but has no NSMicrophoneUsageDescription", result.stdout)
+
     def test_an_empty_purpose_string_is_refused(self) -> None:
         result = check("--app", str(make_app(self.root, info=CLEAN_INFO | {"NSMicrophoneUsageDescription": " "})))
         self.assertIn("NSMicrophoneUsageDescription is empty", result.stdout)
@@ -194,6 +208,58 @@ class Source(unittest.TestCase):
             root = make_source(Path(tmp), INTENTS % ("Fine.", ""), PROPS)
             (root / "cmux-next-ios/App/Transcriber.swift").write_text("import Speech\nlet r = SFSpeechRecognizer()\n")
             self.assertIn("uses SFSpeechRecognizer", check("--source", str(root)).stdout)
+
+    def test_voice_compiled_out_of_release_needs_no_voice_keys(self) -> None:
+        # I56: the recorder and the recognizer only in DEBUG code (DEV builds), and named in a
+        # comment, ask for no microphone or speech key in project.yml.
+        with tempfile.TemporaryDirectory() as tmp:
+            props = "NSLocalNetworkUsageDescription: Connect directly to your Mac on this network.\n"
+            root = make_source(Path(tmp), INTENTS % ("Fine.", ""), props)
+            (root / "cmux-next-ios/App/Voice.swift").write_text(
+                "// Release links no AVAudioRecorder.\n#if os(iOS) && DEBUG\nimport Speech\n"
+                "let r = SFSpeechRecognizer()\nlet a = try AVAudioRecorder(url: u, settings: [:])\n"
+                "#elseif CMUX_MOBILE_DEMO\nlet b = 1\n#else\nlet c = 2\n#endif\n")
+            result = check("--source", str(root))
+            self.assertNotIn("90683-purpose-string", result.stdout)
+            # The same code outside DEBUG still needs its keys.
+            (root / "cmux-next-ios/App/Voice.swift").write_text(
+                "#if os(iOS)\nlet r = SFSpeechRecognizer()\nlet ok = await AVAudioApplication.requestRecordPermission()\n#endif\n")
+            result = check("--source", str(root))
+            self.assertIn("uses SFSpeechRecognizer", result.stdout)
+            self.assertIn("uses AVAudioApplication", result.stdout)
+
+    def _private_framework_tree(self, swift: str, rel: str = "Packages/iOS/Kit/Sources/Kit/Art.swift") -> Path:
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, tmp, True)
+        make_source(tmp, INTENTS % ("It is transcribed on this device.", ""), PROPS)
+        (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp / rel).write_text(swift)
+        return tmp
+
+    def test_a_private_framework_path_in_a_shipped_package_is_refused(self) -> None:
+        # 2026-12-03, #73277: CmuxConversationUI named ChatKit's path again; 7 INTERNAL builds failed after merge.
+        tree = self._private_framework_tree('let p = "/System/Library/PrivateFrameworks/ChatKit.framework"\n')
+        result = check("--source", str(tree))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Art.swift:1: 2.5.1-private-framework", result.stdout + result.stderr)
+
+    def test_the_path_behind_the_non_production_guard_passes(self) -> None:
+        tree = self._private_framework_tree(
+            "#if !CMUX_MOBILE_PRODUCTION\n#if targetEnvironment(simulator)\nlet x = 1\n#endif\n"
+            'let p = "/System/Library/PrivateFrameworks/ChatKit.framework"\n#endif\n'
+            '// a comment may name /System/Library/PrivateFrameworks/ freely\n', "cmux-next-ios/App/Art.swift")
+        result = check("--source", str(tree))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_the_else_branch_of_the_guard_is_refused(self) -> None:
+        tree = self._private_framework_tree(
+            '#if !CMUX_MOBILE_PRODUCTION\nlet a = 1\n#else\nlet p = "/System/Library/PrivateFrameworks/X.framework"\n#endif\n')
+        self.assertEqual(check("--source", str(tree)).returncode, 1)
+
+    def test_tests_never_ship(self) -> None:
+        tree = self._private_framework_tree('let p = "/System/Library/PrivateFrameworks/X.framework"\n',
+                                            "Packages/iOS/Kit/Tests/KitTests/ArtTests.swift")
+        self.assertEqual(check("--source", str(tree)).returncode, 0)
 
     def test_this_checkout_passes(self) -> None:
         result = check("--source", str(ROOT))

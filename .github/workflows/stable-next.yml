@@ -20,14 +20,16 @@ name: cmux NEXT Stable
 # Not a gate: CmuxNext's unit suites. Stable gates on the behavior people use (the UI journey on the
 # signed app, crash classes, perf, soak), not on every unit test of the commit (Aziz 2026-11-03).
 #   smoke-27      UI tests of the signed stable app on an owned M4 Pro mini, macOS 27: fresh-home
-#                 launch, then a first session (terminal echo, split, Chromium and WebKit pages,
-#                 palette, Settings, sidebar, close, Home, quit), scripts/ci/stable_next_ui_journey.py
+#                 launch, then a first session (terminal echo, split, Chromium and WebKit pages, a
+#                 Markdown file and the diff viewer rendering content, palette, Settings, sidebar,
+#                 close, Home, quit), scripts/ci/stable_next_ui_journey.py
 #   smoke-26      the same UI tests on Blacksmith macOS 26 (the basic sanity on 26)
 #   soak          the build is still on the cmux NEXT feed, was never pulled, has no fail verdict,
 #                 and Sentry saw no new unhandled issue first seen in its release
 # Runners (no M6 mini; every owned macOS job also refuses an M6 chip at its first step):
-#   perf-budgets  attempt 1: glaeda-gui-std (owned M4 Pro, a fleet client) submits the exclusive
-#                 measurement; a re-run lands on Blacksmith, where cmux-ci is missing, and fails closed.
+#   perf-budgets  mac-gateway (the controller-reaching submitter, as every `cmux-ci run` caller) submits
+#                 the exclusive measurement; the measuring host is the step's labels' M4 Pro, never this runner,
+#                 so this runner's chip does not matter (mac-gui, which #61222 gave it, also takes M6 minis).
 #   smoke-27      attempt 1: glaeda-gui-std (the owned M4 Pro GUI pool with a console session that
 #                 cmux-next's own UI suites use); a re-run takes Blacksmith, where its macOS 27 check
 #                 fails it. ci-owned-pool-rescue does not watch this workflow (main lists it unrescued):
@@ -308,6 +310,12 @@ jobs:
           python3 -I tests/test_check_concurrency_generic_deinit.py
           python3 -I tests/test_check_concurrency_pipe_reads.py
           python3 -I tests/test_check_concurrency_caller_isolated.py
+          # The candidate commit can predate the app-open rule (cmux#73052), so run its tests only where they exist.
+          if [ -f tests/test_check_concurrency_app_opens.py ]; then
+            python3 -I tests/test_check_concurrency_app_opens.py
+          else
+            echo "tests/test_check_concurrency_app_opens.py: not in candidate $(git rev-parse --short HEAD); skipped"
+          fi
       - name: Unrecognized-selector rule (super calls)
         if: ${{ !cancelled() }}
         run: python3 -I scripts/cmux-next/check-objc-selectors.py
@@ -357,15 +365,16 @@ jobs:
   perf-budgets:
     needs: plan
     if: needs.plan.outputs.go == 'true'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && 'mac-gui' || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26) }}
+    # Only submits and waits: the measurement runs on the M4 Pro its cmux-ci labels pick (measure + macos-27
+    # + ram48 + cmux), never here. mac-gui (#61222) also takes M6 minis, which the old M6 refusal then failed
+    # (run 46870053777); a re-run's Blacksmith route had no cmux-ci and failed closed.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
     timeout-minutes: 600
     permissions: {}
     steps:
-      - name: This runner is not an M6 mini
+      - name: Name the submitting runner (the measuring host is the step's M4 Pro)
         run: |
-          chip="$(sysctl -n machdep.cpu.brand_string)"
-          echo "runner $RUNNER_NAME: $chip, macOS $(sw_vers -productVersion)"
-          case "$chip" in *M6*) echo "::error::stable-next never uses an M6 mini ($RUNNER_NAME)"; exit 1 ;; esac
+          echo "runner $RUNNER_NAME: $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion)"
       - name: Perf budgets gate (exclusive macOS 27 M4 Pro measure worker)
         env:
           COMMIT: ${{ needs.plan.outputs.commit }}
@@ -454,8 +463,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.go == 'true'
     # Publish runs sign with the release-next secrets; a dry run signs ad hoc with none.
+    # A publish takes the ephemeral macOS pool, never an owned Mac: it holds no whole-mini claim (keychain guard rule 7b).
     environment: ${{ github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'release-next' || '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'cmux-mac' || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && 'mac-gui' || 'cmux-mac' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && fromJSON(vars.RUNNER_POOLS).macos_26 || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && 'mac-gui' || 'cmux-mac' }}
     timeout-minutes: 180
     permissions:
       contents: read

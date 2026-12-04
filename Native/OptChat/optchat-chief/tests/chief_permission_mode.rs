@@ -93,13 +93,11 @@ fn an_unreadable_settings_file_caps_the_chief_at_manual() {
         engine::user_permission_mode_checked(Ok::<_, String>(None)),
         None
     );
-    let dir = home.path().join(".config/cmux");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("cmux-next.json"),
-        "{\"chief\": {\"permissionMode\": \"default\"",
-    )
-    .unwrap();
+    let file = cmux_config::location::config_path_from(|name| {
+        (name == "HOME").then(|| home.path().as_os_str().to_owned())
+    });
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "{\"chief\": {\"permissionMode\": \"default\"").unwrap();
     let read = document_checked(home.path());
     assert!(read.is_err(), "{read:?}");
     let user = engine::user_permission_mode_checked(read.as_ref().map(Option::as_ref));
@@ -113,11 +111,7 @@ fn an_unreadable_settings_file_caps_the_chief_at_manual() {
         engine::permission_mode_line_for(&EngineChoice::default(), user.as_deref())
             .starts_with("permission mode: default (Settings"),
     );
-    std::fs::write(
-        dir.join("cmux-next.json"),
-        "{\"chief\": {\"permissionMode\": \"auto\"}}",
-    )
-    .unwrap();
+    std::fs::write(&file, "{\"chief\": {\"permissionMode\": \"auto\"}}").unwrap();
     let read = document_checked(home.path()).unwrap();
     assert_eq!(
         engine::user_permission_mode(read.as_ref()).as_deref(),

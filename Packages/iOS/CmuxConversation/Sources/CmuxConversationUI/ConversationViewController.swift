@@ -123,7 +123,7 @@ public final class ConversationViewController: UIViewController {
     var pendingFlightRowIDs: Set<String> = []
     var composerBottomConstraint: NSLayoutConstraint?
     /// Shown until the newest page arrives (slow links can take seconds).
-    let initialSpinner = CmuxSpinnerView(side: 20)
+    let initialSpinner = CmuxSpinnerView(side: 20, role: .page)
     lazy var cameraDelegate: ConversationMediaDelegate = {
         let delegate = ConversationMediaDelegate()
         delegate.controller = self
@@ -823,11 +823,7 @@ public final class ConversationViewController: UIViewController {
         // Reduce Motion keeps this: it only ever rides the system keyboard's
         // own animation (remaining > 0), which Reduce Motion doesn't remove;
         // landing early would part the composer from the keyboard.
-        // Interruptible: without `.allowUserInteraction` UIKit drops every
-        // touch on the views this pass moves until the keyboard settles, so a
-        // tap on the field or the transcript inside the keyboard's animation
-        // did nothing (`MobileKeyboardDock.follow`, the terminal's dock).
-        UIView.animate(withDuration: remaining, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+        UIView.animate(withDuration: remaining, delay: 0, options: [.beginFromCurrentState]) {
             self.view.layoutIfNeeded()
         }
     }

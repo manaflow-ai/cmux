@@ -18,8 +18,9 @@ import os
 /// says so (``AppCopyGuide``). Delivery is
 /// LaunchServices' own once this copy is gone: the running copy gets the URLs and files and comes forward (a bare
 /// launch reopens it, as a Dock click does). If that copy quit in the meantime, LaunchServices starts that same
-/// bundle again, which takes the claim like any launch. An agent launch (`CMUX_NEXT_NO_ACTIVATE=1`) hands nothing
-/// on: any open would bring the person's copy forward.
+/// bundle again, which takes the claim like any launch. An agent launch (`CMUX_NEXT_NO_ACTIVATE=1`) and every DEV or
+/// staging copy hand nothing on: any open would bring the running copy forward, and an agent's `open -g -n` must
+/// never take the person's focus.
 ///
 /// Stop conditions: it exits ``settle`` after launch, the last open event and the last helper (so events AppKit
 /// delivers late still go), and at ``deadline`` once the URLs in hand have a helper, whatever arrives after. An
@@ -37,7 +38,8 @@ import os
     static func run(activates: Bool) -> Never {
         logger.notice("launch: another copy of this app runs; handing off and exiting before Chromium or the session start")
         guard activates else {
-            logger.notice("launch: an agent launch of a second copy hands nothing on (the running copy would come forward); exiting")
+            let owner = SingleInstanceGuard.current.lockURL.flatMap { SingleInstanceGuard.runningCopy(at: SingleInstanceGuard.ownerURL(lockURL: $0)) }
+            logger.notice("launch: a second copy of this build (pid \(owner.map { String($0.pid) } ?? "unknown", privacy: .public) holds its browser profile and session) exits with no window and activates nothing: a DEV or staging build, or an agent launch (CMUX_NEXT_NO_ACTIVATE=1); \(SingleInstanceGuard.allowKey, privacy: .public)=1 starts it beside that copy")
             exit(0)
         }
         // `run` never returns, so this timer lives until the exit.
@@ -100,9 +102,7 @@ import os
         starting = true
         let pid = getpid(), first = handedBefore == nil, closing = self.closing
         let bundleIdentifier = Bundle.main.bundleIdentifier, openedPath = Bundle.main.bundlePath
-        let ownerURL = bundleIdentifier
-            .flatMap { SingleInstanceGuard.lockURL(bundleIdentifier: $0) }
-            .map(SingleInstanceGuard.ownerURL(lockURL:))
+        let ownerURL = SingleInstanceGuard.current.lockURL.map(SingleInstanceGuard.ownerURL(lockURL:))
         // task-owner: the hand-off process; `helperEnded` settles, retries or exits after it.
         Task.detached(priority: .userInitiated) { [weak self] in
             let route = Self.route(owner: ownerURL.flatMap { SingleInstanceGuard.runningCopy(at: $0, selfPID: pid) },

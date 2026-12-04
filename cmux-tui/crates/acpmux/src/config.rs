@@ -1042,8 +1042,13 @@ pub fn derive_family(name: &str, profile: &HarnessProfile) -> String {
     if let Some(f) = &profile.family {
         return f.clone();
     }
+    program_agent(profile).map(str::to_owned).unwrap_or_else(|| name_agent(name))
+}
+
+/// The agent a profile's harness kind or argv basenames name, if any.
+fn program_agent(profile: &HarnessProfile) -> Option<&'static str> {
     if profile.kind == HarnessKind::ClaudeStdio {
-        return "claude".into();
+        return Some("claude");
     }
     let words: Vec<String> = profile
         .argv
@@ -1063,9 +1068,23 @@ pub fn derive_family(name: &str, profile: &HarnessProfile) -> String {
         ("claude", "claude"),
     ] {
         if words.iter().any(|w| w.contains(needle)) {
-            return family.into();
+            return Some(family);
         }
     }
+    None
+}
+
+/// The agent program a profile runs, whatever `family` it declares for itself (`claude-router`
+/// declares `claude-router` and runs Claude Code): its kind, else its argv basenames, else its
+/// family. Where a moved chat lands on another machine (`hub/transfer_in.rs`): that machine's
+/// profile for the same agent, under the owner's login there.
+pub fn base_agent(name: &str, profile: &HarnessProfile) -> String {
+    program_agent(profile).map(str::to_owned).unwrap_or_else(|| derive_family(name, profile))
+}
+
+/// The agent a harness name says by its first word (`claude-router` -> `claude`), for a machine
+/// that knows only the name.
+pub fn name_agent(name: &str) -> String {
     name.split(['-', '_', '.']).next().unwrap_or(name).to_lowercase()
 }
 
@@ -1943,23 +1962,8 @@ pub struct MachineWakeConfig {
     pub token: Option<String>,
 }
 
-/// `writeJournal` in config.json: off by default; new, and not yet a default anyone asked for.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct WriteJournalConfig {
-    #[serde(default)]
-    pub enabled: bool,
-    /// RFD 0144 piece 2: also answer the app's and phone's file tree, file and search reads of a
-    /// paused machine from its replica and journal, with no wake. Needs `enabled`; off by default.
-    #[serde(default)]
-    pub serve_paused_reads: bool,
-}
-
-impl WriteJournalConfig {
-    pub fn is_default(&self) -> bool {
-        self == &Self::default()
-    }
-}
+mod write_journal;
+pub use write_journal::WriteJournalConfig;
 
 /// `peerWake`: the wake command's argv; `Peer::wake` appends the peer's name.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -2126,7 +2130,9 @@ pub use nested_env::{
     scrub_nested_claude_env_for, scrub_nested_claude_env_process, scrub_nested_claude_env_tokio,
     scrub_nested_claude_env_tokio_for,
 };
-pub use nested_env::{is_caller_scoped_key, is_nested_claude_key};
+pub use nested_env::{
+    CHIEF_TOOL_SCOPE_ENV, daemon_start_scrub, is_caller_scoped_key, is_nested_claude_key,
+};
 mod launchers;
 pub use launchers::{is_subrouter_proxy, subrouter_route, verify_launchers, verify_launchers_with};
 pub(crate) use launchers::{user_program, which, which_in};

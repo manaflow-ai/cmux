@@ -69,7 +69,8 @@ import {
 import { INSTALL_COMMANDS } from "./harnesses/harnessRows";
 import { installProgress, plainInstallFailure } from "./harnesses/installRetry";
 import { postNative } from "./native";
-import { rememberPick } from "./lastPick";
+import { rememberPick, rememberHarnessPick, useLastModelLookup } from "./lastPick";
+import { chatStartPick, useChatStartPick } from "./chatStartPick";
 import {
   cloudPickerEntries,
   cloudServedEntries,
@@ -508,6 +509,7 @@ export function ComposerPickers({
   const onNewTab = useContext(OnNewTab);
   // The chip draws a pick at once; combo sequencing and recents follow what the agent reports (`confirmedModel`, set while a pick is unconfirmed).
   const shown = summary?.model;
+  const rememberedModelFor = useLastModelLookup();
   const current = summary?.confirmedModel ?? shown;
   const currentEffort = effort?.currentValue;
   const offersEffort = effort !== undefined;
@@ -562,7 +564,22 @@ export function ComposerPickers({
   // One model+effort pick: model first, then effort once the agent reports that model offering it (effect above); the same model only changes effort.
   // A pick in a chat on another machine names that machine's models: this one's new chats keep theirs. A Cloud machine's pick is the machine's (cloudAgentPick.ts), never this Mac's remembered pick.
   // Only a New Tab's pick is New Tab's (lastPick.ts): a started chat's pick is that chat's, which acpmux saves as the next chat's start (Leo 2026-11-27: "it should purely just be new tab"). A New Tab's chips and its pre-start chat name no session (newTabStart).
-  const remembers = !summary?.host && summary?.hostKind !== "cloud" && !onCloud && (onNewTab || !summary?.sessionId);
+  const picksHere = !summary?.host && summary?.hostKind !== "cloud" && !onCloud;
+  const remembers = picksHere && (onNewTab || !summary?.sessionId);
+  // Every pick on this Mac is its harness's own last choice (cmux#74125): a started chat's too, so
+  // leaving that harness and coming back opens on its route and model. Only a New Tab's pick also
+  // names the next New Tab's start (`remembers`).
+  const rememberChoice = (picked: { harness: string; model?: string }) => {
+    if (remembers) rememberPick(picked, folder ?? summary?.cwd);
+    else if (picksHere) rememberHarnessPick(picked);
+  };
+  // A split from this chat (Cmd+D, Cmd+Shift+D) starts its New Tab on this chat's agent, model and place
+  // (chatStartPick.ts); never this chat's remembered pick, so Cmd+N keeps the last pick.
+  useChatStartPick(
+    sessionId && !onNewTab && !startsChat && !switching && harness && current
+      ? chatStartPick({ harness, model: current, ...(currentEffort ? { effort: currentEffort } : {}) }, snapshot)
+      : undefined,
+  );
   // Before the chat has a session (a New Tab's deferred chat, a harness still starting) the switch
   // holds every pick and applies it before the first prompt (harnessSwitch.ts), so a combo's effort
   // and Fast go with it. An option with no row yet is held under its kind's id; the switch maps it
@@ -573,8 +590,7 @@ export function ComposerPickers({
   const pickHarness =
     switchHarness &&
     ((picked: string, pickedModel?: string, options?: Readonly<Record<string, string>>) => {
-      if (remembers)
-        rememberPick({ harness: picked, ...(pickedModel ? { model: pickedModel } : {}) }, folder ?? summary?.cwd);
+      rememberChoice({ harness: picked, ...(pickedModel ? { model: pickedModel } : {}) });
       switchHarness(picked, pickedModel, options);
     });
   // A started chat that can fork holds another harness's model pick as its next message's target
@@ -597,6 +613,7 @@ export function ComposerPickers({
     const canHoldSameHarness = picked.harness === harness && sessionDroppedModel(picked.model, summary?.configOptions);
     if (!forks || !sessionId || (!canHoldSameHarness && !forkTargets.some((target) => target.id === picked.harness)))
       return;
+    rememberChoice({ harness: picked.harness, ...(picked.model ? { model: picked.model } : {}) });
     holdFork({
       sessionId,
       harness: picked.harness,
@@ -636,7 +653,7 @@ export function ComposerPickers({
       if (presession && harness) setHeldPick({ harness, value });
       onEffort(effort?.id ?? HELD_EFFORT_ID, value);
     };
-    if (harness && remembers) rememberPick({ harness, model: pickedModel }, folder ?? summary?.cwd);
+    if (harness) rememberChoice({ harness, model: pickedModel });
     // This chat's own pick names its chip again while it has not reported a model (chatChipMemory.ts).
     if (harness && summary?.sessionId && !isDefaultChoice({ id: pickedModel }))
       rememberChatChips(summary.sessionId, { harness, model: pickedModel });
@@ -681,7 +698,7 @@ export function ComposerPickers({
         return;
       }
       crossing.current = { ...picked, from: summary?.sessionId };
-      if (remembers) rememberPick({ harness: picked.harness, model: picked.model }, folder ?? summary?.cwd);
+      rememberChoice({ harness: picked.harness, model: picked.model });
       // The chip's held level follows the pick to its harness: the combo's own, or none (an earlier
       // held level would name an effort this combo does not send).
       if (picked.effort) setHeldPick({ harness: picked.harness, value: picked.effort });
@@ -819,7 +836,15 @@ export function ComposerPickers({
   // its profile's, else its first listed, else the catalog's default.
   const startingId = (agent: string) => {
     const entry = pickerCatalog?.harnesses.find((candidate) => (candidate.acpmuxHarness ?? candidate.id) === agent);
-    const asked = defaultModel(agent, snapshot.catalog, harnessProfiles, folder ?? summary?.cwd, onNewTab);
+    const pickFolder = folder ?? summary?.cwd;
+    const asked = defaultModel(
+      agent,
+      snapshot.catalog,
+      harnessProfiles,
+      pickFolder,
+      onNewTab,
+      rememberedModelFor(agent, pickFolder) ?? null,
+    );
     const id = asked && !isDefaultChoice({ id: asked }) ? asked : entry?.defaultModel;
     return id && !isDefaultChoice({ id }) ? id : undefined;
   };
@@ -897,7 +922,14 @@ export function ComposerPickers({
     unreported && fresh
       ? (loadResolvedDefaults()[chipHarness] ??
         pickerCatalog?.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === chipHarness)?.defaultModel ??
-        defaultModel(chipHarness, snapshot.catalog))
+        defaultModel(
+          chipHarness,
+          snapshot.catalog,
+          undefined,
+          undefined,
+          false,
+          rememberedModelFor(chipHarness) ?? null,
+        ))
       : undefined;
   const resolvedId = unreported
     ? predictedId

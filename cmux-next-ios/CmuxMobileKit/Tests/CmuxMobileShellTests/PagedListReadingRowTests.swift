@@ -44,14 +44,14 @@ import UIKit
         var samples = 0
         var list: PagedListCollectionView { controller.collectionView }
 
-        init(cachesHeights: Bool = true) {
+        init(cachesHeights: Bool = true, direction: PagedListDirection = .down) {
             window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
             let root = UIViewController()
             window.rootViewController = root
             let holder = UIView(frame: CGRect(x: 0, y: 200, width: 402, height: 420))
             root.view.addSubview(holder)
             let grown = grown
-            controller = PagedListController(direction: .down, row: { RowView(row: $0, grown: grown) },
+            controller = PagedListController(direction: direction, row: { RowView(row: $0, grown: grown) },
                                              edgeView: { _, _ in AnyView(EmptyView()) })
             controller.animatesNewest = false
             controller.cachesHeights = cachesHeights
@@ -115,6 +115,12 @@ import UIKit
         func top(_ item: Int) -> CGFloat? {
             guard let attributes = list.layoutAttributesForItem(at: IndexPath(item: item, section: 0)) else { return nil }
             return list.convert(attributes.frame.origin, to: nil).y
+        }
+
+        /// The window y of row `item`'s bottom.
+        func bottom(_ item: Int) -> CGFloat? {
+            guard let attributes = list.layoutAttributesForItem(at: IndexPath(item: item, section: 0)) else { return nil }
+            return list.convert(CGPoint(x: 0, y: attributes.frame.maxY), to: nil).y
         }
 
         func height(_ item: Int) -> CGFloat? {
@@ -227,10 +233,11 @@ import UIKit
         #expect(abs(after - below) <= 0.5, "the row being read moved \(after - below) pt when the cut row grew")
     }
 
-    /// The same, with one layout pass between the scroll's end and the edit: the pass reads row 11, so
-    /// the update's anchor keeps it, but the place kept from before the pass still read row 10, and its
-    /// restore after the update's put row 10's top back and moved row 11 down by the growth. One update
-    /// keeps one row (stress run 46594251393: a landing moved the reader 203 pt; review of #71347, H0).
+    /// The same, with one layout pass between the scroll's end and the edit: the update's anchor and
+    /// the place kept before it read the same row, so the update keeps one row (stress run 46594251393:
+    /// a landing moved the reader 203 pt; review of #71347, H0). This guards the pair, not H0 alone:
+    /// the place now reads the row as the list is when it is taken (M4), so it agrees with the anchor,
+    /// and H0's drop of the older place after an update stays as a second guard (review r2, M1).
     @Test func anUpdateOnePassAfterAScrollEndsKeepsOneRow() throws {
         let host = Host()
         try host.endScroll(at: 10, inView: 6, step: 12)
@@ -276,6 +283,35 @@ import UIKit
         #expect(host.probe.readingID == AnyHashable(11), "the probe reads row \(String(describing: host.probe.readingID))")
         try host.endScroll(at: 10, inView: 0, step: 0)
         #expect(host.probe.readingID == AnyHashable(10), "the probe reads row \(String(describing: host.probe.readingID))")
+    }
+
+    /// An `.up` list (a chat) a fling carries to its newest end: the last layout pass read the first
+    /// row whose top is in view by its top, the fling's next step brings the list within the newest
+    /// end's 4 pt, and an update grows a row on screen before the next pass. The update keeps the
+    /// lowest row's bottom on the bottom edge, as Messages does, and the rows above make room. Starting
+    /// from the row the pass read kept the top row's bottom instead and dropped the newest row under
+    /// the composer by the growth (review r2 of #71347, M2).
+    @Test func anUpListThatReachesItsNewestEndBeforeAnUpdateKeepsItsLowestRow() throws {
+        let host = Host(direction: .up)
+        let newest = host.rows.count - 1
+        // Away from the newest end by a finger, and a pass there.
+        host.list.tracksInTests = true
+        defer { host.list.tracksInTests = false }
+        host.list.contentOffset.y -= 30
+        host.settle()
+        // The fling's next step: within the newest end's 4 pt, before the next pass.
+        host.list.contentOffset.y += 28
+        let bottomBefore = try #require(host.bottom(newest))
+        host.rows[newest - 3].height = 90
+        host.update()
+        // The finger stays down, so no pass after the update pins the newest row (`stayOnNewest`): the
+        // update's own restore is what is judged.
+        host.settle()
+        let bottomAfter = try #require(host.bottom(newest))
+        #expect(abs(bottomAfter - bottomBefore) <= 0.5,
+                "the newest row moved \(bottomAfter - bottomBefore) pt: the update kept another row's bottom")
+        let grown = try #require(host.height(newest - 3))
+        #expect(abs(grown - 90) < 0.5, "row \(newest - 3) measured \(grown) pt: the growth did not land")
     }
 }
 #endif

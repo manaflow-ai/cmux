@@ -2476,7 +2476,8 @@ class CmuxNextWiring(unittest.TestCase):
             # A skipped placement leaves the Mac jobs running (!cancelled()) and its empty output keeps the label.
             gate = jobs[name]["if"].replace("always() && ", "").replace("!cancelled() && ", "")
             # A pull request's Swift canary is pr-pipeline.yml's `mac` job (note-556): it runs here off the PR only.
-            self.assertEqual(evaluate(gate, self.context()), name != "swift-canary", name)
+            # #72420: a pull request no longer compiles the Mac Release on our machines; a feat-cmux-next push still does.
+            self.assertEqual(evaluate(gate, self.context()), name not in ("swift-canary", "release-compile"), name)
             # A PR with no placement output takes the static owned side fallback;
             # display/session labels are only considered for non-PR pushes.
             self.assertEqual(evaluate(runs_on, dict(self.context(), needs={})), SIDE)

@@ -56,7 +56,11 @@ import Testing
         let fences = FenceAsks()
         let hosting: CEFLayerHosting
 
-        init(withPage: Bool) {
+        /// `joinsFences`: the app's decision with no environment (off) unless a test passes the measured arm's. The
+        /// pre-commit deadlines are 0, the app's default, whatever `CMUX_CEF_*_RESIZE_SYNC_MS` the test run has.
+        /// `makesPorts`: false counts each fence ask and makes no fence, so no real fence or its wall-clock deadline
+        /// outlives the test (the process-wide `CEFHostView.trackerStats` other suites read).
+        init(withPage: Bool, joinsFences: Bool = CEFLayerHosting.resizeFenceOn(in: [:]), makesPorts: Bool = true) {
             window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 800, height: 340),
                               styleMask: .borderless, backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
@@ -67,13 +71,16 @@ import Testing
             let counted = fences
             let resizeFences = CEFResizeFences(makePort: { layer in
                 counted.asks += 1
+                guard makesPorts else { return nil }
                 let port = CEFResizeFence.createFencePort(layer: layer)
                 if port != nil { counted.ports += 1 }
                 return port
             })
             hosting = CEFLayerHosting(isEnabled: { withPage }, schedule: { $0() },
                                       makePage: { CEFHostedPageView(frame: $0, makeLayerHost: { _ in CALayer() }) },
-                                      refreshIntervals: { [1.0 / 60] }, resizeFences: resizeFences)
+                                      liveResizeDeadlineMs: { 0 }, dragResizeDeadlineMs: { 0 },
+                                      refreshIntervals: { [1.0 / 60] }, resizeFences: resizeFences,
+                                      joinsFences: joinsFences)
             hosting.view = host
             hosting.pageWindowCreated(browser: 3, fork: page.fork)
             // Ordered in (never key or main: no focus moves) so the window has a render server context.
@@ -144,7 +151,9 @@ import Testing
 
     /// A pane commit (a zoom, a split) over a page whose fork can take a fence opens none on the window: the page asks
     /// to join only when it may (`CEFTabContentView.commitWillResize`: `paneCommitWillResize(... && joinsResizeFence)`),
-    /// and it may not by default. That the commit itself waits for no page is `CEFDeferredTabShowTests+NeverWaits`.
+    /// and it may not by default (the rig's default is the app's decision with no environment,
+    /// ``theResizeFenceIsOffByDefault()``). That the commit itself waits for no page is
+    /// `CEFDeferredTabShowTests+NeverWaits`.
     @Test func aPaneCommitOverAStalledPageAsksItToHoldNothing() {
         let stalled = Rig(withPage: true)
         defer { stalled.window.close() }
@@ -156,5 +165,33 @@ import Testing
         _ = stalled.step(1)
         #expect(stalled.asks == 0, "a pane commit asked for a resize fence \(stalled.asks) times")
         #expect(stalled.page.fencesTaken == 0)
+    }
+
+    /// The fence is off unless the measured arm turns it on: with no `CMUX_CEF_RESIZE_FENCE` (the default), or any
+    /// value but `1`, no resize joins one. The app reads this decision once, from its own environment
+    /// (``CEFLayerHosting/resizeFenceAllowed``), so the default is checked here whatever the test run's environment.
+    @Test func theResizeFenceIsOffByDefault() {
+        let arm = ["CMUX_CEF_RESIZE_FENCE": "1"]
+        #expect(!CEFLayerHosting.resizeFenceOn(in: [:]), "with no environment the resize fence is on")
+        #expect(!CEFLayerHosting.resizeFenceOn(in: ["CMUX_CEF_RESIZE_FENCE": "0"]))
+        #expect(!CEFLayerHosting.resizeFenceOn(in: ["CMUX_CEF_RESIZE_FENCE": "true"]))
+        #expect(CEFLayerHosting.resizeFenceOn(in: arm), "the measured arm no longer turns it on")
+        // What the app reads at launch is this decision on its own environment.
+        #expect(CEFLayerHosting.resizeFenceAllowed
+                == CEFLayerHosting.resizeFenceOn(in: ProcessInfo.processInfo.environment))
+    }
+
+    /// The rig sees a fence when there is one: the same pane commit over the same stalled page, in the measured arm,
+    /// asks the window for a fence. So the default's zero asks above are the fence being off, not a rig that cannot
+    /// see one. It counts the ask and makes no fence (`makesPorts: false`): a real one, never reported by the stalled
+    /// page, would expire after the test and count in the process-wide tracker stats.
+    @Test func aPaneCommitAsksForAFenceOnlyInTheMeasuredArm() {
+        let arm = ["CMUX_CEF_RESIZE_FENCE": "1"]
+        let measured = Rig(withPage: true, joinsFences: CEFLayerHosting.resizeFenceOn(in: arm), makesPorts: false)
+        defer { measured.window.close() }
+        #expect(measured.hosting.joinsResizeFence, "SETUP: the measured arm's page cannot join a fence")
+        measured.hosting.paneCommitWillResize(measured.hosting.joinsResizeFence)
+        _ = measured.step(0)
+        #expect(measured.asks >= 1, "the measured arm's pane commit asked for no fence: the rig cannot see one")
     }
 }

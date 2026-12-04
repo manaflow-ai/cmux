@@ -514,6 +514,7 @@ impl Brain {
         self.phase = Phase::Running;
         self.stop_wanted = false;
         self.length_refused = false;
+        self.length_refused_send = None;
         self.turn_spawned.clear();
         self.turn_said = false;
         self.tool_stopped = false;
@@ -1593,10 +1594,23 @@ impl Brain {
             return;
         }
         self.cuts = 0;
+        // A send the length gate refused and the turn never sent again
+        // (it stopped, or a new message cut it short) posts now, as is.
+        self.post_refused_send();
         // A wake run its cost limit stopped ends like a Chief stop: nothing
         // more posts, no failure (memory.rs `end_wake_run` notes it).
         if outcome.budget_stopped.is_some() {
             self.tool_stopped = true;
+            outcome.error = None;
+        }
+        // The Chief ended its own turn (`stop`, `sleep`, `nothing`, `ask`):
+        // the cancel that ended it was its own, so it is no failure. Without
+        // this a wake run that ended with `sleep` was recorded as failed,
+        // "the turn stopped early (cancelled)" (2026-12-02, turn 57418).
+        // A turn stopped for asking again for what it was denied ends the
+        // same way (it says so in its own line).
+        let by_chief = self.tool_stopped || self.denial_stopped.is_some();
+        if by_chief && crate::fold::is_cancelled(outcome.error.as_deref()) {
             outcome.error = None;
         }
         let ran_before = std::mem::take(&mut self.cut_ran);

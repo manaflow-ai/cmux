@@ -512,6 +512,15 @@ def ptys_in_use():
     return len([name for name in os.listdir("/dev") if name.startswith("ttys") and name[4:].isdigit()])
 
 
+def uptime():
+    """Seconds on the app's input clock: CLOCK_UPTIME_RAW (mach_absolute_time,
+    the clock of NSEvent timestamps and the typing probe) on macOS. Linux has
+    no CLOCK_UPTIME_RAW and no app: there (the storm worker's tests against a
+    fake daemon) it is CLOCK_MONOTONIC, which also stops while the host
+    sleeps. Both ends of a storm window read this one function."""
+    return time.clock_gettime(getattr(time, "CLOCK_UPTIME_RAW", time.CLOCK_MONOTONIC))
+
+
 def summarize(samples):
     by_category = {}
     for category, _, latency, outcome in samples:

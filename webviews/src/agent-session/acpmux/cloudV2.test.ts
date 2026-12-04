@@ -166,15 +166,15 @@ test("the pane puts Cloud v2 in front of its Cloud start and reserves no machine
 });
 
 test("on: a start that picked no mode goes in the mode the Mode chip showed, never this Mac's start mode", async () => {
-  // The bug: the chip read Auto (Cloud's start mode for Claude Code), the send carried no mode, and this
-  // computer's acpmux started the bridge's chat in its highest mode (`session/set_mode bypassPermissions`).
+  // The start names the mode the chip reads (harnessModes.ts `cloudStartMode`), so the two cannot differ. Since
+  // cmux#73194 Cloud's start mode for Claude Code is Bypass permissions (before: Auto), and v2 follows it.
   const v2 = port();
   const start = cloudV2Start(host().start, v2.value);
   await start({ task: "a", cwd: "/Users/me/paint", harness: "claude", model: "claude-opus-5-5" });
   await start({ task: "b", cwd: "/Users/me/paint", harness: "codex" });
   await start({ task: "c", cwd: "/Users/me/paint", harness: "claude", mode: "default" });
-  expect(v2.opened.map((call) => call[2].mode)).toEqual(["auto", "agent-full-access", "default"]);
-  expect(cloudV2StartMode("claude/default")).toBe("auto");
+  expect(v2.opened.map((call) => call[2].mode)).toEqual(["bypassPermissions", "agent-full-access", "default"]);
+  expect(cloudV2StartMode("claude/default")).toBe("bypassPermissions");
   // An agent the page has no menu for, or no agent: the machine decides.
   expect(cloudV2StartMode(undefined)).toBeUndefined();
   expect(cloudV2StartMode("opus")).toBeUndefined();
