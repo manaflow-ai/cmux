@@ -388,6 +388,11 @@ final class RemoteTmuxControlConnection {
             return false
         }
         if sawUnansweredCredentialPrompt { return true }
+        // A prompt whose stderr check is still pending is undecided: the refusal ssh wrote first may
+        // not have been read yet. Callers ask right before they discard the connection, and the view
+        // publishes the answer to the host, so answering from the tail here would publish a sign-in
+        // for an attempt the master refused. A check cut short by a teardown stays undecided.
+        guard credentialPromptCheck == nil else { return false }
         // The tail is not in the buffer yet: a prompt is written without a newline, which is what makes
         // it a prompt, so it lives only in the parser until one arrives.
         return RemoteTmuxSSHTransport.indicatesUnansweredCredentialPrompt(parser.unterminatedTail)
