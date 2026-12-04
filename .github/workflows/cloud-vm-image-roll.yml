@@ -315,6 +315,7 @@ jobs:
     outputs:
       result: ${{ steps.push.outputs.result }}
       sha: ${{ steps.push.outputs.sha }}
+      pr: ${{ steps.push.outputs.pr }}
       image: ${{ steps.message.outputs.image }}
     steps:
       # A persistent pool VM keeps the last job's checkout as a git cache. One left sparse (patterns, skip-worktree
@@ -411,6 +412,20 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
+      # When a ruleset refuses the direct push (feat-cmux-next's 28526612 requires a reviewed pull request, run
+      # 47233891789), image-roll-push.sh keeps the roll commit in one pull request (propose_roll) with this token.
+      # Its own mint, so an installation without pull-requests access leaves the push token and the push as they were.
+      - name: Mint the roll proposal token (a refused push waits in a pull request)
+        id: pr-token
+        if: needs.plan.outputs.dry_run != 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
+          private-key: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-pull-requests: write
       - name: Mint the cmux-platform push token
         id: platform-token
         if: vars.CMUX_VM_DEPLOY_ENABLED != '1'
@@ -458,6 +473,7 @@ jobs:
         id: push
         env:
           TOKEN: ${{ steps.push-token.outputs.token }}
+          PR_TOKEN: ${{ steps.pr-token.outputs.token }}
           PLATFORM_TOKEN: ${{ steps.platform-token.outputs.token }}
           PLATFORM_CHECKOUT: ${{ vars.CMUX_VM_DEPLOY_ENABLED != '1' && format('{0}/cmux-platform', github.workspace) || '' }}
           PIN: ${{ needs.plan.outputs.pin }}
@@ -792,6 +808,7 @@ jobs:
           PROMOTE: ${{ needs.promote.result }}
           RESULT: ${{ needs.promote.outputs.result }}
           SHA: ${{ needs.promote.outputs.sha }}
+          PR_URL: ${{ needs.promote.outputs.pr }}
           IMAGE: ${{ needs.promote.outputs.image }}
           REVISION: ${{ needs.bake.outputs.revision }}
           LIVE_FAILING: ${{ needs.bake.outputs.live_failing }}
@@ -832,6 +849,8 @@ jobs:
           esac
           what="the gate (bake, 5-clone smoke, agent tools probe or its picker harness ensure) failed; production stays on its image"
           [ "$gate" = passed ] && what="the gate passed but the promotion commit did not land; production stays on its image"
+          # Still red: production did not roll. The commit waits in its pull request for the review the ruleset asks for.
+          [ "$outcome" = pr-opened ] && what="the gate passed; feat-cmux-next's ruleset refused the direct push, so the roll commit waits in ${PR_URL:-its pull request} for the review it requires; production stays on its image until it merges"
           echo "::error title=Cloud VM image roll::${what}"
           body="Cloud VM image roll ${GITHUB_RUN_ID}: ${what}. $(jq -r .reason <<< "$PLAN"). ${RUN_URL}"
           issue="$(gh issue list --repo "$GITHUB_REPOSITORY" --label cloud-image-roll --state open --limit 1 --json number --jq '.[0].number // empty' || true)"

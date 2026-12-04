@@ -812,6 +812,56 @@ describe("auto-roll scripts", () => {
       expect(out.stdout).not.toContain("moved under the push");
     }), 60_000);
 
+  test("with PR_TOKEN, a ruleset refusal keeps the roll commit in one pull request and reports pr-opened", () =>
+    withDir(async (dir) => {
+      const src = path.join(dir, "src");
+      for (const file of ["images/cmux-vm/auto-roll.ts", "images/cmux-vm/auto-roll.json", "images/cmux-vm/fallback-image.json", "images/cmux-vm/inputs.lock.json", "images/cmux-vm/image-roll-push.sh", "workers/cmux-vm/wrangler.jsonc"]) {
+        mkdirSync(path.dirname(path.join(src, file)), { recursive: true });
+        copyFileSync(path.join(repoRoot, file), path.join(src, file));
+      }
+      await git(dir, "init", "-q", "--bare", "remote.git");
+      await git(dir, "init", "-q", "-b", "feat-cmux-next", src);
+      await git(src, "add", ".");
+      await git(src, "commit", "-q", "-m", "base");
+      await git(src, "remote", "add", "origin", path.join(dir, "remote.git"));
+      await git(src, "push", "-q", "origin", "feat-cmux-next");
+      // GitHub's refusal (ruleset 28526612, run 47233891789) for feat-cmux-next only; other branches take a push.
+      const hook = path.join(dir, "remote.git", "hooks", "pre-receive");
+      writeFileSync(hook, "#!/bin/sh\nwhile read old new ref; do\n  if [ \"$ref\" = refs/heads/feat-cmux-next ]; then\n    echo 'error: GH013: Repository rule violations found for refs/heads/feat-cmux-next.' >&2\n    echo '- Changes must be made through a pull request.' >&2\n    exit 1\n  fi\ndone\n", { mode: 0o755 });
+      // A gh stand-in: no open pull request yet; create answers its URL and logs its arguments.
+      const bin = path.join(dir, "bin");
+      mkdirSync(bin);
+      const ghLog = path.join(dir, "gh.log");
+      writeFileSync(path.join(bin, "gh"), `#!/bin/sh\necho "$GH_TOKEN $*" >> '${ghLog}'\ncase "$1 $2" in\n  "pr list") exit 0 ;;\n  "pr create") echo https://github.com/manaflow-ai/cmux/pull/4242 ;;\nesac\n`, { mode: 0o755 });
+      const lock = readFileSync(path.join(src, "images/cmux-vm/inputs.lock.json"));
+      const temp = path.join(dir, "runner-temp");
+      mkdirSync(temp);
+      writeFileSync(path.join(temp, "candidate.json"), JSON.stringify({ ...candidate, lock_sha256: createHash("sha256").update(lock).digest("hex") }));
+      writeFileSync(path.join(temp, "message.txt"), "cmux-vm: image roll test\n");
+      const out = await runChild(
+        "bash",
+        ["images/cmux-vm/image-roll-push.sh", "roll", "--candidate", path.join(temp, "candidate.json"), "--revision", "ci-4242-2", "--run", "4242",
+          "--attempt", "2", "--message-file", path.join(temp, "message.txt")],
+        { cwd: src, env: { ...gitEnv, PATH: `${bin}:${process.env.PATH}`, TOKEN: "test", PR_TOKEN: "pr-test", RUNNER_TEMP: temp, GITHUB_OUTPUT: path.join(temp, "output"), GITHUB_REPOSITORY: "manaflow-ai/cmux" } },
+      );
+      expect(out.status).toBe(0);
+      expect(out.stdout.trim().split("\n").at(-1)).toBe("pr-opened #4242 https://github.com/manaflow-ai/cmux/pull/4242");
+      expect(out.stdout).not.toContain("moved under the push");
+      const output = readFileSync(path.join(temp, "output"), "utf8");
+      expect(output).toContain("result=pr-opened");
+      expect(output).toContain("pr=https://github.com/manaflow-ai/cmux/pull/4242");
+      const sha = /^sha=(.+)$/m.exec(output)?.[1];
+      expect(sha).toMatch(/^[0-9a-f]{40}$/);
+      // The base is untouched; the roll commit sits on the proposal branch, one commit on top of it.
+      const remote = path.join(dir, "remote.git");
+      expect((await git(remote, "rev-parse", "refs/heads/image-roll/promote")).stdout.trim()).toBe(sha);
+      expect((await git(remote, "rev-parse", "refs/heads/image-roll/promote^")).stdout.trim()).toBe((await git(remote, "rev-parse", "refs/heads/feat-cmux-next")).stdout.trim());
+      const calls = readFileSync(ghLog, "utf8");
+      expect(calls).toContain("pr-test pr create --repo manaflow-ai/cmux --base feat-cmux-next --head image-roll/promote");
+      expect(calls).toContain("--label image-roll");
+      expect(calls).not.toMatch(/pr (review|merge)/);
+    }), 60_000);
+
   test("platform mode pushes Wrangler first and leaves cmux with a lock-only commit", () =>
     withDir(async (dir) => {
       const src = path.join(dir, "src");
