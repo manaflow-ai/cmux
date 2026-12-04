@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use cmux_agent_pane_policy::build_identity::{BuildIdentity, BuildKind, tag_slug};
 
-use super::plan::PROFILE;
+use super::plan::{CODEX_NAMES, PROFILE};
 
 /// acpmux's limit for a socket path under its home (`acpmux::config::socket_path`).
 const SOCKET_PATH_MAX: usize = 96;
@@ -86,47 +86,62 @@ impl Target {
 
     /// The harness profile file: the build's own harness folder (`config::profiles::build_harness_dir`).
     pub fn profile_file(&self) -> PathBuf {
-        self.acpmux_home.join("harnesses").join(format!("{PROFILE}.toml"))
+        self.profile_file_for(PROFILE)
+    }
+
+    /// The profile file of the harness `id` in the build's own folder.
+    pub fn profile_file_for(&self, id: &str) -> PathBuf {
+        self.acpmux_home.join("harnesses").join(format!("{id}.toml"))
     }
 
     /// Where a `codex` profile the build already had waits while the mock takes its place (not
     /// a `.toml`, so acpmux does not load it).
     pub fn set_aside_file(&self) -> PathBuf {
-        self.profile_file().with_extension("toml.before-stress-mock")
+        self.set_aside_file_for(PROFILE)
     }
 
-    /// Writes the mock's `codex` profile, first setting aside one the build had; its path.
+    fn set_aside_file_for(&self, id: &str) -> PathBuf {
+        self.profile_file_for(id).with_extension("toml.before-stress-mock")
+    }
+
+    /// Writes the mock's profile under every name of Codex ([`CODEX_NAMES`]), first setting aside
+    /// one the build had; the `codex` one's path.
     pub fn write_profile(
         &self,
         mock: &Path,
         speed: f64,
         approval_timeout: u64,
     ) -> Result<PathBuf, String> {
-        let path = self.profile_file();
-        let text = profile_toml(mock, speed, approval_timeout, &self.projects());
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        for id in CODEX_NAMES {
+            let path = self.profile_file_for(id);
+            let text = profile_toml_as(id, mock, speed, approval_timeout, &self.projects());
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            }
+            let aside = self.set_aside_file_for(id);
+            if let Ok(old) = std::fs::read_to_string(&path)
+                && !is_ours(&old)
+                && !aside.exists()
+            {
+                std::fs::rename(&path, &aside).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+            std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
         }
-        if let Ok(old) = std::fs::read_to_string(&path)
-            && !is_ours(&old)
-            && !self.set_aside_file().exists()
-        {
-            std::fs::rename(&path, self.set_aside_file())
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-        }
-        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(path)
+        Ok(self.profile_file())
     }
 
-    /// Removes the mock's profile and puts back the one set aside: the build's Codex is its own again.
+    /// Removes the mock's profiles and puts back the ones set aside: the build's Codex is its own
+    /// again.
     pub fn restore_profile(&self) -> Result<(), String> {
-        let path = self.profile_file();
-        if std::fs::read_to_string(&path).is_ok_and(|t| is_ours(&t)) {
-            std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        }
-        if self.set_aside_file().exists() && !path.exists() {
-            std::fs::rename(self.set_aside_file(), &path)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
+        for id in CODEX_NAMES {
+            let path = self.profile_file_for(id);
+            if std::fs::read_to_string(&path).is_ok_and(|t| is_ours(&t)) {
+                std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+            let aside = self.set_aside_file_for(id);
+            if aside.exists() && !path.exists() {
+                std::fs::rename(&aside, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
         }
         Ok(())
     }
@@ -167,10 +182,21 @@ pub(super) fn profile_toml(
     approval_timeout: u64,
     scratch: &Path,
 ) -> String {
+    profile_toml_as(PROFILE, mock, speed, approval_timeout, scratch)
+}
+
+/// [`profile_toml`] for the harness `id`, one of [`CODEX_NAMES`].
+pub(super) fn profile_toml_as(
+    id: &str,
+    mock: &Path,
+    speed: f64,
+    approval_timeout: u64,
+    scratch: &Path,
+) -> String {
     format!(
         "{MARKER}: cmux-mock-codex in place of Codex (no model, no network, no account); \
          `cmux dev stress-mock clear` removes it.\n\
-         id = \"{PROFILE}\"\n\
+         id = {}\n\
          description = \"Codex through codex app-server, in process\"\n\
          command = {}\n\
          args = [\"app-server\"]\n\
@@ -180,6 +206,7 @@ pub(super) fn profile_toml(
          CMUX_MOCK_CODEX_SPEED = \"{speed}\"\n\
          CMUX_MOCK_CODEX_APPROVAL_TIMEOUT_S = \"{approval_timeout}\"\n\
          CMUX_MOCK_CODEX_SCRATCH = {}\n",
+        quoted(id),
         quoted(&mock.to_string_lossy()),
         quoted(&mock.to_string_lossy()),
         quoted(&scratch.to_string_lossy()),

@@ -10,6 +10,12 @@ use serde::{Deserialize, Serialize};
 /// Codex (the build's `harnesses/codex.toml` takes the place of the found Codex until `clear`).
 pub(super) const PROFILE: &str = "codex";
 
+/// Every name acpmux gives the person's Codex (`config/discover.rs`): `codex`, and `codex-app-server`
+/// and `codex-acp` beside it. The mock takes them all: a model list or a chat under another of them
+/// ran the real Codex (2026-12-04 04:42Z, the DEV daemon's live model list as `codex-app-server` and
+/// `codex-acp`).
+pub(super) const CODEX_NAMES: [&str; 3] = [PROFILE, "codex-app-server", "codex-acp"];
+
 /// The sidebar groups mock workspaces go in, in order. Every `UNGROUPED_EVERY`th workspace goes in
 /// none, so the phone's list has grouped and loose rows.
 const GROUPS: [&str; 12] = [

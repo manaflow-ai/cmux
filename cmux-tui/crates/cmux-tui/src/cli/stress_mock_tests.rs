@@ -204,7 +204,75 @@ fn seeding_sets_the_builds_own_codex_aside_and_clear_puts_it_back() {
     t.write_profile(mock, 1.0, 120).expect("seed");
     t.restore_profile().expect("clear");
     assert!(!path.exists());
+    // Every other name of Codex the seed took is gone after clear too.
+    for id in plan::CODEX_NAMES {
+        assert!(!t.profile_file_for(id).exists(), "{id}");
+    }
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// 2026-12-04 04:42Z: with only `codex` replaced, the DEV daemon's live model list ran the
+/// person's real Codex as `codex-app-server` and `codex-acp`, the names acpmux discovery gives it
+/// beside `codex`. Every harness discovery makes of an installed Codex (or its ACP adapter) must be
+/// one the seed replaces, and acpmux must load each replacement as the mock under that name.
+#[test]
+fn the_seed_replaces_every_name_acpmux_gives_codex() {
+    let installed = |bin: &str| Some(format!("/usr/local/bin/{bin}"));
+    let found = acpmux::config::discover_harnesses_from(None, &installed);
+    let codex: Vec<&String> = found
+        .iter()
+        .filter(|(_, p)| {
+            p.argv
+                .first()
+                .and_then(|a| Path::new(a).file_name())
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("codex"))
+        })
+        .map(|(name, _)| name)
+        .collect();
+    assert!(codex.iter().any(|n| *n == "codex"), "{codex:?}");
+    for name in &codex {
+        assert!(
+            plan::CODEX_NAMES.contains(&name.as_str()),
+            "{name} runs Codex and the seed leaves it"
+        );
+    }
+
+    let home = std::env::temp_dir().join(format!("stress-mock-names-{}", std::process::id()));
+    let t = Target::of_tag("ios-next", &home).expect("a DEV tag");
+    let mock = Path::new("/opt/bin/cmux-mock-codex");
+    t.write_profile(mock, 1.0, 120).expect("seed's profiles");
+    let loaded = acpmux::config::profiles::load(&acpmux::config::profiles::ProfileSources {
+        user_dir: t.profile_file().parent().map(Path::to_path_buf),
+        ..Default::default()
+    });
+    for id in plan::CODEX_NAMES {
+        let (profile, _) = loaded.profiles.get(id).unwrap_or_else(|| panic!("{id} loads"));
+        assert_eq!(profile.argv, [mock.to_string_lossy().as_ref(), "app-server"], "{id}");
+        assert_eq!(
+            profile.env.get("CODEX_PATH").map(String::as_str),
+            Some("/opt/bin/cmux-mock-codex")
+        );
+    }
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn the_seed_names_a_codex_harness_that_still_runs_another_program() {
+    let mock = Path::new("/opt/bin/cmux-mock-codex");
+    let list = serde_json::json!({"harnesses": {
+        "codex": {"argv": ["/opt/bin/cmux-mock-codex", "app-server"], "family": "codex"},
+        "codex-acp": {"argv": ["/opt/bin/cmux-mock-codex", "app-server"], "family": "codex"},
+        "codex-sr": {"argv": ["/Users/p/.local/bin/codex", "app-server"], "family": "codex"},
+        "my-codex": {"argv": ["/opt/wrap", "x"], "family": "codex"},
+        "claude": {"argv": ["/Users/p/.local/bin/claude"], "family": "claude"},
+    }});
+    assert_eq!(
+        not_the_mock(&list, mock),
+        ["codex-sr (/Users/p/.local/bin/codex)", "my-codex (/opt/wrap)"]
+    );
+    assert!(not_the_mock(&serde_json::json!({}), mock).is_empty());
 }
 
 #[test]
