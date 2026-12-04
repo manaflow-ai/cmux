@@ -17,8 +17,15 @@ import Testing
         let target: GlassMenuActionTarget
 
         func close() {
-            glass.close()
+            glass.closeWithoutFade()
             window.closeAfterTest()
+        }
+
+        /// A release on a row starts the system menu's blink (``MenuDismissMotion``); this ends it as its
+        /// timer would, so the chain closes and the row runs.
+        func endBlink() {
+            #expect(glass.isBlinking, "a release on a row did not start the blink")
+            glass.finishBlinkNow()
         }
 
         /// The screen centre of row `index` of the root menu, or of its open submenu.
@@ -87,6 +94,7 @@ import Testing
         let settings = try fixture.center(of: 0)
         try fixture.press(.leftMouseDragged, at: settings)
         try fixture.press(.leftMouseUp, at: settings)
+        fixture.endBlink()
         #expect(!fixture.glass.isShown)
         Self.runLoopTurn()
         #expect(fixture.target.ran == ["Settings…"])
@@ -101,6 +109,7 @@ import Testing
         let inspect = try fixture.center(of: 0, inSubmenu: true)
         try fixture.press(.leftMouseDragged, at: inspect)
         try fixture.press(.leftMouseUp, at: inspect)
+        fixture.endBlink()
         #expect(!fixture.glass.isShown)
         Self.runLoopTurn()
         #expect(fixture.target.ran == ["Inspect Element"])

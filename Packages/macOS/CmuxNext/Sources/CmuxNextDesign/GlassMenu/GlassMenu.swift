@@ -42,6 +42,9 @@ public final class GlassMenu {
     private var blinking = false
     /// The row blinking: its item, the menu it is in and its index (root only).
     private var blinkPick: (item: NSMenuItem, menu: GlassMenu, index: Int)?
+    /// Every submenu's popup this chain opened, held weakly (root only): ``closeWithoutFade()`` reaches one
+    /// still fading after its menu let it go.
+    private let submenuHosts = NSHashTable<NativePopupHost>.weakObjects()
     /// The blink's two steps (root only).
     private lazy var blinkTimer = DemandTimer(owner: "glassMenu.blink")
     /// The menu holds itself while it is open (its owner may keep no reference); closing lets go.
@@ -125,6 +128,25 @@ public final class GlassMenu {
 
     /// Closes the menu and its submenus without running a row.
     public func close() { root.finish(runs: nil) }
+
+    /// Whether a picked row is blinking before the chain closes (tests).
+    var isBlinking: Bool { root.blinking }
+
+    /// Ends a running blink now, as its timer would: the chain closes and the row runs (tests).
+    func finishBlinkNow() {
+        let root = root
+        guard root.blinking else { return }
+        root.blinkTimer.cancel()
+        root.endBlink()
+    }
+
+    /// Takes the chain's panels down at once, a fade under way too (tests: no panel outlives its test).
+    func closeWithoutFade() {
+        let root = root
+        if !root.closed { root.finish(runs: nil, animated: false) }
+        root.host.hide(animated: false)
+        root.submenuHosts.allObjects.forEach { $0.hide(animated: false) }
+    }
 
     /// Reads the menu's stepper rows (``GlassMenuStepperItem``) again, in its submenus too: the
     /// owner's state they show changed (a page's zoom settled after a press).
@@ -288,12 +310,17 @@ public final class GlassMenu {
         guard let pick = blinkPick, !closed else { return }
         pick.menu.list.highlight(pick.index)
         blinkTimer.schedule(after: .milliseconds(Int(MenuDismissMotion.blinkOn * 1000))) { @MainActor [weak self] in
-            guard let self, let pick = self.blinkPick else { return }
-            self.blinkPick = nil
-            self.setChainIgnoresMouse(false)
-            self.blinking = false
-            self.finish(runs: pick.item)
+            self?.endBlink()
         }
+    }
+
+    /// The blink's end: the chain closes with the fade and the picked row runs.
+    private func endBlink() {
+        guard let pick = blinkPick else { return }
+        blinkPick = nil
+        setChainIgnoresMouse(false)
+        blinking = false
+        finish(runs: pick.item)
     }
 
     private func setChainIgnoresMouse(_ ignores: Bool) {
@@ -330,6 +357,7 @@ public final class GlassMenu {
         }
         closeChild()
         let next = GlassMenu(menu: submenu)
+        root.submenuHosts.add(next.host)
         next.parentMenu = self
         child = next
         let rect = submenuAnchor(row: panel.convertToScreen(view.convert(view.bounds, to: nil)))
