@@ -48,7 +48,10 @@ export default settingsPageEntry({
   area: "Settings",
   height: 820,
   widths: { narrow: 446 },
-  covers: ["pages/settings/components/CloudEnvironmentsCard.tsx#CloudEnvironmentsCard"],
+  covers: [
+    "pages/settings/components/CloudEnvironmentsCard.tsx#CloudEnvironmentsCard",
+    "pages/settings/components/EnvironmentsSetup.tsx#EnvironmentsSetup",
+  ],
   variants: {
     "project-setup": {
       section: "cloud",

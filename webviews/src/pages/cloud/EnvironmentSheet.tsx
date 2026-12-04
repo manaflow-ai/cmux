@@ -3,7 +3,7 @@ import { Sheet } from "../../ui/Sheet";
 import { DialogButton, keyedIconProps } from "../../ui/DialogButton";
 import { ChevronLeft, ChevronRight, Close } from "../../agent-session/acpmux/conversation/icons";
 import type { Strings } from "../shared/i18n";
-import { EnvironmentName, EnvironmentNetwork, EnvironmentScript, EnvironmentValues } from "./EnvironmentFields";
+import { EnvironmentNetwork, EnvironmentScript, EnvironmentValues } from "./EnvironmentFields";
 import type { EnvironmentSection } from "./environmentModel";
 import type { EnvironmentStore } from "./environmentStore";
 import {
@@ -76,7 +76,21 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
               <>
                 {section === "overview" && (
                   <div className="env-fields">
-                    <EnvironmentName draft={draft} original={original} store={store} strings={strings} />
+                    <div className="env-group">
+                      <div className="env-rows">
+                        <label className="env-field env-row">
+                          <span className="env-row-title">{t(L.envName)}</span>
+                          <input
+                            aria-label={t(L.envName)}
+                            value={draft.name}
+                            title={original.is_default ? draft.name : undefined}
+                            readOnly={original.is_default}
+                            onChange={(event) => store.edit({ name: event.target.value })}
+                          />
+                        </label>
+                      </div>
+                      {original.is_default && <small className="env-help">{t(L.envDefaultLocked)}</small>}
+                    </div>
                     {draft.network.mode === "limited" && <p className="env-note">{t(L.envNetworkPending)}</p>}
                     <div className="env-rows">
                       {row(

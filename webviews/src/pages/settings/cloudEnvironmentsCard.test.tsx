@@ -17,18 +17,16 @@ const { mockCmuxAccount } = await import("./mockProvider");
 const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-card="cloudEnvironments"]')!;
 const methods = (provider: MockSettingsProvider) => provider.cloudEnvironments.calls.map((call) => call.method);
 // The editor's footer: Discard and Save.
-const editorSave = () =>
-  document.querySelector<HTMLButtonElement>('.project-setup-actions [data-environments="save"]')!;
-const editorDiscard = () =>
-  document.querySelector<HTMLButtonElement>('.project-setup-actions button:not([data-environments="save"])')!;
-const nameField = () =>
-  document.querySelector<HTMLInputElement>('[data-project-setup-part="overview"] .env-field input')!;
+const editorSave = () => document.querySelector<HTMLButtonElement>('[data-environments="save"]')!;
+const editorDiscard = () => document.querySelector<HTMLButtonElement>('[data-environments="discard"]')!;
+const nameField = () => document.querySelector<HTMLInputElement>('[data-project-setup-part="overview"] input')!;
 const row = (container: HTMLElement, id: string) =>
   card(container).querySelector<HTMLButtonElement>(`[data-environment="${id}"]`)!;
 
 async function open(setup?: (provider: MockSettingsProvider) => void) {
   const page = await renderPage({ path: "/settings/cloud", setup });
-  await settle();
+  // The account row is read first; then the list, then the Default.
+  for (let index = 0; index < 3; index += 1) await settle();
   return page;
 }
 
@@ -55,7 +53,12 @@ test("the page lists the Default first, marked, and opens it with every part on 
   // The Default keeps its name.
   expect(nameField().readOnly).toBe(true);
   // Values never go into a web swap's hand-off.
-  expect(card(page.container).querySelector(".project-setup-editor")!.hasAttribute("data-cmux-sensitive")).toBe(true);
+  expect(card(page.container).querySelector(".project-setup-editor form")!.hasAttribute("data-cmux-sensitive")).toBe(
+    true,
+  );
+  // Nothing changed yet: Discard and Save wait for an edit.
+  expect(editorSave().disabled).toBe(true);
+  expect(editorDiscard().disabled).toBe(true);
   page.unmount();
 });
 
@@ -121,7 +124,7 @@ test("signed out, the page asks for nothing and offers the account's sign-in", a
   const page = await open((provider) => {
     provider.accounts = { ...provider.accounts, cmux: mockCmuxAccount.signedOut };
   });
-  expect(card(page.container).dataset.access).toBe("signIn");
+  expect(card(page.container).querySelector<HTMLElement>("[data-access]")!.dataset.access).toBe("signIn");
   expect(page.provider.cloudEnvironments.calls).toEqual([]);
   expect(card(page.container).querySelector("[data-environment]")).toBeNull();
   expect(card(page.container).querySelector(".project-setup-editor")).toBeNull();
@@ -143,7 +146,7 @@ test("signing out while open closes the editor and drops what was typed", async 
     await page.store.runAccounts({ action: "cmux.signOut" });
   });
   await settle();
-  expect(card(page.container).dataset.access).toBe("signIn");
+  expect(card(page.container).querySelector<HTMLElement>("[data-access]")!.dataset.access).toBe("signIn");
   expect(secretValue()).toBeNull();
   expect(card(page.container).innerHTML).not.toContain("sk-live-123");
   page.unmount();
@@ -193,6 +196,7 @@ test("an older list reply that lands after a newer one does not overwrite it", a
       });
     return fresh(call);
   };
+  await changeValue(document.querySelector<HTMLTextAreaElement>(".env-code textarea")!, "make\n");
   await click(editorDiscard());
   await settle();
   await click(card(page.container).querySelector<HTMLButtonElement>('[data-environments="refresh"]')!);
