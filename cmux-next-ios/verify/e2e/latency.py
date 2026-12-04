@@ -186,10 +186,10 @@ class Latency:
         j.focus_terminal()
         # The page can be left scrolled up with the prompt off screen (typing does not
         # scroll back to the cursor); bring the prompt into view first.
-        jump = self.sim.find(label="Scroll to bottom")
+        jump = self.sim.find(label="Jump to bottom")
         if jump:
             self.sim.tap_el(jump[0]); time.sleep(1.0)
-            self.metrics.setdefault("notes", []).append(f"{name}: the terminal was scrolled up with the prompt off screen; tapped Scroll to bottom")
+            self.metrics.setdefault("notes", []).append(f"{name}: the terminal was scrolled up with the prompt off screen; tapped Jump to bottom")
         keys = self.sim.keyboard()
         letters = [k for k in "asdfghjkl" if k in keys]
         comp = self.sim.find(ident="terminal.composer.field")
