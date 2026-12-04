@@ -20,6 +20,7 @@ pub(super) use initialize::note_initialize;
 pub(crate) mod last;
 #[path = "requests/mailbox.rs"]
 mod mailbox;
+mod person_runs;
 pub(super) mod person_stop;
 mod prompt_sender;
 pub(super) use prompt_sender::person_admitted;
@@ -3816,26 +3817,9 @@ async fn dispatch_method(
             }
             Ok(crate::hub::turn_frames::turn_frames(&s.id, &params).await)
         }
-        // The person's own click on a wrap-up card (`customize_run.rs`): an allowlisted
-        // `cmux customize` argv, no shell. Never offered to a read-only connection. Only the
-        // person runs it: a connection that proved it is the person, or this host's app pane,
-        // whose host admits it only with a click's gesture ticket (`gesture_rules`, policy.json).
-        // An agent, a peer or a remote writable client never starts a build here.
-        method::MUX_CUSTOMIZE_RUN => {
-            if !person_asks(conn) {
-                return Err(conn.person_only("running cmux customize"));
-            }
-            crate::customize_run::run(&params).await.map_err(RpcError::invalid_params)
-        }
-        // The composer's `/try` and the palette's Try actions (`app_try_run.rs`): an allowlisted
-        // `cmux try` argv, no shell, as person-only as customize_run. The host admits it with the
-        // person's gesture ticket (a click, or Enter on the typed command).
-        method::MUX_APP_TRY_RUN => {
-            if !person_asks(conn) {
-                return Err(conn.person_only("running cmux try"));
-            }
-            crate::app_try_run::run(&params).await.map_err(RpcError::invalid_params)
-        }
+        // Person-only `cmux customize` and `cmux try` runs (`requests/person_runs.rs`).
+        method::MUX_CUSTOMIZE_RUN => person_runs::customize(conn, &params).await,
+        method::MUX_APP_TRY_RUN => person_runs::app_try(conn, &params).await,
         // `acpmux last`'s pages in one reply, or the chat's reply slot (`requests/last.rs`).
         method::MUX_LAST | method::MUX_LAST_REPLIES => last::handle(hub, m, &params, conn.caller()),
         // A read, for whoever may read the log, as `_acpmux/events` (`hub/queue_text.rs`).
