@@ -821,14 +821,36 @@ final class BTranscriptController: UIViewController, UIScrollViewDelegate, ChatT
 
     var benchScrollView: UIScrollView? { listView }
 
-    /// The rows drawn this frame. A node whose pixels have not landed yet is left out, so the bench's
-    /// hole meter sees a blank row as the hole it is.
+    /// The rows drawn this frame. Rule: a node whose pixels have not landed yet (`BRowNode.hasContents`
+    /// false) is left out, so the bench's hole meter counts a blank row as the hole it is, never as a row.
     func benchVisibleRows(in window: UIWindow) -> [ChatBenchRow] {
         let visible = listView.drawnRect
         return listView.nodes.compactMap { id, node -> ChatBenchRow? in
             guard !node.isHidden, node.hasContents, node.frame.intersects(visible) else { return nil }
             return ChatBenchRow(id: id, frame: ChatBenchRows.drawnFrame(node, in: window))
         }.sorted { $0.frame.minY < $1.frame.minY }
+    }
+
+    /// Engine B's own counts, cumulative (the recorder reports each phase's delta): main-thread work
+    /// (`syncLayouts`: rows laid out on the main thread; `spotDraws`: rows drawn there because they
+    /// reached the screen with no pixels), work done off it (`asyncLayouts`, `asyncDraws`), the rows
+    /// drawn before the chat opened (`primed`), and from the frame log, the frames that showed a row
+    /// with no pixels (`blankFrames`, `blankRows`) or with no node (`missingRows`).
+    var benchCounters: [String: Double] {
+        let rows = list.rows
+        var counters: [String: Double] = [
+            "syncLayouts": Double(rows.syncLayouts), "spotDraws": Double(rows.spotDraws),
+            "asyncLayouts": Double(rows.asyncLayouts), "asyncDraws": Double(rows.asyncDraws), "primed": Double(rows.primed),
+        ]
+        #if DEBUG
+        if let frameLog {
+            counters["frames"] = Double(frameLog.frames)
+            counters["blankFrames"] = Double(frameLog.blankFrames)
+            counters["blankRows"] = Double(frameLog.blankRows)
+            counters["missingRows"] = Double(frameLog.missingRows)
+        }
+        #endif
+        return counters
     }
 
     // MARK: Frame log
@@ -962,10 +984,10 @@ final class BFrameLog {
     private weak var owner: BTranscriptController?
     private var link: CADisplayLink?
     private var handle: FileHandle?
-    private var frames = 0
-    private var blankFrames = 0
-    private var blankRows = 0
-    private var missingRows = 0
+    private(set) var frames = 0
+    private(set) var blankFrames = 0
+    private(set) var blankRows = 0
+    private(set) var missingRows = 0
     private var lastSummary = CACurrentMediaTime()
     private let start = CACurrentMediaTime()
 
