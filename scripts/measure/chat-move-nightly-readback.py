@@ -211,6 +211,12 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> st
             # one), so a plain `chat` refuses (run 46490762267, 96 tries). Chief is built into the copy: name it.
             words += ["--harness", "chief"]
             print("CMV start: the copy has no default harness (no Claude/Codex on this Mac); starting with --harness chief")
+        if "or start without --mode" in text and "--mode" in words:
+            # The app lets only the person start a session in a mode that acts without asking (run 47229558704,
+            # 96 tries refused): start in the person's own start mode instead.
+            i = words.index("--mode")
+            del words[i:i + 2]
+            print("CMV start: the copy refuses an agent-started bypassPermissions session; starting without --mode")
         first_text = first_text or text
         last = text if n == 1 else f"try 1: {first_text[-280:]} | try {n}: {text[-280:]}"
         time.sleep(3)  # the copy's daemon may still be starting
