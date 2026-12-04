@@ -35,6 +35,7 @@ public final class PersonalStore {
     public internal(set) var follows: [ProfileID: Set<String>] = [:]
     public internal(set) var pins: [WorkspacePin] = [] {
         didSet {
+            daemonPinIndex = personalPinIndex(pins)
             if !expectedPins.isEmpty { dropSettledExpectations() }
             rebuildPinIndex()
         }
@@ -44,7 +45,11 @@ public final class PersonalStore {
     /// delta can come first: without these a new space's first workspace showed unpinned, so in `default`, and its window
     /// fell back to the space it came from, the row sliding over when the pin landed (Leo 2026-11-11, "it shouldn't just
     /// bounce you back"). A snapshot that pins the workspace, or its create failing, drops one.
-    public private(set) var expectedPins: [String: [String: ProfileID]] = [:]
+    /// Not observed itself: readers of `pinnedRooms` observe `expectedPinChanges` (see `expectPin`).
+    @ObservationIgnored public private(set) var expectedPins: [String: [String: ProfileID]] = [:]
+    /// Bumped when an expected pin goes or moves to another room: what a reader of `pinnedRooms` may have seen changed.
+    /// A new expectation does not bump it (`expectPin`).
+    private var expectedPinChanges: UInt64 = 0
     /// Personal workspace groups in order, each in one room.
     public internal(set) var groups: [WorkspaceGroupModel] = []
     /// Room of each personal group.
@@ -105,6 +110,9 @@ public final class PersonalStore {
     /// `pins` as session, then workspace key, to room, rebuilt when the list is set: a room lookup per switch or per
     /// row is O(1), never a pass over every pin (switch-scale: each workspace select and space switch built it).
     @ObservationIgnored private var pinIndex: [String: [String: ProfileID]] = [:]
+    /// `pins` alone as session, then workspace key, to room (no expectation laid over), rebuilt when the list is set:
+    /// `expectPin` asks it whether the daemon pins a key, not a pass over every pin.
+    @ObservationIgnored private var daemonPinIndex: [String: [String: ProfileID]] = [:]
 
     public init() {}
 
@@ -151,17 +159,25 @@ public final class PersonalStore {
     /// index kept with it: no work per call.
     public var pinnedRooms: [String: [String: ProfileID]] {
         _ = pins
-        _ = expectedPins
+        _ = expectedPinChanges
         return pinIndex
     }
 
     /// Workspace `key` of `session` is in room `room` from now until a snapshot pins it (`expectedPins`). A key the
     /// daemon already pins needs none: its pin wins, and a pin that changes nothing brings no refetch to drop one.
+    /// Called before the create, when no store lists `key` yet (`DaemonService.expectPinBeforeCreate`): a room is read
+    /// for a listed workspace only, and the list change that first lists `key` wakes every reader of the list, which
+    /// reads this index again. So a new expectation adds its one key to the index and wakes no reader of
+    /// `pinnedRooms` (a bench of 1,200 workspaces had a stall of 132 ms in that wake on a New Workspace); one that
+    /// moves an earlier expectation to another room does wake them.
     public func expectPin(session: String, key: WorkspaceKey, room: ProfileID) {
-        guard pins.allSatisfy({ $0.sessionID != session || $0.workspaceKey != key }),
-              expectedPins[session]?[key.rawValue] != room else { return }
+        guard daemonPinIndex[session]?[key.rawValue] == nil else { return }
+        let earlier = expectedPins[session]?[key.rawValue]
+        guard earlier != room else { return }
         expectedPins[session, default: [:]][key.rawValue] = room
-        rebuildPinIndex()
+        // The index is the daemon's pins with each expectation of an unpinned key laid over: this key is unpinned.
+        pinIndex[session, default: [:]][key.rawValue] = room
+        if earlier != nil { expectedPinChanges &+= 1 }
     }
 
     /// The create of workspace `key` ended without it: its expected pin goes, on whichever session it was.
@@ -171,23 +187,26 @@ public final class PersonalStore {
             expectedPins[session]?[key] = nil
             if expectedPins[session]?.isEmpty == true { expectedPins[session] = nil }
         }
+        expectedPinChanges &+= 1
         rebuildPinIndex()
     }
 
     /// Drops the expectations a snapshot now pins (to any room: the daemon's pin wins).
     private func dropSettledExpectations() {
-        let pinned = personalPinIndex(pins)
         var kept: [String: [String: ProfileID]] = [:]
         for (session, keys) in expectedPins {
-            let open = keys.filter { pinned[session]?[$0.key] == nil }
+            let open = keys.filter { daemonPinIndex[session]?[$0.key] == nil }
             if !open.isEmpty { kept[session] = open }
         }
-        if kept != expectedPins { expectedPins = kept }
+        if kept != expectedPins {
+            expectedPins = kept
+            expectedPinChanges &+= 1
+        }
     }
 
     /// `pins` as the index, with each expected pin no snapshot carries yet laid over it.
     private func rebuildPinIndex() {
-        var index = personalPinIndex(pins)
+        var index = daemonPinIndex
         for (session, keys) in expectedPins {
             for (key, room) in keys where index[session]?[key] == nil { index[session, default: [:]][key] = room }
         }
