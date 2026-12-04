@@ -177,8 +177,6 @@ final class PushPreviewCaptureUITests: XCTestCase {
 
     // MARK: Capture
 
-    /// Seconds out the lock screen's pushes are scheduled: long enough to lock the phone first.
-    static let lockDelay: UInt32 = 10
 
     @MainActor
     private func capture(_ appearance: XCUIDevice.Appearance) {
@@ -206,15 +204,9 @@ final class PushPreviewCaptureUITests: XCTestCase {
             sleep(1)
             app.terminate()
             sleep(1)
-            // The lock screen: the batch arrives while the phone is locked.
-            launch(app, pushes: pushes, delay: Self.lockDelay)
-            sleep(2)
-            XCUIDevice.shared.press(.home)
-            sleep(1)
-            lockScreen("push~~\(group)~~lock~~\(look)", wait: Self.lockDelay + UInt32(pushes.count) + 3)
-            app.terminate()
-            sleep(1)
-            // Notification Center: the same batch as a list.
+            // The lock screen with the batch, then Notification Center: the same batch as a list
+            // (OnboardingPushShotUITests' route; a push scheduled to land while locked never did).
+            lockScreen("push~~\(group)~~lock~~\(look)")
             openCenter(springboard)
             attach("push~~\(group)~~center~~\(look)")
             note(springboard, "\(group)-center-\(look)")
@@ -233,12 +225,11 @@ final class PushPreviewCaptureUITests: XCTestCase {
     }
 
     @MainActor
-    private func launch(_ app: XCUIApplication, pushes: [Push], delay: UInt32? = nil) {
+    private func launch(_ app: XCUIApplication, pushes: [Push]) {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_DEV_PUSH_ACCOUNT"] = "capture-user"
         app.launchEnvironment["CMUX_MOBILE_DEV_PUSH_CLEAR"] = "1"
         app.launchEnvironment["CMUX_MOBILE_DEV_SERVICE_PUSH"] = Self.json(pushes)
-        app.launchEnvironment["CMUX_MOBILE_DEV_PUSH_DELAY"] = delay.map(String.init) ?? ""
         app.launchArguments = ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore"]
         app.launch()
     }
@@ -281,9 +272,9 @@ final class PushPreviewCaptureUITests: XCTestCase {
     /// The lock screen as the batch arrives on it: locked, the pushes land, then woken (not unlocked);
     /// then unlocked to the home screen.
     @MainActor
-    private func lockScreen(_ name: String, wait: UInt32) {
+    private func lockScreen(_ name: String) {
         XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
-        sleep(wait)
+        sleep(2)
         XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
         sleep(3)
         attach(name)

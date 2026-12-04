@@ -42,7 +42,23 @@ final class NotificationViewController: UIViewController, @MainActor UNNotificat
 
     override func preferredContentSizeDidChange(forChildContentContainer container: any UIContentContainer) {
         super.preferredContentSizeDidChange(forChildContentContainer: container)
-        preferredContentSize = CGSize(width: view.bounds.width, height: container.preferredContentSize.height)
+        fitHeight()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        fitHeight()
+    }
+
+    /// The card's height at its real width. The hosting controller's own preferred size is the
+    /// content's ideal size, measured with no width, so wrapped text (a long command, a file
+    /// path, a last message) counted as one line and the system clipped the card top and bottom.
+    private func fitHeight() {
+        guard let host, view.bounds.width > 0 else { return }
+        let width = view.bounds.width
+        let height = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height.rounded(.up)
+        guard abs(preferredContentSize.height - height) > 0.5 || preferredContentSize.width != width else { return }
+        preferredContentSize = CGSize(width: width, height: height)
     }
 
     // UserNotificationsUI calls the extension on the main thread (an isolated conformance).
