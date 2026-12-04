@@ -110,7 +110,7 @@ public final class MenuStyleGallery {
 
     /// Lays out one card per style: five across, captions under each.
     private func rebuild() {
-        grid.subviews.forEach { $0.removeFromSuperview() }
+        grid.subviews.forEach { $0.removeFromSuperview() } // visible-only: nine cards and captions, every one on screen
         menus = []
         let styles = MenuStyle.allCases
         var cards: [(MenuStyle, NSView, CGSize)] = []
@@ -146,7 +146,7 @@ public final class MenuStyleGallery {
             card.frame = shadow.bounds
             shadow.addSubview(card)
             let caption = NSTextField(wrappingLabelWithString: "\(style.title): \(style.rationale)")
-            caption.font = .systemFont(ofSize: 11, weight: .medium)
+            caption.font = Typography.caption
             caption.textColor = .labelColor
             caption.maximumNumberOfLines = 2
             caption.frame = NSRect(x: x, y: top - 34, width: cellWidth - 20, height: 32)
@@ -313,7 +313,7 @@ final class MenuStyleGalleryBackdrop: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        (dark ? NSColor(white: 0.10, alpha: 1) : NSColor(white: 0.97, alpha: 1)).setFill()
+        NSColor.textBackgroundColor.setFill()
         bounds.fill()
         let colors: [NSColor] = [.systemRed, .systemOrange, .systemYellow, .systemGreen, .systemTeal, .systemBlue, .systemPurple, .systemPink]
         let band: CGFloat = 46
@@ -333,8 +333,8 @@ final class MenuStyleGalleryBackdrop: NSView {
         }
         let text = "func handle(event: NSEvent) -> Bool { guard let window else { return false } // 12:04:31 build ok  "
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
-            .foregroundColor: dark ? NSColor(white: 0.85, alpha: 0.8) : NSColor(white: 0.15, alpha: 0.8),
+            .font: Typography.system(.monospaced, size: Typography.body.pointSize),
+            .foregroundColor: NSColor.textColor.withAlphaComponent(0.8),
         ]
         var y: CGFloat = 4
         while y < bounds.height {

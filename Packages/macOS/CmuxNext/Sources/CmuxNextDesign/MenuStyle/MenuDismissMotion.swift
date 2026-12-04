@@ -47,6 +47,8 @@ public enum MenuDismissMotion {
 
     /// The close as one Core Animation keyframe animation of `opacity`, holding 0 at the end.
     public static func fadeAnimation() -> CAKeyframeAnimation {
+        // The callers gate it on Motion.canAnimate and Motion.overlays (Animations off closes at once).
+        // motion: allow the system menu's measured per-frame close steps, a curve no Motion token draws; gated by its callers
         let animation = CAKeyframeAnimation(keyPath: "opacity")
         animation.values = opacityKeyframes.map { NSNumber(value: $0) }
         animation.keyTimes = opacityKeyframes.indices.map { NSNumber(value: Double($0) / Double(opacityKeyframes.count - 1)) }

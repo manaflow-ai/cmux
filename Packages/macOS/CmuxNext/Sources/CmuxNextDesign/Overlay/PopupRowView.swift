@@ -201,7 +201,7 @@ open class PopupRowView: NSView {
         case .current, .neutral: nil
         case .accent: { Palette.onAccent }
         case .systemAccent: { NSColor.white }
-        case .inverse: { Palette.popupSurface.withAlphaComponent(1) }
+        case .inverse: { Palette.surfaceBackground }
         }
     }
 

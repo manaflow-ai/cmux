@@ -276,9 +276,9 @@ public final class GlassMenu {
             menu = current.child
         }
         list.highlight(nil)
-        DispatchQueue.main.asyncAfter(deadline: .now() + MenuDismissMotion.blinkOff) { [self] in
+        Self.after(MenuDismissMotion.blinkOff) { [self] in
             list.highlight(index)
-            DispatchQueue.main.asyncAfter(deadline: .now() + MenuDismissMotion.blinkOn) { [self] in
+            Self.after(MenuDismissMotion.blinkOn) { [self] in
                 let root = self.root
                 var menu: GlassMenu? = root
                 while let current = menu {
@@ -289,6 +289,13 @@ public final class GlassMenu {
                 root.finish(runs: item)
             }
         }
+    }
+
+    /// Runs `body` once, `delay` from now, on the main run loop in every mode (it fires while a press is
+    /// tracked too): the blink's bounded steps.
+    private static func after(_ delay: TimeInterval, _ body: @escaping @MainActor () -> Void) {
+        let timer = Timer(timeInterval: delay, repeats: false) { _ in MainActor.assumeIsolated { body() } } // main-proof: a timer on the main run loop fires on the main thread
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     /// Runs the root menu's item whose key equivalent `event` presses; false when none does.

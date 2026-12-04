@@ -88,12 +88,12 @@
    Animations off ends it at once (WebTheme ends every transition); Reduce Motion keeps it, as the
    system's does, since it moves nothing (popover-close-trace.test.ts). */
 :root {
-  --menu-dismiss-duration: 225ms;
+  --menu-dismiss-duration: 225ms; /* motion-allow: the system menu's measured close (MenuDismissMotion.swift), not a cmux motion token */
   --menu-dismiss-easing: linear(0, 0.039, 0.082, 0.139, 0.21, 0.288, 0.369, 0.447, 0.519, 0.585, 0.643, 0.695, 0.741, 0.781, 0.817, 0.848, 0.875, 0.899, 0.919, 0.937, 0.952, 0.964, 0.975, 0.983, 0.99, 0.995, 0.998, 1);
 }
 :where(.ui-popup[data-ending-style]) {
   opacity: 0;
-  transition: opacity var(--menu-dismiss-duration) var(--menu-dismiss-easing);
+  transition: opacity var(--menu-dismiss-duration) var(--menu-dismiss-easing); /* motion-allow: the system menu's measured close */
 }
 
 /* A dialog and its backdrop fade in and out (POLISH: no flash; the page darkened in one frame), as
