@@ -101,6 +101,13 @@ extension AgentPaneView {
     /// nothing until it does, or until it falls back to WebKit.
     public var debugChromiumStarting: Bool { pageDrawsOverCovers && !debugShowsChromium }
 
+    /// A/B of a parked New Tab spare that never reports hidden (`debug.new_tab capacity awake`): its page keeps drawing
+    /// out of sight, as while its owner holds it away.
+    public var debugKeepsPageAwake: Bool {
+        get { page?.drawsWhileAway == true }
+        set { page?.drawsWhileAway = newValue }
+    }
+
     /// Whether the document has painted, independently of the loading cover's give-up deadline.
     public var debugPageHasPainted: Bool { model.hasPainted && (page?.hasPainted ?? true) }
 

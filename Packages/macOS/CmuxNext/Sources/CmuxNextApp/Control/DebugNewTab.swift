@@ -51,9 +51,9 @@ enum DebugNewTab {
             // The next opening loads cold, as after memory pressure (scripts/ci/frame-pacing/golden.py).
             services.newTabSpares.dropAll(); if params["slow"]?.boolValue == true { services.newTabSpares.webKit.markSlow() } // `slow`: as a spare that took over 1 s
             return await state(services)
-        case "capacity":
-            // How many spares the pool keeps (A/B of one against two on one build).
+        case "capacity": // how many spares the pool keeps (A/B of one against two); `awake`: its parked pages never report hidden (A/B)
             services.newTabSpares.capacity = params["count"]?.intValue ?? 1
+            if let awake = params["awake"]?.boolValue { for spare in services.newTabSpares.spares { spare.debugKeepsPageAwake = awake } }
             return await state(services)
         case "retarget":
             // What a key-window change does, for no-activate runs whose windows never become key.
