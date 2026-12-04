@@ -33,8 +33,8 @@ final class CloudMoveAsks {
     private struct Ask {
         var folder: String
         var always: Bool
-        /// Account and Cloud destination selected when the ask began.
-        var scope: CloudMoveAlwaysGrants.Scope?
+        /// Account and Cloud destination selected when the ask began; the machine the agent named (`cmux vm move VM_ID`).
+        var scope: CloudMoveAlwaysGrants.Scope?, machine: ActionValue?
     }
 
     private var asks: [String: Ask] = [:]
@@ -74,11 +74,13 @@ final class CloudMoveAsks {
             guard requestedScope == Self.scope(services) else { return ActionWorkFailure(CloudMoveAskStrings.noMove) }
             // An ask already open or moving stays as it is, shown again (its chat's page may be a new one).
             if asks[tabID] != nil { return services.cloud.toolCards.reshow(tab: tabID) ? nil : ActionWorkFailure(CloudMoveAskStrings.noPage) }
-            asks[tabID] = Ask(folder: folder.root, always: false, scope: requestedScope)
+            asks[tabID] = Ask(folder: folder.root, always: false, scope: requestedScope, machine: invocation["machine"])
             let delegated = services.settings?.cloudAgentsSkipAsking ?? CloudAgentStartSetting.fallback
             if delegated || grants.contains(folder.root, scope: requestedScope, defaults: defaults()) {
                 asks[tabID]?.always = !delegated
-                start(tabID, services: services)
+                let (refused, moving) = start(tabID, services: services) // awaited: the move's failure is this run's answer
+                for task in moving { if let failure = await task.value { return failure } }
+                return refused.map { ActionWorkFailure($0) }
             } else if !show(tabID, .ask, CloudMoveAskStrings.ask(Self.name(folder.root)),
                             requestedScope == nil ? [.move, .notNow] : [.move, .notNow, .always], services: services) {
                 asks[tabID] = nil
@@ -86,7 +88,7 @@ final class CloudMoveAsks {
             }
             return nil
         }
-        services.registry.track(work)
+        services.registry.trackOrRefuse(work)
     }
 
     /// After a launch: each chat tab whose move a quit, an update relaunch or a stop left unfinished
@@ -102,10 +104,7 @@ final class CloudMoveAsks {
                 let retries = services.cloud.moveRetries
                 for tab in retries.tabs where asks[tab] == nil && services.locateTab(tab, onMachine: services.machines.local.machineID)?.0.agentSession != nil {
                     guard let retry = retries[tab], dismissed()[tab] != Self.fingerprint(retry) else { continue }
-                    let text = switch retry {
-                    case .show: CloudMoveStrings.unfinishedShow
-                    case .move, .askFirst, .update: CloudMoveStrings.unfinishedMove
-                    }
+                    let text = if case .show = retry { CloudMoveStrings.unfinishedShow } else { CloudMoveStrings.unfinishedMove }
                     asks[tab] = Ask(folder: "", always: false, scope: nil)
                     offered.insert(tab)
                     show(tab, .failed, text, [.retry, .dismiss], services: services)  // retry-prompt-ok: finishing an unfinished move moves the chat to Cloud (files, a paid machine); Dismiss keeps it here
@@ -159,12 +158,12 @@ final class CloudMoveAsks {
         }
         switch answer {
         case .move, .retry:
-            start(tab, services: services)
+            start(tab, services: services).work.forEach(services.registry.trackOrRefuse)
         case .always:
             guard let scope = ask.scope else { return }
             grants.remember(ask.folder, scope: scope, always: true, defaults: defaults())
             asks[tab]?.always = true
-            start(tab, services: services)
+            start(tab, services: services).work.forEach(services.registry.trackOrRefuse)
         case .askFirst:
             grants.remember(ask.folder, scope: ask.scope, always: false, defaults: defaults())
             asks[tab]?.always = false
@@ -176,14 +175,15 @@ final class CloudMoveAsks {
         }
     }
 
-    /// The person's move of chat tab `tab`: the one Move to Cloud action, as a person runs it.
-    private func start(_ tab: String, services: AppServices) {
-        let registry = services.registry
-        let invocation = ActionInvocation(target: ActionTargetRef(kind: .tab, id: tab), origin: .user)
-        var ran = false
-        let refusal = registry.capturingTypedRefusal { ran = registry.perform(CloudMove.action, invocation: invocation) }
+    /// The person's Move to Cloud of chat tab `tab`, to the machine the agent named: its refusal, and its own work, which a caller awaits or hands to `trackOrRefuse` (never dropped).
+    func start(_ tab: String, services: AppServices) -> (refused: String?, work: [ActionWork]) {
+        let registry = services.registry, args = asks[tab]?.machine.map { ["machine": $0] } ?? [:]
+        var ran = false, work: [ActionWork] = [], invocation = ActionInvocation(target: ActionTargetRef(kind: .tab, id: tab), arguments: args, origin: .user)
+        let refusal = registry.capturingTypedRefusal { work = registry.capturingWork { ran = registry.perform(CloudMove.action, invocation: invocation) } }
         // A run that did nothing and said nothing (the action is off here) never leaves the card asking.
-        if let reason = refusal?.reason ?? (ran ? nil : CloudMoveAskStrings.noMove) { show(tab, .failed, reason, [.dismiss], services: services) }
+        let reason = refusal?.reason ?? (ran ? nil : CloudMoveAskStrings.noMove)
+        if let reason { show(tab, .failed, reason, [.dismiss], services: services) }
+        return (reason, work)
     }
 
     private func close(_ tab: String, services: AppServices) {
