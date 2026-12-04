@@ -118,12 +118,12 @@ def retarget(xctestrun: Path, out: Path, app: Path) -> int:
             return {k: walk(v) for k, v in node.items()}
         if isinstance(node, list):
             return [walk(v) for v in node]
-        if isinstance(node, str) and node.startswith("__TESTROOT__/"):
+        if isinstance(node, str) and "__TESTROOT__" in node:
             _, sep, rest = node.partition("/CmuxMobileApp.app")
-            if sep and (rest == "" or rest.startswith("/")):
+            if node.startswith("__TESTROOT__/") and sep and (rest == "" or rest.startswith("/")):
                 replaced += 1
                 return str(app) + rest
-            return root + node[len("__TESTROOT__"):]
+            return node.replace("__TESTROOT__", root)
         return node
 
     data = walk(data)

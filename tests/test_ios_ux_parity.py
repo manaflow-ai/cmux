@@ -139,7 +139,7 @@ class ParityTests(unittest.TestCase):
         code, _, _ = self.run_parity(base, head, "--max-ratio", "0", "--mask", "3,9,1,5")
         self.assertEqual(code, 0)
 
-    def test_overlapping_masks_count_once(self):
+    def test_overlapping_masks_merge_into_one_span(self):
         spans = parity.mask_spans(30, 90, 3.0, 2, [(0, 0, 5, 1), (3, 0, 2, 1), (8, 20, 1, 1)])
         self.assertEqual(spans[0], [(0, 30)])  # the status bar row covers the rects inside it
         self.assertEqual(spans[60], [(24, 27)])
