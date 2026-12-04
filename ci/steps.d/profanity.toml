@@ -1,0 +1,20 @@
+# No profanity (scripts/check-profanity.py, CLAUDE.md): the lines the pull request adds (the merge commit's diff from
+# the base tip, HEAD^1) and the messages of its commits that the checkout holds (HEAD^1..HEAD^2), plus the check's own
+# tests. Every path is an input: any added line may hold a word. Git objects only, about a second. A false positive
+# goes in scripts/profanity/allowlist.txt with a reason; the pull request's own allowlist applies to it.
+[step.profanity]
+job = "linux"
+pr_scope = false
+timeout = 120
+title = "No profanity in added lines and commit messages"
+about = "scripts/check-profanity.py --diff HEAD^1 --head HEAD (the merge commit's added lines) and --commits HEAD^1..HEAD^2 (the pull request's commits); and its tests"
+inputs = [
+  "**",
+]
+run = '''
+python3 -I scripts/check-profanity.py --diff HEAD^1 --head HEAD
+if git rev-parse -q --verify HEAD^2 >/dev/null; then
+  python3 -I scripts/check-profanity.py --commits HEAD^1..HEAD^2
+fi
+python3 tests/test_check_profanity.py
+'''
