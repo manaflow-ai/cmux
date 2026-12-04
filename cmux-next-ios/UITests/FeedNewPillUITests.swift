@@ -13,12 +13,12 @@ final class FeedNewPillUITests: XCTestCase {
         // 3 changes a second: at 8 the list's off-main row layout never catches up on a simulator
         // and it shows no new event (no pill) at all.
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS_LIVE"] = "3"
-        app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
+        app.launchArguments += ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on", "-cmux-mobile-no-restore"]
         app.launch()
 
         let all = feedChipsAfterSetup(app)
-        // The Finished filter: no open asks pinned above the events (FeedStore.pinningNeedsYou), so
-        // the rig's live responses arrive on top, above the reader, as the pill counts them.
+        // The Finished filter: plain events only; the rig's live responses arrive on top, above the
+        // reader, as the pill counts them.
         app.buttons["Finished"].firstMatch.tap()
         let topFrame = all.frame
 

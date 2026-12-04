@@ -67,7 +67,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// Like the embedded terminal, iOS 26 also needs a gradient fallback:
     /// a bare top edge container alone does not obscure text under the clock.
     private let topFade = TopFadeView()
-    private let emptyHost: UIHostingController<AnyView>
+    let emptyHost: UIHostingController<AnyView>
     private var dockHost: UIHostingController<AnyView>?
     private var dockContainer: PassthroughView?
     /// The owned stack's host height: room for the tallest stack (queue,
@@ -77,7 +77,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// The bottom stack's frame (the hosted dock, or the external stack's
     /// computed place).
     private let dockGuide = UILayoutGuide()
-    private let openArea = UILayoutGuide()
+    let openArea = UILayoutGuide()
     private var openAreaTop: NSLayoutConstraint?
     private var dockHeightConstraint: NSLayoutConstraint?
     private var externalRestBottom: NSLayoutConstraint?
@@ -410,6 +410,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if placement == .external, externalRest == nil { externalMetricsChanged() }
         let top = headerBottom
         if openAreaTop?.constant != top { openAreaTop?.constant = top }
+        fitEmptyState()
         updateStackCeiling(headerBottom: top)
         scrollView.edgeTopInset = top
         if placement == .external {
@@ -1124,7 +1125,7 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
         // Read here so SwiftUI calls update when the chat's Text and Width change.
         controller.applyDisplay(ChatDisplayPreferences.shared.settings(for: store.summary))
         // Read here so SwiftUI calls update when the Mac's chat look changes.
-        controller.applyChatLook(CmuxMobileMacTheme.shared.chatLook)
+        controller.applyChatLook(CmuxMobileChatLook.current)
     }
 }
 

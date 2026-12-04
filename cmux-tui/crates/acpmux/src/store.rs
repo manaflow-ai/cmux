@@ -854,7 +854,7 @@ pub struct LinePos {
 }
 
 #[cfg(test)]
-pub(crate) use log_line::PARSED_LINES;
+pub(crate) use log_line::{HEADS_READ, PARSED_LINES};
 
 use log_line::{
     first_seq, for_each_line_rev, for_each_line_rev_between, for_each_line_rev_from, offset_of_seq,
@@ -2239,7 +2239,7 @@ mod journal_write_back_tests;
 #[cfg(test)]
 mod torn_append_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod deferred_close_tests;
 #[cfg(test)]
 mod held_home_reads_tests;

@@ -5,7 +5,7 @@ import XCTest
 final class AllUIStatesChatFeedCaptureUITests: UIStateCaptureCase {
     typealias C = UIStateCaptureCase
     private static let idleChat = ["-cmux-mobile-demo", "disclosure-chat"]
-    private static let feed = ["-cmux-mobile-tab", "feed"]
+    private static let feed = ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on"]
 
     @MainActor
     private static func more(_ app: XCUIApplication) -> String? {
@@ -154,7 +154,14 @@ final class AllUIStatesChatFeedCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "permission-sending", args: Self.feed + ["-cmuxMobile.dev.slowApproval", "YES"]) { app in
                 C.steps([{ C.swipeLeft(app.tables["feed.list"].cells["feed.row.f-permission"], "permission row") }, { C.tap(app.tables["feed.list"].buttons["Allow"], "Allow action") }])
             },
-            Scene(group: g, id: "row-context-menu", args: Self.feed) { app in C.longPress(app.tables["feed.list"].cells["feed.row.f-pricing"], "pricing row") },
+            // The row's menu opens from its ••• button only.
+            Scene(group: g, id: "row-ellipsis-menu", args: Self.feed) { app in
+                C.tap(app.tables["feed.list"].cells["feed.row.f-pricing"].buttons["Event actions"], "pricing row •••")
+            },
+            // A hold on a row's text selects the held word in place (no lifted row, no menu).
+            Scene(group: g, id: "row-hold-selects-text", args: Self.feed) { app in
+                C.longPress(app.tables["feed.list"].cells["feed.row.f-pricing"], "pricing row")
+            },
             Scene(group: g, id: "open-finished-chat", args: Self.feed) { app in
                 let row = app.tables["feed.list"].cells["feed.row.f-finished"]
                 for _ in 0..<6 where !row.isHittable { _ = C.scrollDown(app) }
@@ -182,6 +189,8 @@ final class AllUIStatesChatFeedCaptureUITests: UIStateCaptureCase {
                 app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
                 app.launchEnvironment["CMUX_MOBILE_DEV_SERVICE_PUSH"] = Self.push(kind)
                 app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"]
+                // The address capsule this test drives (Settings › Horizontal tabs off).
+                app.launchArguments += ["-cmuxMobile.settings.horizontalTabs", "<false/>"]
                 app.launch()
                 let allow = springboard.alerts.buttons["Allow"].firstMatch
                 if allow.waitForExistence(timeout: 8) {
