@@ -27,6 +27,7 @@
 pub mod claude;
 pub mod codex;
 
+use crate::harness_health::agent_files::AuthFingerprint;
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -369,7 +370,7 @@ fn cache_path(dir: &Path, harness: &str) -> PathBuf {
 }
 
 /// A cached ACP list's file: the profile it was probed under, its `(id, name)` pairs,
-/// its reasoning effort levels (when any), and the binary identity it was probed from.
+/// its reasoning effort levels (when any), and the binary and sign-in fingerprints.
 #[derive(Serialize, Deserialize)]
 struct AcpCacheFile {
     profile: String,
@@ -378,6 +379,8 @@ struct AcpCacheFile {
     efforts: std::collections::HashMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     binary: Option<CacheKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    auth: Option<AuthFingerprint>,
     // Older files never recorded the source. A fresh model option can upgrade them.
     #[serde(default)]
     from_model_option: bool,
@@ -396,6 +399,7 @@ pub struct AcpModelList {
     pub models: Vec<(String, String)>,
     pub efforts: std::collections::HashMap<String, Vec<String>>,
     pub binary: Option<CacheKey>,
+    pub(crate) auth: Option<AuthFingerprint>,
     pub from_model_option: bool,
 }
 
@@ -464,6 +468,7 @@ impl AcpCache {
                         models,
                         efforts: file.efforts,
                         binary: file.binary,
+                        auth: file.auth,
                         from_model_option: file.from_model_option,
                     },
                 },
@@ -489,7 +494,7 @@ impl AcpCache {
         )
     }
 
-    /// Keeps `entry` for `harness` (models, efforts, and binary identity; write to a temporary
+    /// Keeps `entry` for `harness` (models, efforts, and fingerprints; write to a temporary
     /// file, then rename).
     pub fn store_entry(&self, harness: &str, entry: &AcpCachedEntry) -> std::io::Result<()> {
         // A probe that ends after the home was lost never makes it again (`config::mark_home_lost`).
@@ -508,6 +513,7 @@ impl AcpCache {
                 .collect(),
             efforts: entry.list.efforts.clone(),
             binary: entry.list.binary.clone(),
+            auth: entry.list.auth.clone(),
             from_model_option: entry.list.from_model_option,
         };
         crate::home_fs::write_synced(&tmp, &serde_json::to_vec(&file)?)?;

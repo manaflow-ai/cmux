@@ -320,7 +320,7 @@ impl Hub {
                         live.iter().map(|m| (m.id.clone(), m.name.clone())).collect::<Vec<_>>();
                     live_reported.as_slice()
                 }
-                None => acp.as_ref().map_or(&[][..], |list| list.models.as_slice()),
+                None => acp.as_ref().map(|list| list.models.as_slice()).unwrap_or_default(),
             };
             for entry in
                 offered(&profile.kind, curated.as_ref(), &catalog, reported, live.is_some())

@@ -120,9 +120,8 @@ impl Hub {
     /// Codex chat starts, not until the daemon restarts. Each missing id causes one probe at
     /// most: the bridge also lists a session's own model when `model/list` hides it, which no
     /// probe will ever add. Claude Code's chats report a fixed list, so only Codex rechecks.
-    pub(super) fn recheck_live_models(&self, harness: &str) {
+    pub(super) fn recheck_live_models(&self, harness: &str, listed: &[(String, String)]) {
         let Some(live) = self.live_models_for(harness) else { return };
-        let Some(listed) = self.model_lists.acp(harness) else { return };
         let missing: Vec<String> = listed
             .iter()
             .map(|(id, _)| id)

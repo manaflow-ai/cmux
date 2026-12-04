@@ -46,12 +46,12 @@ pub(crate) enum ListTag {
 
 #[derive(Debug, Clone)]
 enum Listed {
-    Acp { list: AcpModelList, auth: Option<AuthFingerprint> },
+    Acp(AcpModelList),
     Live { models: Vec<LiveModel>, binary: Option<CacheKey> },
 }
 
-/// One ACP harness's `(binary, auth)` state claimed for a change-triggered probe.
-type AcpChangeState = (Option<CacheKey>, Option<AuthFingerprint>);
+/// The binary and sign-in state of one ACP harness.
+pub(super) type AcpFingerprint = (Option<CacheKey>, Option<AuthFingerprint>);
 
 /// The cache: see the module docs.
 pub(crate) struct ModelLists {
@@ -62,7 +62,7 @@ pub(crate) struct ModelLists {
     binary_probes: Mutex<std::collections::HashMap<String, Option<CacheKey>>>,
     /// Per ACP harness, the `(binary, auth)` state a change-triggered probe last ran for
     /// ([`ModelLists::claim_acp_change`]): probed once per upgrade or sign-in change.
-    acp_change_probes: Mutex<std::collections::HashMap<String, AcpChangeState>>,
+    acp_change_probes: Mutex<std::collections::HashMap<String, AcpFingerprint>>,
     /// Harnesses already logged for a fallback that would replace a model option list.
     logged_fallbacks: Mutex<HashSet<String>>,
 }
@@ -165,30 +165,28 @@ impl ModelLists {
         let mut cache = self.lock();
         cache.remove(&ListKey::Acp(harness.to_owned()));
         cache.invalidate(ListTag::Profile(harness.to_owned()));
+        self.logged_fallbacks.lock().unwrap_or_else(PoisonError::into_inner).remove(harness);
     }
 
     /// The ACP list of `harness`, fresh or stale.
     pub(crate) fn acp(&self, harness: &str) -> Option<Vec<(String, String)>> {
         match self.lock().get(&ListKey::Acp(harness.to_owned())).value() {
-            Some(Listed::Acp { list, .. }) => Some(list.models.clone()),
+            Some(Listed::Acp(list)) => Some(list.models.clone()),
             _ => None,
         }
     }
 
     pub(super) fn acp_list(&self, harness: &str) -> Option<AcpModelList> {
         match self.lock().get(&ListKey::Acp(harness.to_owned())).value() {
-            Some(Listed::Acp { list, .. }) => Some(list.clone()),
+            Some(Listed::Acp(list)) => Some(list.clone()),
             _ => None,
         }
     }
 
     /// The `(binary, auth)` fingerprint the ACP list of `harness` was read under, when it has a list.
-    pub(crate) fn acp_fingerprint(
-        &self,
-        harness: &str,
-    ) -> Option<(Option<CacheKey>, Option<AuthFingerprint>)> {
+    pub(super) fn acp_fingerprint(&self, harness: &str) -> Option<AcpFingerprint> {
         match self.lock().get(&ListKey::Acp(harness.to_owned())).value() {
-            Some(Listed::Acp { list, auth }) => Some((list.binary.clone(), auth.clone())),
+            Some(Listed::Acp(list)) => Some((list.binary.clone(), list.auth.clone())),
             _ => None,
         }
     }
@@ -208,43 +206,59 @@ impl ModelLists {
         list: Vec<(String, String)>,
         written: Stamp,
     ) -> bool {
+        let reported = list.len();
         self.put_acp_with(
             harness,
             AcpModelList { models: list, ..Default::default() },
             None,
+            reported,
             true,
             written,
         )
         .is_some_and(|update| update.changed)
     }
 
-    /// Writes an ACP answer at the clock it was requested. Returns no update if rejected.
+    /// Writes an ACP answer at the clock it was requested. Chats inherit the kept fingerprint
+    /// under this lock. Returns no update if rejected.
     pub(super) fn put_acp_with(
         &self,
         harness: &str,
         mut list: AcpModelList,
-        auth: Option<AuthFingerprint>,
+        fingerprint: Option<AcpFingerprint>,
+        reported: usize,
         replace_efforts: bool,
         written: Stamp,
     ) -> Option<AcpListUpdate> {
         let key = ListKey::Acp(harness.to_owned());
         let mut cache = self.lock();
         let old = match cache.get(&key).value() {
-            Some(Listed::Acp { list, .. }) => Some(list),
+            Some(Listed::Acp(list)) => Some(list),
             _ => None,
         };
+        if let Some((binary, auth)) = fingerprint {
+            list.binary = binary;
+            list.auth = auth;
+        } else if let Some(old) = old {
+            list.binary = old.binary.clone();
+            list.auth = old.auth.clone();
+        }
         let kept_model_option = old.is_some_and(|old| old.from_model_option);
         // A session that failed to load its model can still list `availableModels`.
-        // Keep the model option's list until another model option supplies choices.
-        if kept_model_option && !list.from_model_option {
-            drop(cache);
-            if self
+        // Keep the model option's list while the binary and sign-in state match.
+        if !list.from_model_option
+            && let Some(old) = old.filter(|old| {
+                old.from_model_option && old.binary == list.binary && old.auth == list.auth
+            })
+        {
+            let kept = old.models.len();
+            let first_refusal = self
                 .logged_fallbacks
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .insert(harness.to_owned())
-            {
-                tracing::warn!(agent = %harness, "kept ACP model list over availableModels fallback");
+                .insert(harness.to_owned());
+            drop(cache);
+            if first_refusal {
+                tracing::warn!(agent = %harness, reported, kept, "kept ACP model list over availableModels fallback");
             }
             return None;
         }
@@ -257,7 +271,7 @@ impl ModelLists {
             old.is_none_or(|old| old.models != list.models || old.efforts != list.efforts);
         let upgraded = list.from_model_option && !kept_model_option;
         let tags = tags(harness, list.binary.clone());
-        cache.insert_at(key, Listed::Acp { list, auth }, tags, written);
+        cache.insert_at(key, Listed::Acp(list), tags, written);
         Some(AcpListUpdate { changed, upgraded })
     }
 
@@ -287,7 +301,7 @@ impl ModelLists {
             }
             let mut tags = tags(&harness, list.binary.clone());
             tags.push(ListTag::Disk);
-            cache.insert(key, Listed::Acp { list, auth: None }, tags);
+            cache.insert(key, Listed::Acp(list), tags);
             served.push(harness);
         }
         if !served.is_empty() {

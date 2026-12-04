@@ -2,7 +2,7 @@
 //! run, the lists agents report (`model_lists`), and the probe that asks every ACP harness for
 //! its models without creating a session.
 
-use super::model_lists::{AcpListUpdate, Freshness, ListTag};
+use super::model_lists::{AcpFingerprint, AcpListUpdate, Freshness, ListTag};
 use super::*;
 use crate::live_models::{AcpCache, AcpCachedEntry, AcpModelList};
 use std::sync::PoisonError;
@@ -48,13 +48,11 @@ impl Hub {
     /// persists the update to disk and announces `_acpmux/harnesses_changed`.
     pub(super) fn remember_models(&self, agent: &str, meta: &SessionMeta) {
         let now = self.model_lists.stamp();
-        let (binary, auth) = self.model_lists.acp_fingerprint(agent).unwrap_or((None, None));
         let report = self.remember_models_from_with(
             agent,
             meta.config_options.as_deref(),
             meta.models.as_ref(),
-            binary,
-            auth,
+            None,
             now,
         );
         if report.update.as_ref().is_some_and(|update| update.changed || update.upgraded)
@@ -88,7 +86,8 @@ impl Hub {
         models: Option<&Value>,
         written: cmux_tag_cache::Stamp,
     ) -> bool {
-        self.remember_models_from_with(agent, config_options, models, None, None, written).changed()
+        self.remember_models_from_with(agent, config_options, models, Some((None, None)), written)
+            .changed()
     }
 
     fn remember_models_from_with(
@@ -96,8 +95,7 @@ impl Hub {
         agent: &str,
         config_options: Option<&Value>,
         models: Option<&Value>,
-        binary: Option<crate::live_models::CacheKey>,
-        auth: Option<crate::harness_health::agent_files::AuthFingerprint>,
+        fingerprint: Option<AcpFingerprint>,
         written: cmux_tag_cache::Stamp,
     ) -> ModelReport {
         let options = config_options.and_then(Value::as_array);
@@ -119,11 +117,15 @@ impl Hub {
         if list.is_empty() {
             return ModelReport::default();
         }
+        self.recheck_live_models(agent, &list);
         let reported = list.len();
         let mut efforts = if from_model_option {
             crate::model_catalog::variant_efforts(&list, models)
-        } else {
+        } else if options.is_some_and(|opts| crate::model_catalog::effort_option_id(opts).is_some())
+        {
             crate::model_catalog::fold_variant_models(&mut list)
+        } else {
+            Default::default()
         };
         if let Some((model, levels)) =
             options.and_then(|opts| crate::model_catalog::option_efforts(opts))
@@ -133,14 +135,12 @@ impl Hub {
         // A resumed chat can omit availableModels. Keep the levels it did not report.
         let update = self.model_lists.put_acp_with(
             agent,
-            AcpModelList { models: list, efforts, binary, from_model_option },
-            auth,
+            AcpModelList { models: list, efforts, from_model_option, ..Default::default() },
+            fingerprint,
+            reported,
             available.is_some(),
             written,
         );
-        if update.is_some() {
-            self.recheck_live_models(agent);
-        }
         ModelReport { reported, update }
     }
 
@@ -180,6 +180,7 @@ impl Hub {
         let cached = tokio::task::spawn_blocking(move || AcpCache::new(dir).load_all())
             .await
             .unwrap_or_default();
+        // Disk entries carry no effort option, so keep their model ids as saved.
         *self.acp_cached.lock().unwrap_or_else(PoisonError::into_inner) =
             cached.into_iter().collect();
         let cfg = self.config.read().await;
@@ -556,8 +557,7 @@ impl Hub {
                         name,
                         res.get("configOptions").filter(|v| !v.is_null()),
                         res.get("models").filter(|v| !v.is_null()),
-                        binary,
-                        auth,
+                        Some((binary, auth)),
                         written,
                     )
                 })

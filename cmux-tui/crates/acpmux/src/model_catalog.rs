@@ -23,6 +23,7 @@ pub fn choices(option: &Value) -> Vec<(String, String)> {
 
 /// The reasoning levels ACP `session/new` names in model ids, low to high.
 const EFFORT_SUFFIXES: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+const FALLBACK_EFFORT_SUFFIXES: [&str; 5] = ["minimal", "low", "medium", "high", "xhigh"];
 
 /// Each model's reasoning levels, read from the agent's `models.availableModels` when it lists
 /// one id per level in place of the model itself (Antigravity 1.5.16: option `gemini-3.8-flash`,
@@ -41,16 +42,17 @@ pub fn variant_efforts(
         .filter_map(|m| m.get("modelId").and_then(Value::as_str))
         .collect();
     let bases = models.iter().map(|(id, _)| id.as_str()).filter(|id| !ids.contains(id));
-    efforts_for_variants(bases, &ids)
+    efforts_for_variants(bases, &ids, &EFFORT_SUFFIXES)
 }
 
 fn efforts_for_variants<'a>(
     bases: impl Iterator<Item = &'a str>,
     ids: &HashSet<&str>,
+    suffixes: &[&str],
 ) -> HashMap<String, Vec<String>> {
     bases
         .filter_map(|id| {
-            let levels: Vec<String> = EFFORT_SUFFIXES
+            let levels: Vec<String> = suffixes
                 .iter()
                 .filter(|level| ids.contains(format!("{id}-{level}").as_str()))
                 .map(|level| (*level).to_owned())
@@ -60,8 +62,8 @@ fn efforts_for_variants<'a>(
         .collect()
 }
 
-/// Fold fallback ids only when at least two distinct levels share a base. A lone suffix can
-/// be part of a model's name, as with `gpt-5.1-codex-max`.
+/// Fold fallback ids when at least two distinct core levels share a base.
+/// Preserve `-none` and `-max` models such as `gpt-5.1-codex-max`.
 pub(crate) fn fold_variant_models(
     models: &mut Vec<(String, String)>,
 ) -> HashMap<String, Vec<String>> {
@@ -70,10 +72,10 @@ pub(crate) fn fold_variant_models(
         .iter()
         .filter_map(|id| id.rsplit_once('-'))
         .filter_map(|(base, level)| {
-            (!base.is_empty() && EFFORT_SUFFIXES.contains(&level)).then_some(base)
+            (!base.is_empty() && FALLBACK_EFFORT_SUFFIXES.contains(&level)).then_some(base)
         })
         .collect();
-    let mut efforts = efforts_for_variants(bases.into_iter(), &ids);
+    let mut efforts = efforts_for_variants(bases.into_iter(), &ids, &FALLBACK_EFFORT_SUFFIXES);
     efforts.retain(|_, levels| levels.len() >= 2);
     if efforts.is_empty() {
         return efforts;
@@ -83,7 +85,7 @@ pub(crate) fn fold_variant_models(
     let mut emitted = HashSet::new();
     models.retain_mut(|(id, name)| {
         let Some((base, level)) = id.rsplit_once('-') else { return true };
-        if !EFFORT_SUFFIXES.contains(&level)
+        if !FALLBACK_EFFORT_SUFFIXES.contains(&level)
             || !efforts.contains_key(base)
             || efforts.contains_key(id)
         {
