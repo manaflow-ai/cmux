@@ -106,7 +106,7 @@
     "prosemirror-commands": "^1.7.1",
     "prosemirror-model": "1.25.13",
     "prosemirror-state": "^1.4.4",
-    "prosemirror-view": "1.44.1",
+    "prosemirror-view": "1.43.0",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "shiki": "3.23.0",
