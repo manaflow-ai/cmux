@@ -67,8 +67,9 @@ final class CloseUndoToasts {
     func hidePages(_ ids: [StripTabID], in pane: PaneController, leaving: [StripTabID]) {
         pageHides.hide(ids.map(\.rawValue), keepsATab: pane.orderedIDs.contains { !leaving.contains($0) && !TabCloseGuard.asking.contains($0.rawValue) }) { [weak pane] id in
             guard let pane, let surface = pane.tab(StripTabID(id))?.surface else { return nil }
-            let selected = pane.stripModel.selectedID, show = { @MainActor [weak pane] (restored: Bool) in
-                pane.map { $0.apply($0.snapshot()); if restored, let selected { $0.applySelection(selected) } } }
+            let selected = pane.stripModel.selectedID, show = { @MainActor [weak pane] (restored: Bool) -> Void in
+                guard let pane else { return }
+                pane.apply(pane.snapshot()); if restored, let selected { pane.applySelection(selected) } }
             return HiddenTabClose.hide([surface], in: pane.daemon.store, panes: [show]).map { hide in
                 .init(lift: hide.lift, restore: hide.restore, close: { [weak pane] in hide.lift(); pane?.close([StripTabID(id)]) }) }
         }
