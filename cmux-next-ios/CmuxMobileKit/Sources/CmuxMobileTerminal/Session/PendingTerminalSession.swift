@@ -2,26 +2,34 @@ import CmuxMobileArtifacts
 import Foundation
 
 /// A terminal tab whose session on the Mac does not exist yet (the link or
-/// the workspace tree is still coming). It shows nothing but the connecting
-/// placeholder and drops input; the tab's host is replaced by the live
-/// session once there is one. A tab this phone opened before its Mac made it
-/// (`buffersInput`) keeps what is typed instead, for the live session.
+/// the workspace tree is still coming). Its page is whole (the key row and
+/// the composer take input as on a live page) and shows the page as last
+/// seen, or the skeleton; the tab's host is replaced by the live session once
+/// there is one, and what was typed meanwhile goes to it: all of it for a tab
+/// this phone opened before its Mac made it (`buffersInput`), else only while
+/// fresh (``takeBuffered(typedWithin:)``), as the live session holds keys
+/// typed before its attach.
 @MainActor
 public final class PendingTerminalSession: TerminalSession {
     public let programName: String
     public let macName: String?
     public var isAlternateScreen: Bool { false }
     public var connectionState: TerminalConnectionState { .connecting(mac: macName) }
-    /// Keeps input for the live session (a tab opened here before its Mac made it).
+    /// Keeps all input for the live session (a tab opened here before its Mac made it).
     public let buffersInput: Bool
-    /// What was typed while waiting (`buffersInput`), in order.
+    /// What was typed while waiting, in order.
     public private(set) var buffered = Data()
+    /// When the first byte of ``buffered`` was typed (system uptime).
+    public private(set) var bufferedSince: TimeInterval?
+    private let now: () -> TimeInterval
 
     /// `programName`: the tab's title; a folder title (the daemon's shell
     /// tabs) or none reads "terminal", as the live session does.
-    public init(macName: String?, programName: String = "terminal", buffersInput: Bool = false) {
+    public init(macName: String?, programName: String = "terminal", buffersInput: Bool = false,
+                now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.macName = macName
         self.buffersInput = buffersInput
+        self.now = now
         let isFolder = programName.hasPrefix("/") || programName.hasPrefix("~") || programName.isEmpty
         self.programName = isFolder ? "terminal" : programName
     }
@@ -30,16 +38,37 @@ public final class PendingTerminalSession: TerminalSession {
         handler(.connection(connectionState))
     }
 
-    /// Nothing to send to yet: dropped, or kept for the live session (`buffersInput`).
+    /// Nothing to send to yet: kept for the live session.
     public func send(_ bytes: Data) {
-        if buffersInput { buffered.append(bytes) }
+        guard !bytes.isEmpty else { return }
+        if buffered.isEmpty { bufferedSince = now() }
+        buffered.append(bytes)
     }
+
+    /// The surface's own reports (a scroll's wheel, a tap's click, replies to
+    /// terminal queries) are no keys anyone typed: never kept for the Mac.
+    public func sendReply(_ bytes: Data) {}
 
     /// Hands over what was typed while waiting, once.
     public func takeBuffered() -> Data {
-        defer { buffered = Data() }
+        defer {
+            buffered = Data()
+            bufferedSince = nil
+        }
         return buffered
     }
+
+    /// Hands over what was typed while waiting, once, if its first key was
+    /// typed at most `limit` ago; else none of it (never only the newest
+    /// part: the rest of a command must not run alone), so a command never
+    /// runs long after it was typed (termfix-r13 D5).
+    public func takeBuffered(typedWithin limit: TimeInterval) -> Data {
+        let since = bufferedSince
+        let typed = takeBuffered()
+        guard let since, now() - since <= limit else { return Data() }
+        return typed
+    }
+
     public func resize(columns: Int, rows: Int) {}
     public func stop() {}
 }

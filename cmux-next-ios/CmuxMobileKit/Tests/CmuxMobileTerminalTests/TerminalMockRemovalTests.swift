@@ -94,14 +94,39 @@ private final class LiveStub: TerminalSession {
         await #expect(throws: ArtifactUnavailable.self) { try await source.load(artifact) }
     }
 
-    @Test func pendingSessionReportsConnectingAndDropsInput() {
+    /// A page before its session takes typing like a live one: the keys wait for the live session
+    /// (the surface's own reports never do).
+    @Test func pendingSessionReportsConnectingAndKeepsTyping() {
         let session = PendingTerminalSession(macName: nil)
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         session.send(Data("ls\r".utf8))
+        session.sendReply(Data("\u{1b}[I".utf8))
         session.resize(columns: 80, rows: 24)
         #expect(events == [.connection(.connecting(mac: nil))])
         #expect(session.connectionState.label == "Connecting…")
+        #expect(session.buffered == Data("ls\r".utf8))
+        #expect(session.takeBuffered() == Data("ls\r".utf8))
+        #expect(session.buffered.isEmpty)
+    }
+
+    /// Typing kept for the live session goes only while fresh, all of it or none (termfix-r13 D5:
+    /// never a command long after it was typed, never the rest of a command alone).
+    @Test func pendingTypingGoesOnlyWhileFresh() {
+        var now: TimeInterval = 100
+        let session = PendingTerminalSession(macName: nil, now: { now })
+        session.send(Data("echo ".utf8))
+        now += 4
+        session.send(Data("hi\r".utf8))
+        now += 5
+        #expect(session.takeBuffered(typedWithin: 10) == Data("echo hi\r".utf8))
+        session.send(Data("rm ".utf8))
+        now += 8
+        session.send(Data("x\r".utf8))
+        now += 3
+        #expect(session.takeBuffered(typedWithin: 10).isEmpty, "the first key was 11 s old: none of it goes")
+        #expect(session.buffered.isEmpty)
+        #expect(session.takeBuffered(typedWithin: 10).isEmpty)
     }
 }
 

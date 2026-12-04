@@ -20,6 +20,17 @@ extension TerminalModel {
         if connectionState.isAttached { session.send(bytes) } else { inputForAttach.append(bytes) }
     }
 
+    /// Keys typed into the placeholder this terminal replaces (`previous`), still fresh: they go
+    /// to this terminal's session as keys typed while it attaches do (held by it, and dropped
+    /// with "not sent" if the attach does not come in time), and a composer send among them is
+    /// this page's to give back then, not `previous`'s to give back now.
+    public func takeOverTyped(_ bytes: Data, from previous: TerminalModel) {
+        guard !bytes.isEmpty else { return }
+        heldComposerSend = previous.heldComposerSend
+        previous.heldComposerSend = nil
+        session.send(bytes)
+    }
+
     /// This terminal replaces `previous` (the placeholder became the live session, or a
     /// reconnect rebuilt it): the draft and attachments come along. A send `previous` still
     /// held for an unreachable Mac never went (its session stops with it), so it comes back
