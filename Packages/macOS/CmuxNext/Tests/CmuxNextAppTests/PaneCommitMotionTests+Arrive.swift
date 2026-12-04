@@ -76,6 +76,80 @@ extension PaneCommitMotionTests {
         #expect(ticks > 3, "the new pane's move took \(ticks) frames: it pops in")
     }
 
+    /// A split that takes room from the panes beside the new pane, in a row (left to right) or in a column (top to
+    /// bottom). `before` and `after` are the screen's split trees; the new pane is `n`.
+    struct Seam: CustomTestStringConvertible, Sendable {
+        let name: String
+        let across: Bool
+        var testDescription: String { "\(name), \(across ? "in a row" : "in a column")" }
+
+        /// Split right (or down) of `a` in `[a, c]` with even sizing: thirds; with halving: `a` gives half of its room;
+        /// split of the middle pane `b` in `[a, b, c]` at thirds: quarters; split of the last pane `c` in `[a, c]`: thirds.
+        var trees: (before: SplitNode, after: SplitNode) {
+            let axis: SplitAxis = across ? .horizontal : .vertical
+            func split(_ id: String, _ ratio: Double, _ a: SplitNode, _ b: SplitNode) -> SplitNode { .split(SplitID(id), axis: axis, ratio: ratio, a: a, b: b) }
+            switch name {
+            case Self.names[0]: return (split("s1", 0.5, .leaf("a"), .leaf("c")),
+                                        split("s1", 2.0 / 3, split("s2", 0.5, .leaf("a"), .leaf("n")), .leaf("c")))
+            case Self.names[1]: return (split("s1", 0.5, .leaf("a"), .leaf("c")),
+                                        split("s1", 0.5, split("s2", 0.5, .leaf("a"), .leaf("n")), .leaf("c")))
+            case Self.names[2]:
+                return (split("s1", 1.0 / 3, .leaf("a"), split("s2", 0.5, .leaf("b"), .leaf("c"))),
+                        split("s1", 0.25, .leaf("a"), split("s2", 2.0 / 3, split("s3", 0.5, .leaf("b"), .leaf("n")), .leaf("c"))))
+            default: return (split("s1", 0.5, .leaf("a"), .leaf("c")), split("s1", 1.0 / 3, .leaf("a"), split("s2", 0.5, .leaf("c"), .leaf("n"))))
+            }
+        }
+
+        nonisolated static let names = ["an even split between two panes", "an uneven split between two panes", "a split in a row of three",
+                                        "the new pane is last in the row"]
+    }
+
+    nonisolated static let seams = Seam.names.flatMap { name in [true, false].map { Seam(name: name, across: $0) } }
+
+    /// The new pane opens from the old seam of its neighbours: at every point of the move each of its edges keeps to
+    /// the edge of the neighbour on that side, as far from it as at rest or closer (the neighbours' gap starts split
+    /// in two), and never over it. Read at 5 points of the move; one spring moves every pane, so each layer is at the
+    /// same part of its way. Before, an even split started the new pane on the far edge of one neighbour: it covered
+    /// that neighbour while the other showed a gap.
+    @Test(arguments: seams)
+    func aSplitsNewPaneKeepsToBothNeighboursAtEveryPointOfItsMove(_ seam: Seam) throws {
+        let trees = seam.trees
+        let harness = Commit.Harness(Commit.screen(trees.before), focused: "a", holds: false)
+        defer { harness.window.closeAfterTest() }
+        Self.movePanes(harness)
+        Commit.rest(harness)
+        let screen = try #require(harness.screen)
+        harness.model.apply(screens: Commit.screen(trees.after))
+        harness.model.focus("n", notify: false)
+        harness.root.syncWithModel()
+        _ = harness.root.advanceFrame(Self.dt)
+
+        let shown = Self.hosts(of: screen)
+        let moves = shown.compactMapValues { host in
+            host.layer.map { layer in Self.move(of: layer).moves ? Self.move(of: layer) : Move(start: layer.frame, end: layer.frame) }
+        }
+        let new = try #require(moves["n"], "the frame that shows the split does not show the new pane")
+        #expect(new.moves, "the new pane has no move: it shows whole in the frame that shows the split")
+        func lead(_ r: CGRect) -> CGFloat { seam.across ? r.minX : r.minY }
+        func trail(_ r: CGRect) -> CGFloat { seam.across ? r.maxX : r.maxY }
+        // The neighbours: the panes beside the new pane at rest, on each side of the axis of the split.
+        let end = new.end
+        let before = moves.filter { $0.key != "n" && abs(trail($0.value.end) - lead(end)) < 40 }
+        let after = moves.filter { $0.key != "n" && abs(lead($0.value.end) - trail(end)) < 40 }
+        try #require(before.count + after.count >= 1, "SETUP: the new pane has no neighbour at rest")
+        for part in [0, 0.25, 0.5, 0.75, 1] as [CGFloat] {
+            let at = new.rect(at: part)
+            for (pane, move) in before {
+                let gap = lead(at) - trail(move.rect(at: part)), rest = lead(end) - trail(move.end)
+                #expect(gap > -1 && gap < rest + 1, "at \(part) of the move the new pane is \(gap) pt from \(pane) before it (at rest \(rest))")
+            }
+            for (pane, move) in after {
+                let gap = lead(move.rect(at: part)) - trail(at), rest = lead(move.end) - trail(end)
+                #expect(gap > -1 && gap < rest + 1, "at \(part) of the move the new pane is \(gap) pt from \(pane) after it (at rest \(rest))")
+            }
+        }
+    }
+
     /// A close of the middle one of three panes in a row: the panes on both sides grow into its room. The left pane
     /// shows a page that does not ride. It only grows where it is, so it shows at its new rect from the frame that
     /// shows the close; the right pane still moves into the room. Before, the one pane that does not ride showed the
