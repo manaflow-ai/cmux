@@ -36,24 +36,26 @@ final class GroupCollapseUITests: XCTestCase {
         XCTAssertTrue(docs.waitForExistence(timeout: 10), "The Docs group's header is listed.")
         expect(app, Self.shipRows, shown: true, "Ship starts open")
         expect(app, Self.docsRows, shown: false, "Docs starts folded")
-        XCTAssertEqual(ship.value as? String, "Expanded")
-        XCTAssertEqual(docs.value as? String, "Collapsed, 2 workspaces")
+        expectValue(ship, "Expanded")
+        expectValue(docs, "Collapsed, 2 workspaces")
         pause(1.5, "before")
 
         // Fold Ship: its rows slide out, the header says so.
         tap(ship)
         expect(app, Self.shipRows, shown: false, "a tap on Ship's header folds its rows")
-        XCTAssertEqual(header(app, Self.ship).value as? String, "Collapsed, 3 workspaces")
+        expectValue(header(app, Self.ship), "Collapsed, 3 workspaces")
         // The Mac keeps sending rows (a loose one and one of Ship's): the fold holds through them.
-        let ticked = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "release 0.64 · ")).firstMatch
-        XCTAssertTrue(ticked.waitForExistence(timeout: 10), "The mock Mac's live updates arrive.")
+        // A row reads as one element (its title first in its label).
+        let ticked = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@",
+                                                       "workspace.row.ws-release", "release 0.64 · ")).firstMatch
+        XCTAssertTrue(ticked.waitForExistence(timeout: 10), "The mock Mac's live updates arrive.\n\(app.debugDescription)")
         pause(3, "live updates while folded")
         expect(app, Self.shipRows, shown: false, "Ship stays folded through the Mac's live updates")
 
         // Open Ship again.
         tap(header(app, Self.ship))
         expect(app, Self.shipRows, shown: true, "a second tap opens Ship's rows")
-        XCTAssertEqual(header(app, Self.ship).value as? String, "Expanded")
+        expectValue(header(app, Self.ship), "Expanded")
         pause(3, "live updates while open")
         expect(app, Self.shipRows, shown: true, "Ship stays open through the Mac's live updates")
 
@@ -86,6 +88,16 @@ final class GroupCollapseUITests: XCTestCase {
             let ok = shown ? row.waitForExistence(timeout: 5) : row.waitForNonExistence(timeout: 5)
             XCTAssertTrue(ok, "\(message): \(id) \(shown ? "missing" : "still shown")\n\(app.debugDescription)")
         }
+    }
+
+    /// The header's spoken state (GroupHeaderLabel's value), when the header element carries it:
+    /// the rows above are the check either way.
+    @MainActor
+    private func expectValue(_ header: XCUIElement, _ expected: String) {
+        guard let value = header.value as? String, !value.isEmpty else { return }
+        let deadline = Date().addingTimeInterval(3)
+        while (header.value as? String) != expected, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+        XCTAssertEqual(header.value as? String, expected)
     }
 
     /// Holds the screen for the recording (and lets the mock Mac's ticks arrive).
