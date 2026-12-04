@@ -102,11 +102,10 @@ import Testing
         return model
     }
 
-    /// The list as ``PagedList`` reads it: while its edge says more and the rows shown end on screen
-    /// (an empty list always does), the next page. The pages asked for.
+    /// Show Older Chats tapped for as long as the list's end offers it. The pages asked for.
     static func scroll(_ model: AgentChatsModel) async -> Int {
         var asks = 0
-        while model.edge == .more, asks < 200 {
+        while model.end == .more, asks < 200 {
             await model.loadMore()
             asks += 1
         }
@@ -120,7 +119,7 @@ import Testing
         await model.searchOnMac()
         let asked = await Self.scroll(model)
         #expect(model.visible.isEmpty)
-        #expect(model.edge == .end, "the list still looks for a match")
+        #expect(model.end == .end, "the list still looks for a match")
         #expect(asked == 0 && mac.listReads == 1, "the search read \(mac.listReads - 1) pages of the list to find none")
         #expect(mac.searchReads == [AgentChatSearch(query: "zebra", archived: false)])
     }
@@ -131,7 +130,7 @@ import Testing
         model.query = "  NEEDLE  "
         await model.searchOnMac()
         #expect(model.visible.map(\.id) == ["c9990"])
-        #expect(model.edge == .end)
+        #expect(model.end == .end)
         #expect(mac.listReads == 1)
         #expect(mac.searchReads.map(\.query) == ["NEEDLE"])
     }
@@ -146,7 +145,7 @@ import Testing
         let older = Task { await model.searchOnMac() }
         for _ in 0..<1000 where mac.gates["led"] == nil { await Task.yield() }
         let gate = try #require(mac.gates["led"])
-        #expect(model.edge == .loading, "the list read its own pages while the Mac searched")
+        #expect(model.end == .searching, "the list read its own pages while the Mac searched")
         model.query = "ledger"
         await model.searchOnMac()
         #expect(model.visible.map(\.id) == ["c7"])
@@ -158,7 +157,7 @@ import Testing
     }
 
     /// "led" answered, "ledg" asked, then back to "led" before "ledg"'s answer (here a failure)
-    /// comes: "led"'s answer stays and the edge ends; "ledg"'s, landing after, is dropped.
+    /// comes: "led"'s answer stays and the list ends; "ledg"'s, landing after, is dropped.
     @Test func backToAnAnsweredQueryDropsTheOneTypedSince() async throws {
         let mac = Self.mac()
         let model = await Self.opened(mac)
@@ -177,10 +176,10 @@ import Testing
         await typed.value
         #expect(model.found?.search.query == "led")
         #expect(model.visible.map(\.id) == led)
-        #expect(model.edge == .end, "the list loads forever after going back to an answered query")
+        #expect(model.end == .end, "the list loads forever after going back to an answered query")
     }
 
-    /// While the search's first page is on its way, the list's edge loads: no page of the list is
+    /// While the search's first page is on its way, the list's end loads: no page of the list is
     /// read to look for a match.
     @Test func aSearchOnItsWayReadsNoPageOfTheList() async throws {
         let mac = Self.mac()
@@ -198,16 +197,16 @@ import Testing
     }
 
     /// From the keystroke until the screen asks the Mac, the list neither says "No Results" from the
-    /// rows it holds nor reads a page of its own: its edge waits for the Mac.
+    /// rows it holds nor reads a page of its own: its end waits for the Mac.
     @Test func aSearchNotAskedYetWaitsForTheMac() async {
         let mac = Self.mac()
         let model = await Self.opened(mac)
         model.query = "zebra"
-        #expect(model.edge == .loading)
+        #expect(model.end == .searching)
         await model.loadMore()
         #expect(mac.listReads == 1 && mac.searchReads.isEmpty)
         await model.searchOnMac()
-        #expect(model.edge == .end && model.visible.isEmpty)
+        #expect(model.end == .end && model.visible.isEmpty)
     }
 
     /// Archived lists the Mac's archived chats, the one near the oldest end too, from one read.
@@ -233,49 +232,192 @@ import Testing
         model.query = "app5"
         await model.searchOnMac()
         #expect(model.visible.count == 100)
-        #expect(model.edge == .more)
+        #expect(model.end == .more)
         _ = await Self.scroll(model)
         let ids = model.visible.map(\.id)
         // n % 7 == 5 below 10,000: 1,428 chats (neither archived one is among them).
         #expect(ids.count == 1_428)
         #expect(Set(ids).count == ids.count)
         #expect(ids == mac.chats.filter { $0.cwd.hasSuffix("app5") && !$0.archived }.map(\.id))
-        #expect(model.edge == .end)
+        #expect(model.end == .end)
         #expect(mac.listReads == 1)
     }
 
-    /// The first page failing says so at the edge; its Try Again asks the Mac again.
+    /// The first page failing says so in place of the matches; its Try Again asks the Mac again.
     @Test func aFailedSearchSaysSoAndTriesAgain() async {
         let mac = Self.mac()
         let model = await Self.opened(mac)
         mac.failsNext = true
         model.query = "needle"
         await model.searchOnMac()
-        guard case .failed = model.edge else {
-            Issue.record("a failed search left the edge at \(model.edge)")
+        guard case .failed = model.end else {
+            Issue.record("a failed search left the edge at \(model.end)")
             return
         }
         #expect(model.visible.isEmpty)
         await model.loadMore()
         #expect(model.visible.map(\.id) == ["c9990"])
-        #expect(model.edge == .end)
+        #expect(model.end == .end)
     }
 
-    /// A Mac that searches and is asleep: the search says the Mac can't be reached (never "No
-    /// Results" from the rows the phone holds), and once the list reads the Mac again, the search is
-    /// asked again and its match shows (pair 1 over a real link, 2026-12-03).
-    @Test func aSearchWhileTheMacIsUnreachableSaysSoAndIsAskedAgainWhenItIsBack() async {
+    /// A Mac that searches and is asleep: the search waits as the list waits (``ConnectionPatience``),
+    /// never a failure and never "No Results" from the rows the phone holds. Nothing new for a blip;
+    /// past 10 s the list's quiet line says it reconnects, past 45 s that it shows chats from earlier;
+    /// meanwhile it asks again on its own, and once the Mac is back its match shows with no tap (pair
+    /// 1 over a real link, 2026-12-03: an asleep Mac said "No Results" under a "Not connected" alert).
+    @Test func aSearchWhileTheMacIsUnreachableWaitsAsTheListDoesAndAsksAgainOnItsOwn() async {
         let mac = Self.mac()
         let model = await Self.opened(mac)
+        let time = AgentChatsReconnectTests.Time()
+        model.now = { time.now }
+        // The typing pause passes at once; the waits between asks are the test's.
+        model.pause = { delay in if delay != AgentChatsModel.typingPause { try await time.pause(delay) } }
+        func settle(_ done: () -> Bool) async { for _ in 0..<4000 where !done() { await Task.yield() } }
+        func askAgain() async {
+            let asked = mac.searchReads.count
+            time.retry()
+            await settle { mac.searchReads.count > asked && (time.isWaiting || model.found != nil) }
+        }
         mac.unreachable = true
         model.query = "needle"
         await model.searchOnMac()
-        #expect(model.edge == .failed(ConnectionInterrupted.message), "an unreachable Mac read as \(model.edge)")
-        #expect(model.visible.isEmpty)
+        await settle { time.isWaiting }
+        #expect(model.end == .searching, "a blip: the search still waits for the Mac")
+        #expect(!model.searchReconnecting && !model.searchStale)
+        #expect(model.failure == nil && model.found == nil, "an unreachable Mac read as a failure")
+        #expect(time.delays == [.milliseconds(500)])
+
+        time.advance(to: .seconds(12))
+        await askAgain()
+        #expect(model.end == .waiting, "past the notice bound the end shows nothing; the top line says it")
+        #expect(model.searchReconnecting && !model.searchStale)
+        #expect(model.visible.isEmpty, "rows held that don't match showed")
+
+        time.advance(to: .seconds(50))
+        await askAgain()
+        #expect(model.searchReconnecting && model.searchStale)
+        // No row held matches: the list's own words for an unreachable Mac in place of the matches
+        // (as the empty list says them), never "No Results"; it still asks again on its own.
+        #expect(model.end == .failed(ConnectionInterrupted.message), "an asleep Mac read as \(model.end)")
+        #expect(time.isWaiting, "past the bound the search stopped asking")
+        #expect(time.delays == [.milliseconds(500), .seconds(1), .seconds(2)], "backs off")
+
         mac.unreachable = false
-        await model.load()
+        await askAgain()
         #expect(model.visible.map(\.id) == ["c9990"])
-        #expect(model.edge == .end)
+        #expect(model.end == .end)
+        #expect(!model.searchReconnecting && !model.searchStale)
+        #expect(mac.listReads == 1, "the search read the list's pages")
+    }
+
+    /// Past the bound with rows held that match, those rows stay under the list's "Showing chats
+    /// from earlier" line (``AgentChatsModel/searchStale``), as the list keeps its rows: no failure
+    /// in their place, no "No Results".
+    @Test func pastTheBoundTheRowsHeldThatMatchStayUnderTheStaleLine() async {
+        let mac = Self.mac()
+        let model = await Self.opened(mac)
+        let time = AgentChatsReconnectTests.Time()
+        model.now = { time.now }
+        model.pause = { delay in if delay != AgentChatsModel.typingPause { try await time.pause(delay) } }
+        func settle(_ done: () -> Bool) async { for _ in 0..<4000 where !done() { await Task.yield() } }
+        mac.unreachable = true
+        model.query = "ledger"
+        await model.searchOnMac()
+        await settle { time.isWaiting }
+        #expect(model.visible.map(\.id) == ["c7"], "the row held that matches did not show while the Mac was asked")
+        time.advance(to: .seconds(50))
+        time.retry()
+        await settle { model.searchStale }
+        #expect(model.searchStale && model.searchReconnecting)
+        #expect(model.end == .waiting)
+        #expect(model.visible.map(\.id) == ["c7"])
+    }
+
+    /// While new words are on their way, the last answer's rows that match them stay (narrowing never
+    /// empties the list for a round trip), merged newest first with the rows held that match; a row
+    /// that doesn't match the new words never shows.
+    @Test func narrowingKeepsTheLastAnswersRowsThatStillMatch() async throws {
+        let mac = Self.mac()
+        let model = await Self.opened(mac)
+        model.query = "app5"
+        await model.searchOnMac()
+        _ = await Self.scroll(model)
+        #expect(model.visible.count == 1_428)
+        mac.held = ["app5 number 99"]
+        model.query = "app5 number 99"
+        let asking = Task { await model.searchOnMac() }
+        for _ in 0..<1000 where mac.gates["app5 number 99"] == nil { await Task.yield() }
+        let gate = try #require(mac.gates["app5 number 99"])
+        let shown = model.visible.map(\.id)
+        // The words match apart: app5's chats whose number has a 99 in it (c299, c992, c1699...),
+        // nearly all past the first page held, so only the last answer has them.
+        let expected = AgentChatListing.filter(mac.chats, scope: .chats, query: "app5 number 99").map(\.id)
+        #expect(expected.count > 20 && expected.allSatisfy { Int($0.dropFirst())! >= 100 })
+        // Every one stays while the Mac is asked.
+        #expect(shown == expected, "narrowing showed \(shown.prefix(6)), not the last answer's matches")
+        #expect(model.end == .searching)
+        gate.resume()
+        await asking.value
+        #expect(model.visible.map(\.id) == expected)
+    }
+
+    @Test func mergingNewestFirstKeepsBothOrdersAndEachChatOnce() {
+        let a = [Self.chat(1), Self.chat(5), Self.chat(9)]
+        let b = [Self.chat(2), Self.chat(5), Self.chat(12)]
+        #expect(a.mergingNewestFirst(b).map(\.id) == ["c1", "c2", "c5", "c9", "c12"])
+        #expect(a.mergingNewestFirst([]).map(\.id) == ["c1", "c5", "c9"])
+        #expect([AgentChatListing]().mergingNewestFirst(b).map(\.id) == ["c2", "c5", "c12"])
+    }
+
+    /// New words while the Mac can't be reached start the patience over and drop the old words' asks:
+    /// the next answer is the new words', and the old ones are never asked again.
+    @Test func newWordsWhileTheMacIsUnreachableAskOnlyThem() async {
+        let mac = Self.mac()
+        let model = await Self.opened(mac)
+        let time = AgentChatsReconnectTests.Time()
+        model.now = { time.now }
+        model.pause = { delay in if delay != AgentChatsModel.typingPause { try await time.pause(delay) } }
+        func settle(_ done: () -> Bool) async { for _ in 0..<4000 where !done() { await Task.yield() } }
+        mac.unreachable = true
+        model.query = "ledger"
+        await model.searchOnMac()
+        await settle { time.isWaiting }
+        time.advance(to: .seconds(12))
+        time.retry()
+        await settle { model.searchReconnecting }
+        #expect(model.searchReconnecting)
+        mac.unreachable = false
+        model.query = "needle"
+        await model.searchOnMac()
+        #expect(!model.searchReconnecting, "new words kept the old words' reconnect line")
+        #expect(model.visible.map(\.id) == ["c9990"])
+        let asked = mac.searchReads.count
+        time.retry()
+        for _ in 0..<200 { await Task.yield() }
+        #expect(mac.searchReads.count == asked, "the old words were asked again")
+        #expect(model.found?.search.query == "needle")
+    }
+
+    /// A later page of matches that fails says so as the list's own Show Older Chats does (its alert),
+    /// and Show Older Chats reads it again; one cut off by a reconnect says nothing.
+    @Test func aLaterPageOfMatchesThatFailsIsTheListsAlert() async {
+        let mac = Self.mac()
+        let model = await Self.opened(mac)
+        model.query = "app5"
+        await model.searchOnMac()
+        #expect(model.end == .more)
+        mac.failsNext = true
+        await model.loadMore()
+        #expect(model.failure != nil, "a failed page said nothing")
+        #expect(model.end == .more && model.visible.count == 100)
+        model.failure = nil
+        mac.unreachable = true
+        await model.loadMore()
+        #expect(model.failure == nil, "a reconnect showed an alert")
+        #expect(model.end == .more)
+        mac.unreachable = false
+        await model.loadMore()
+        #expect(model.visible.count == 200)
     }
 
     /// An ask cancelled before the Mac answered, with nothing newer asked (its task ended), offers
@@ -286,14 +428,14 @@ import Testing
         model.pause = { _ in throw CancellationError() }
         model.query = "needle"
         await model.searchOnMac()
-        guard case .failed = model.edge else {
-            Issue.record("a cancelled ask left the edge at \(model.edge)")
+        guard case .failed = model.end else {
+            Issue.record("a cancelled ask left the edge at \(model.end)")
             return
         }
         model.pause = { _ in }
         await model.searchOnMac()
         #expect(model.visible.map(\.id) == ["c9990"])
-        #expect(model.edge == .end)
+        #expect(model.end == .end)
     }
 
     /// A Mac that can't search (an older acpmux) is asked nothing new: the list filters the rows it
@@ -307,7 +449,7 @@ import Testing
         #expect(mac.searchReads.isEmpty)
         #expect(model.found == nil)
         #expect(model.visible.map(\.id) == ["c7"])
-        #expect(model.edge == .more)
+        #expect(model.end == .more)
     }
 
     /// Clearing the words shows the list again and lets the matches go; archiving a match moves it
@@ -328,7 +470,7 @@ import Testing
         #expect(model.found == nil)
         // The first page's 100 chats less c3 (archived) and c7 (just archived).
         #expect(model.visible.count == 98)
-        #expect(model.edge == .more)
+        #expect(model.end == .more)
     }
 
     /// CHATS-LIVE while a search shows: a match takes the state the Mac tells (its Working dot) in
@@ -399,11 +541,11 @@ import Testing
         await model.searchOnMac()
         #expect(model.found == nil && mac.searchReads.isEmpty)
         mac.searches = true
-        #expect(model.edge == .loading)
+        #expect(model.end == .searching)
         await model.load()
         #expect(mac.searchReads.count == 1)
         #expect(model.visible.map(\.id) == ["c9990"])
-        #expect(model.edge == .end)
+        #expect(model.end == .end)
     }
 
     /// Stop All Agents counts a working match the Mac found past the pages the list read.

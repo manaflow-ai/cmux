@@ -2,18 +2,23 @@
 import CmuxMobileModel
 import SwiftUI
 
-/// The Chats list (``AgentChatsList``, on the shared ``PagedList``) on fixed chats, for screenshots
-/// and UI tests of every state (verify/paged-list.md). Scenarios: `pages` (three pages of 20 chats,
-/// 0.6 s each, then the end), `edgefail` (the second page fails once; Try Again reads it), `slow`
-/// (6 s older pages: the edge's spinner), `stall` (older pages never answer: the spinner stays while a
-/// test looks at it), `empty`, `firstfail` (no chats: the screen's failure),
+/// The Chats list (``AgentChatsList``, the screen's own `List`) on fixed chats, for screenshots and
+/// UI tests of every state (`-cmux-mobile-paged-screen agentchats:SCENARIO`). Scenarios: `pages`
+/// (three pages of 20 chats, 0.6 s each, then the end; Show Older Chats reads the next), `edgefail`
+/// (the second page fails once: an alert, and Show Older Chats reads it again), `slow` (6 s older
+/// pages: Show Older Chats spins), `stall` (older pages never answer: the spinner stays while a test
+/// looks at it), `empty`, `firstfail` (no chats: the screen's failure),
 /// `dupes` (the first page sends one chat twice), `emptythenone` (empty until a pull to refresh reads one chat),
 /// `live` (CHATS-LIVE: the toolbar's Work button has `chat-0` start working, then need you, and its New
 /// button starts a chat on the Mac, each told to the open list as acpmux tells a phone).
 /// CHATS-SEARCH, with the search field and the Chats/Archived scope: `search` (10,000 chats the Mac
 /// searches itself, one 150 ms round trip; the oldest is "Kumquat ledger migration", chats 1, 2 and
-/// 9000 are archived), `oldmac` (the same chats on a Mac whose acpmux cannot search: the list filters the
-/// pages it reads), `searchfail` (the Mac does not answer the search: Try Again at the edge).
+/// 9000 are archived), `searchslow` (the same Mac, 4 s per search: the rows held that match, then the
+/// Mac's), `searchoffline` (the Mac can't be reached for the search: nothing new for a blip, then
+/// the list's "Reconnecting to your Mac…" line, and past 45 s "Showing chats from earlier"; never
+/// "No Results"), `oldmac` (the same chats on a Mac whose acpmux cannot search: the list filters the
+/// pages it reads, Show Older Chats reads more), `searchfail` (the Mac refuses the search: its words
+/// and Try Again in place of the matches).
 public struct AgentChatsGallery: View {
     @State private var model: AgentChatsModel
     /// Held here: the model keeps its backend weakly, as the app's workspace source owns the real one.
@@ -41,6 +46,11 @@ public struct AgentChatsGallery: View {
                     ContentUnavailableView("Couldn't load chats", systemImage: "exclamationmark.triangle", description: Text(message))
                         .accessibilityIdentifier("agentChats.failed")
                 }
+            }
+            .alert("Couldn't do that", isPresented: Binding(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(model.failure ?? "")
             }
             .navigationTitle(model.scope == .archived ? "Archived Chats" : "Agent Chats")
             .navigationBarTitleDisplayMode(.inline)
@@ -110,7 +120,7 @@ final class GalleryChatsBackend: AgentChatsBackend {
 
     init(scenario: String) { self.scenario = scenario }
 
-    static let searchScenarios: Set<String> = ["search", "oldmac", "searchfail"]
+    static let searchScenarios: Set<String> = ["search", "searchslow", "searchoffline", "oldmac", "searchfail"]
 
     /// The search scenarios' Mac: 10,000 chats, newest first, one a minute; the oldest is the far match.
     @ObservationIgnored private lazy var many: [AgentChatListing] = (0..<10_000).reversed().map(Self.seeded)
@@ -131,12 +141,13 @@ final class GalleryChatsBackend: AgentChatsBackend {
                                 status: status, updatedAt: updated, archived: archived)
     }
 
-    func searchesAgentChats(on macID: String) -> Bool { scenario == "search" || scenario == "searchfail" }
+    func searchesAgentChats(on macID: String) -> Bool { Self.searchScenarios.contains(scenario) && scenario != "oldmac" }
 
     func agentChats(on macID: String, matching search: AgentChatSearch, cursor: String?) async throws -> AgentChatPage {
-        // motion: not an animation; one round trip to the gallery's Mac.
-        try await Task.sleep(for: .milliseconds(150))
-        if scenario == "searchfail" { throw WorkspaceCreationError("Studio Mac didn't answer. It may be asleep or offline.", isForPerson: true) }
+        // motion: not an animation; one round trip to the gallery's Mac (a slow Mac's takes 4 s).
+        try await Task.sleep(for: scenario == "searchslow" ? .seconds(4) : .milliseconds(150))
+        if scenario == "searchoffline" { throw ConnectionInterrupted() }
+        if scenario == "searchfail" { throw WorkspaceCreationError("Studio Mac couldn't search its chats.", isForPerson: true) }
         let rows = AgentChatListing.filter(many, scope: search.archived ? .archived : .chats, query: search.query)
         let start = cursor.flatMap(Int.init) ?? 0
         let end = min(rows.count, start + 100)
