@@ -131,6 +131,32 @@ import Testing
         #expect(ShowSpyShim.backgrounds == [11], "background colors sent on the later switches: \(ShowSpyShim.backgrounds)")
     }
 
+    /// A main-frame commit with no `loadStart` (a back/forward-cache restore, a prerender activation) can show another
+    /// renderer, which need not have the page's background color: the address change it reports makes the next show
+    /// send the color once again, and the shows after that send nothing.
+    @Test func aCommitWithNoLoadStartSendsTheBackgroundOnceAgainAtTheNextShow() throws {
+        let pane = try Self.pane()
+        defer { pane.close() }
+        pane.hide(pane.first)
+        pane.show(pane.second)
+        pane.hide(pane.second)
+        pane.show(pane.first)
+        ShowSpyShim.backgrounds = []
+
+        pane.runtime.handle(.address(browser: 11, url: "https://example.test/restored"))
+        pane.hide(pane.first)
+        pane.show(pane.second)
+
+        #expect(ShowSpyShim.backgrounds == [11], "background colors sent at the show after a commit with no load start: \(ShowSpyShim.backgrounds)")
+
+        pane.hide(pane.second)
+        pane.show(pane.first)
+        pane.hide(pane.first)
+        pane.show(pane.second)
+
+        #expect(ShowSpyShim.backgrounds == [11], "background colors sent on the later switches: \(ShowSpyShim.backgrounds)")
+    }
+
     /// The pane is resized while the second tab is hidden; the switch to it gives the page no other size than the pane's.
     @Test func aPaneResizedWhileAPageIsHiddenShowsItAtTheNewSizeWithoutASecondResize() throws {
         let pane = try Self.pane()
