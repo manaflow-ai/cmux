@@ -258,6 +258,7 @@ class VmPoolRoute(unittest.TestCase):
                  "NIGHTLY_VM_POOL": str(ROOT / ".github/macos-vm-pool.json"),
                  "NIGHTLY_VM_IMAGES": str(ROOT / "scripts/fuzz/macos-matrix/images.json")}
             e.pop("GITHUB_STEP_SUMMARY", None)
+            e.pop("GITHUB_TOKEN", None)  # a token would make the preflight read the live runner list over the network
             subprocess.run([sys.executable, str(ROOT / "scripts/ci/nightly_runner_preflight.py")], env=e, check=True,
                            capture_output=True, text=True)
             lines = dict(line.split("=", 1) for line in out.read_text().splitlines())
@@ -267,7 +268,8 @@ class VmPoolRoute(unittest.TestCase):
     def test_images_json_fits_the_legs_nightly_yml_can_place(self) -> None:
         self.assertLessEqual(len(IMAGES["images"]), preflight.VM_LEGS_MAX)
         many = {"images": [{"major": str(n)} for n in range(preflight.VM_LEGS_MAX + 2)]}
-        _, routes, lines = preflight.vm_routes(env(CI_RUNNER_STATE=""), NOW, POOL, many)
+        rows = ROWS[:4] + [runner(f"{label}-1", "online", label) for label in RING]
+        _, routes, lines = preflight.vm_routes(env(CI_RUNNER_STATE=census(rows)), NOW, POOL, many)
         self.assertEqual(len(routes), preflight.VM_LEGS_MAX)
         self.assertTrue(any("::error" in line for line in lines), "the rest get no leg, said out loud")
 
