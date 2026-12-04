@@ -275,7 +275,7 @@ struct WorkspaceSwitchSessionTests {
                     let framed = chat.resizes - before, stillMoving = root.isInLayoutMotion, atCommit = chat.resizes
                     let work = committed
                     committed = []
-                    work.forEach { $0() }
+                    for run in work { run() } // a loop on the main actor (a forEach closure here is not)
                     if !work.isEmpty { root.layoutSubtreeIfNeeded() }
                     guard moving else { return (inMotion, true) }
                     inMotion += framed + (stillMoving ? chat.resizes - atCommit : 0)
