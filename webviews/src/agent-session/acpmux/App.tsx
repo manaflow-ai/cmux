@@ -2760,7 +2760,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       rowsWorking,
       chatThoughts,
     );
-  }, [snapshot.rows, snapshot.permissionGroups, individualPermission, rowsWorking, chatThoughts, recapsDismissed, chatHooks]);
+  }, [
+    snapshot.rows,
+    snapshot.permissionGroups,
+    individualPermission,
+    rowsWorking,
+    chatThoughts,
+    recapsDismissed,
+    chatHooks,
+  ]);
   // A call the permission panel asks about is drawn by the panel's row while waiting
   // (withoutAskedCalls).
   const panelAsks = useMemo(() => groupAskedCalls(snapshot.permissionGroups), [snapshot.permissionGroups]);
