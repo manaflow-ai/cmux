@@ -144,6 +144,7 @@ final class ComposerUITextView: ComposerReturnTextView {
         super.didMoveToWindow()
         guard window != nil, focusWhenInWindow else { return }
         focusWhenInWindow = false
+        CmuxFrameProbeEvent.note("composer-focus-in-window")
         becomeFirstResponder()
     }
 
