@@ -212,7 +212,7 @@ struct SpinnerLabContexts: View {
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 14, style: .continuous))
     }
 
-    /// A primary capsule waiting (PrimaryCapsule's loading label) and a retry row.
+    /// A primary capsule waiting (PrimaryCapsule's loading label) and a secondary chip busy beside it.
     private var buttons: some View {
         HStack(spacing: 12) {
             ZStack {
@@ -225,7 +225,7 @@ struct SpinnerLabContexts: View {
             .background(CmuxMobileTheme.standard.colors.neutralAccent.color, in: .capsule)
             HStack(spacing: 8) {
                 CmuxSpinner(.inline, tint: Color(uiColor: .label), style: style)
-                Text(verbatim: "Retrying")
+                Text(verbatim: "Saving")
             }
             .font(.subheadline.weight(.medium))
             .padding(.horizontal, 16)
