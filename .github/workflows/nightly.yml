@@ -7680,6 +7680,7 @@ jobs:
       host: ${{ steps.place.outputs.host }}
       pin: ${{ steps.place.outputs.pin }}
     steps:
+      - *github-token-for-git
       - *checkout-publication-tooling-a
       - name: Place the hedge off nightly-next-one's Mac
         id: place
