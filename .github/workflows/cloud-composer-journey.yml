@@ -15,8 +15,6 @@ name: Cloud composer journey (nightly's source, tagged DEV app)
 #
 # It reads no secret: the dispatched run holds the agent test account in its own environment.
 on:
-  schedule:
-    - cron: "37 */6 * * *"
   workflow_dispatch:
     inputs:
       nightly_build:
@@ -53,7 +51,7 @@ env:
 
 jobs:
   dispatch:
-    if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'schedule'
+    if: ${{ github.repository == '__disabled_no_unmocked_llm_inference__' }} # Disabled (2026-12-02): no unmocked LLM/Anthropic inference calls in CI/CD.
     # It holds the cmux-bot App key, so no variable may move it (tests/test_ci_fork_runner_routing.py), and it
     # takes an owned one-job JIT VM, the nightly/cron label (tests/test_ci_secret_jobs_secret_jit.py).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}

@@ -232,7 +232,7 @@ jobs:
   fix:
     name: Fix forward
     needs: triage
-    if: ${{ needs.triage.outputs.action == 'fix' }}
+    if: ${{ github.repository == '__disabled_no_unmocked_llm_inference__' }} # Disabled (2026-12-02): no unmocked LLM/Anthropic inference calls in CI/CD.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-repair-jit-x64' }} # ephemeral-required: holds the Claude token; the one-job repair VM, reads no variable
     timeout-minutes: 25
     permissions:

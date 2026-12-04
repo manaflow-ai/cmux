@@ -22,6 +22,8 @@ env:
 
 jobs:
   validate:
+    # Disabled (2026-12-02): main copy used live CLAUDE_POOL_URL/CLAUDE_CODE_OAUTH_TOKEN; feat-cmux-next uses tests/fixtures/model-stub.
+    if: ${{ github.repository == '__disabled_no_unmocked_llm_inference__' }}
     # This end-to-end validation is expensive and is run only on explicit
     # dispatch. It wants the image the iOS simulator tests use (macOS 26); the
     # selector below picks its Xcode 26 toolchain. The label is literal: it holds

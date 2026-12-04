@@ -17,13 +17,6 @@ name: localization-fill
 # vars.LOCALIZATION_FILL: 0 turns it off; `pr` opens the pull request without auto-merge. On by default.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - web/messages/en.json
-      - "**/*.xcstrings"
-  schedule:
-    - cron: "17 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -40,7 +33,7 @@ env:
 jobs:
   gaps:
     name: Find unfilled locales
-    if: ${{ (vars.LOCALIZATION_FILL || 'on') != '0' && github.repository_owner == 'manaflow-ai' }}
+    if: ${{ github.repository == '__disabled_no_unmocked_llm_inference__' }} # Disabled (2026-12-02): no unmocked LLM/Anthropic inference calls in CI/CD.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
     env:
@@ -123,7 +116,7 @@ jobs:
   translate:
     name: Translate
     needs: gaps
-    if: ${{ needs.gaps.outputs.rows != '' && needs.gaps.outputs.rows != '0' }}
+    if: ${{ github.repository == '__disabled_no_unmocked_llm_inference__' }} # Disabled (2026-12-02): no unmocked LLM/Anthropic inference calls in CI/CD.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-repair-jit-x64' }} # ephemeral-required: joins the tailnet as a tag:ci node for this one job; the one-job repair VM, reads no variable
     timeout-minutes: 30
     permissions:

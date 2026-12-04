@@ -45,8 +45,8 @@ env:
 
 jobs:
   journey:
-    # Only main's own copy gets the production account (cloud-journey-prod.yml's rule).
-    if: github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/main'
+    # Disabled (2026-12-02): no unmocked LLM/Anthropic inference calls in CI/CD.
+    if: ${{ github.repository == '__disabled_no_unmocked_llm_inference__' }}
     # A job holding secrets runs where no variable can move it (tests/test_ci_fork_runner_routing.py).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
     timeout-minutes: 60
