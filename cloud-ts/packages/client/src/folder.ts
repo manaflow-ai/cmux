@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { lstatSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { lstatSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { FolderGit, FolderManifest } from "@cloud-ts/protocol/ext/folder";
@@ -34,6 +35,9 @@ const JUNK_DIRS = new Set([
 ]); // prettier-ignore
 const JUNK_FILES = /(^|\/)(\.DS_Store|Thumbs\.db)$|\.(pyc|pyo|class|o|obj|swp)$/;
 
+/** A repository whose objects take more than this comes as its last commit only. */
+export const HISTORY_MAX_BYTES = 64 * 1024 * 1024;
+
 export type PreparedFolder = {
   cwd: string;
   name: string;
@@ -48,6 +52,8 @@ export type PreparedFolder = {
   skipped: string[];
   files: number;
   bytes: number;
+  /** Removes what preparing made (a scratch repository); `uploadFolder` calls it. */
+  discard?: () => void;
 };
 
 /**
@@ -103,7 +109,7 @@ function measure(dir: string, paths: string[], name: string, isGit: boolean): nu
 const lines = (s: string, sepChar = "\n") => s.split(sepChar).filter(Boolean);
 
 /** Decide what of `cwd` goes to the machine. Throws FolderError "too_big" (nothing sent) over the caps. */
-export async function prepareFolder(cwd: string): Promise<PreparedFolder> {
+export async function prepareFolder(cwd: string, o: { historyMaxBytes?: number } = {}): Promise<PreparedFolder> {
   if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new FolderError("not_a_folder", `${cwd} is not a folder`);
   const name = basename(resolve(cwd));
   const top = await git(cwd, ["rev-parse", "--show-toplevel"], { ok: true });
@@ -111,35 +117,182 @@ export async function prepareFolder(cwd: string): Promise<PreparedFolder> {
   if (!hasHead) return prepareFiles(cwd, name, top.code === 0);
 
   const subdir = (await git(cwd, ["rev-parse", "--show-prefix"])).stdout.trim().replace(/\/$/, "");
-  const s = await snapshot(cwd, subdir ? { only: subdir } : {});
-  const root = s.root;
   let g: FolderGit;
+  let root: string;
+  let skipped: string[];
   let full = false;
+  let scratch: string | null = null;
   if (!subdir) {
+    const s = await snapshot(cwd);
+    root = s.root;
+    skipped = s.skipped;
     // The branch's history when the repository is small; else its last commit (a shallow copy:
     // `git fetch --deepen` on the machine brings more from the remote).
     const shallowHere = (await git(root, ["rev-parse", "--is-shallow-repository"])).stdout.trim() === "true";
-    full = !shallowHere && (await packedBytes(root)) <= 64 * 1024 * 1024;
+    full = !shallowHere && (await packedBytes(root)) <= (o.historyMaxBytes ?? HISTORY_MAX_BYTES);
     const remote = (await git(root, ["config", "--get", "remote.origin.url"], { ok: true })).stdout.trim().replace(/(\w+:\/\/)[^/@\s]+@/, "$1");
     g = { branch: s.branch, head: s.head, index: s.index, worktree: s.worktree, tree: s.tree, shallow: full ? [] : [s.head], subdir: "", ...(remote ? { remote } : {}) };
   } else {
-    // Only this folder: its trees in the three states, on commits of their own whose root is
-    // the folder. Changes elsewhere in the repository stay here.
-    const treeAt = async (c: string) => {
-      const r = await git(root, ["rev-parse", "--verify", "-q", `${c}:${subdir}`], { ok: true });
-      return r.code === 0 ? r.stdout.trim() : (await git(root, ["mktree"], { input: "" })).stdout.trim();
-    };
-    const [ht, it, wt] = [await treeAt(s.head), await treeAt(s.index), await treeAt(s.worktree)];
-    const subject = (await git(root, ["log", "-1", "--format=%s", s.head])).stdout.trim();
-    const head = (await git(root, ["commit-tree", ht, "-m", `${subject}\n\ncmux: ${subdir}/ of ${s.head}`])).stdout.trim();
-    const index = (await git(root, ["commit-tree", it, "-p", head, "-m", "cmux move: index"])).stdout.trim();
-    const worktree = (await git(root, ["commit-tree", wt, "-p", head, "-m", "cmux move: worktree"])).stdout.trim();
-    g = { branch: s.branch, head, index, worktree, tree: wt, shallow: [], subdir };
+    root = mkdtempSync(join(tmpdir(), "cmux-folder-"));
+    try {
+      ({ g, skipped } = await subtree(cwd, subdir, root));
+    } catch (e) {
+      rmSync(root, { recursive: true, force: true });
+      throw e;
+    }
+    scratch = root;
   }
-  const paths = lines((await git(root, ["ls-tree", "-r", "-z", "--name-only", g.worktree])).stdout, "\0");
-  const bytes = measure(cwd, paths, name, true);
-  const skipped = s.skipped.map((p) => (subdir && p.startsWith(`${subdir}/`) ? p.slice(subdir.length + 1) : p));
-  return { cwd, name, kind: "git", git: g, root, commits: [g.head, g.index, g.worktree], full, skipped, files: paths.length, bytes };
+  const discard = () => scratch && rmSync(scratch, { recursive: true, force: true });
+  try {
+    const paths = lines((await git(root, ["ls-tree", "-r", "-z", "--full-tree", "--name-only", g.worktree])).stdout, "\0");
+    const bytes = measure(cwd, paths, name, true);
+    return { cwd, name, kind: "git", git: g, root, commits: [g.head, g.index, g.worktree], full, skipped, files: paths.length, bytes, discard };
+  } catch (e) {
+    discard();
+    throw e;
+  }
+}
+
+/** Git's blob id of some bytes (sha1 repositories). */
+const blobId = (d: Uint8Array) => createHash("sha1").update(`blob ${d.byteLength}\0`).update(d).digest("hex");
+
+/** A file on disk as git stores it: its mode and bytes (a link's target), or null when absent or not a file. */
+function onDisk(path: string): { mode: string; data: Uint8Array } | null {
+  const st = lstatSync(path, { throwIfNoEntry: false });
+  if (!st) return null;
+  if (st.isSymbolicLink()) return { mode: "120000", data: new TextEncoder().encode(readlinkSync(path)) };
+  if (!st.isFile()) return null;
+  return { mode: st.mode & 0o111 ? "100755" : "100644", data: readFileSync(path) };
+}
+
+/** `git cat-file --batch` for these objects: their bytes by id. */
+async function catFiles(cwd: string, ids: string[]): Promise<Map<string, Uint8Array>> {
+  const out = new Map<string, Uint8Array>();
+  if (!ids.length) return out;
+  const proc = spawn("git", ["cat-file", "--batch"], { cwd, stdio: ["pipe", "pipe", "pipe"] });
+  proc.stdin.end(`${ids.join("\n")}\n`);
+  const parts: Buffer[] = [];
+  for await (const d of proc.stdout) parts.push(d as Buffer);
+  const buf = Buffer.concat(parts);
+  for (let off = 0; off < buf.length; ) {
+    const nl = buf.indexOf(10, off);
+    const [id, type, size] = buf.subarray(off, nl).toString().split(" ");
+    if (type === "missing" || !size) throw new MoveError("missing_objects", `the repository lacks ${id}`);
+    out.set(id!, buf.subarray(nl + 1, nl + 1 + Number(size)));
+    off = nl + 1 + Number(size) + 1;
+  }
+  return out;
+}
+
+/**
+ * A folder below a repository's top: that folder alone, as three commits whose root is the
+ * folder (its last commit's files, the staged index, the files on disk), written by
+ * `git fast-import` into a scratch repository. Changes elsewhere in the repository stay here.
+ * The big repository is asked only for the folder's tree and the bytes of the files that
+ * differ on disk: a subfolder of a huge repository (many packs) is as quick as a small one.
+ */
+async function subtree(cwd: string, subdir: string, scratch: string): Promise<{ g: FolderGit; skipped: string[] }> {
+  const top = (await git(cwd, ["rev-parse", "--show-toplevel"])).stdout.trim();
+  if ((await git(top, ["rev-parse", "--show-object-format"], { ok: true })).stdout.trim() === "sha256")
+    throw new MoveError("git_failed", "a sha256 repository's subfolder cannot be brought yet; open the repository's top");
+  const headId = (await git(top, ["rev-parse", "HEAD"])).stdout.trim();
+  const br = await git(top, ["symbolic-ref", "-q", "--short", "HEAD"], { ok: true });
+  const cut = (p: string) => p.slice(subdir.length + 1);
+  type Entry = { mode: string; id: string };
+  const headTree = new Map<string, Entry>();
+  for (const e of lines((await git(top, ["ls-tree", "-r", "-z", "--full-tree", "HEAD", "--", `${subdir}/`])).stdout, "\0")) {
+    const m = /^(\d+) \w+ ([0-9a-f]+)\t(.*)$/s.exec(e);
+    if (m) headTree.set(cut(m[3]!), { mode: m[1]!, id: m[2]! });
+  }
+  const index = new Map<string, Entry>();
+  for (const e of lines((await git(top, ["ls-files", "-s", "-z", "--", subdir])).stdout, "\0")) {
+    const m = /^(\d+) ([0-9a-f]+) (\d)\t(.*)$/s.exec(e);
+    if (!m) continue;
+    if (m[3] !== "0") throw new MoveError("unmerged", "the index has unmerged files; finish the merge first");
+    index.set(cut(m[4]!), { mode: m[1]!, id: m[2]! });
+  }
+  const skipped: string[] = [];
+  const untracked: string[] = [];
+  for (const f of lines((await git(top, ["ls-files", "--others", "--exclude-standard", "-z", "--", subdir])).stdout, "\0")) {
+    const rel = cut(f);
+    if (f.endsWith("/") || looksSecret(rel) || (statSync(join(cwd, rel), { throwIfNoEntry: false })?.size ?? 0) > MOVE_MAX_UNTRACKED_BYTES) skipped.push(rel);
+    else untracked.push(rel);
+  }
+  // The files on disk: tracked ones as they are now (gone ones dropped), and the untracked ones.
+  const disk = new Map<string, Entry & { data: Uint8Array }>();
+  for (const [rel, e] of index) {
+    if (e.mode === "160000") {
+      disk.set(rel, { ...e, data: new Uint8Array() }); // a submodule: its commit, not its files
+      continue;
+    }
+    const f = onDisk(join(cwd, rel));
+    if (f) disk.set(rel, { mode: f.mode, id: blobId(f.data), data: f.data });
+  }
+  for (const rel of untracked) {
+    const f = onDisk(join(cwd, rel));
+    if (f) disk.set(rel, { mode: f.mode, id: blobId(f.data), data: f.data });
+  }
+  if (disk.size > FOLDER_MAX_FILES) throw tooBig(basename(resolve(cwd)), disk.size, NaN, true);
+  // Bytes on disk serve every blob they match; only the others are read from the repository.
+  const have = new Map<string, Uint8Array>();
+  for (const e of disk.values()) if (e.mode !== "160000") have.set(e.id, e.data);
+  const need = new Set<string>();
+  for (const e of [...headTree.values(), ...index.values()]) if (e.mode !== "160000" && !have.has(e.id)) need.add(e.id);
+  // The last commit rides in the same read, for its subject.
+  const got = await catFiles(top, [headId, ...need]);
+  const commitText = new TextDecoder().decode(got.get(headId));
+  got.delete(headId);
+  for (const [id, d] of got) have.set(id, d);
+  const subject = commitText.slice(commitText.indexOf("\n\n") + 2).split("\n")[0] ?? "";
+
+  await git(scratch, ["init", "-q", "--bare"]);
+  const proc = spawn("git", ["fast-import", "--quiet", "--done"], { cwd: scratch, stdio: ["pipe", "ignore", "pipe"] });
+  let stderr = "";
+  proc.stderr.on("data", (d) => (stderr += d));
+  const exited = new Promise<number>((res, rej) => {
+    proc.on("error", rej);
+    proc.on("close", (c) => res(c ?? 1));
+  });
+  const write = async (d: string | Uint8Array) => {
+    if (!proc.stdin.write(d)) await new Promise((r) => proc.stdin.once("drain", r));
+  };
+  const marks = new Map<string, number>();
+  for (const [id, d] of have) {
+    marks.set(id, marks.size + 1);
+    await write(`blob\nmark :${marks.size}\ndata ${d.byteLength}\n`);
+    await write(d);
+    await write("\n");
+  }
+  const who = "cmux move <move@cmux.invalid> 946684800 +0000";
+  const commit = async (ref: string, mark: number, message: string, files: Map<string, Entry>, parent?: number) => {
+    const msg = Buffer.from(message);
+    await write(`commit ${ref}\nmark :${mark}\ncommitter ${who}\ndata ${msg.byteLength}\n`);
+    await write(msg);
+    await write(`\n${parent ? `from :${parent}\n` : ""}deleteall\n`);
+    for (const [rel, e] of files) {
+      if (/[\n"]/.test(rel)) throw new MoveError("git_failed", `cannot carry the file name ${JSON.stringify(rel)}`);
+      await write(e.mode === "160000" ? `M 160000 ${e.id} ${rel}\n` : `M ${e.mode} :${marks.get(e.id)} ${rel}\n`);
+    }
+    await write("\n");
+  };
+  const base = 1_000_000_000;
+  await commit("refs/heads/head", base, `${subject}\n\ncmux: ${subdir}/ of ${headId}`, headTree);
+  await commit("refs/heads/index", base + 1, "cmux move: index", index, base);
+  await commit("refs/heads/worktree", base + 2, "cmux move: worktree", disk, base);
+  await write("done\n");
+  proc.stdin.end();
+  if ((await exited) !== 0) throw new MoveError("git_failed", `git fast-import failed: ${stderr.trim().split("\n").slice(-3).join(" ")}`);
+  const ref = async (r: string) => (await git(scratch, ["rev-parse", r])).stdout.trim();
+  const g: FolderGit = {
+    branch: br.code === 0 ? br.stdout.trim() : null,
+    head: await ref("refs/heads/head"),
+    index: await ref("refs/heads/index"),
+    worktree: await ref("refs/heads/worktree"),
+    tree: await ref("refs/heads/worktree^{tree}"),
+    shallow: [],
+    subdir,
+  };
+  return { g, skipped };
 }
 
 async function packedBytes(root: string): Promise<number> {
@@ -270,14 +423,18 @@ export async function streamUpload(io: BlobIO, src: AsyncIterable<Uint8Array>, o
 
 /** Pack the folder and stream it up; the manifest the machine unpacks it from. */
 export async function uploadFolder(io: BlobIO, p: PreparedFolder): Promise<FolderManifest> {
-  const src = produce(p);
   let payload: BlobRef;
   try {
-    payload = await streamUpload(io, src.out, { max: FOLDER_MAX_BYTES, name: p.name });
-    await src.done;
-  } catch (e) {
-    src.kill();
-    throw e;
+    const src = produce(p);
+    try {
+      payload = await streamUpload(io, src.out, { max: FOLDER_MAX_BYTES, name: p.name });
+      await src.done;
+    } catch (e) {
+      src.kill();
+      throw e;
+    }
+  } finally {
+    p.discard?.();
   }
   return { v: 1, name: p.name, kind: p.kind, payload, ...(p.git ? { git: p.git } : {}), skipped: p.skipped, files: p.files, bytes: p.bytes };
 }

@@ -102,6 +102,7 @@ test("what the bridge says about a thread: only a v2 `cmux.cloud` meta, nulls dr
 test("the start card follows the thread's start stages and stays until the agent runs", () => {
   expect(cloudV2StartPush("k", { stage: "machine" })).toEqual({ key: "k", step: "machine" });
   expect(cloudV2StartPush("k", { stage: "clone" })).toEqual({ key: "k", step: "folder" });
+  expect(cloudV2StartPush("k", { stage: "folder" })).toEqual({ key: "k", step: "folder" });
   expect(cloudV2StartPush("k", { stage: "setup" })).toEqual({ key: "k", step: "folder" });
   expect(cloudV2StartPush("k", { stage: "harness" })).toEqual({ key: "k", step: "opening" });
   expect(cloudV2StartPush("k", { status: "running" })).toEqual({ key: "k", step: "opening", initialized: true });

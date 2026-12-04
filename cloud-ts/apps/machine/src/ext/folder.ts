@@ -64,7 +64,7 @@ export async function restoreFolder(m: FolderManifest, dest: string, io: BlobIO)
   const g = m.git;
   if (!g) throw new Error("the folder's manifest has no git state");
   await git(dest, ["init", "-q"]);
-  await pipeChunks(io, m.payload, ["git", "index-pack", "--stdin", "-q"], dest);
+  await pipeChunks(io, m.payload, ["git", "index-pack", "--stdin"], dest);
   // The parents of these commits did not travel.
   if (g.shallow.length) writeFileSync(join(dest, ".git", "shallow"), `${g.shallow.join("\n")}\n`);
   if (g.remote) await git(dest, ["remote", "add", "origin", g.remote]);

@@ -19,9 +19,13 @@ export async function folderStart(client: CloudClient, cwd: string, log: (line: 
   const prepared = await prepareFolder(cwd);
   const prepMs = Math.round(performance.now() - t0);
   const field: FolderStart = { id: newId("fd"), name: prepared.name };
+  // A start that never asked for its thread (the request failed) leaves no scratch behind.
+  const unused = setTimeout(() => prepared.discard?.(), 5 * 60_000);
+  (unused as { unref?: () => void }).unref?.();
   return {
     field,
     send() {
+      clearTimeout(unused);
       void sendFolder(client, field.id, prepared).then(
         (r) =>
           log(

@@ -87,7 +87,7 @@ export async function repoRoot(cwd: string): Promise<{ root: string; subdir: str
  * the files on disk (tracked changes, deletions, and untracked files .gitignore lets through).
  * Nothing in the folder, the index or the branch changes; only objects are written.
  */
-export async function snapshot(cwd: string, o: { only?: string } = {}): Promise<Snapshot> {
+export async function snapshot(cwd: string): Promise<Snapshot> {
   const { root, subdir } = await repoRoot(cwd);
   const headOut = await git(root, ["rev-parse", "--verify", "-q", "HEAD^{commit}"], { ok: true });
   if (headOut.code !== 0) throw new MoveError("no_commits", "the repository has no commit yet");
@@ -99,9 +99,7 @@ export async function snapshot(cwd: string, o: { only?: string } = {}): Promise<
   if (wt.code !== 0) throw new MoveError("unmerged", "the index has unmerged files; finish the merge first");
   const index = line(await git(root, ["commit-tree", line(wt), "-p", head, "-m", "cmux move: index"]));
 
-  // `only`: a folder below the top whose changes alone matter (a big repository's subfolder).
-  const scope = o.only ? ["--", o.only] : [];
-  const untracked = (await git(root, ["ls-files", "--others", "--exclude-standard", "-z", ...scope])).stdout.split("\0").filter(Boolean);
+  const untracked = (await git(root, ["ls-files", "--others", "--exclude-standard", "-z"])).stdout.split("\0").filter(Boolean);
   const skipped: string[] = [];
   const add: string[] = [];
   for (const f of untracked) {
@@ -115,7 +113,7 @@ export async function snapshot(cwd: string, o: { only?: string } = {}): Promise<
     const realIndex = line(await git(root, ["rev-parse", "--path-format=absolute", "--git-path", "index"]));
     const env = { GIT_INDEX_FILE: join(tmp, "index") };
     if (existsSync(realIndex)) copyFileSync(realIndex, env.GIT_INDEX_FILE);
-    await git(root, ["add", "-u", "--", o.only ?? "."], { env });
+    await git(root, ["add", "-u", "--", "."], { env });
     if (add.length) await git(root, ["update-index", "--add", "-z", "--stdin"], { env, input: `${add.join("\0")}\0` });
     const tree = line(await git(root, ["write-tree"], { env }));
     const worktree = line(await git(root, ["commit-tree", tree, "-p", head, "-m", "cmux move: worktree"]));

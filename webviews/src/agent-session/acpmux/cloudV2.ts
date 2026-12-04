@@ -83,9 +83,10 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
   try {
     const opened = await port.open(
       CLOUD_V2_HARNESS,
-      // The chat's folder on this Mac: the bridge reads its GitHub remote, which the machine clones. The folder
-      // itself is not copied yet, and a repository picked with no folder here (githubRepos.ts) has no way to the
-      // bridge (composer-integration.md, "needs from v2"): that chat starts in the machine's own folder.
+      // The chat's folder on this Mac: the bridge brings it to the machine (its git state, uncommitted work and
+      // files .gitignore lets through) as the thread's working folder. A repository picked with no folder here
+      // (githubRepos.ts) has no way to the bridge (composer-integration.md, "needs from v2"): that chat starts in
+      // the machine's own folder.
       request.cwd && !isCloneFolder(request.cwd) ? request.cwd : null,
       { ...(model ? { model } : {}), ...(request.mode ? { mode: request.mode } : {}), options },
     );
@@ -115,7 +116,7 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
 export type CloudV2Meta = {
   threadId?: string;
   machineId?: string;
-  /// The stage the thread's start is in (`machine`, `clone`, `setup`, `harness`); unset once it runs.
+  /// The stage the thread's start is in (`machine`, `clone`, `folder`, `setup`, `harness`); unset once it runs.
   stage?: string;
   /// The thread's status as the control plane last said it (`starting`, `running`, `idle`, `paused`).
   status?: string;
@@ -195,7 +196,7 @@ export function cloudV2StartHeld(
 }
 
 /// The start card's push for where a v2 thread's start is (cloudStartProgress.ts `cloudStartPushed`): the machine,
-/// then the folder (clone and setup), then the agent starting; a thread that runs has its agent up. None for a
+/// then the folder (clone, the Mac's folder brought along, setup), then the agent starting; a thread that runs has its agent up. None for a
 /// state the card has no step for.
 export function cloudV2StartPush(
   key: string,
@@ -205,6 +206,7 @@ export function cloudV2StartPush(
     case "machine":
       return { key, step: "machine" };
     case "clone":
+    case "folder":
     case "setup":
       return { key, step: "folder" };
     case "harness":

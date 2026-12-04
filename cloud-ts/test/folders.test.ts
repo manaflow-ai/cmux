@@ -52,7 +52,9 @@ function memoryBlobs(): BlobIO & { store: Map<string, Uint8Array> } {
   };
 }
 
-const status = (cwd: string) => git(cwd, "status", "--porcelain=v1", "--untracked-files=all");
+/** `git status --porcelain`, its leading spaces kept. */
+const status = (cwd: string) =>
+  Bun.spawnSync(["git", "status", "--porcelain=v1", "--untracked-files=all"], { cwd }).stdout.toString().replace(/\n$/, "");
 
 /** A repository with history, a branch, staged, unstaged and untracked work, and ignored files. */
 function workRepo(name: string): string {
@@ -89,9 +91,9 @@ function workRepo(name: string): string {
   return repo;
 }
 
-async function roundTrip(cwd: string, dest: string) {
+async function roundTrip(cwd: string, dest: string, o: { historyMaxBytes?: number } = {}) {
   const io = memoryBlobs();
-  const p = await prepareFolder(cwd);
+  const p = await prepareFolder(cwd, o);
   const m = await uploadFolder(io, p);
   await restoreFolder(m, dest, io);
   return { p, m };
@@ -124,13 +126,9 @@ test("a git folder lands with its branch, history, staged, unstaged and untracke
 test("a big repository comes shallow, with its remote", async () => {
   const repo = workRepo("shallow");
   git(repo, "remote", "add", "origin", "https://user:secret@github.com/acme/shallow.git");
-  // Over the history threshold: a big blob of random bytes in the object store.
-  const big = new Uint8Array(70 * 1024 * 1024);
-  for (let i = 0; i < big.length; i += 65_536) crypto.getRandomValues(big.subarray(i, i + 65_536));
-  writeFileSync(join(dir, "big.bin"), big);
-  git(repo, "hash-object", "-w", join(dir, "big.bin")); // in the object store, not in the folder
   const dest = join(dir, "machine2", "shallow");
-  const { p, m } = await roundTrip(repo, dest);
+  // Over the history threshold (64 MB of objects by default).
+  const { p, m } = await roundTrip(repo, dest, { historyMaxBytes: 0 });
   expect(p.full).toBe(false);
   expect(m.payload.size).toBeLessThan(1024 * 1024);
   expect(m.git!.remote).toBe("https://github.com/acme/shallow.git");
@@ -165,7 +163,7 @@ test("a folder below a repository's top comes alone, with the same name and its 
   expect(basename(dest)).toBe("web");
   expect(status(dest)).toBe(" M src/page.tsx\n?? src/new.tsx");
   // The same changes as `git status` in that folder here, which also shows the change outside it.
-  expect(git(web, "status", "--porcelain=v1", "--untracked-files=all", "--", ".")).toBe(" M packages/web/src/page.tsx\n?? packages/web/src/new.tsx");
+  expect(Bun.spawnSync(["git", "status", "--porcelain=v1", "--untracked-files=all", "--", "."], { cwd: web }).stdout.toString()).toBe(" M packages/web/src/page.tsx\n?? packages/web/src/new.tsx\n");
   expect(existsSync(join(dest, "out"))).toBe(false);
   expect(existsSync(join(dest, "api.ts"))).toBe(false);
   expect(git(dest, "log", "--format=%s")).toBe("monorepo start");
@@ -294,7 +292,7 @@ test("through the bridge: the chat's folder is the machine's working folder, wit
   const stages = b.updates.filter((u) => u.sessionUpdate === "session_info_update").map((u) => ((u._meta as Json)["cmux.cloud"] as { stage: string | null }).stage);
   expect(stages.filter((s, i) => s && s !== stages[i - 1])).toEqual(["machine", "folder", "harness"]);
   const sh = async (...cmd: string[]) => (await app.control.exec(t.machineId!, cmd, t.cwd!)).stdout.trim();
-  expect(await sh("git", "status", "--porcelain=v1", "--untracked-files=all")).toBe(status(repo).split("\n").filter((l) => !l.endsWith("deploy.pem")).join("\n"));
+  expect((await app.control.exec(t.machineId!, ["git", "status", "--porcelain=v1", "--untracked-files=all"], t.cwd!)).stdout.replace(/\n$/, "")).toBe(status(repo).split("\n").filter((l) => !l.endsWith("deploy.pem")).join("\n"));
   expect(await sh("git", "rev-parse", "--abbrev-ref", "HEAD")).toBe("feat/x");
   expect(await sh("pwd")).toBe(t.cwd!);
   // A write on the machine stays there.
