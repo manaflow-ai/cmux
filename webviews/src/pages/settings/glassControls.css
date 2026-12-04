@@ -87,14 +87,24 @@
     /* The Tahoe press's 26 to 28 px elongation (look.css) times the glass grow, from the pinned
        outer edge: the left one off, the right one on (Lucas, #74274). The Tahoe press's centring
        shift is not needed with the edge pinned. */
-    transform-origin: left center;
+    transform-origin: left center; /* pressed-state: allow a switch knob, not a button */
     translate: 0 0; /* pressed-state: allow a switch knob, not a button */
     scale: calc(var(--glass-knob-grow) * 28 / 26) var(--glass-knob-grow); /* pressed-state: allow a switch knob, not a button */
   }
 
   :root[data-settings-look="refined"]:not([data-reduce-motion], [data-cmux-motion="off"], [data-cmux-motion="reduced"]) .settings[data-glass-controls] .ui-switch[data-checked]:active:not([data-disabled]) .ui-switch-thumb {
-    transform-origin: right center;
+    transform-origin: right center; /* pressed-state: allow a switch knob, not a button */
     translate: 14px 0; /* pressed-state: allow a switch knob, not a button */
+  }
+
+  /* Right to left the thumb starts at the right: the pinned edges and the slide swap sides. */
+  :root[data-settings-look="refined"]:not([data-reduce-motion], [data-cmux-motion="off"], [data-cmux-motion="reduced"]) .settings[data-glass-controls] .ui-switch:dir(rtl):active:not([data-disabled]) .ui-switch-thumb {
+    transform-origin: right center; /* pressed-state: allow a switch knob, not a button */
+  }
+
+  :root[data-settings-look="refined"]:not([data-reduce-motion], [data-cmux-motion="off"], [data-cmux-motion="reduced"]) .settings[data-glass-controls] .ui-switch:dir(rtl)[data-checked]:active:not([data-disabled]) .ui-switch-thumb {
+    transform-origin: left center; /* pressed-state: allow a switch knob, not a button */
+    translate: -14px 0; /* pressed-state: allow a switch knob, not a button */
   }
 
   /* pressed-state: allow a slider knob, not a button; the opt-in glass knob grows while dragged (Taste Board #164) */

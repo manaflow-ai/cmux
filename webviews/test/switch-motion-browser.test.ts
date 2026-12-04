@@ -133,6 +133,52 @@ await requireBrowserLane("switch-motion-browser.test.ts", async () => {
     expect(motions[0]!.duration, report).toBeLessThanOrEqual(250);
   }
 
+  /** The pressed Tahoe thumb's box against its track, once the press motion settled. */
+  async function pressedThumb(page: Page, selector: string) {
+    const control = page.locator(selector).first();
+    await control.scrollIntoViewIfNeeded();
+    const box = (await control.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    try {
+      await page.evaluate(
+        (s) => Promise.all((document.querySelector(s)?.getAnimations({ subtree: true }) ?? []).map((a) => a.finished)),
+        selector,
+      );
+      return await page.evaluate((s) => {
+        const track = document.querySelector(s)!.getBoundingClientRect();
+        const thumb = document.querySelector(`${s} .ui-switch-thumb`)!.getBoundingClientRect();
+        return { left: thumb.left - track.left, right: track.right - thumb.right, width: thumb.width };
+      }, selector);
+    } finally {
+      await page.mouse.up();
+    }
+  }
+
+  // The Tahoe press elongates the thumb 26 to 28 px strictly inward, its outer edge pinned 2 px from
+  // the track's (Lucas, #74274), drawn as a scale so it stays on the compositor.
+  for (const [engine] of runs)
+    test(`${engine}: a pressed Tahoe thumb grows inward from its pinned outer edge`, async () => {
+      const item = cases[0];
+      const page = await open(browsers.get(engine)!, item.entry, item.variant, "light");
+      try {
+        await page.locator(item.selector).first().waitFor();
+        for (let i = 0; i < 2; i++) {
+          const checked = (await page.locator(item.selector).first().getAttribute("aria-checked")) === "true";
+          const pressed = await pressedThumb(page, item.selector);
+          const report = `${engine} pressed ${checked ? "on" : "off"}: ${JSON.stringify(pressed)}`;
+          expect(Math.abs(pressed.width - 28), report).toBeLessThanOrEqual(0.5);
+          expect(Math.abs((checked ? pressed.right : pressed.left) - 2), report).toBeLessThanOrEqual(0.5);
+          // The press toggled it; the next round presses the other state.
+          await page.waitForFunction(
+            ({ s, was }) => (document.querySelector(s)?.getAttribute("aria-checked") === "true") !== was,
+            { s: item.selector, was: checked },
+          );
+        }
+      } finally {
+        await page.close();
+      }
+    });
 
   for (const [engine] of runs)
     for (const scheme of ["light", "dark"] as const)
