@@ -201,6 +201,15 @@ enum PagedListEnd: Sendable {
     case older, newer
 }
 
+/// The list pulled past its top edge (``PagedListController``'s `absorbsPastTop`).
+enum PagedListPastTop {
+    /// Whether a view that changed height is taken up by the offset: the list is past its top edge by
+    /// more than half a point and the view comes before the row being read.
+    static func absorbs(offset: CGFloat, insetTop: CGFloat, aboveReading: Bool) -> Bool {
+        aboveReading && offset + insetTop < -0.5
+    }
+}
+
 /// A list layout (UIKit's, for its swipe actions and native scrolling) that keeps what the reader
 /// sees in place when a row above them changes height: a row that came in with an estimated height
 /// and measured on its way into view, a reconfigure, a text-size change. UIKit's own layout moves
@@ -1497,12 +1506,31 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// the update (``redrawChrome()``) sizes in that update's pass, and skipping every update left the
     /// change to UIKit (stress run 47314400972: still 88 pt, trail `m_-88.0`, no correction).
     private func absorbsAtTop(_ attributes: UICollectionViewLayoutAttributes) -> Bool {
+        if absorbsPastTop(attributes) { return true }
         guard direction == .down, followsNewest, loaded, !placing, !spring.isRunning,
               !collectionView.isTracking, !collectionView.isDecelerating,
               attributes.representedElementCategory == .cell,
               dataSource.itemIdentifier(for: attributes.indexPath) == .listHeader else { return false }
         absorbedHeader = true
         return true
+    }
+
+    /// The person pulls the list past its top edge (the offset above the top inset, rubber-banding): the
+    /// reader's top is above every view, so none counts as above the reader, and a view above the row
+    /// being read that changes height moved that row by its change. The offset takes it up, as for a row
+    /// above the reader. Stress run 47393789191, up-fast-edits at offset -44.7: trail `m_+22.0` three
+    /// times with no offset move, the row read moved 66 pt; 47393777151, down-medium-sections at offset
+    /// -56.7: `m_+64.3` taken up by 64.0, 0.67 pt.
+    private func absorbsPastTop(_ attributes: UICollectionViewLayoutAttributes) -> Bool {
+        guard loaded, !passReadingFromBottom, let passReading,
+              let reading = dataSource.indexPath(for: passReading) else { return false }
+        let indexPath = attributes.indexPath
+        let before = attributes.representedElementCategory == .cell
+            ? indexPath < reading
+            : attributes.representedElementKind == UICollectionView.elementKindSectionHeader
+                ? indexPath.section <= reading.section : indexPath.section < reading.section
+        return PagedListPastTop.absorbs(offset: collectionView.contentOffset.y, insetTop: collectionView.adjustedContentInset.top,
+                                        aboveReading: before)
     }
 
     /// The layer's layout ended: a correction the layout made in UIKit's own work after the pass (its
