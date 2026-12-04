@@ -37,7 +37,7 @@ test("a v2 chat's summary is a Cloud chat's; any other chat's summary is the sam
   const local = { harness: "claude", hostKind: "local" as const, host: "My Mac" };
   expect(cloudV2Summary(local, "Cloud")).toBe(local);
   expect(cloudV2Summary(undefined, "Cloud")).toBeUndefined();
-  const v2: { harness: string; hostKind: "local" | "cloud"; host: string; model: string } = {
+  const v2: { harness: string; hostKind: "local" | "cloud"; host: string; model: string; family?: string } = {
     harness: CLOUD_V2_HARNESS,
     hostKind: "local",
     host: "My Mac",
@@ -206,8 +206,9 @@ test("the model chip and picker name a v2 model as its agent's, with the agent's
 });
 
 test("the chat list reads each v2 chat as Cloud and its agent; other rows and an unchanged list keep their identity", () => {
-  const local = { sessionId: "a", harness: "claude", hostKind: "local" as const };
-  const v2 = { sessionId: "b", harness: CLOUD_V2_HARNESS, hostKind: "local" as const, model: "codex/gpt-6" };
+  type Entry = { sessionId: string; harness: string; hostKind?: "local" | "cloud"; host?: string; model?: string; family?: string };
+  const local: Entry = { sessionId: "a", harness: "claude", hostKind: "local" };
+  const v2: Entry = { sessionId: "b", harness: CLOUD_V2_HARNESS, hostKind: "local", model: "codex/gpt-6" };
   const plain = [local];
   expect(cloudV2Sessions(plain, "Cloud")).toBe(plain);
   const shown = cloudV2Sessions([local, v2], "Cloud");
