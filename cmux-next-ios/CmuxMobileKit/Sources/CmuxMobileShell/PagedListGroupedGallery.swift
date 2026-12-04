@@ -108,6 +108,7 @@ struct PagedListGroupedGallery: View {
                 Image(systemName: "qrcode.viewfinder").foregroundStyle(Color.accentColor).frame(width: 24)
                 Text("Scan QR on your Mac").font(theme.type.rowTitle).foregroundStyle(Color.accentColor)
             }
+            .accessibilityElement(children: .combine)
             .accessibilityIdentifier("grouped.row.scan")
         case .remove:
             Text("Remove This iPhone from My Macs")

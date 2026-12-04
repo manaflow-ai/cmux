@@ -6,16 +6,10 @@ public import CmuxNextDesignTokens
 /// 2026-10-20): a highlight and a tooltip on hover (the arrow stays), a press
 /// on click. Each tag is a VoiceOver button; the carrier itself is no element.
 ///
-/// Two subviews, bottom to top: a behind-window glass (`NSVisualEffectView`)
-/// masked by `glassLayer`, where each cursor cuts its name tag and caption
-/// shapes, and the view holding `cursorLayer`. The carrier sits in the
-/// overlay panel, a window above the Chromium page windows, so the glass
-/// blurs the page under each tag (user, 2026-10-20: "get a real blur").
+/// One subview holds `cursorLayer`. The carrier sits in the overlay panel, a
+/// window above the Chromium page windows, so cursors draw over pages.
 final class AgentCursorCarrierView: NSView {
     let cursorLayer = CALayer()
-    /// The glass's mask: y-down, the carrier's bounds; empty until a cursor shows a tag.
-    let glassLayer = CALayer()
-    let glassView = NSVisualEffectView() // glass-level-allow: the agent cursor's behind-window blur well under its tag, not a surface that carries a tint
     private let cursorView = PassThroughLayerView()
     /// The clickable tags (`WindowOverlayHost.agentCursorTags`).
     weak var tags: (any AgentCursorTagSource)?
@@ -28,24 +22,13 @@ final class AgentCursorCarrierView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        glassView.blendingMode = .behindWindow
-        glassView.material = .hudWindow
-        glassView.state = .active
-        // A light glass under the tag's dark label, on light and dark pages alike.
-        glassView.appearance = NSAppearance(named: .aqua)
-        glassView.wantsLayer = true
-        glassView.autoresizingMask = [.width, .height]
-        glassLayer.name = "agentCursor.glass"
-        glassLayer.isGeometryFlipped = true
         cursorView.wantsLayer = true
         cursorView.autoresizingMask = [.width, .height]
         cursorLayer.name = "agentCursor"
         // Content-view coordinates, y-down (the agent cursor's geometry).
         cursorLayer.isGeometryFlipped = true
         cursorView.layer?.addSublayer(cursorLayer)
-        addSubview(glassView)
         addSubview(cursorView)
-        glassView.layer?.mask = glassLayer
         setAccessibilityElement(false)
         syncLayerFrame()
     }
@@ -126,16 +109,12 @@ final class AgentCursorCarrierView: NSView {
     }
 
     func syncLayerFrame() {
-        if glassView.frame != bounds { glassView.frame = bounds }
         if cursorView.frame != bounds { cursorView.frame = bounds }
         let local = CGRect(origin: .zero, size: bounds.size)
-        guard cursorLayer.frame != local || glassLayer.frame != local else { return }
+        guard cursorLayer.frame != local else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         cursorLayer.frame = local
-        glassLayer.frame = local
-        // AppKit may replace the glass view's layer; keep the mask on the current one.
-        if glassView.layer?.mask !== glassLayer { glassView.layer?.mask = glassLayer }
         CATransaction.commit()
     }
 }
@@ -153,11 +132,6 @@ extension WindowOverlayHost {
     /// containers) while the panel is attached, else on top of the window's
     /// content view; callers hold the layer, never its superlayer.
     public var agentCursorLayer: CALayer { agentCursorCarrierView.cursorLayer }
-
-    /// The mask of the cursor's behind-window glass, in `agentCursorLayer`'s
-    /// coordinates: each cursor adds its tag and caption shapes here, and the
-    /// page under them is blurred.
-    public var agentCursorGlassLayer: CALayer { agentCursorCarrierView.glassLayer }
 
     private var agentCursorCarrierView: AgentCursorCarrierView {
         if let agentCursorCarrier { return agentCursorCarrier }
@@ -209,7 +183,6 @@ extension WindowOverlayHost {
             }
             carrier.autoresizingMask = []
             carrier.frame = root.convert(content.convert(content.bounds, to: nil), from: nil)
-            carrier.glassView.blendingMode = .withinWindow
         } else if isAppHost || isPanelAttached {
             guard let root = panel.contentView else { return }
             let subviews = root.subviews
@@ -220,16 +193,12 @@ extension WindowOverlayHost {
             }
             carrier.autoresizingMask = []
             carrier.frame = contentFrameInPanel(root: root)
-            // In the panel, a window above the page windows: blur what is behind the panel.
-            carrier.glassView.blendingMode = .behindWindow
         } else if let content = window?.contentView {
             if carrier.superview !== content || content.subviews.last !== carrier {
                 content.addSubview(carrier, positioned: .above, relativeTo: nil)
             }
             carrier.autoresizingMask = [.width, .height]
             carrier.frame = content.bounds
-            // On the window's own content (no page windows): blur the views under it, never the desktop.
-            carrier.glassView.blendingMode = .withinWindow
         } else {
             carrier.removeFromSuperview()
         }

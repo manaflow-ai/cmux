@@ -1,4 +1,3 @@
-import CmuxMobileDesign
 import Foundation
 import Testing
 @testable import CmuxMobileAgentChat
@@ -86,7 +85,6 @@ import Testing
         let store = AgentChatStore(source: source)
         #expect(store.loadingText == "Starting Claude…")
         source.inFlight = false
-        // Never "Starting <agent>…" for good (#63648): it says what it waits for.
         #expect(store.loadingText == "Connecting to Mac…")
     }
 

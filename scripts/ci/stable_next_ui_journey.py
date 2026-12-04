@@ -30,7 +30,8 @@ call returned:
   quit       Quit ends the app with status 0 within 30 s
 
 A screenshot after each step (shot-<n>-<step>.png) and a screen recording of the whole session
-(session.mov) are evidence, never the verdict (screencapture may lack the Screen Recording grant).
+(session.mov) are evidence, never the verdict (screencapture may lack the Screen Recording grant). An unattended run
+on a Mac without the MDM screen-capture bypass takes neither (the smoke's screenshot_refusal).
 The report (report.json "journey") lists every step with its detail.
 
 markdown, diff, code and text read the viewer page's DOM node count with renderers.profile, which a release build
@@ -92,6 +93,7 @@ FILE_DOCUMENT_SCRIPT = ("JSON.stringify({type: document.contentType, images: [..
 VIEWER_TIMEOUT = 60.0
 PROFILER_ARGS = ["-CMUXPageProfiler", "YES"]
 RECORD_SECONDS = 600
+_UNREAD = object()  # Journey._refused before the capture gate is read
 
 
 class Journey:
@@ -102,6 +104,10 @@ class Journey:
         self.steps: list[dict] = []
         self.cli = app / "Contents" / "Resources" / "bin" / "cmux"
         self.recorder = None
+        # The smoke's own capture gate: `screencapture` from a CI job is charged to the runner's bash, so on a screen
+        # nobody watches macOS leaves '"bash" is requesting to bypass the system private window picker' up for days.
+        self.refusal = smoke.screenshot_refusal
+        self._refused = _UNREAD
 
     # --- transport ---------------------------------------------------------------------------
     def call(self, method: str, params: dict | None = None, timeout: float = 30.0) -> dict:
@@ -172,8 +178,16 @@ class Journey:
                 if isinstance(t, dict) and t.get("id") == p.get("selected_tab")]
 
     # --- evidence ----------------------------------------------------------------------------
+    def capture_refused(self) -> str | None:
+        """Why this run takes no screenshot or recording (the gate, read once and said once), or None."""
+        if self._refused is _UNREAD:
+            self._refused = self.refusal()
+            if self._refused:
+                smoke.log(f"journey: no screenshots or session recording: {self._refused}")
+        return self._refused
+
     def shot(self, name: str) -> None:
-        if self.out is None or shutil.which("screencapture") is None:
+        if self.out is None or shutil.which("screencapture") is None or self.capture_refused():
             return
         path = self.out / f"shot-{len(self.steps):02d}-{name}.png"
         try:
@@ -182,7 +196,7 @@ class Journey:
             pass
 
     def start_recording(self) -> None:
-        if self.out is None or shutil.which("screencapture") is None:
+        if self.out is None or shutil.which("screencapture") is None or self.capture_refused():
             return
         try:
             self.recorder = subprocess.Popen(["screencapture", "-x", "-v", "-V", str(RECORD_SECONDS), str(self.out / "session.mov")],
@@ -343,7 +357,10 @@ class Journey:
             try:
                 process.wait(timeout=30)
             except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass  # the group is gone (macOS answers EPERM, not ESRCH, when only a zombie is left)
                 process.wait()
         (repo / "a.txt").write_text("".join(f"changed line {i}\n" for i in range(DIFF_LINES)), encoding="utf-8")
         return doc, repo

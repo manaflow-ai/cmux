@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// Whether this launch sends crash reports, and how they are labeled.
@@ -71,7 +72,8 @@ public nonisolated struct CrashReportingPolicy: Sendable, Equatable {
         isDebugBuild: Bool,
         telemetryOptIn: Bool,
         managedDisablesTelemetry: Bool,
-        processEnvironment: [String: String]
+        processEnvironment: [String: String],
+        processName: String
     ) {
         let identity = Self.identity(bundleID: bundleID, isDebugBuild: isDebugBuild)
         channel = identity?.channel
@@ -80,7 +82,7 @@ public nonisolated struct CrashReportingPolicy: Sendable, Equatable {
         dist = build
         let devAllowed = identity?.channel != .dev || processEnvironment[Self.devOptInKey] == "1"
         shouldStart = identity != nil && devAllowed && telemetryOptIn && !managedDisablesTelemetry
-            && !Self.isTestProcess(processEnvironment)
+            && !Self.isTestProcess(processEnvironment, processName: processName)
     }
 
     /// The person's choice in `defaults`: off until the person turns it on (Settings > Privacy and
@@ -107,19 +109,18 @@ public nonisolated struct CrashReportingPolicy: Sendable, Equatable {
         }
     }
 
-    /// The main app's test-process rule (`MacSentryStartupPolicy`): XCTest, UI and E2E test
-    /// launches, `CMUX_TEST_PROCESS=1`, unless `CMUX_TEST_SENTRY_ENABLED=1`. Opt-in hang reports
-    /// use the same rule, so no test run of a NIGHTLY bundle sends one.
+    /// The shared test-process rule (``TestProcess``: the `swift test` runners, XCTest, UI and E2E test
+    /// launches, `CMUX_TEST_PROCESS=1`), unless `CMUX_TEST_SENTRY_ENABLED=1`, which lets a test that
+    /// means to send do so. Opt-in hang reports use the same rule, so no test run of a NIGHTLY bundle
+    /// sends one.
     ///
-    /// - Parameter environment: The process environment.
+    /// - Parameters:
+    ///   - environment: The process environment.
+    ///   - processName: The process name (`ProcessInfo.processName`), this process's by default.
     /// - Returns: Whether this is a test process.
-    public static func isTestProcess(_ environment: [String: String]) -> Bool {
+    public static func isTestProcess(_ environment: [String: String],
+                                     processName: String = ProcessInfo.processInfo.processName) -> Bool {
         if environment["CMUX_TEST_SENTRY_ENABLED"] == "1" { return false }
-        if environment["CMUX_TEST_PROCESS"] == "1" { return true }
-        let keys = ["XCTestConfigurationFilePath", "XCTestBundlePath", "XCTestSessionIdentifier",
-                    "XCInjectBundle", "XCInjectBundleInto"]
-        if keys.contains(where: { environment[$0] != nil }) { return true }
-        if environment["DYLD_INSERT_LIBRARIES"]?.contains("libXCTest") == true { return true }
-        return environment.keys.contains { $0.hasPrefix("CMUX_UI_TEST_") }
+        return TestProcess(processName: processName, environment: environment).matches
     }
 }

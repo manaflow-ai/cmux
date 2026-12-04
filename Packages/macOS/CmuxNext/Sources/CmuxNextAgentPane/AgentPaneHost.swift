@@ -784,7 +784,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             let stale = stray ? true : await AcpmuxVersionHandoff.handOffIfStale(status, environment: environment, daemons: daemons)
             handedOff = stale
             if stale { Self.markLookup("handed_off", owned: owned) }
-            let stopped = stale ? true : await AcpmuxPersonKey.enroll(status, environment: environment)
+            let stopped = stale ? true : await AcpmuxPersonKey.enroll(status, environment: environment, daemons: daemons)
             guard stopped else {
                 approver?.register(environment)
                 return try await Self.verifiedEndpoint(environment, until: deadline)
@@ -837,12 +837,12 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         }
         do {
             Self.markLookup("spawn_start", owned: owned)
-            let launched = try await AcpmuxDaemonLauncher.launchReporting(environment, adoption: adoption)
+            let launched = try await daemons.launch(environment, adoption: adoption)
             Self.markLookup("spawn_ready", owned: owned)
             // A signed daemon ignores the spawn key: it takes the key by this app's signature.
             if let status = await Self.startedStatus(environment, until: deadline), status.serves(home: environment.home) {
                 _ = await AcpmuxPersonKey.enroll(status, environment: environment,
-                                                 mayHandOff: Self.mayHandOff(after: launched))
+                                                 mayHandOff: Self.mayHandOff(after: launched), daemons: daemons)
                 approver?.register(environment)
             }
             return launched.endpoint

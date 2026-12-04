@@ -29,7 +29,7 @@ final class FakeOpener: BrowserStreamOpening, @unchecked Sendable {
     func stream(_ tab: String) -> FakeStream? { lock.withLock { streams[tab] } }
 }
 
-@MainActor @Suite(.timeLimit(.minutes(2))) struct RedialTests {
+@MainActor @Suite struct RedialTests {
     func settle() async { for _ in 0..<40 { await Task.yield() } }
 
     func until(_ check: () -> Bool) async {

@@ -115,6 +115,12 @@ extension WindowManager {
 
     /// Sets the window's shown workspace (its own state); see `WindowState.showWorkspace(_:keepsCreation:keepsPage:)`.
     func select(_ workspaceID: String?, in state: WindowState, keepsCreation: Bool = false, keepsPage: Bool = false, via: String = "select") {
+        // A pick since a pin was sent wins over that pin's selection, also a pick back to the workspace shown when it was
+        // sent: the pinned workspace still joins the view when its pin lands, unselected (`landedPins`). The repair that
+        // lands a pin is no pick.
+        if via != "repair", via != "reconcile-repair", !pinSelections.isEmpty {
+            for (id, pending) in pinSelections where pending.window == state.id && id != workspaceID { pinSelections[id] = nil }
+        }
         if let workspaceID { enterProfile(of: workspaceID, in: state) }
         if let workspaceID, let machine = services.machines.daemon(forWorkspace: workspaceID)?.machineID { state.machineID = machine }
         state.shownVia = via; state.showWorkspace(workspaceID, keepsCreation: keepsCreation || services.cloud.creations.opens(workspaceID, shownIn: state), keepsPage: keepsPage)
@@ -476,18 +482,15 @@ extension WindowManager {
     func reconcileMembership() {
         var live: [String] = []
         var cloud: [[String]] = []
+        var listed: Set<String> = [] // ids the stores so far list, in `workspace(id:)`'s first-store-wins order: no walk per id
         for daemon in services.machines.daemons {
             installWorkspaceListHook(on: daemon)
             let ids = registry.orderBuild { Self.orderedIDs(of: daemon, machines: services.machines, doc: services.sidebarDoc) }
-            for id in ids {
-                live.append(id)
-                seenMachine[id] = daemon.machineID
-            }
+            for id in ids { live.append(id); seenMachine[id] = daemon.machineID }
             // Only the ids that resolve to this machine: a VM made from another's snapshot keeps its
             // workspace keys, and a window holding the other machine's copy does not open this one.
-            if services.machines.session(daemon.machineID) != nil {
-                cloud.append(ids.filter { services.machines.workspace(id: $0)?.1 === daemon })
-            }
+            if services.machines.session(daemon.machineID) != nil { cloud.append(ids.filter { !listed.contains($0) && daemon.store.workspace(indexedID: $0) != nil }) }
+            listed.formUnion(daemon.store.indexedWorkspaceIDs)
         }
         let liveSet = Set(live)
         var placements = claims.pending
@@ -526,7 +529,7 @@ extension WindowManager {
         }
         for id in claims.quiet where liveSet.contains(id) && !held.contains(id) { claims.quiet.remove(id) }
         let members = before.windows.flatMap(\.workspaceIDs)
-        let dead = Set(members.filter(isDead))
+        let dead = Set(members.filter { isDead($0, listed: listed.contains($0)) })
         settleRestoreClosed()
         let fallback = launchWindowID ?? closedLaunchWindowID ?? UUID().uuidString.lowercased()
         transition(select: preferred, gesture: false, order: live) { registry in // a delta: never the person's gesture, whatever run is current
@@ -536,8 +539,10 @@ extension WindowManager {
             return changes
         }
         // A workspace that changed profile leaves no trace in membership; one moved in while Spaces is off is selected once its pin lands.
-        if registry.value == before, preferred.isEmpty {
-            let pinned = pinSelections.isEmpty ? [:] : landedPins()
+        // Its pin lands in whatever delta carries it, also one that changed the registry (a workspace filed or moved in the same
+        // pass): the transition's repair does not know the pin, so the landed pins get their own repair here.
+        let pinned = pinSelections.isEmpty ? [:] : landedPins()
+        if (registry.value == before && preferred.isEmpty) || !pinned.isEmpty {
             repairSelections(previous: [:], preferred: pinned, gesture: !pinned.isEmpty)
         }
         if let launch = launchWindowID, restored, registry.value.window(launch) != nil { launchWindowID = nil }
@@ -571,10 +576,10 @@ extension WindowManager {
         daemon.store.onWorkspaceListChanged = { [weak self] in self?.reconcileMembership() }
     }
 
-    /// True when `id` is known gone: its machine is loaded and lacks it, or
-    /// it was never seen and every machine that could hold it has loaded.
-    func isDead(_ id: String) -> Bool {
-        if claims.pending[id] != nil || services.machines.workspace(id: id) != nil { return false }
+    /// True when `id` is known gone: its machine is loaded and lacks it, or it was never seen and every machine that could
+    /// hold it has loaded. `listed`: whether some store lists `id`, when a reconcile pass's set answered that already.
+    func isDead(_ id: String, listed: Bool? = nil) -> Bool {
+        if claims.pending[id] != nil || listed ?? (services.machines.workspace(id: id) != nil) { return false }
         if let machine = seenMachine[id] {
             // Its machine connected and loaded without it: gone. Connecting or paused: it waits.
             if let daemon = services.machines.daemon(machine: machine) { return daemon.store.isLoaded }

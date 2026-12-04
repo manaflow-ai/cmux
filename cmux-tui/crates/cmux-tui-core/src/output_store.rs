@@ -487,7 +487,7 @@ impl LogState {
         if room == 0 {
             return;
         }
-        let rest = self.memory_window(window.next_offset, room);
+        let rest = self.memory_window(window.next_offset, room, true);
         if rest.start_offset != window.next_offset || rest.bytes.is_empty() {
             return;
         }
@@ -497,10 +497,16 @@ impl LogState {
     }
 
     /// Kept bytes at or after `after`, at most `budget`, from memory.
-    fn memory_window(&self, after: u64, budget: usize) -> OutputWindow {
+    ///
+    /// `full`: unflushed bytes may predate the tail, and the segment files
+    /// keep them once written, so they are served. Snapshot mode keeps only
+    /// the tail: its unflushed bytes before the tail leave memory at the next
+    /// pass, and serving them made the oldest byte of a read depend on the
+    /// writer's timing (FEEDBACK 9b).
+    fn memory_window(&self, after: u64, budget: usize, full: bool) -> OutputWindow {
         let end = self.next_offset();
-        // Full-mode unflushed bytes may predate the tail; they end at stream end.
-        let from_pending = !self.pending.is_empty()
+        let from_pending = full
+            && !self.pending.is_empty()
             && self.pending_start < self.tail_start
             && self.pending_start + self.pending.len() as u64 == end;
         let source_start = if from_pending { self.pending_start } else { self.tail_start };
@@ -924,10 +930,10 @@ impl OutputStore {
             {
                 continue;
             }
-            return Some(state.memory_window(after, budget));
+            return Some(state.memory_window(after, budget, self.full.enabled()));
         }
         let state = log.state.lock().unwrap_or_else(PoisonError::into_inner);
-        Some(state.memory_window(after, budget))
+        Some(state.memory_window(after, budget, self.full.enabled()))
     }
 
     /// Terminal replaced from the host snapshot (reconnect): untapped bytes

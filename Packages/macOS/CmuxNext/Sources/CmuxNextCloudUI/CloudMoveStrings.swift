@@ -30,9 +30,6 @@ public struct CloudMoveStrings {
     public static var placeExperimentOff: String {
         String(localized: "cloud.place.experimentOff", defaultValue: "Turn on Cloud Toggle in Settings > Experiments first.", table: "Cloud", bundle: .localizedModule)
     }
-    /// Why the palette's place and Evacuate actions are refused while Settings > Experiments' Cloud Toggle
-    /// (`experiments.cloudToggle`, default off) is off, as the page's controls are hidden; nil while it is on.
-    public static func placeOff(_ switches: [String: Bool]?) -> String? { switches?["cloudToggle"] == true ? nil : placeExperimentOff }
     /// Why `chatPlace.set` refuses `mode`: not a mode at all, or one this chat isn't offered (Cloud is Cloud Toggle's; AutoCloud alone offers Local and Auto).
     public static func placeModeRefused(_ mode: String?) -> String {
         ["local", "cloud", "auto"].contains(mode ?? "") ? placeExperimentOff : "mode must be local, cloud or auto"
@@ -75,7 +72,7 @@ public struct CloudMoveStrings {
     /// `cloud.startChat`: the machine list of the account signed in now could not be read.
     public static func startChatCloudNotConnected(_ reason: String) -> String {
         String(format: String(localized: "cloud.startChat.cloudNotConnected",
-                              defaultValue: "Cloud isn't connected in this app (%@), so this chat stays on this Mac. If this keeps happening, quit and reopen cmux.",
+                              defaultValue: "Cloud isn't connected (%@). If this keeps happening, quit and reopen cmux.",
                               table: "Cloud", bundle: .localizedModule), reason)
     }
 

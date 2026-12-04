@@ -73,6 +73,10 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). arch-layers.py is a report for the refactor lane, not a gate; run python3 tests/test_cmux_next_arch_layers.py yourself after changing it or architecture-layers.json (under 1 s, no build)."
 
 [[test]]
+path = "tests/test_cmux_next_autofix_cli_requests.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_base_autofix_finishes.py"
 lane = "linux-guard"
 
@@ -202,6 +206,10 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks gate-plan.py's CmuxNext suite steps against the cmux-ci controller's ci-step limits; run python3 tests/test_cmux_next_gate_plan_suite_steps.py yourself after changing scripts/cmux-next/gate-plan.py or gate-run.sh (about 1 s, no build)."
 
 [[test]]
+path = "tests/test_cmux_next_gate_plan_webviews_bun.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_generated_catch_up.py"
 lane = "linux-guard"
 
@@ -253,7 +261,8 @@ reason = "Unit test of a fleet bench's arm logic (no app): its owner runs it wit
 
 [[test]]
 path = "tests/test_cmux_next_ios_test_notes_retry.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_next_ios_test_notes_retry.py"
 
 [[test]]
 path = "tests/test_cmux_next_kill_switches.py"
@@ -532,6 +541,10 @@ path = "tests/test_cmux_tui_lane_daemon_tests.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_tui_linux_retry_plan.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_tui_no_bundled_webpki_roots.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that cmux-tui compiles in no webpki root list (#25452); run python3 tests/test_cmux_tui_no_bundled_webpki_roots.py yourself after changing a cmux-tui Cargo.toml, Cargo.lock or TLS setup (about 1 s, no build)."
@@ -625,13 +638,3 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_cmux_tui_tree_takeover.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_app_client_contract.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_app_client_contract.py"
-
-[[test]]
-path = "tests/test_cmux_tui_linux_retry_plan.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_tui_linux_retry_plan.py"

@@ -42,10 +42,9 @@ import Testing
         #expect(derived(.closeCorner) == 4)
         #expect(abs((derived(.closeInk) ?? 0) - 14 * 13.42 / 24) < 0.0001)
         #expect(derived(.closeTrailing) == (row >= 32 ? 8 : 6), "\(preset): row \(row)")
-        let o = preset.omnibarScaleFactor
-        // Default's bar is Chrome 156's: the icon at 5 in a 24 pt decoration, the text 8 after it.
-        #expect(derived(.chipLeading) == (preset == .cozy ? 5 : half(2 * o)))
-        let bar = half(28 / 0.9 * o)
-        #expect(derived(.textOrigin) == (preset == .cozy ? 37 : half(2 * o) + min(half(25 * o), bar - 2 * half(2 * o)) + half(5 * o)))
+        let o = preset.omnibarScaleFactor // Default's omnibar is Compact's
+        #expect(derived(.chipLeading) == half(2 * o))
+        let bar = preset == .cozy ? 34 : half(28 / 0.9 * o) // Default: Chrome's 34 pt bar
+        #expect(derived(.textOrigin) == half(2 * o) + min(half(25 * o), bar - 2 * half(2 * o)) + half(5 * o))
     }
 }
