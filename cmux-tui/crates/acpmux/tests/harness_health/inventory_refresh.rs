@@ -54,7 +54,7 @@ impl Fixture {
             sources: Some(Sources {
                 npm: format!("http://127.0.0.1:{port}/npm"),
                 brew: format!("http://127.0.0.1:{port}/brew"),
-                antigravity: format!("http://127.0.0.1:{port}/agy"),
+                antigravity: format!("http://127.0.0.1:{port}/antigravity"),
             }),
             cache: Some(cache),
             home,
@@ -73,7 +73,7 @@ impl Fixture {
             sources: Some(Sources {
                 npm: format!("http://127.0.0.1:{port}/npm"),
                 brew: format!("http://127.0.0.1:{port}/brew"),
-                antigravity: format!("http://127.0.0.1:{port}/agy"),
+                antigravity: format!("http://127.0.0.1:{port}/antigravity"),
             }),
             cache: Some(self.root.join("health.json")),
             home: self.root.join("home"),

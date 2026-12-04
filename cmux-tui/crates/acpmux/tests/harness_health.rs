@@ -164,6 +164,13 @@ fn hub_for(root: &Path, user: &Path, home: &Path) -> Arc<Hub> {
     hub
 }
 
+/// The path this machine's Antigravity release manifest is read from under the loopback server.
+fn antigravity_manifest() -> &'static str {
+    let platform =
+        acpmux::harness_health::latest::antigravity_platform().expect("a published platform");
+    Box::leak(format!("/antigravity/manifests/{platform}.json").into_boxed_str())
+}
+
 fn row<'a>(reply: &'a Value, id: &str) -> &'a Value {
     reply["harnesses"]
         .as_array()
@@ -320,6 +327,12 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
             claude.display()
         ),
     );
+    // Google's Antigravity installer: one plain file, `~/.local/bin/agy`, with its own
+    // `agy update`, whose newest version is the installer's release manifest (#74405).
+    let agy = home.join(".local/bin/agy");
+    std::fs::write(&agy, "#!/bin/sh\necho '1.5.20'\n").unwrap();
+    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    profile(&user, "antigravity", &format!("command = \"{}\"\nargs = [\"acp\"]\n", agy.display()));
     // A standalone binary whose check fails.
     let grok = root.join("tools/grok");
     program(&root.join("tools/grok-1.2.3"), &grok, "grok 1.2.3");
@@ -337,6 +350,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
         ("/npm/pi-acp/latest", json!({"version": "1.0.0"})),
         ("/npm/@anthropic-ai%2Fclaude-code/latest", json!({"version": "2.0.9"})),
         ("/brew/formula/gemini-cli.json", json!({"versions": {"stable": "0.10.1"}})),
+        (antigravity_manifest(), json!({"version": "1.5.24", "url": "https://x.test/agy.tar.gz"})),
     ]);
 
     let sources = ProfileSources { user_dir: Some(user.clone()), ..ProfileSources::none() };
@@ -357,7 +371,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
         sources: Some(Sources {
             npm: format!("http://127.0.0.1:{port}/npm"),
             brew: format!("http://127.0.0.1:{port}/brew"),
-            antigravity: format!("http://127.0.0.1:{port}/agy"),
+            antigravity: format!("http://127.0.0.1:{port}/antigravity"),
         }),
         cache: Some(cache.clone()),
         home: home.clone(),
@@ -462,6 +476,20 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
         "{r}"
     );
 
+    let r = row(&reply, "antigravity");
+    assert_eq!(
+        (r["channel"].as_str(), r["package"].as_str()),
+        (Some("native"), Some("antigravity-cli")),
+        "{r}"
+    );
+    assert_eq!(
+        (r["version"].as_str(), r["latest"].as_str(), r["outdated"].as_bool()),
+        (Some("1.5.20"), Some("1.5.24"), Some(true)),
+        "{r}"
+    );
+    assert_eq!(r["update"]["argv"], json!([agy.to_string_lossy(), "update"]), "{r}");
+    assert_eq!(r["update"]["elevated"], false, "{r}");
+
     let r = row(&reply, "grok");
     assert_eq!(
         (r["channel"].as_str(), r["version"].as_str(), r["auth"].as_str()),
@@ -476,7 +504,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
 
     // One request per source, none for the standalone binary.
     let first = asked.lock().unwrap().clone();
-    assert_eq!(first.len(), 5, "{first:?}");
+    assert_eq!(first.len(), 6, "{first:?}");
     assert!(first.iter().all(|p| !p.contains("grok")), "{first:?}");
     assert!(
         std::fs::read_to_string(&cache).unwrap().contains("@zed-industries/codex-acp"),
@@ -494,7 +522,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
         (Some("0.4.0"), Some(false)),
         "{r}"
     );
-    assert_eq!(asked.lock().unwrap().len(), 5, "asked again: {:?}", asked.lock().unwrap());
+    assert_eq!(asked.lock().unwrap().len(), 6, "asked again: {:?}", asked.lock().unwrap());
 
     // A plain browser page (Web) reads the rows as last checked, the same rows
     // the app just read, and runs nothing: no refresh, latest check or
@@ -511,7 +539,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     ] {
         web.call(method::MUX_HARNESS_HEALTH, params.clone()).await.expect_err("web ran a check");
     }
-    assert_eq!(asked.lock().unwrap().len(), 5, "web asked a source: {:?}", asked.lock().unwrap());
+    assert_eq!(asked.lock().unwrap().len(), 6, "web asked a source: {:?}", asked.lock().unwrap());
     let mut peer = Client::open(&hub, Origin::Peer);
     let auth = peer.call(method::MUX_HARNESS_HEALTH, json!({})).await.expect("peer cached auth");
     assert_eq!(row(&auth, "codex")["auth"], row(&read, "codex")["auth"]);
@@ -519,74 +547,6 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     assert!(row(&auth, "codex").get("authDetail").is_none(), "{auth}");
 
     let _ = std::process::Command::new("chmod").arg("-R").arg("u+w").arg(&root).status();
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// An `agy` from Google's installer (`~/.local/bin/agy`, a file of its own) is the installer's
-/// channel: its newest version is the installer's release manifest's, so an outdated one reads as
-/// outdated with `agy update` beside it, which auto-update and the model menus' Update run. Before,
-/// a standalone `agy` was never called outdated, and an `agy` too old for `agy acp` left the
-/// Antigravity tab on the legacy Gemini CLI route with nothing saying why (#74400).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn health_reads_agy_newest_from_its_installer_manifest() {
-    let root = scratch("agy-native");
-    let home = root.join("home");
-    let user = root.join("config").join("harnesses");
-    let agy = home.join(".local/bin/agy");
-    std::fs::create_dir_all(agy.parent().unwrap()).unwrap();
-    std::fs::write(&agy, "#!/bin/sh\necho '1.4.12'\n").unwrap();
-    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
-    profile(&user, "antigravity", &format!("command = \"{}\"\n", agy.display()));
-
-    let platform =
-        acpmux::harness_health::latest::antigravity_platform().expect("a known platform");
-    let manifest: &'static str =
-        Box::leak(format!("/agy/manifests/{platform}.json").into_boxed_str());
-    let (port, asked) = latest_server(vec![(
-        manifest,
-        json!({"version": "1.5.24", "url": "https://example.invalid/cli.tar.gz", "sha512": "00"}),
-    )]);
-
-    let sources = ProfileSources { user_dir: Some(user.clone()), ..ProfileSources::none() };
-    std::fs::create_dir_all(root.join("acpmux")).unwrap();
-    std::fs::write(root.join("acpmux/config.json"), "{}").unwrap();
-    std::fs::set_permissions(
-        root.join("acpmux/config.json"),
-        <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600),
-    )
-    .unwrap();
-    let mut cfg = Config::load_from_with(&root.join("acpmux/config.json"), &sources).unwrap();
-    cfg.store.mode = StoreMode::Memory;
-    let store = acpmux::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
-    let hub = Hub::new(cfg, store);
-    hub.health.attach(Settings {
-        sources: Some(Sources {
-            npm: format!("http://127.0.0.1:{port}/npm"),
-            brew: format!("http://127.0.0.1:{port}/brew"),
-            antigravity: format!("http://127.0.0.1:{port}/agy"),
-        }),
-        cache: Some(root.join("acpmux/harness-health.json")),
-        home: home.clone(),
-        ..Settings::default()
-    });
-
-    let mut app = Client::open(&hub, Origin::LocalApp);
-    let reply = app.call(method::MUX_HARNESS_HEALTH, json!({})).await.expect("health");
-    let r = row(&reply, "antigravity");
-    assert_eq!(
-        (r["channel"].as_str(), r["package"].as_str()),
-        (Some("native"), Some(acpmux::harness_health::channel::ANTIGRAVITY_CLI)),
-        "{r}"
-    );
-    assert_eq!(
-        (r["version"].as_str(), r["latest"].as_str(), r["outdated"].as_bool()),
-        (Some("1.4.12"), Some("1.5.24"), Some(true)),
-        "{r}"
-    );
-    assert_eq!(r["update"]["argv"], json!([agy.to_string_lossy(), "update"]), "{r}");
-    assert_eq!(r["update"]["elevated"], false, "{r}");
-    assert_eq!(asked.lock().unwrap().clone(), vec![manifest.to_owned()]);
-
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -788,7 +748,7 @@ async fn auto_update_runs_each_opted_in_harnesses_own_updater_then_checks_again(
         sources: Some(Sources {
             npm: format!("http://127.0.0.1:{port}/npm"),
             brew: format!("http://127.0.0.1:{port}/brew"),
-            antigravity: format!("http://127.0.0.1:{port}/agy"),
+            antigravity: format!("http://127.0.0.1:{port}/antigravity"),
         }),
         cache: None,
         home: home.clone(),
@@ -918,7 +878,7 @@ async fn harness_update_runs_named_updaters_now_and_never_one_that_needs_sudo() 
         sources: Some(Sources {
             npm: format!("http://127.0.0.1:{port}/npm"),
             brew: format!("http://127.0.0.1:{port}/brew"),
-            antigravity: format!("http://127.0.0.1:{port}/agy"),
+            antigravity: format!("http://127.0.0.1:{port}/antigravity"),
         }),
         cache: None,
         home: home.clone(),
