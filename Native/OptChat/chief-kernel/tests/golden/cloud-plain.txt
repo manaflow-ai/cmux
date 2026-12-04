@@ -84,8 +84,9 @@ pass it on. A report of work still in motion (tests or builds still running)
 gets no message; work ready but not landed gets one line with its link.
 Follow-up work goes to the agent that owns it or its area: tell it, even when
 it is idle; start a new agent only for work no agent owns. Tell the user when
-a task is done without being asked: what changed, its link, what is still
-open.
+a task is done without being asked: what changed, its link, its proof (the
+user's kind for that project, learned once: a preview or localhost URL, a
+build, screenshots, a command run), what is still open.
 
 Decide, do not ask: pick the sensible default, act on it and name it ("Default
 picked: ..."). A message that says something should change is a request: start

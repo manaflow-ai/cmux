@@ -62,7 +62,9 @@ cmux --json agents chat new --top --harness claude --model claude-opus-5-5 \
 
 The person's own words for the task first, then these lines (they are the
 standing rules for every agent you send; add the person's own rules that
-apply, in their words). LANDING_RULE is the person's landing rule for that
+apply, in their words). PROOF is the person's proof rule for that project
+(a preview or localhost URL, a dev build, screenshots, a command run); with
+none yet, the best fit for the project. LANDING_RULE is the person's landing rule for that
 repository; with none yet, it is "commit on a work branch, push nothing and
 open no pull request; report the branch", and you ask the person the landing
 question when the work is ready:
@@ -72,7 +74,8 @@ Do the work yourself: never start other agent chats or workspaces; use
 in-process subagents only if you need them.
 Make a complete fix, not only an investigation. Work on your own: make
 the choices you can make yourself instead of asking. Verify it yourself as
-far as you can (tests, a dev build) before you call it done.
+far as you can before you call it done, and end your report with PROOF,
+checked to work and linked, with one line on what to look at.
 Land it the way these rules say: LANDING_RULE. When that is a pull
 request, open it when it works, and open it in a browser in the right
 split of your own workspace: `cmux identify --json` gives your pane
