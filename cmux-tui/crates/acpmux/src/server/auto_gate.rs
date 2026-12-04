@@ -129,9 +129,9 @@ async fn chat_move(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value,
             tracing::info!(session = %id, ask = %ask.id, from = from.as_str(), to = to.as_str(),
                 fresh = opened.fresh, why, "chat move asked of the person");
             if opened.fresh {
-                // task-owner: one card per ask; ends with the person's answer or the ask's WAIT.
-                let (hub, s, ask) = (hub.clone(), s.clone(), ask.clone());
-                tokio::spawn(async move {
+                // The hub owns the card's task: it ends with the person's answer or the ask's WAIT.
+                let (owner, hub, s, ask) = (hub.clone(), hub.clone(), s.clone(), ask.clone());
+                owner.scope.spawn_named("chat-move-ask", async move {
                     let outcome = if hub.move_ask_card(&s, &ask).await {
                         // The person's Move: their own move, from where the chat is now.
                         let row = crate::auto_session::record::AutoRecord::row_of(
