@@ -231,11 +231,12 @@ export function SettingsApp() {
       className="settings"
       ref={keyboardRef}
       data-section-switched={switched ? "" : undefined}
-      data-searching={query !== "" || shownQuery !== "" ? "" : undefined}
       data-page-shown={pageShown ? "" : undefined}
       data-glass-controls={glassControlsOn(state) ? "" : undefined}
     >
-      <aside className="sidebar">
+      {/* The search's mark sits on the sidebar, not on the page's root: a root attribute restyles the
+          whole page on the key that starts a search and on the one that ends it (searchContained.test). */}
+      <aside className="sidebar" data-searching={query !== "" || shownQuery !== "" ? "" : undefined}>
         <SearchField query={query} onQuery={setQuery} onSubmit={submit} onStep={handleStep} onRest={keepSearch} />
         <ScrollArea fade className="sidebar-scroll" viewportClassName="sidebar-scroll-viewport">
           {searching ? (
