@@ -1279,3 +1279,34 @@ fieldset.acpmux-permission-card:focus:not(:focus-visible) {
 .acpmux-extension-chips{display:flex;flex-wrap:wrap;gap:var(--grid-half-step);padding:0 var(--grid-composer-inset) var(--grid-half-step)}
 .acpmux-extension-chip{border:1px solid var(--acpmux-composer-edge);border-radius:var(--ds-radius-full, 999px);background:transparent;color:var(--agent-muted);font:inherit;font-size:var(--text-detail);line-height:var(--text-detail--line-height);padding:0 var(--grid-gap);cursor:default}
 .acpmux-extension-chip:hover{color:var(--agent-text)}
+
+/* The browser's sign-in (browser/BrowserSignIn.tsx): over the whole pane until this browser has a device. */
+.acpmux-browser-sign-in {
+  position: fixed;
+  inset: 0;
+  z-index: var(--layer-modal);
+  display: grid;
+  place-items: center;
+  padding: var(--ds-space-fixed-3);
+  background: var(--agent-surface);
+}
+.acpmux-browser-sign-in-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-fixed-2);
+  width: min(100%, 360px);
+}
+.acpmux-browser-sign-in-card h1 { margin: 0; font-size: var(--text-title); }
+.acpmux-browser-sign-in-card p { margin: 0; color: var(--agent-muted); font-size: var(--text-detail); }
+.acpmux-browser-sign-in-card input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
+  border: 1px solid var(--agent-border);
+  border-radius: var(--ds-radius-control);
+  color: var(--agent-text);
+  background: transparent;
+  font: inherit;
+}
+.acpmux-browser-sign-in-card .acpmux-browser-sign-in-error { color: var(--agent-danger, var(--agent-text)); }
+.acpmux-browser-sign-in-actions { display: flex; justify-content: flex-end; gap: var(--ds-space-fixed-2); }

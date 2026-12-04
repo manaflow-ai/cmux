@@ -775,6 +775,7 @@ import { evacuateActions } from "./place/usePlace";
 import { ComputerStatusLine, PlaceChip } from "./place/PlaceMounts";
 import { awaitsProjectPreview, takeProjectPreview } from "./newtab/newProject";
 import {
+  chatSnapshotAnswered,
   copyShowsRunningTurn,
   noteDraftWaitEnd,
   promptMatchesChatSnapshot,
@@ -3231,8 +3232,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [shell, setShell] = useState<HTMLElement | null>(null);
   /// The chat's bottom stack (bottomStack.css): the transcript runs under it, its end kept above.
   const [dock, setDock] = useState<HTMLElement | null>(null);
-  // Toasts lift above this stack, never move it (toastAvoidance.ts).
-  useEffect(() => (dock ? reportToastAvoidance(dock) : undefined), [dock]);
   // A focused composer lifts every part of the stack's edge (composerStates.css) via the dock's
   // `data-focused`, set when the composer reports focus-visible while its prompt isn't the shell's
   // (Composer.tsx `onFocusEdge`); not a `.acpmux-dock:has(... :focus-visible)` rechecked per inserted
@@ -7834,6 +7833,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // settle, at most OPEN_SETTLE_MAX_MS: the host shows the page at its final layout, not one that
   // moves under the reader (https://github.com/manaflow-ai/cmux/issues/48498).
   const heightsSettled = useHeightsSettledFor(showsWhatItIs);
+  // The chat under the copy is drawn from acpmux's answer (or the open failed, or the chat is gone): the
+  // copy's takeover, which waits for it when the page drew only what it kept, may end (live.ts
+  // `swapChatSnapshot`).
+  const chatAnswered =
+    clientSnapshot.chatAttached === true ||
+    clientSnapshot.connection === "failed" ||
+    (clientSnapshot.unavailable !== undefined && clientSnapshot.unavailable.reason !== "connecting");
+  const chatAnsweredRef = useRef(chatAnswered);
+  useLayoutEffect(() => {
+    chatAnsweredRef.current = chatAnswered;
+  });
+  useEffect(() => {
+    if (chatAnswered) chatSnapshotAnswered();
+  }, [chatAnswered]);
   useEffect(() => {
     if (!showsWhatItIs || (!paintReported.current && !heightsSettled())) return;
     const settledNow = settledSession !== undefined && settledReported.current !== settledSession;
@@ -7847,7 +7860,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (liveNow) liveReported.current = liveSession;
     // The page drew what it is under the chat's snapshot (chatSnapshot/boot.ts): it takes over at
     // the next frame in one step.
-    if (first) swapChatSnapshot();
+    if (first) swapChatSnapshot(document, () => chatAnsweredRef.current);
     // A chat's first paint, unless its saved copy drew first: what moves from here is the launch's
     // settle, reported once (launchSettle.ts). Not a New Tab page's.
     if (first && newTab === undefined) watchLaunchSettle(callNative);
@@ -9483,6 +9496,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A parked view's tools are unseen, so they take no room in the tab row (header/tabRow.ts `useTabRowTools`).
   const tabRowTools = useTabRowTools(inTabRow ? tabRow : undefined, reportTabRowTools, parked);
   const parkStyle = parked ? PARKED_STYLE : undefined;
+  // Toasts lift above the chat's bottom stack only while the chat view is shown, never while parked
+  // under a New Tab page (`visibility: hidden`, `inert`; toastAvoidance.ts).
+  useEffect(() => (dock && showsChatView ? reportToastAvoidance(dock) : undefined), [dock, showsChatView]);
   if (newTab !== undefined && !handshaken && hostError !== undefined) composerStoodIn.current = true;
   /// The one-time Cloud hint shows on a new chat this Mac starts while Cloud is offered and not its
   /// mode (cloudChatHintModel.ts); never in a quick chat or on another machine. At most once per
@@ -10032,7 +10048,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       // A paused machine's chat never handshakes, so the prewarm below never ran: its first key hints
       // the machine (the host's rules debounce and re-pause an unused wake).
       if (!handshaken || reconnectingRef.current) {
-        cloudWakeHint.signal(cloudWakeTarget.current());
+        // `typing`, not the default `focus`: a chat read from the daemon's copy skips `focus` as a read,
+        // so the first key of a paused chat never woke its machine (cmux-cloud-handlers `wake_hint`).
+        cloudWakeHint.signal(cloudWakeTarget.current(), "typing");
         return;
       }
       // An explicit picker choice wins over a previous Cloud chat's identity until the selected
@@ -10374,8 +10392,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cards: toolCards,
   });
   // When the pane is not live-attached to a chat drawing a running turn (e.g. a kept mid-turn tail
-  // awaiting attach or a dropped Cloud link), show "Reconnecting…" past LINK_DOWN_SAID_MS (10 s)
-  // instead of a stale "Waiting on the model" timer.
+  // awaiting attach or a dropped Cloud link), show "Reconnecting to <machine>… <why>" past
+  // LINK_DOWN_SAID_MS (10 s) instead of a stale "Waiting on the model" timer; a chat on this Mac only
+  // when its acpmux is really down.
   const liveReconnecting = useLiveReconnectingLabel(
     {
       cloudAsleep,
@@ -10387,6 +10406,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       tailMidTurn: clientSnapshot.tailMidTurn,
       daemonWaitingSince: clientSnapshot.daemonWaitingSince,
       machineLink: paneMachineLink,
+      // A chat on this Mac reconnects only when its acpmux connect failed (reconnectingLine.ts).
+      onThisMac: !onOtherMachine,
       machineName,
     },
     t,
