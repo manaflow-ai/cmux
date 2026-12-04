@@ -109,9 +109,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             return Some(0);
         }
         // labs.autoCloud gate (AutoCloud not ready for launch); the daemon refuses it too.
-        Ok(Parsed::Run { on, .. })
-            if is_auto(&on) && !acpmux::placement::labs_auto_cloud_on() =>
-        {
+        Ok(Parsed::Run { on, .. }) if is_auto(&on) && !acpmux::placement::labs_auto_cloud_on() => {
             return Some(super::app::failure(
                 "autocloud.unavailable",
                 &format!("cmux: {}", acpmux::placement::LABS_AUTO_CLOUD_OFF),
