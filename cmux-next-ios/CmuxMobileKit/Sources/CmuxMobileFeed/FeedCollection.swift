@@ -62,6 +62,9 @@ struct FeedCollection: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: FeedCollectionController, context: Context) {
+        // Read so the list updates when the newer stack empties with no row changed (its commit then
+        // marks the window as the Feed's top again).
+        _ = self.context.store.hasNewerOnDisk
         context.coordinator.update(items: items, header: header, signature: headerSignature, headerContent: headerContent)
         // Room under the last row for the New Task button that floats over the list's bottom (the
         // list owns its bottom inset: a keyboard over it replaces the room).
@@ -201,6 +204,32 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private var items: [String: FeedItem] = [:] { didSet { walkInputs &+= 1 } }
     /// The events as the list shows them (the applied snapshot's order).
     private var shownOrder: [String] = []
+    /// Newer events were on disk since the last apply (MEM-CAP): the list's first row is not the Feed's
+    /// top until an apply with none lands, so the last page read back keeps the reader's row too.
+    private var sawDeep = false
+    /// A jump to the top asked for the newest (`finishJump`): they land at the top as at the Feed's.
+    private var jumpReturn = false
+    /// The head goes into the list in this turn (``showHeadNow``): its commit keeps the reader's row
+    /// whatever moves the list.
+    private var insertingHead = false
+    /// Head rows whose layouts are on their way or cached (``warmHead``).
+    private var headWarmed: Set<String> = []
+    private var headWarming = false
+    /// `pending` was taken from the store's rows with no newer events on disk: its commit shows the
+    /// Feed's top (an older `pending` committed after the store took its last newer page does not).
+    private var pendingShowsNewest = true
+    /// A commit is applying its snapshot (``commit``).
+    private var committing = false
+    /// An edge request was skipped (the list behind the store): the next commit, or rest, asks again.
+    private var edgeSkipped = false
+    #if DEBUG
+    /// What the edge requests decided, newest last (tests print it when a page or return is missing).
+    private(set) var edgeLog: [String] = []
+    private func logEdge(_ line: @autoclosure () -> String) {
+        edgeLog.append(line())
+        if edgeLog.count > 60 { edgeLog.removeFirst(edgeLog.count - 60) }
+    }
+    #endif
     private var shownKeys: [String: FeedRowKey] = [:] { didSet { walkInputs &+= 1 } }
     /// `shownOrder` as a set, rebuilt only when the order changes.
     private var shownSet: Set<String> = []
@@ -216,7 +245,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private var lastWalk: (inputs: Int, width: Int, textSize: String, keys: [(String, FeedRowKey)], unchanged: Set<String>)?
     /// The walk whose missing layouts a background batch has since stored (all of them).
     private var walkLaidOut: Int?
-    /// The store's events as last given (before stacking): a fold line's tap stacks them again.
+    /// The store's events as last given (before stacking): a fold line's tap stacks them again, and the
+    /// edge requests compare their first and last with the store's to tell whether the list is behind it.
     private var latest: [FeedItem] = []
     /// The stacks among `latest` (`FeedStacks`): each fold line by its row id, and the stacks' newest events.
     private var folds: [String: FeedFold] = [:] { didSet { walkInputs &+= 1 } }
@@ -458,6 +488,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // The diffable source refuses a repeated id: keep the first (the store's order is newest first).
         var seen = Set<String>()
         latest = next.filter { seen.insert($0.id).inserted }
+        pendingShowsNewest = store.newerOnDisk == 0 && next.first?.id == store.visibleItems.first?.id
+            && next.last?.id == store.visibleItems.last?.id
+        warmHead()
+        // Folds the rows; an event read back from disk at the end (`loadOlder`) is known there, not new.
         stack()
         guard !applyScheduled else { return }
         applyScheduled = true
@@ -516,7 +550,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         }
         // Any re-measure off the top keeps the reader's row (a refresh error, the sync state, the
         // needs-you chip change the header's height).
-        let anchor = !syncAtTop() && !jumpingToTop ? visibleAnchor() : nil
+        let anchor = !syncAtTop() && !jumpingToTop && !atOffsetTop(collectionView) ? visibleAnchor() : nil
         #if DEBUG
         FeedShiftProbe.shared.did("header \(Int(headerHeight))->\(Int(height))\(anchor == nil ? " no anchor" : "")")
         #endif
@@ -685,6 +719,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                     #endif
                     self.applyScheduled = true
                     self.applyPending()
+                    // A page request skipped while this batch ran goes now.
+                    if self.edgeSkipped { self.checkEdgePages() }
                 }
             }
         }
@@ -698,8 +734,18 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         defer { FeedCellTiming.log("commit n=\(next.count)", t0) }
         #endif
         guard let dataSource, let collectionView else { return }
+        // The rows shown while the snapshot goes in (before the reader's row is put back) are not
+        // where the reader is: no page is asked for from them (`requestEdgePages`).
+        let wasCommitting = committing
+        committing = true
         lastWalk = nil
         walkLaidOut = nil
+        defer {
+            committing = wasCommitting
+            // A page request skipped while the list was behind the store asks again from where the
+            // reader is now, once this update is over (not at rest: the pages read ahead of a fling).
+            if edgeSkipped, store.olderOnDisk > 0 || store.newerOnDisk > 0 { checkEdgesSoon() }
+        }
         #if DEBUG
         ListApplyProbe.shared.applied("feed")
         lastCommitAt = CACurrentMediaTime()
@@ -721,15 +767,27 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         }
         let animated = animatesNextCommit && !reducesMotion() && !reconfigureAll
         animatesNextCommit = false
-        guard !plan.isEmpty || dataSource.snapshot().numberOfSections == 0 else { return }
+        guard !plan.isEmpty || dataSource.snapshot().numberOfSections == 0 else {
+            // The newer stack emptied with no row to show (its pages were gone, or every row was known):
+            // the list's first row is the Feed's top again.
+            if settleNewest() { syncAtTop() }
+            return
+        }
         listPlaced = true
         // A jump to the top in flight keeps no anchor: restoring one would set the offset and cut the
         // jump's animation short wherever it was (the pill then left the person mid-list).
         // A fold line's toggle keeps no anchor either: its rows come and go below it, under the table's animation.
-        let keepsPlace = !(syncAtTop() || jumpingToTop || animated)
+        let keepsPlace = insertingHead || !(syncAtTop() || jumpingToTop || animated)
         // The reader's row is kept (``readerRow(changing:)``): a changed row the top edge cuts grows or shrinks
         // above it (keeping that row's top moved every row on screen by its change, FEED-15: 210 pt, "apply +0 re1").
         var anchor = keepsPlace ? readerRow(changing: reconfiguring) : nil
+        // At the true top while deep (the window's top is not the Feed's, MEM-CAP), a place is kept only
+        // for rows coming in above the reader's row (a newer page read back): rows measured there
+        // otherwise pushed the list off its top.
+        if let kept = anchor, atOffsetTop(collectionView) {
+            let inserted = Set(plan.inserted)
+            if !keys.prefix(while: { $0.0 != kept.id }).contains(where: { inserted.contains($0.0) }) { anchor = nil }
+        }
         // Shown rows that change above the reader's row (a change that starts above the visible top: a permission
         // resolved above the screen; or a cut row's whole change) move the list first by what they gain, as in
         // ``refreshRows``, so the table's update begins where it must end.
@@ -794,6 +852,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                 continueJumpToTop()
             }
         }
+        // The window is the Feed's top again once an apply with nothing above it is in.
+        if settleNewest() { syncAtTop() }
         if let anchor {
             // Only events never shown before count as new (an undone Done or a filter switch does not).
             let fresh = FeedListPlan.fresh(plan.inserted, seen: &everShown)
@@ -807,7 +867,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // Rows that left the list: only when some did (an insert or a move removes none).
         if plan.orderChanged, previousOrder.count + plan.inserted.count != shownOrder.count {
             let present = shownSet
-            layouts.prune(keeping: present)
+            layouts.prune(keeping: present.union(headWarmed))
             items = items.filter { present.contains($0.key) }
             states = states.filter { present.contains($0.key) }
             replyChats = replyChats.filter { present.contains($0.key) }
@@ -1692,16 +1752,91 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     func scrollToTop(animated: Bool) {
         guard let collectionView else { return }
+        // Deep in history: the Feed's newest go in above the window first, the reader's row kept, so
+        // the jump scrolls to them as it does at any depth.
+        let insertedHead = showHeadNow()
         let top = CGPoint(x: 0, y: -collectionView.adjustedContentInset.top)
         let animates = animated && abs(collectionView.contentOffset.y - top.y) > 0.25
         landingTries = 0
         jumpingToTop = true
         trace("jump from \(Int(collectionView.contentOffset.y)) to \(Int(top.y)) animated=\(animates)")
         listPlaced = true
+        if animates, insertedHead {
+            // The head's table update ends a main-queue turn later by setting its offset again
+            // (``restoreAfterUpdate``), which stops a scroll begun with it: the scroll starts as that
+            // update ends, before the next frame is drawn.
+            afterTableUpdate { [weak self] in
+                guard let self, self.jumpingToTop, let view = self.collectionView else { return }
+                view.setContentOffset(CGPoint(x: 0, y: -view.adjustedContentInset.top), animated: true)
+            }
+            return
+        }
         collectionView.setContentOffset(top, animated: animates)
         // The count clears once the top holds (finishJump), so the pill keeps it through the jump
         // and keeps it when a touch stops the jump on the way.
         if !animates { finishJump() }
+    }
+
+    /// Deep in history, the head's rows are laid out ahead, off the main thread, and kept in the cache,
+    /// so a jump puts them in the list in the turn of the tap (``showHeadNow``).
+    private func warmHead() {
+        guard store.newerOnDisk > 0, !store.showsHead, width > 0, !headWarming else {
+            if store.newerOnDisk == 0, !headWarmed.isEmpty { headWarmed = [] }
+            return
+        }
+        let missing = store.currentHead().map(key(for:)).filter { layouts.cached($0) == nil }
+        headWarmed = Set(store.currentHead().map(\.id))
+        guard !missing.isEmpty else { return }
+        headWarming = true
+        let styles = styles, scale = scale
+        queue.async { [weak self] in
+            let built = missing.map { FeedRowLayout.make($0, styles: styles, scale: scale) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.headWarming = false
+                    for layout in built { self.layouts.store(layout, for: layout.key) }
+                }
+            }
+        }
+    }
+
+    /// Deep in history (newer events on disk), a jump to the top puts the Feed's newest (the store's
+    /// head, in memory) above the window in this turn, with the reader's row kept where it is: nothing
+    /// on screen moves, and the jump that follows scrolls to them. The return to the newest runs once
+    /// it lands (`finishJump`, `scrollViewDidScrollToTop`), below the screen.
+    @discardableResult
+    private func showHeadNow() -> Bool {
+        guard store.newerOnDisk > 0, !store.showsHead, let view = collectionView else { return false }
+        // A fling under way stops where it is, as the jump's own scroll would stop it.
+        if view.isDecelerating { view.setContentOffset(view.contentOffset, animated: false) }
+        guard store.showHead() else { return false }
+        jumpReturn = true
+        // Rows the reader has not seen are counted by the pill already (the arrivals); the rest are
+        // the Feed's top they read before going deep: none counts again.
+        everShown.formUnion(store.headShownIDs)
+        // Rows not laid out ahead (a live event this turn) are laid out now: the insert goes in whole.
+        let styles = styles, scale = scale
+        for item in store.visibleItems where store.headShownIDs.contains(item.id) {
+            let key = key(for: item)
+            if layouts.cached(key) == nil { layouts.store(FeedRowLayout.make(key, styles: styles, scale: scale), for: key) }
+        }
+        insertingHead = true
+        defer { insertingHead = false }
+        update(items: store.visibleItems, header: header, signature: headerSignature ?? AnyHashable(0),
+               headerContent: headerContent ?? AnyHashable(0))
+        applyPending()
+        trace("head in: \(store.headShownIDs.count) rows above the window")
+        return true
+    }
+
+    /// Runs `body` once the table's updates so far have ended (their end sets the offset again,
+    /// ``restoreAfterUpdate``), in the same frame.
+    private func afterTableUpdate(_ body: @escaping @MainActor () -> Void) {
+        guard let collectionView else { return }
+        UIView.performWithoutAnimation {
+            collectionView.performBatchUpdates(nil) { _ in MainActor.assumeIsolated { body() } }
+        }
     }
 
     /// Lands the jump: the top, laid out until it holds; only then is the jump over and the count cleared.
@@ -1713,6 +1848,12 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         if settleAtTop(collectionView) {
             trace("landed")
             jumpingToTop = false
+            // A jump to the top is to the Feed's top: with newer events on disk it returns to them, and
+            // they land at the top (not above a kept row) until the return is in.
+            if store.newerOnDisk > 0 {
+                jumpReturn = true
+                store.restoreWindow()
+            }
         } else {
             landingTries += 1
             trace("top did not hold at \(Int(collectionView.contentOffset.y)), try \(landingTries)")
@@ -1764,10 +1905,21 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private func syncAtTop() -> Bool {
         guard let collectionView else { return control.atTop }
         // The true top only (FEED-15): a reader a few points below it keeps their row when rows arrive.
-        let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top <= 0.5
+        let atOffsetTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top <= 0.5
+        store.listAtOffsetTop = atOffsetTop
+        // While newer events wait on disk (the reader went deep, MEM-CAP) the list's first row is not
+        // the Feed's top: a page read back there lands above the reader with their row kept, the pill
+        // keeps counting arrivals, and only a jump (`finishJump`) returns the Feed to its newest.
+        if store.newerOnDisk > 0 { sawDeep = true }
+        let top = atOffsetTop && ((store.newerOnDisk == 0 && !sawDeep) || jumpReturn || store.showsHead)
         if top != control.atTop { control.atTop = top }
         // A jump clears the count when it lands (finishJump), not when it first touches the top.
         if top, !jumpingToTop { reachedTop() }
+        // Left the top before a return to the newest it asked for began: the reader stays where they are.
+        if !atOffsetTop, !jumpingToTop {
+            store.cancelReturnToNewest()
+            jumpReturn = false
+        }
         return top
     }
 
@@ -2099,14 +2251,142 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             if cell.shownRead != item.isRead { cell.redraw(item) }
             if CACurrentMediaTime() - cell.timeDrawnAt > 30 { cell.refreshTime() }
         }
-        // Near the end: the events that left memory come back from disk before the person gets there.
-        if indexPath.section != 0, store.olderOnDisk > 0,
-           indexPath.row >= tableView.numberOfRows(inSection: indexPath.section) - Self.loadOlderLead {
-            store.loadOlder()
-        }
+        // Near either edge: the events that left memory come back from disk before the person gets there.
+        if indexPath.section != 0 { requestEdgePages(top: indexPath.row, end: indexPath.row) }
         #if DEBUG
         if FeedCellTiming.enabled { FeedCellTiming.logger.notice("FEEDCELL willDisplay \(indexPath.row, privacy: .public) y=\(Int(tableView.contentOffset.y), privacy: .public)") }
         #endif
+    }
+
+    /// Rows kept between the reader's visible rows and where a slide may drop events.
+    static let edgeMargin = 5
+    /// How many rows the window holds past the reader's visible rows on each side before it reads the
+    /// next page (MEM-CAP): more than a fling covers (a held apply lands at rest, FEED-15), so a fling
+    /// never meets the window's edge, and less than half the window, so a page at one edge never
+    /// brings the other edge's request.
+    static let readAhead = 300
+
+    /// Near the window's end, the next older page of spilled events; near its top while newer events
+    /// wait on disk (the reader went deep, MEM-CAP), the next newer page, which lands above the reader
+    /// while their row stays put. Each is asked for `readAhead` rows before the reader gets there, in
+    /// motion too (the store reads it meanwhile; the list applies it as FEED-15 applies any change).
+    /// A page that slides the window waits only until the list shows what the store holds (no apply
+    /// held, none scheduled), and it drops nothing within `readAhead` rows of the reader's visible
+    /// rows: the list's rows are filtered, so a row count says nothing of how many events lie between
+    /// the reader and an edge; times do.
+    private func requestEdgePages(top: Int, end: Int, atRest: Bool = false) {
+        guard let view = collectionView, view.numberOfSections > 1, store.olderOnDisk > 0 || store.newerOnDisk > 0 else { return }
+        let rows = view.numberOfRows(inSection: 1)
+        guard rows > 0 else { return }
+        // A filtered Feed reads its end as the shipped one did: a page as one of its last rows comes
+        // on screen (a page with no match shows no row and asks for none), up to `filteredReachLimit`
+        // events back; its window slides as the whole Feed's does. A request skipped while the list
+        // was behind asks again.
+        // The end is the rows the list shows or is about to (`pending`), whichever is further: rows
+        // still on screen from before a shrink (the return to the newest shows only the head while it
+        // runs) are not the window's end, and a page read for them made the window at the Feed's top
+        // larger than the shipped one (a filter chosen there then read past the shipped end).
+        let shownEnd = max(rows, pending?.count ?? rows)
+        let nearEnd = store.filter == .all ? end >= shownEnd - Self.readAhead
+            : end >= shownEnd - Self.loadOlderLead && (!atRest || edgeSkipped)
+        // A page that grows the window without sliding it moves nothing above the reader. Not while the
+        // list has yet to take the store's rows: their end is not known yet (asked again once it has).
+        let behindStore = latest.first?.id != store.visibleItems.first?.id || latest.last?.id != store.visibleItems.last?.id
+        if nearEnd, behindStore {
+            edgeSkipped = true
+            return
+        }
+        if nearEnd, store.olderOnDisk > 0, store.olderPageFits {
+            if store.loadOlder() {
+                #if DEBUG
+                logEdge("grow old=\(store.olderOnDisk)")
+                #endif
+            }
+            return
+        }
+        guard !committing, !heldUntilRest, !applyScheduled, !batchInFlight, latest.first?.id == store.visibleItems.first?.id,
+              latest.last?.id == store.visibleItems.last?.id else {
+            #if DEBUG
+            logEdge("skip behind c=\(committing) h=\(heldUntilRest) a=\(applyScheduled) b=\(batchInFlight)")
+            #endif
+            edgeSkipped = true
+            return
+        }
+        edgeSkipped = false
+        let visible = (view.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.map(\.row)
+        guard let first = visible.min(), let last = visible.max() else { return }
+        let reach = Self.readAhead + Self.edgeMargin
+        #if DEBUG
+        logEdge("edge rows=\(rows) \(first)...\(last) top=\(top) y=\(Int(view.contentOffset.y + view.adjustedContentInset.top)) old=\(store.olderOnDisk) new=\(store.newerOnDisk)")
+        #endif
+        // A slide drops nothing within `reach` of the reader's rows: older pages need that many rows
+        // above them, newer pages that many below.
+        if nearEnd, store.olderOnDisk > 0, first - reach >= 0, let bound = rowTime(first - reach),
+           store.loadOlder(keepingFrom: bound) {
+            #if DEBUG
+            logEdge("slide from row \(first - reach)")
+            #endif
+            return
+        }
+        // A filter whose window cannot slide (its matches are on screen): the page's matches come in
+        // below it and the page stays on disk.
+        if nearEnd, store.filter != .all, store.scanOlder() {
+            #if DEBUG
+            logEdge("scan old=\(store.olderOnDisk)")
+            #endif
+            return
+        }
+        if top < Self.readAhead, store.newerOnDisk > 0, !store.showsHead {
+            // Rows below the reader the page may push to disk: past `reach`, or none when the window
+            // ends sooner (it grows instead, up to its bound).
+            let bound = last + reach < rows ? rowTime(last + reach) : nil
+            #if DEBUG
+            logEdge("newer through row \(bound == nil ? rows : last + reach)")
+            #endif
+            store.loadNewer(keepingThrough: bound)
+        }
+    }
+
+    /// Checks the edges once this turn is over (a page request skipped while the list was behind).
+    private func checkEdgesSoon() {
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.checkEdgePages() }
+        }
+    }
+
+    /// Whether the list's offset is at its true top (within half a point).
+    private func atOffsetTop(_ view: UITableView?) -> Bool {
+        guard let view else { return false }
+        return view.contentOffset.y + view.adjustedContentInset.top <= 0.5
+    }
+
+    /// Clears the marks of a window away from the Feed's top once the rows committed were taken with
+    /// nothing newer on disk; true if it cleared any.
+    @discardableResult
+    private func settleNewest() -> Bool {
+        guard pendingShowsNewest, store.newerOnDisk == 0, sawDeep || jumpReturn else { return false }
+        sawDeep = false
+        jumpReturn = false
+        return true
+    }
+
+    /// The time of the event a list row shows.
+    private func rowTime(_ row: Int) -> Date? {
+        guard let id = dataSource?.itemIdentifier(for: IndexPath(row: row, section: 1)) else { return nil }
+        return items[id]?.createdAt ?? store.item(id: id)?.createdAt
+    }
+
+    /// The edges are checked from the rows on screen (a request skipped while the list was behind the
+    /// store, or the rows at rest).
+    private func checkEdgePages() {
+        guard let view = collectionView else { return }
+        let rows = (view.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.map(\.row)
+        guard let low = rows.min(), let high = rows.max() else {
+            // No row to show still asks: newer matches of a filter may wait on disk.
+            if view.numberOfSections > 1, view.numberOfRows(inSection: 1) == 0 { requestEdgePages(top: 0, end: 0, atRest: true) }
+            return
+        }
+        requestEdgePages(top: low, end: high, atRest: true)
     }
 
     // MARK: Scrolling
@@ -2116,7 +2396,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         FeedShiftProbe.shared.scrolled(scrollView)
         #endif
         if !restoringOffset { lastMotion = CACurrentMediaTime() }
-        // Back at the top: what scrolling brought back from disk goes back there.
+        // Back at the top: what scrolling brought back from disk goes back there, and with newer
+        // events on disk the Feed shows its newest again (`FeedStore.restoreWindow`).
         if syncAtTop(), !scrollView.isTracking { store.restoreWindow() }
         #if DEBUG
         // A jump moves only toward the top: a step away from it is something else moving the list.
@@ -2140,8 +2421,53 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         if !placingHeldRows { markMoving() }
     }
 
+    /// A status-bar tap is UIKit's own scroll to the top, to the Feed's top at any depth: with newer
+    /// events on disk the newest go in above the window first, with the reader's row kept (as for the
+    /// pill), and UIKit's scroll (its curve, as shipped) runs to them; it alone would stop at the
+    /// window's first row.
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        guard showHeadNow(), let view = collectionView else { return true }
+        // The insert put the reader's place back already: an update ending during UIKit's scroll puts
+        // back nothing (it stopped the scroll mid-list, fleet 776f834e). Changes that come meanwhile
+        // wait for the list to rest, as at any depth (``holdsForScroll``).
+        keptAnchor = nil
+        watchStatusBarScroll(view, from: view.contentOffset.y)
+        return true
+    }
+
+    /// A status-bar scroll from deep that stopped short of the top (nothing of the list's should stop it;
+    /// this is the net if UIKit's does): the list scrolls the rest of the way to the newest as the pill
+    /// does. Checked twice early in the scroll, while UIKit's moves the list every frame.
+    private func watchStatusBarScroll(_ view: UITableView, from start: CGFloat) {
+        let check = Self.statusBarScrollCheck
+        DispatchQueue.main.asyncAfter(deadline: .now() + check) { [weak self, weak view] in
+            MainActor.assumeIsolated {
+                guard let view, let self, self.store.showsHead, !self.jumpingToTop else { return }
+                let first = view.contentOffset.y
+                DispatchQueue.main.asyncAfter(deadline: .now() + check) { [weak self, weak view] in
+                    MainActor.assumeIsolated {
+                        guard let view, let self, self.store.showsHead, !self.jumpingToTop, !self.atOffsetTop(view),
+                              !self.fingerOnList(view), !view.isDecelerating, abs(view.contentOffset.y - first) <= 0.5 else { return }
+                        self.trace("status bar scroll stopped at \(Int(view.contentOffset.y)) (from \(Int(start)))")
+                        self.scrollToTop(animated: true)
+                    }
+                }
+            }
+        }
+    }
+
+    /// How long after a status-bar tap from deep, and again after that, the list checks that UIKit's
+    /// scroll still moves it (``watchStatusBarScroll``).
+    static let statusBarScrollCheck: TimeInterval = 0.1
+
+    /// UIKit's scroll to the top landed: with the head shown, the return to the newest runs now.
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
+        if syncAtTop(), store.newerOnDisk > 0 { store.restoreWindow() }
+    }
+
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         trace("drag at \(Int(scrollView.contentOffset.y)) jumping=\(jumpingToTop)")
+        jumpReturn = false
         // The person took over: a jump to the top in flight ends where they caught it.
         if jumpingToTop {
             jumpingToTop = false
@@ -2167,7 +2493,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// against a deceleration). Not during a jump to the top (it keeps no anchor), not at the very
     /// top (new rows show there) and not before the first snapshot.
     private func holdsForScroll(_ view: UITableView) -> Bool {
-        guard !releasing, !jumpingToTop, dataSource?.snapshot().numberOfSections ?? 0 > 0 else { return false }
+        guard !releasing, !jumpingToTop, !insertingHead, dataSource?.snapshot().numberOfSections ?? 0 > 0 else { return false }
         guard heldUntilRest || headerHeld || isMoving(view) else { return false }
         return !syncAtTop()
     }
@@ -2217,6 +2543,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private func releaseHeld() {
         restTimer?.invalidate()
         restTimer = nil
+        // Every way to rest ends here (the end callbacks and the rest timer): the edges are checked
+        // again, for a page request skipped while the list was behind the store.
+        let checksEdges = edgeSkipped || store.olderOnDisk > 0 || store.newerOnDisk > 0
+        defer { if checksEdges { checkEdgePages() } }
         if headerHeld {
             headerHeld = false
             releasing = true
