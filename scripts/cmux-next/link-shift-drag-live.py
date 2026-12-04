@@ -252,10 +252,16 @@ def window_bounds():
     return mine[0]["bounds"] if mine else None
 
 
+def box(r):
+    """`debug.pane_chrome`'s rects are [x, y, width, height] (window points, top-left origin)."""
+    return {"x": r[0], "y": r[1], "width": r[2], "height": r[3]} if isinstance(r, list) else r
+
+
 def panes():
     reply = rpc("debug.pane_chrome") or {}
     windows = reply.get("windows") or []
-    return windows[0].get("panes") or [] if windows else []
+    found = windows[0].get("panes") or [] if windows else []
+    return [dict(p, **{k: box(p[k]) for k in ("cell", "border", "strip") if p.get(k) is not None}) for p in found]
 
 
 def tabs():
