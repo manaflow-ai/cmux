@@ -203,8 +203,17 @@ extension ConversationViewController {
     /// `anchorStart` is where the bubble shows right now (window space) when
     /// that isn't its transcript row: the long-press menu's lifted copy.
     func enterReplyMode(for message: ConversationMessage, dragOffset: CGFloat = 0, anchorStart: CGRect? = nil) {
-        let rootID = message.replyToID ?? message.id
+        // A reply whose parent is not loaded here (older than the window, or a message this phone
+        // never keeps, as Chief's failed-turn notes in a thread) roots its own thread: before I27 the
+        // swipe committed and then opened nothing.
+        let rootID = Self.replyRootID(for: message) { self.store.message(id: $0) }
         openThread(rootID: rootID, replyTo: message, dragOffset: dragOffset, anchorStart: anchorStart)
+    }
+
+    /// The thread a reply to `message` opens: its parent's when that parent is loaded, else its own.
+    static func replyRootID(for message: ConversationMessage, loaded: (String) -> ConversationMessage?) -> String {
+        guard let parent = message.replyToID, loaded(parent) != nil else { return message.id }
+        return parent
     }
 
     func openThread(rootID: String, replyTo: ConversationMessage? = nil, dragOffset: CGFloat = 0, anchorStart: CGRect? = nil) {

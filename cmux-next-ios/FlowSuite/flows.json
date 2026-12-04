@@ -549,6 +549,24 @@
       ]
     },
     {
+      "id": "chief-message-shapes",
+      "title": "Chief's photos show their picture (a Cloud photo's bytes are downloaded; one that never comes shows a glyph, never a blank balloon), and a right swipe on every message row opens its reply thread, a note threaded under a message not loaded included",
+      "source": ["pr:73898"],
+      "kit": ["CmuxMobileChiefTests/ChiefCloudPhotoTests"],
+      "ui": ["ChiefMessageShapesUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefCloudBackend.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefWire.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefMockBackend.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Reply.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+ReplySwipe.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Gestures.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationCells.swift",
+        "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationReplyMotion.swift",
+        "cmux-next-ios/UITests/ChiefMessageShapesUITests.swift"
+      ]
+    },
+    {
       "id": "chat-content-pinned-to-composer",
       "title": "On every chat surface, what sits right above the composer stays right above it, frame for frame, through the keyboard showing, hiding and an interactive dismissal and the composer growing, at the newest message and mid-history",
       "source": ["aziz:I36"],

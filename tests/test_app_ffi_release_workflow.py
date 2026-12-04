@@ -1140,6 +1140,18 @@ class RePinPublication(unittest.TestCase):
                 self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
                 self.assertEqual(state["writes"], 0)
 
+    def test_a_head_past_the_hold_with_checks_still_running_and_none_failed_is_kept_to_the_bound(self):
+        # 2026-11-30: #68891 was moved 12 times in 20 hours, each move cancelling checks that had not failed.
+        result, state = self.run_repin(head_age_min=95, checks=("success", None))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("kept #1 at cccccccccccc", result.stdout)
+        self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
+        self.assertEqual(state["writes"], 0)
+        # Past REPIN_HOLD_MAX_MIN (240) it moves even with checks running.
+        result, state = self.run_repin(head_age_min=245, checks=("success", None))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(state["refs"]["app-ffi-repin"], "b" * 40)
+
     def test_the_hold_holds_without_the_pull_request_token(self):
         # #39645 F1: the hold read the open PR with the pull-request token, so a
         # failed mint of that token turned the hold off and every publish moved

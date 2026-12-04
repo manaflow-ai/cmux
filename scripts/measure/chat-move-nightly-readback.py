@@ -163,10 +163,17 @@ def attempt_line(receipt: dict) -> str:
     return ", ".join(f"attempt {a['attempt']} {a['ms']} ms exit {a['exit']}" for a in tries) or "no attempt"
 
 
+# The refusal acpmux gives a CLI start only the person may make (hub/start_gate.rs mode_person_required).
+PERSON_ONLY = "so only the person starts a session in it"
+
+
 def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> str:
     """Start the journey's chat here. Every attempt is saved (start-N.json) and timed (receipt start_attempts)."""
+    # No --mode: a CLI start that names a mode which does not ask is the person's alone (acpmux hub/start_gate.rs),
+    # so NIGHTLY 4702213182301 refused `--mode bypassPermissions` on all 97 tries (run 47037385976). With no mode
+    # asked the chat starts in the person's default, full access (hub/start_mode.rs), the level the shell step needs.
     words = ["chat", "--on", "here", "--cwd", folder, "--name", CHAT_NAME, "--json",
-             "--mode", "bypassPermissions", "--prompt", "Reply with only the word ready."]
+             "--prompt", "Reply with only the word ready."]
     deadline = time.monotonic() + START_DEADLINE_S
     attempts = receipt.setdefault("start_attempts", [])
     last = first_text = ""
@@ -189,6 +196,9 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> st
         if code == 0 and answer.get("action") == "chat.new":
             # A chat started and its answer names no id: another try only starts another chat.
             raise NoChat(f"chat.new answered with no chat id: {text[-500:]}")
+        if PERSON_ONLY in text:
+            # Only the person may start it: another try is refused the same way (run 47037385976, 97 tries, 10 min).
+            raise NoChat(f"the copy refused the start as the person's alone: {text[-500:]}")
         if "is taken" in text:
             # An earlier attempt timed out on our side while the copy went on to make the chat.
             sid = session_named(cli, env, CHAT_NAME, out)
