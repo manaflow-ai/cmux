@@ -1,7 +1,7 @@
 # iOS flow suite
 
 The iOS flows that have broken before, each tied to the tests that prove it and the source paths
-that can break it. A gate reads `flows.json` through `select_flows.py` and runs only the flows a pull
+that can break it. A gate reads `flows.json` and `flows/` through `select_flows.py` and runs only the flows a pull
 request can affect, on the PR merged into today's base.
 
 Sources, with credit: Aziz's iOS testing notes in cmuxterm-hq (the parallel-simulator section of
@@ -50,7 +50,7 @@ cmux ios verify --plan           # the selection and steps, nothing run
 
 A flow's macOS `swift` tests are named as delegated to pr pipeline's mac job.
 
-## flows.json
+## flows.json and flows/
 
 ```json
 {"version": 1,
@@ -63,6 +63,10 @@ A flow's macOS `swift` tests are named as delegated to pr pipeline's mac job.
             "smoke": false, "build_for_testing": false}]}
 ```
 
+New flows go in `flows/<id>.json`, one flow object per file (the same fields as a `flows` entry). The `flows` array
+in `flows.json` is frozen: its flows stay there and are edited in place. Folder flows run after the array, in
+filename order, so parallel PRs that add flows do not edit the same lines.
+
 - A change is iOS-affecting when a changed file, after `compile.ignore`, matches a compile glob or a
   flow's `paths`. Compile globs are `compile.paths` plus every Swift package and Rust crate the app
   links, followed from `project.yml`, `Package.swift` and `Cargo.toml` path dependencies
@@ -72,9 +76,10 @@ A flow's macOS `swift` tests are named as delegated to pr pipeline's mac job.
 - `kit` is `-only-testing` (`TARGET/Suite`) for the kit tests, `ui` is a `CmuxMobileAppUITests`
   class, `swift` is `swift test --package-path P --filter F` on macOS, `scripts` run from the repo root.
 - Globs: `**` crosses directories, `*` does not.
-- `--check` fails when a named suite, package or path no longer exists, or a regression row has no flow.
+- `--check` fails when a named suite, package or path no longer exists, a regression row has no flow, two
+  flows share an id, or a `flows/` file is not named `<id>.json`.
   When you rename a suite, update its flow in the same PR.
-- Add a flow when an iOS regression ships: `source` gets `regression:N` and a row below.
+- Add a flow when an iOS regression ships: a `flows/<id>.json` whose `source` gets `regression:N`, and a row below.
 
 ## Regressions this suite covers
 
