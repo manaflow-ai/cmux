@@ -16,6 +16,7 @@ import UIKit
 struct WorkspaceTabCard: View {
     let source: WorkspaceTabsSource
     @Environment(\.tabsKitCardPageSize) private var kitPageSize
+    @Environment(\.tabsKitFrozenPreview) private var frozenPreview
     let tabID: String
     let insets: EdgeInsets
 
@@ -74,6 +75,7 @@ struct WorkspaceTabCard: View {
                     // terminal's text 60 pt too high under the top bar, and the paged strip's swipe
                     // shows the neighbor's card at full size before its live page takes over.
                     .environment(\.workspaceTabCardInsets, insets)
+                    .environment(\.workspaceTabCardPrefersFrame, frozenPreview)
             case .browser:
                 if let model = source.nativeBrowser(tab) {
                     BrowserCard(model: model, insets: insets)
