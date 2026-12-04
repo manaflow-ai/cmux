@@ -682,7 +682,7 @@ final class TabCell {
             // Leo 2026-11-27: "ok why dont your tabs have any names/letters showing up? that intentional?". A crowded
             // agent tab's status, machine and presence marks took all of its title room, so the title hid. The marks
             // give way first (`metrics.crowdedMarks`, by default onto the icon) when that leaves the title its minimum.
-            let minTitle = min(textWidth, max(m.titleMinVisibleWidth, ceil(titleFont.pointSize * 0.55 * m.titleMinCharacters)))
+            let minTitle = min(textWidth, m.titleFloor(fontSize: titleFont.pointSize))
             if visibleWidth < minTitle {
                 if !yielding, m.crowdedMarks != .trailing, visibleEnd < titleEnd - 0.5, titleEnd - titleX >= minTitle {
                     layoutParts(slotWidth: slotWidth, onPath: onPath, form: form, yielding: true)
