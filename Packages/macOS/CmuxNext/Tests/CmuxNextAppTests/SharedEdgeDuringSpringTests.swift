@@ -317,9 +317,14 @@ struct SharedEdgeDuringSpringTests {
         defer { rig.window.closeAfterTest() }
         let edges = try rig.sharedEdges()
         // a|b1 and b2|c (column gaps) and b1|b2 (the split's divider gap); top and bottom, a and c beside both of B's
-        // panes and b1/b2 one above the other. The strip does not reach the dock (it fills 90 % of its viewport).
-        let expected: Set<String> = overlap == .regrabVerticalSplitDuringEqualize
-            ? ["a|b1", "a|b2", "b1|c", "b2|c", "b1/b2"] : ["a|b1", "b1|b2", "b2|c"]
+        // panes and b1/b2 one above the other. The right dock's strip widths fill 90 % of its viewport, and the strip
+        // always fills the screen (Lawrence 2026-12-03): its last column, c, reaches the dock, so c|d is shared too and
+        // holds through the dock's drag.
+        let expected: Set<String> = switch overlap {
+        case .regrabVerticalSplitDuringEqualize: ["a|b1", "a|b2", "b1|c", "b2|c", "b1/b2"]
+        case .dockEdgeDragDuringItsGrowth: ["a|b1", "b1|b2", "b2|c", "c|d"]
+        default: ["a|b1", "b1|b2", "b2|c"]
+        }
         try #require(Set(edges.map(\.name)) == expected, "shared edges at rest: \(edges.map(\.name).sorted())")
         let dividerRest: CGFloat = try #require(rig.dividerOffset(), "no split divider")
         rig.dividerRest = dividerRest

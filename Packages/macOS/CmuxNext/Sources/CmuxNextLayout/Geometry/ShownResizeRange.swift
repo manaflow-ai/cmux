@@ -47,9 +47,14 @@ public nonisolated struct ShownResizeRange {
         let gap = style.stripGap
         let overflow = max(0, frame.maxX + gap - (firstFrame.minX - gap) - geometry.stripWidth)
         let fill = ColumnStripGeometry.fraction(forPixelWidth: frame.width - overflow, viewportWidth: geometry.stripWidth, gap: gap)
-        let lower = max(rule.lower, fill)
+        // A column that fills the strip alone measures a hair under the widest share in floats: that is the widest share,
+        // so a press there moves nothing and is refused rather than sent as a change no one sees.
+        let lower = fill > rule.upper - Self.fillSlack ? rule.upper : max(rule.lower, fill)
         return lower...max(lower, rule.upper)
     }
+
+    /// Float noise in a width share measured from a frame (well under one device pixel of any strip).
+    static let fillSlack = 1e-6
 
     /// The widths of two neighbor strip columns of `layout` after a keyboard press moves the divider between them by
     /// `delta` (a share of the strip; right is positive): `left` takes what `right` gives, or gives what it takes, so the

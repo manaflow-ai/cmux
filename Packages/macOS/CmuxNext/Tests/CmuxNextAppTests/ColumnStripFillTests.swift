@@ -123,12 +123,18 @@ struct ColumnStripFillTests {
 
     // MARK: Keyboard
 
-    /// A lone column is full width: a key press that would narrow it moves nothing, so it is refused.
-    @Test func narrowingALoneColumnByKeyIsRefused() {
+    /// A lone column is always full width, whatever width it keeps: no key press resizes it (a press that would move
+    /// nothing is refused), wider or narrower.
+    @Test(arguments: [0.5, 1.0])
+    func noKeyResizesALoneColumn(width: Double) {
         let style = LayoutStyle()
-        let layout = Self.columns([1.0])
-        let geometry = ScreenGeometry.compute(layout, viewport: CGSize(width: 1600, height: 800), style: style, scale: 2)
-        let shown = ShownResizeRange(geometry: geometry, style: style, scale: 2, stripOffset: 0)
-        #expect(PaneResize.change(for: "p1", direction: .left, in: layout, shown: shown) == nil)
+        let layout = Self.columns([width])
+        for viewport in [1000.0, 1200, 1437.5, 1600] as [CGFloat] {
+            let geometry = ScreenGeometry.compute(layout, viewport: CGSize(width: viewport, height: 800), style: style, scale: 2)
+            let shown = ShownResizeRange(geometry: geometry, style: style, scale: 2, stripOffset: 0)
+            for direction in [LayoutDirection.left, .right] {
+                #expect(PaneResize.change(for: "p1", direction: direction, in: layout, shown: shown) == nil, "\(width) \(direction) in \(viewport)")
+            }
+        }
     }
 }
