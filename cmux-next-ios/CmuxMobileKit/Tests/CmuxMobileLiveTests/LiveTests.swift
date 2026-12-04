@@ -1328,6 +1328,7 @@ final class Seen: @unchecked Sendable {
         let hub = AcpmuxHub()
         let feedStore = FeedStore(items: [])
         let feed = LiveFeed(store: feedStore, hub: hub, place: { _ in nil })
+        feed.cardsOverride = true // turn cards are this test's subject; FeedGate hides them by default (#73886)
         hub.onWatchEvent = { feed.handle($0, sessions: hub.sessions) }
         await hub.bind(try await Self.macWithHistory().openChannel(service: "acpmux", args: [:]))
         #expect(feedStore.items.map(\.id) == ["turn-s1-t9"])
