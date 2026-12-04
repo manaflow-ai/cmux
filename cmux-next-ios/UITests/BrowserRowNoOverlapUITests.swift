@@ -32,11 +32,20 @@ final class BrowserRowNoOverlapUITests: XCTestCase {
         try nothingOverlaps(.dark)
     }
 
+    /// The largest accessibility text size: the row's glyphs and host are the toolbar's fixed sizes
+    /// (as Safari's bar), so nothing grows into its neighbour.
     @MainActor
-    private func nothingOverlaps(_ appearance: XCUIDevice.Appearance) throws {
+    func testNothingOverlapsLargestText() throws {
+        try nothingOverlaps(.dark, placements: ["bottom"], textSize: "UICTContentSizeCategoryAccessibilityXXXL")
+    }
+
+    @MainActor
+    private func nothingOverlaps(_ appearance: XCUIDevice.Appearance, placements: [String] = ["top", "bottom"],
+                                 textSize: String? = nil) throws {
         XCUIDevice.shared.appearance = appearance
-        let mode = appearance == .dark ? "dark" : "light"
-        for placement in ["top", "bottom"] {
+        self.textSize = textSize
+        let mode = (appearance == .dark ? "dark" : "light") + (textSize == nil ? "" : "-largest-text")
+        for placement in placements {
             let name = "\(mode)-\(placement)"
             // The I61 page: 127.0.0.1, streamed from the Mac (its row has Keyboard too).
             var app = launch(kind: "loopback", choice: "automatic", placement: placement)
@@ -140,11 +149,15 @@ final class BrowserRowNoOverlapUITests: XCTestCase {
         pause(0.8)
     }
 
+    /// The text size the next launch takes (`UIPreferredContentSizeCategoryName`; nil: the device's).
+    private var textSize: String?
+
     @MainActor
     private func launch(kind: String, choice: String, placement: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-cmux-mobile-browser-placement", kind, "-cmuxMobile.settings.browserOpenDefault", choice,
                                 "-cmuxMobile.settings.horizontalTabs", "YES", "-devswitch.shell.toolbarPlacement", placement]
+        if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
         app.launch()
         return app
     }
