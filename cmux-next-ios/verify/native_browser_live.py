@@ -189,7 +189,8 @@ def main():  # noqa: C901 - one live scenario
         sim.tap_el(item)
         c["native_shown"] = bool(wait_for(native_shown, 15))
         dump("native")
-        c["caveat_toast"] = bool(wait_for(lambda: sim.find(contains="Sign-ins on"), 5))
+        # No toast: the page's toolbar and its Mirror from <Mac> say it is the phone's (redundant-UI audit).
+        c["no_caveat_toast"] = not wait_for(lambda: sim.find(contains="Sign-ins on"), 3)
         c["mirror_button"] = mirror_button() is not None
         c["native_example"] = bool(sim.ocr_find("documentation", timeout=30))
         result["shots"]["03-native"] = sim.shot("03-native-example")

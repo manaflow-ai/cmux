@@ -412,7 +412,7 @@ import SwiftUI
     }
 
     /// A page's link that opens a new tab or window (`rb.open_tab`): a browser tab beside the
-    /// page, shown at once (a background tab stays behind with a toast); one the Mac refuses
+    /// page, shown at once (a background tab stays behind, with no toast); one the Mac refuses
     /// gives the page no tab and shows nothing. The browser page menu has Hard Reload and Open in
     /// Safari only for a page that can do them.
     @Test func aPageLinkOpensABrowserTabBesideIt() async throws {
@@ -428,7 +428,7 @@ import SwiftUI
         source.activate("t-docs")
         let behind = RemoteBrowserOpenTab(request: 2, url: "https://example.com/b", disposition: .backgroundTab, userGesture: true)
         let other = try #require(await source.openLinkTab(behind, from: "t-docs"))
-        #expect(source.activeTabID == "t-docs" && other != id && source.toastText == "Opened in a new tab.")
+        #expect(source.activeTabID == "t-docs" && other != id && source.toastText == nil)
 
         backend.failNext = "no such pane"
         source.clearNotice()
@@ -458,7 +458,7 @@ import SwiftUI
         #expect(source.movingTab == nil)
         #expect(!source.tabs.contains { $0.id == "t-zsh" })
         #expect(store.workspace(id: "ws-web")?.tabs.count == webCount + 1)
-        #expect(source.toastText == "Moved zsh to cmux.com.")
+        #expect(source.toastText == nil, "the tab leaving the strip is the answer; no toast")
         // A refusal keeps the tab where it was, with one short line.
         backend.failNext = "unknown surface"
         await source.move("t-docs", to: nil)
@@ -542,11 +542,12 @@ import SwiftUI
         #expect(source.savedGroupsChooser?.groups == [release, open])
         #expect(source.savedGroupsChooser?.tab.id == "t-zsh")
 
+        source.clearNotice()
         await source.reopenSaved(release, besides: "t-zsh")
         #expect(source.savedGroupsChooser == nil)
         #expect(backend.reopenedGroups.map { $0.saved } == ["saved_a"])
         #expect(backend.reopenedGroups.map { $0.besides } == ["t-zsh"])
-        #expect(source.toastText == "Reopened Release.")
+        #expect(source.toastText == nil, "the group's tabs arriving are the answer; no toast")
 
         // Already open: the Mac's refusal, and nothing sent.
         await source.reopenSaved(open, besides: "t-zsh")
@@ -555,9 +556,10 @@ import SwiftUI
 
         await source.openSavedGroups(.delete, from: "t-zsh")
         #expect(source.savedGroupsChooser?.action == .delete)
+        source.clearNotice()
         await source.deleteSaved(release)
         #expect(backend.savedGroups.map(\.id) == ["saved_b"])
-        #expect(source.toastText == "Deleted Release.")
+        #expect(source.toastText == nil, "a deleted saved group says nothing, as on the Mac")
 
         backend.failNext = "saved_tab_group saved_x not found"
         await source.deleteSaved(SavedTabGroup(id: "saved_x"))
@@ -634,10 +636,11 @@ import SwiftUI
         await source.newTabInGroup("tgrp_1")
         #expect(source.openedTab != nil && source.route == nil)
         source.route = .tabGroup("tgrp_1")
+        source.clearNotice()
         await source.editGroup(.moveToSplit(.down), group: "tgrp_1")
         await source.editGroup(.moveToNewWorkspace, group: "tgrp_1")
         #expect(backend.groupEdits.suffix(2) == [.moveToSplit(.down), .moveToNewWorkspace])
-        #expect(source.route == nil && source.toastText == "Moved Jobs to a new workspace.")
+        #expect(source.route == nil && source.toastText == nil)
     }
 
     /// Screens: the page menu has Screens (N) when the Mac lists more than one, each tab's card
@@ -670,15 +673,18 @@ import SwiftUI
         #expect(source.workspace?.screenLabel(ofTab: ids[0]) == nil)
     }
 
-    /// Fork Conversation to a new workspace: the toast names the workspace on this chat's Mac,
-    /// even when another Mac lists a tab with the same surface id first.
-    @Test func forkToANewWorkspaceNamesThisMacsWorkspace() async throws {
+    /// Fork Conversation to a new workspace: the copy is listed in that workspace on this chat's
+    /// Mac, this page stays on the chat, and no toast says so (the Mac says nothing either).
+    @Test func forkToANewWorkspaceStaysOnThisPageQuietly() async throws {
         let store = AppStore.mock(tabMemory: .inMemory([:]))
         let backend = ForkToWorkspaceBackend(store: store)
         let source = WorkspaceTabsSource(store: store, workspaceID: "ws-cmux", creator: WorkspaceCreator(store: store, backend: backend))
-        let chat = try #require(source.workspaceTab("t-claude"))
+        source.activate("t-claude")
         await source.fork("t-claude", to: .workspace)
-        #expect(source.toastText == "Forked \(chat.title) to Forked Here.")
+        #expect(store.workspace(id: "ws-forked")?.tabs.contains { $0.id == "s41" } == true)
+        #expect(source.workspace?.tabs.contains { $0.id == "s41" } == false)
+        #expect(source.activeTabID == "t-claude")
+        #expect(source.toastText == nil)
     }
 
     @Test func forkArchiveAndDuplicateAChat() async throws {

@@ -127,13 +127,5 @@ public struct BrowserPagePlacement: Equatable, Sendable {
         }
     }
 
-    /// The tab notice after a page opened on this iPhone by itself (nil: no notice).
-    public func notice(macName: String) -> String? {
-        guard target == .phone else { return nil }
-        switch reason {
-        case .htmlFile: return String(localized: "Opened on this iPhone from \(macName).")
-        default: return String(localized: "Opened on this iPhone. Sign-ins on \(macName) don't carry over.")
-        }
-    }
 }
 #endif

@@ -1021,12 +1021,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if let provisional {
             // Gone meanwhile (the person closed it): the Mac's tab stays a tab like any other.
             guard newTabsNow[provisional] != nil else { refreshTabs(); return id }
-            if tab.kind == .browser, streamed.isLive { placeNewBrowserTab(tab, announce: false) }
+            if tab.kind == .browser, streamed.isLive { placeNewBrowserTab(tab) }
             bindNewTabNow(provisional, to: tab)
             return id
         }
         if tab.kind == .browser, !streamed.isLive, browsers[id] == nil { browsers[id] = BrowserTabModel(url: tab.url) }
-        if tab.kind == .browser, streamed.isLive { placeNewBrowserTab(tab, announce: true) }
+        if tab.kind == .browser, streamed.isLive { placeNewBrowserTab(tab) }
         refreshTabs()
         // A new chat opens ready to type (SPEC 6.2; ChatGPT, Claude and Grok
         // open a new chat with the keyboard up).
@@ -1169,7 +1169,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     /// A page's link that opens a new tab or window (`rb.open_tab`), as the Mac's viewer
     /// opens it: a browser tab beside the page, shown unless the page asked for a
-    /// background tab. Returns the new tab's id for the page, nil when none opened.
+    /// background tab (that one stays behind with no toast: its chip is in the strip, as the
+    /// Mac's is in its tab bar). Returns the new tab's id for the page, nil when none opened.
     func openLinkTab(_ request: RemoteBrowserOpenTab, from tabID: String) async -> String? {
         guard let workspace, let creator, let tab = workspaceTab(tabID) else { return nil }
         guard let url = URL(string: request.url) else {
@@ -1186,10 +1187,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 store.appendTab(opened, to: workspaceID)
             }
             if !streamed.isLive, browsers[opened.id] == nil { browsers[opened.id] = BrowserTabModel(url: opened.url) }
-            if streamed.isLive { placeNewBrowserTab(opened, announce: !request.opensInBackground) }
-            if request.opensInBackground {
-                show("Opened in a new tab.")
-            } else {
+            if streamed.isLive { placeNewBrowserTab(opened) }
+            if !request.opensInBackground {
                 activate(opened.id)
                 openedTab = opened.id
             }
@@ -1705,7 +1704,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             if streamed.isLive {
                 var typed = opened
                 if typed.url == nil { typed.url = url }
-                placeNewBrowserTab(typed, announce: true)
+                placeNewBrowserTab(typed)
             }
             return opened.id
         } catch {
@@ -1733,7 +1732,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 store.appendTab(created, to: workspaceID)
             }
             if created.kind == .browser, !streamed.isLive, browsers[created.id] == nil { browsers[created.id] = BrowserTabModel(url: created.url) }
-            if created.kind == .browser, streamed.isLive { placeNewBrowserTab(created, announce: true) }
+            if created.kind == .browser, streamed.isLive { placeNewBrowserTab(created) }
             refreshTabs()
             if created.kind == .agent { surface(created.id).composerFocused = true }
             activate(created.id)
@@ -1905,7 +1904,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     /// Move Tab to Workspace… (`destinationID`) or Move Tab to New Workspace (nil). The tab
     /// leaves this workspace once the Mac moved it; this screen stays (the Mac's view is its own),
-    /// and leaves when it was the last tab.
+    /// and leaves when it was the last tab. No toast: the tab leaving the strip is the answer, as
+    /// on the Mac.
     public func move(_ id: TabsKitTab.ID, to destinationID: String?) async {
         movingTab = nil
         guard let workspace, let creator, let tab = workspaceTab(id) else { return }
@@ -1923,7 +1923,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
             }
             surfaces[id] = nil
             if selectedTabID == id { selectedTabID = next?.id }
-            show("Moved \(tab.title) to \(landed?.title ?? destination?.title ?? "a new workspace").")
             CmuxMobileTheme.standard.haptics.success()
             if self.workspace?.tabs.isEmpty ?? true { exit() }
         } catch let error as WorkspaceCreationError where error.isForPerson {
@@ -1969,13 +1968,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
             if edit == .close, let group = tab.group {
                 dropClosedTabs(before.filter { $0.group?.id == group.id }.map(\.id))
             }
-            if case .moveToWorkspace(let destination) = edit, let group = tab.group {
+            // Moved away: its tabs leave this workspace, so the group's page closes (no toast).
+            if case .moveToWorkspace = edit, tab.group != nil {
                 route = nil
-                show("Moved \(group.displayName) to \(store.workspace(id: destination)?.title ?? "the workspace").")
                 CmuxMobileTheme.standard.haptics.success()
-            } else if edit == .moveToNewWorkspace, let group = tab.group {
+            } else if edit == .moveToNewWorkspace, tab.group != nil {
                 route = nil
-                show("Moved \(group.displayName) to a new workspace.")
                 CmuxMobileTheme.standard.haptics.success()
             }
         } catch {
