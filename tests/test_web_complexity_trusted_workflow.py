@@ -1014,6 +1014,9 @@ def test_ephemeral_guard_admits_the_routed_runner() -> None:
     # cmuxterm-hq runner_pool.py: PR_CONTROL_JIT_LABEL's VMs are PREFIX + "pc-".
     assert not fails("self-hosted", "cmux-gha-runner-pc-1121-130000-abc123")
     assert not fails("self-hosted", "blacksmith-4vcpu-ubuntu-2404-xyz")
+    # our own fleet's one-job elastic runners carry their own explicit prefix
+    assert not fails("self-hosted", "cmux-owned-host-2-el-w7")
+    assert fails("self-hosted", "host-2-el-w7")
     assert not fails("github-hosted", "GitHub Actions 12")
     assert fails("self-hosted", "cmux-runner-pool-e1bx-0012")
     assert fails("self-hosted", "cmux-gha-runner-nj-1121-130000-abc123")

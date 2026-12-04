@@ -90,7 +90,7 @@ check_cla_guard_runner() {
   local hosted_guard ephemeral_guard gate_jit_guard
   hosted_guard="        if: runner.environment != 'github-hosted'"
   ephemeral_guard="        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-')) || contains(runner.name, 'glaeda')"
-  gate_jit_guard="        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-')) || contains(runner.name, 'glaeda')"
+  gate_jit_guard="        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-') && !startsWith(runner.name, 'cmux-owned-')) || contains(runner.name, 'glaeda')"
 
   # Blacksmith names a VM '<label>-<id>' (blacksmith-4vcpu-ubuntu-2404-56ere4cqq7ryjqvc;
   # before October 2026 '<label>-Runner-<hex>'). Read the prefixes and the
@@ -113,6 +113,9 @@ check_cla_guard_runner() {
     'refuse blacksmith-4vcpu-ubuntu-2404' \
     'admit cmux-gha-runner-gt-7f3c2a91' \
     'refuse cmux-gha-runner-gt-glaeda-1' \
+    'admit cmux-owned-host-2-el-w7' \
+    'refuse host-2-el-w7' \
+    'refuse cmux-owned-host-2-glaeda-el-w7' \
     'refuse cmux-gha-runner-7f3c2a91'; do
     expected="${case_line%% *}"
     name="${case_line#* }"

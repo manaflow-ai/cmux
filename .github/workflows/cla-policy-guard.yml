@@ -36,7 +36,7 @@ jobs:
       # Gate JIT VMs report self-hosted. Refuse any runner that is neither
       # GitHub-hosted, a Blacksmith VM nor a gate JIT VM.
       - name: Require GitHub-hosted, Blacksmith or gate JIT runner
-        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-')) || contains(runner.name, 'glaeda')
+        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-') && !startsWith(runner.name, 'cmux-owned-')) || contains(runner.name, 'glaeda')
         run: |
           set -euo pipefail
           echo "::error::CLA policy requires a GitHub-hosted, Blacksmith or gate JIT runner"
