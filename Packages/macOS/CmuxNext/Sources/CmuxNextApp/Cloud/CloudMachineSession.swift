@@ -40,7 +40,7 @@ final class CloudMachineSession {
     private(set) var linkDropped = false
     /// The last connect failed for good, and why (``CloudLinkRefusal``): a start's or a move's wait ends on it.
     let linkRefusal = CloudLinkRefusal()
-    /// The list read an ended app link starts; its ``CloudLinkEndRead/confirming`` is
+    /// The record read an ended app link starts; its ``CloudLinkEndRead/confirming`` is
     /// ``CloudMachineStageInput/linkEndConfirming``, false once it answers or a connect starts.
     @ObservationIgnored let linkEndRead = CloudLinkEndRead()
     /// The link as this session's endpoint calls see it (cx-lu8f): starting,
@@ -58,9 +58,8 @@ final class CloudMachineSession {
     /// Counts suspends: a connect that a pause overtook opens no connection
     /// (not `isLive`: a click connects a paused machine on purpose).
     @ObservationIgnored private var suspends = 0
-    /// Counts the connects this session started. A machine list read notes it
-    /// when it begins (`CloudService.refresh`), so its answer can tell a
-    /// connect that began after the read (``listed(_:connectsAtRead:)``).
+    /// Counts connects so a list or record response can protect a newer connection
+    /// (``listed(_:connectsAtRead:)``).
     @ObservationIgnored private(set) var connects = 0
     @ObservationIgnored private var linkTransition: Task<Void, Never>?
     /// The app-link connect hop in flight: a pause or a disconnect cancels
@@ -84,11 +83,8 @@ final class CloudMachineSession {
     /// Set by `CloudService`; nil where nothing resumes (some tests).
     @ObservationIgnored var resumer: (@MainActor (String, CloudLinkOrigin) async throws -> Void)?
     @ObservationIgnored var waking: (@MainActor @Sendable (Bool) -> Void)? // a start card's "Waking machine" while its settle waits (CloudStartChat, ask-259986a6c4)
-    /// Reads the machine list again (`CloudService.refresh`); `force` false
-    /// skips a list read in the last 30 seconds. Set by `CloudService`; nil in
-    /// some tests. The record is read on launch and on activation, so a
-    /// machine the idle auto-pause parked while cmux stayed in front can
-    /// still read running here.
+    /// Confirms this machine when forced and refreshes an older list otherwise.
+    /// An idle machine can pause between list reads while cmux stays active.
     @ObservationIgnored var refresher: (@MainActor (_ force: Bool) async -> Void)?
     /// A resume an attach started is in flight.
     private(set) var resuming = false
@@ -224,7 +220,7 @@ final class CloudMachineSession {
         daemon.shutdownConnection()
         if linkEnded != nil { linkEnded = nil }
         if linkDropped != false { linkDropped = false }
-        // A new connect is this link's answer: the ended link's list read no longer holds it.
+        // A new connect is this link's answer: the ended link's record read no longer holds it.
         linkEndRead.confirming = false
         resumeFailure = nil
         noteLinkStarting()
@@ -314,7 +310,7 @@ final class CloudMachineSession {
     }
 
     /// "Disconnected, click to connect": no connection until the next connect.
-    /// Reads the machine list again (``CloudLinkEndRead``): the idle auto-pause may have parked the
+    /// Confirms the machine's record (``CloudLinkEndRead``): the idle auto-pause may have parked the
     /// machine behind the app, and the record then reads paused, not failed.
     private func showEnded(_ error: any Error) {
         CloudAppLinks.logEnded(error)
@@ -392,7 +388,7 @@ final class CloudMachineSession {
     /// app link connects again.
     func retry() {
         guard daemon.connection == nil, machine.status != .paused, refresher != nil else { return retryNow() }
-        // task-owner: one list read before the retry; the retry itself is synchronous
+        // task-owner: one machine record read before the retry; the retry itself is synchronous
         Task {
             await refreshIfMaybePaused()
             retryNow()
@@ -401,6 +397,7 @@ final class CloudMachineSession {
 
     /// A start's or a move's wait: true once the daemon answers, a resume failed or the link is refused for good; a paused machine resumes once, an ended link redials.
     func linkUp(within limit: Duration) async -> Bool {
+        guard !disconnected else { return false }
         let beats = CloudWait.StartRedials() // what each beat does is Rust's (`start_redial`)
         linkRefusal.waitBegins(connecting: appConnecting)
         return await CloudWait.holds(within: limit, redialing: CloudWait.startRedial, redial: {
