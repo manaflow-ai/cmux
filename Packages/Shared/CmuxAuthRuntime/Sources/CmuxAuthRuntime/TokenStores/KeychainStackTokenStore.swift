@@ -76,6 +76,12 @@ public actor KeychainStackTokenStore: StackAuthTokenStoreProtocol {
         return "\(bundleIdentifier).auth"
     }
 
+    /// Forgets the cached pair: the next read asks the Keychain, where another process may have written.
+    public func reloadFromBacking() async {
+        cachedAccessToken = nil
+        cachedRefreshToken = nil
+    }
+
     public func getStoredAccessToken() async -> String? {
         if let cachedAccessToken { return cachedAccessToken }
         return readOrAdoptLegacyToken(

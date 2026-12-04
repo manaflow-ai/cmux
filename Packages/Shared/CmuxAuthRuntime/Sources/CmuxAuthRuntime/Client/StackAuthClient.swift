@@ -16,6 +16,9 @@ public struct StackAuthClient: AuthClient {
     /// The token store's failed-read count (``AuthClient/tokenReadFailureCount()``),
     /// when the store is one of ours that reports it.
     let tokenReadFailures: (@Sendable () async -> UInt64)?
+    /// Makes the token store re-read its backing (``StackAuthTokenStoreProtocol/reloadFromBacking()``), when
+    /// the store is one of ours: a rejected refresh then retries once with a session another process stored.
+    let reloadTokenStore: (@Sendable () async -> Void)?
 
     /// Wrap a Stack client app.
     /// - Parameters:
@@ -25,7 +28,18 @@ public struct StackAuthClient: AuthClient {
     ///     read as a signed-out store.
     public init(stack: StackClientApp, tokenStore: (any StackAuthTokenStoreProtocol)? = nil) {
         self.init(stack: stack, apiBaseURL: nil, keepsServerSession: nil,
-                  tokenReadFailures: Self.failedReadCounter(of: tokenStore))
+                  tokenReadFailures: Self.failedReadCounter(of: tokenStore),
+                  reloadTokenStore: Self.reloader(of: tokenStore))
+    }
+
+    private static func reloader(ofStoreInit tokenStore: TokenStoreInit) -> (@Sendable () async -> Void)? {
+        guard case .custom(let store) = tokenStore else { return nil }
+        return reloader(of: store as? any StackAuthTokenStoreProtocol)
+    }
+
+    private static func reloader(of store: (any StackAuthTokenStoreProtocol)?) -> (@Sendable () async -> Void)? {
+        guard let store else { return nil }
+        return { await store.reloadFromBacking() }
     }
 
     private static func failedReadCounter(
@@ -40,11 +54,13 @@ public struct StackAuthClient: AuthClient {
 
     private init(stack: StackClientApp, apiBaseURL: URL?,
                  keepsServerSession: (@Sendable (_ refreshToken: String) async -> Bool)?,
-                 tokenReadFailures: (@Sendable () async -> UInt64)?) {
+                 tokenReadFailures: (@Sendable () async -> UInt64)?,
+                 reloadTokenStore: (@Sendable () async -> Void)?) {
         self.stack = stack
         self.apiBaseURL = apiBaseURL
         self.keepsServerSession = keepsServerSession
         self.tokenReadFailures = tokenReadFailures
+        self.reloadTokenStore = reloadTokenStore
     }
 
     /// Build a Stack client from resolved config and a token-store choice.
@@ -79,7 +95,8 @@ public struct StackAuthClient: AuthClient {
             ),
             apiBaseURL: URL(string: config.apiBaseURL),
             keepsServerSession: keepsServerSession,
-            tokenReadFailures: Self.failedReadCounter(ofStoreInit: tokenStore)
+            tokenReadFailures: Self.failedReadCounter(ofStoreInit: tokenStore),
+            reloadTokenStore: Self.reloader(ofStoreInit: tokenStore)
         )
     }
 
@@ -100,8 +117,25 @@ public struct StackAuthClient: AuthClient {
     /// - Parameter forceRefresh: Bypasses the cached token after server rejection.
     /// - Returns: A usable access token, or `nil` when unavailable.
     /// - Throws: Cancellation or a classified transient refresh failure.
+    ///
+    /// A resolve that ends with no access token (the refresh was rejected, or another process replaced the
+    /// session meanwhile) retries once with the newest stored session before anyone signs out: an update's
+    /// overlapping instance or a helper may have stored a working session this process has not read yet.
     public func resolvedAccessToken(forceRefresh: Bool) async throws -> String? {
+        let used = await stack.getRefreshToken()
         let pair = await stack.resolvedTokenPair(forceRefresh: forceRefresh)
+        try Task.checkCancellation()
+        if pair.accessToken == nil, pair.refreshFailure == nil || pair.refreshFailure == .sessionChanged,
+           let reloadTokenStore {
+            await reloadTokenStore()
+            if let newest = await stack.getRefreshToken(), !newest.isEmpty, newest != used {
+                return try Self.accessToken(of: await stack.resolvedTokenPair(forceRefresh: false))
+            }
+        }
+        return try Self.accessToken(of: pair)
+    }
+
+    private static func accessToken(of pair: TokenPair) throws -> String? {
         try Task.checkCancellation()
         switch pair.refreshFailure {
         case .cancelled, .sessionChanged: throw CancellationError()

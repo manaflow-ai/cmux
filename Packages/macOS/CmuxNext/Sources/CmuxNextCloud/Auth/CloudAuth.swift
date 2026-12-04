@@ -224,8 +224,9 @@ public final class CloudAuth {
             let productionStore = Self.launchSessionStore(
                 Self.tokenStore(configuration: configuration, consentSession: consentSession,
                                 autoLogin: signIn.autoLogin, memoryOnly: signIn.memoryOnly),
-                session: login?.session)
-            let fencedStore = CaptureFencedTokenStore(base: productionStore)
+                session: login?.session, ledger: SharedSessionLedger(directory: configuration.credentialsDirectory))
+            let fencedStore = CaptureFencedTokenStore(base: productionStore,
+                                                      refreshLock: Self.refreshLock(configuration, memoryOnly: signIn.memoryOnly))
             captureTokenStore = fencedStore
             tokenStore = fencedStore
             authDefaults = signIn.memoryOnly ? MemoryAuthKeyValueStore() : defaults
@@ -235,8 +236,9 @@ public final class CloudAuth {
         let productionStore = Self.launchSessionStore(
             Self.tokenStore(configuration: configuration, consentSession: consentSession,
                             autoLogin: signIn.autoLogin, memoryOnly: signIn.memoryOnly),
-            session: login?.session)
-        let fencedStore = CaptureFencedTokenStore(base: productionStore)
+            session: login?.session, ledger: SharedSessionLedger(directory: configuration.credentialsDirectory))
+        let fencedStore = CaptureFencedTokenStore(base: productionStore,
+                                                  refreshLock: Self.refreshLock(configuration, memoryOnly: signIn.memoryOnly))
         captureTokenStore = fencedStore
         tokenStore = fencedStore
         // A memory-only launch keeps its cached user and team off the defaults too, so the next launch
@@ -308,13 +310,21 @@ public final class CloudAuth {
     }
 
     /// `store`, adopting the explicit file's session when it holds none (Rust's `LaunchSession` decides): the
-    /// coordinator then restores it like a stored session, with no password sign-in. It is this app's own, so a
-    /// sign-out revokes it.
+    /// coordinator then restores it like a stored session, with no password sign-in. The session was minted
+    /// somewhere else and whoever wrote the file may still use it, so it is a copy: a sign-out here, in this
+    /// launch or a later one (`ledger`), clears only this app's tokens and never revokes it on the server.
     nonisolated static func launchSessionStore(_ store: any StackAuthTokenStoreProtocol,
-                                               session: LaunchLogin.Session?) -> any StackAuthTokenStoreProtocol {
+                                               session: LaunchLogin.Session?,
+                                               ledger: SharedSessionLedger? = nil) -> any StackAuthTokenStoreProtocol {
         guard let pair = session.flatMap({ ImportedTokenPair(accessToken: $0.accessToken, refreshToken: $0.refreshToken) })
         else { return store }
-        return ImportingTokenStore(primary: store, sources: [{ pair }], sharesSessions: false)
+        return ImportingTokenStore(primary: store, sources: [{ pair }], sharesSessions: true, ledger: ledger)
+    }
+
+    /// The lock every process of this build takes around a refresh of its stored session (``SessionRefreshLock``),
+    /// next to the file store; nil for a memory-only launch, whose session no other process reads.
+    nonisolated static func refreshLock(_ configuration: CloudConfiguration, memoryOnly: Bool) -> SessionRefreshLock? {
+        memoryOnly ? nil : SessionRefreshLock(url: configuration.credentialsDirectory.appendingPathComponent("refresh.lock"))
     }
 
     /// This build's own Keychain store with its file fallback; an empty legacy default adopts, once, a session
@@ -623,6 +633,7 @@ actor SharedSessionTokenStore: StackAuthTokenStoreProtocol, KeepsSharedSessions 
     func isShared(refreshToken: String) async -> Bool { await run(Event(event: "is_shared", refresh: refreshToken)) }
     func tokenReadFailureCount() async -> UInt64 { await own.tokenReadFailureCount() }
     func captureAwaitIdle() async { await own.captureAwaitIdle() }
+    func reloadFromBacking() async { await own.reloadFromBacking() }
 
     func getStoredAccessToken() async -> String? {
         await settle()

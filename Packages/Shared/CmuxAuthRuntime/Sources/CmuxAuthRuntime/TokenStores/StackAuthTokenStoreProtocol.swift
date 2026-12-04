@@ -29,12 +29,17 @@ public protocol StackAuthTokenStoreProtocol: TokenStoreProtocol, Sendable {
     /// Joins store-owned migration or persistence work that may have started
     /// during a token read before capture cleanup removes its namespace.
     func captureAwaitIdle() async
+    /// Drops what this process remembers of the stored pair, so the next read sees what another process (an
+    /// overlapping instance during an update, a CLI helper) wrote since. A store that keeps nothing in memory,
+    /// or whose backing no other process writes, does nothing.
+    func reloadFromBacking() async
 }
 
 extension StackAuthTokenStoreProtocol {
     /// A store whose reads cannot fail (memory, explicit) reports none.
     public func tokenReadFailureCount() async -> UInt64 { 0 }
     public func captureAwaitIdle() async {}
+    public func reloadFromBacking() async {}
 
     public func seed(accessToken: String, refreshToken: String) async {
         await setTokens(accessToken: accessToken, refreshToken: refreshToken)
