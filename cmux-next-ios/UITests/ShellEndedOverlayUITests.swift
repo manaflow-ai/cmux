@@ -48,13 +48,16 @@ final class ShellEndedOverlayUITests: XCTestCase {
             XCTAssertGreaterThan(contrast, 0.02, "\(dark ? "dark" : "light"): Restart Shell Here's label is visible "
                                  + "(\(Int(contrast * 100))% of the button differs from its background)")
             attach(app, "ended-\(dark ? "dark" : "light")-2-exited")
+            restartsTheShell(app, restart, "\(dark ? "dark" : "light")")
+            attach(app, "ended-\(dark ? "dark" : "light")-3-restarted")
             app.terminate()
         }
     }
 
-    /// The same line at the largest text size, and in landscape: "Process exited" and Restart
-    /// Shell Here stay on screen and Restart stays tappable (it wraps; it never runs off the
-    /// edge), still with no card.
+    /// The same line at the largest text size, and in landscape where the screen turns (an
+    /// unfolded foldable; a phone's app stays portrait): "Process exited" and Restart Shell Here
+    /// stay on screen (they wrap; they never run off the edge), still with no card, and a tap on
+    /// Restart starts the shell again.
     @MainActor func testProcessExitedFitsAtTheLargestTextSizeAndInLandscape() {
         for dark in [false, true] {
             let mode = dark ? "dark" : "light"
@@ -71,11 +74,13 @@ final class ShellEndedOverlayUITests: XCTestCase {
                 XCTAssertTrue(app.staticTexts["Process exited"].firstMatch.exists, "\(mode) AX5 \(shape): in the Mac's words")
                 XCTAssertTrue(window.contains(restart.frame), "\(mode) AX5 \(shape): Restart Shell Here is on screen "
                               + "(\(restart.frame) in \(window))")
-                XCTAssertTrue(restart.isHittable, "\(mode) AX5 \(shape): Restart Shell Here can be tapped")
                 XCTAssertFalse(app.staticTexts["The shell ended."].firstMatch.exists, "\(mode) AX5 \(shape): no card")
                 attach(app, "ended-\(mode)-ax5-\(shape)")
             }
             XCUIDevice.shared.orientation = .portrait
+            Thread.sleep(forTimeInterval: 1)
+            restartsTheShell(app, restart, "\(mode) AX5")
+            attach(app, "ended-\(mode)-ax5-restarted")
             app.terminate()
         }
     }
@@ -104,6 +109,20 @@ final class ShellEndedOverlayUITests: XCTestCase {
             }
             app.terminate()
         }
+    }
+
+    /// A finger's tap in the middle of Restart Shell Here (the screen's own hit testing decides
+    /// what it lands on, not the accessibility tree's guess) starts the shell again: the demo's Mac
+    /// lists it running, and the line goes with no card in its place.
+    @MainActor private func restartsTheShell(_ app: XCUIApplication, _ restart: XCUIElement, _ label: String) {
+        print("ShellEndedOverlayUITests \(label): Restart Shell Here at \(restart.frame), isHittable=\(restart.isHittable)")
+        restart.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let line = app.staticTexts["Process exited"].firstMatch
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: line)
+        wait(for: [gone], timeout: 10)
+        XCTAssertFalse(app.buttons["terminal.restartShell"].firstMatch.exists, "\(label): Restart went with the line")
+        XCTAssertFalse(app.staticTexts["The shell ended."].firstMatch.exists, "\(label): no card after the restart")
+        XCTAssertTrue(app.buttons["terminal.key.control"].firstMatch.exists, "\(label): the terminal page stays")
     }
 
     /// The share of the button's middle band (where its label sits) whose luminance is far
