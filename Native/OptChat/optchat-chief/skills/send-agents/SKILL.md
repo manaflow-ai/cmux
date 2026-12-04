@@ -45,7 +45,9 @@ cmux --json agents chat new --top --harness claude --model claude-opus-5-5 \
   --effort medium --cwd <repo> --name "<title>" -- "<prompt>"
 ```
 
-- Claude runs on Opus 5.5 at medium effort, as above. Codex: `--harness
+- The person's agent rules come first (Chief's notes/agents.md: which
+  agent, how it starts, its model, effort and gateway, and whether one is
+  at its usage limit). Without them: Claude runs on Opus 5.5 at medium effort, as above. Codex: `--harness
   codex` with its default model and effort. A model or effort the person
   names wins.
 - `--top` makes a new workspace first in the sidebar, under Home, holding
