@@ -252,7 +252,7 @@
     },
     "launch::FreshFacts": {
       "swift": "WindowRules.FreshFacts",
-      "init": "emptyTree, noSavedWindowOpen, classicHome, homeEnsured, homeNotEnsuredYet"
+      "init": "emptyTree, noSavedWindowOpen, classicHome, homeEnsured, homeListed, homeNotEnsuredYet"
     },
     "launch::FreshLanding": {
       "swift": "WindowRules.FreshLanding",

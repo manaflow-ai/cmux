@@ -41,12 +41,21 @@ import { CHAT_COLUMN, MODEL_PICKER_MIN_HEIGHT, type ModelPickerProps } from "./m
 import { curatedSections, modelSections } from "./modelSections";
 import { ModelSearchIndex } from "./modelSearch";
 import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
-import { effortWords, fitsQuery, matchingModels, modelEffort, parseQuery, type ParsedQuery } from "./modelQuery";
+import {
+  effortWords,
+  fitsQuery,
+  matchingModels,
+  modelEffort,
+  parseQuery,
+  settledWords,
+  type ParsedQuery,
+} from "./modelQuery";
+import { matchStrength, newestFirst, newestFirstBySection } from "./modelRank";
 import { groupVariants } from "./modelVariants";
 import { registerPicker, ChatViewParked, registerModelCommand } from "./pickerOpeners";
 import { OnNewTab } from "./newTabComposer";
 import { relevantModelSections } from "./relevantModels";
-import { type QuickFamily, type QuickModel, familyTabs, hostTabBrand, leadRoute } from "./quickModelMenuModel";
+import { type QuickFamily, type QuickModel, familyTabs, leadRoute } from "./quickModelMenuModel";
 import { QuickModelColumns } from "./QuickModelColumns";
 import { EffortPicker } from "./EffortPicker";
 import { PickerChoiceGroup } from "./PickerChoiceGroup";
@@ -125,8 +134,15 @@ function quickSections(
 ): { shown: ModelChoice[]; more: ModelChoice[] } {
   const { latest, older } = sectionsFor(entry, lang);
   const all = groupChoices([...latest, ...older], model).filter(usable);
-  return relevantModelSections(all, entry?.top, model);
+  const { shown, more } = relevantModelSections(all, entry?.top, model);
+  // A harness's own menu keeps its order (relevantModels.ts); the rest lists each line newest first.
+  return {
+    shown: entry?.top ? shown : [...newestFirst(shown, choiceName)],
+    more: [...newestFirst(more, choiceName)],
+  };
 }
+
+const choiceName = (choice: { name: string }) => choice.name;
 
 /// A harness's models, each once: curated top models, else each family's newest (`latest`), then
 /// the rest (`older`, under More models). The agent-owned default sentinel is not selectable.
@@ -145,12 +161,9 @@ function sectionsFor(
   const cached = choiceCache.get(entry);
   if (cached?.lang === lang) return cached.sections;
   const seen = new Set<string>();
-  // A route of another brand's tab (Antigravity in Gemini's) lists only that brand's models.
-  const hostBrand = hostTabBrand(entry.acpmuxHarness ?? entry.id);
   const choices = entry.models.flatMap((model): ModelChoice[] => {
     const defaultChoice = entry.family === "prime" && isDefaultChoice(model);
     if (isDefaultChoice(model) && !defaultChoice) return [];
-    if (hostBrand && agentBrand(model.id) !== hostBrand) return [];
     if (seen.has(model.id)) return [];
     seen.add(model.id);
     const rawName = readableShortName(model.shortName) || model.name || model.id;
@@ -178,7 +191,12 @@ function sectionsFor(
       },
     ];
   });
-  const sections = curatedSections(modelSections(choices, entry.name), entry.top);
+  const curated = curatedSections(modelSections(choices, entry.name), entry.top);
+  // Each line newest first in its places (modelRank.ts), but a harness's own menu keeps its order.
+  const sections = {
+    latest: entry.top ? curated.latest : [...newestFirst(curated.latest, choiceName)],
+    older: [...newestFirst(curated.older, choiceName)],
+  };
   choiceCache.set(entry, { lang, sections });
   return sections;
 }
@@ -194,7 +212,9 @@ function shownSections(
   const runs = sections.older.find((choice) => choice.id === model);
   if (!runs) return sections;
   return {
-    latest: [...sections.latest, runs],
+    // The running older model joins its line's places, newest first (modelRank.ts), unless the
+    // harness's own menu sets the order.
+    latest: entry?.top ? [...sections.latest, runs] : [...newestFirst([...sections.latest, runs], choiceName)],
     older: sections.older.filter((choice) => choice !== runs),
   };
 }
@@ -251,7 +271,6 @@ function railByHarness(
   list: QuickFamily[],
   running: string | undefined,
   profiles: Readonly<Record<string, readonly PickerProfile[]>> = {},
-  signedOut: (id: string) => boolean = () => false,
   setupRoute: (route: QuickFamily) => QuickFamily = (route) => route,
 ): QuickFamily[] {
   const seen = new Set<string>();
@@ -289,7 +308,6 @@ function railByHarness(
         if (
           seen.has(profile.id) ||
           profile.unavailable ||
-          signedOut(profile.id) ||
           !profile.name ||
           profile.name === own.name ||
           names.some((other) => other.id !== profile.id && other.name === profile.name)
@@ -1303,6 +1321,12 @@ export function ModelPicker(props: ModelPickerProps) {
     // Harnesses set up here first, then those a pick signs in first.
     const rank = (entry: HarnessChoice) => (needsSetup(entry) ? 1 : 0);
     const found = searchModels(searchable, typed, lang);
+    // The words the matches were found by: all of them, unless none fit and an effort still being
+    // typed waited (matchingModels).
+    const words =
+      typed.typing && found[0] && !fitsQuery(found[0].model, found[0].entry.name, typed)
+        ? settledWords(typed)
+        : typed.words;
     // A model several providers serve is one match, at its best-ranked provider's row.
     const groupOf = new Map<ModelChoice, ModelChoice>();
     for (const entry of new Set(found.map((match) => match.entry))) {
@@ -1315,7 +1339,7 @@ export function ModelPicker(props: ModelPickerProps) {
           );
     }
     const seen = new Set<ModelChoice>();
-    return found.flatMap(({ model: match, entry }) => {
+    const rows = found.flatMap(({ model: match, entry }) => {
       const model = groupOf.get(match) ?? match;
       if (seen.has(model)) return [];
       seen.add(model);
@@ -1333,9 +1357,19 @@ export function ModelPicker(props: ModelPickerProps) {
           ...(setup ? { setupNote: setup } : {}),
           ...(effort ? { effort } : {}),
           ...(typed.fast ? { fast: true } : {}),
+          match: matchStrength(model.name, words),
         },
       ];
     });
+    // Each harness's stronger matches first, then a line's higher versions (modelRank.ts).
+    return [
+      ...newestFirstBySection(
+        rows,
+        (row) => row.family,
+        choiceName,
+        (row) => row.match,
+      ),
+    ];
   };
   // The compact menu's rail (Leo 2026-10-18): Starred if any model is starred, then each startable
   // harness with numbered top models and the rest under More models.
@@ -1405,35 +1439,45 @@ export function ModelPicker(props: ModelPickerProps) {
     // One tab per model family (QuickModelMenu's familyTabs): entries running one brand's models are
     // routes of its tab, chosen in the menu's Account row.
     const running = harness ?? current?.id;
-    const rail = railByHarness(
-      list,
-      running,
-      props.profiles,
-      (id) => signedOut?.[id] !== undefined,
-      cloudServed
-        ? (route) => {
-            const state = cloudPickerState(cloudServed, route.id);
-            if (state !== "unsupported" && state !== "disconnected") return route;
-            const entry = {
-              id: route.id,
-              ids: [route.id],
-              name: route.name,
-              family: route.accountFamily,
-              models: [],
-              pickable: true,
-            };
-            const action = signInActionFor(entry);
-            return {
-              ...route,
-              note: signInNoteFor(entry),
-              logIn: action?.run,
-              logInLabel: action?.label,
-              cloudSoon: state === "unsupported",
-              ...(state === "disconnected" ? { locked: true, cloudReason: signInNoteFor(entry) } : {}),
-            };
-          }
-        : undefined,
-    );
+    const rail = railByHarness(list, running, props.profiles, (route) => {
+      if (cloudServed) {
+        const state = cloudPickerState(cloudServed, route.id);
+        if (state !== "unsupported" && state !== "disconnected") return route;
+        const entry = {
+          id: route.id,
+          ids: [route.id],
+          name: route.name,
+          family: route.accountFamily,
+          models: [],
+          pickable: true,
+        };
+        const action = signInActionFor(entry);
+        return {
+          ...route,
+          note: signInNoteFor(entry),
+          logIn: action?.run,
+          logInLabel: action?.label,
+          cloudSoon: state === "unsupported",
+          ...(state === "disconnected" ? { locked: true, cloudReason: signInNoteFor(entry) } : {}),
+        };
+      }
+      if (signedOut?.[route.id] === undefined) return route;
+      const entry = {
+        id: route.id,
+        ids: [route.id],
+        name: route.name,
+        family: route.accountFamily,
+        models: [],
+        pickable: true,
+      };
+      const action = signInActionFor(entry);
+      return {
+        ...route,
+        note: signInNoteFor(entry),
+        logIn: action?.run,
+        logInLabel: action?.label,
+      };
+    });
     // A started chat lists models of its own harness and each profile Continue In… can take (Leo
     // 2026-11-06: "Everybody wants to see the models"), including launch profiles expanded from a folded
     // catalog family; a pick of another's is held for the next message, never a fork now. Uninstalled
@@ -1565,7 +1609,7 @@ export function ModelPicker(props: ModelPickerProps) {
     if (id === harness || (state === undefined && signedOut?.[id] !== undefined)) return;
     if (state === "unsupported" || state === "disconnected") return;
     const owner = allHarnesses.find((entry) => entry.id === id);
-    if (owner && needsSetup(owner)) return;
+    if (owner && (needsSetup(owner) || staleHere(owner))) return;
     const target = owner?.acpmuxHarness ?? id;
     if (forkTargets && props.harnessFixed) {
       // The route's label as the menu shows it ("Claude (work)"), for the chip and tooltip.

@@ -23,7 +23,7 @@ run() { # TSV: loads it, sets rc, out and skipped
     exit "$rc"' _ "$TMP/base-red.tsv" "$TMP/fn.sh" 2>&1)
   rc=$?
   set -e
-  skipped=$(sed -n 's/^SKIPS://p' <<<"$out")
+  skipped=$(sed -n 's/^SKIPS://p' < <(printf '%s\n' "$out"))
 }
 tab=$'\t'
 expired="closed_delete::an_expired_base_red_test${tab}cx-test1${tab}2000-01-01${tab}any${tab}still red"
@@ -31,14 +31,14 @@ current="closed_delete::a_current_base_red_test${tab}cx-test2${tab}2999-12-31${t
 
 run "$expired"
 [[ $rc -eq 0 ]] || fail "an expired entry failed the step (rc=$rc)"
-grep -q 'gate-notice: base-red WARNING: closed_delete::an_expired_base_red_test (bead cx-test1) expired 2000-01-01' <<<"$out" \
+grep -q 'gate-notice: base-red WARNING: closed_delete::an_expired_base_red_test (bead cx-test1) expired 2000-01-01' < <(printf '%s\n' "$out") \
   || fail "an expired entry printed no warning naming its bead"
 [[ "$skipped" == "--skip closed_delete::an_expired_base_red_test" ]] || fail "an expired entry is not skipped: $skipped"
 
 run "$current"
 [[ $rc -eq 0 ]] || fail "a current entry failed the step (rc=$rc)"
 [[ "$skipped" == "--skip closed_delete::a_current_base_red_test" ]] || fail "a current entry is not skipped: $skipped"
-! grep -q WARNING <<<"$out" || fail "a current entry warned"
+! grep -q WARNING < <(printf '%s\n' "$out") || fail "a current entry warned"
 
 run "closed_delete::a_base_red_test_without_date${tab}cx-test3${tab}soon${tab}any${tab}x"
 [[ $rc -ne 0 ]] || fail "an entry without a date passed"

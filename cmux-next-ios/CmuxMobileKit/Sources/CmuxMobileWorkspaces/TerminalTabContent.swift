@@ -2,7 +2,6 @@
 import CmuxMobileDesign
 import CmuxMobileModel
 import SwiftUI
-import UIKit
 
 /// What a terminal tab's page needs to know from the tabs chrome.
 public struct TerminalTabContext {
@@ -80,6 +79,13 @@ public protocol TerminalTabContent: AnyObject {
     /// Mac; a nil tab: any terminal of that Mac may have, its event stream
     /// started again) while `owner` lives. One handler per owner.
     func observeOutput(_ owner: AnyObject, _ handler: @escaping @MainActor (String?, String) -> Void)
+    /// A finger is on something that opens `tab`: a workspace row pressed, a tab card
+    /// touched or lifted, a toolbar swipe toward it. Start what its page needs (its Mac
+    /// attach and replay, no surface) so the page built after the lift adopts it.
+    /// Bounded and cheap; it may do nothing (memory short, already live).
+    func attachAhead(for tab: WorkspaceTab, in workspace: Workspace)
+    /// The touch became a scroll: let go of what ``attachAhead(for:in:)`` started.
+    func letGoAttachAhead()
 }
 
 extension TerminalTabContent {
@@ -96,6 +102,8 @@ extension TerminalTabContent {
     public func statusSubtitle(for tab: WorkspaceTab) -> String? { nil }
     public func sceneActiveChanged(_ active: Bool) {}
     public func observeOutput(_ owner: AnyObject, _ handler: @escaping @MainActor (String?, String) -> Void) {}
+    public func attachAhead(for tab: WorkspaceTab, in workspace: Workspace) {}
+    public func letGoAttachAhead() {}
 }
 
 /// A page menu row a terminal tab adds.
@@ -134,13 +142,11 @@ public final class PlaceholderTerminalTabContent: TerminalTabContent {
                 await self.retry(workspace)
             }
         }
-        return AnyView(PlaceholderTerminalPage(tab: tab, insets: context.safeAreaInsets, retry: retryAction)
-            .placeholderBound("terminal.page.unavailable", .milliseconds(2000)))
+        return AnyView(PlaceholderTerminalPage(tab: tab, insets: context.safeAreaInsets, retry: retryAction))
     }
 
     public func card(for tab: WorkspaceTab, in workspace: Workspace) -> AnyView {
-        AnyView(PlaceholderTerminalPage(tab: tab, insets: EdgeInsets(top: 62, leading: 0, bottom: 90, trailing: 0))
-            .placeholderBound("tabgrid.terminal.unavailable", .milliseconds(1000)))
+        AnyView(PlaceholderTerminalPage(tab: tab, insets: EdgeInsets(top: 62, leading: 0, bottom: 90, trailing: 0)))
     }
 }
 
