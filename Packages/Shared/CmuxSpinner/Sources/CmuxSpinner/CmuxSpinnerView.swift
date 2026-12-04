@@ -2,8 +2,8 @@
 public import UIKit
 
 /// The spinner as a UIKit view, in place of `UIActivityIndicatorView`: the arc in the view's
-/// `tintColor` (secondary label ink unless set), turning while it is in a window and animating,
-/// still under Reduce Motion. VoiceOver reads it as loading.
+/// `tintColor` (secondary label ink unless set) and the `ui.spinner` switch's style (or ``style``),
+/// moving while it is in a window and animating; under Reduce Motion it fades instead of moving. VoiceOver reads it as loading.
 public final class CmuxSpinnerView: UIView {
     private let spinnerLayer = CmuxSpinnerLayer()
 
@@ -27,12 +27,20 @@ public final class CmuxSpinnerView: UIView {
         didSet { invalidateIntrinsicContentSize() }
     }
 
+    /// The style it draws; nil follows the `ui.spinner` switch (``CmuxSpinnerStyleCenter``), live.
+    public var style: CmuxSpinnerStyle? {
+        didSet { if style != oldValue { applyStyle() } }
+    }
+
     /// - Parameter side: The spinner's side in points (20 is `UIActivityIndicatorView.medium`).
-    public init(side: CGFloat = 20) {
+    public init(side: CGFloat = 20, style: CmuxSpinnerStyle? = nil) {
         self.side = side
+        self.style = style
         super.init(frame: CGRect(x: 0, y: 0, width: side, height: side))
         isUserInteractionEnabled = false
         layer.addSublayer(spinnerLayer)
+        spinnerLayer.spinnerStyle = style ?? CmuxSpinnerStyleCenter.shared.style
+        NotificationCenter.default.addObserver(self, selector: #selector(switchChanged), name: .cmuxSpinnerStyleDidChange, object: nil)
         tintColor = .secondaryLabel
         isAccessibilityElement = true
         accessibilityLabel = String(localized: "spinner.loading", defaultValue: "Loading", bundle: .module)
@@ -91,9 +99,16 @@ public final class CmuxSpinnerView: UIView {
         spinnerLayer.tint = tintColor.resolvedColor(with: traitCollection).cgColor
     }
 
+    @objc private func switchChanged() { applyStyle() }
+
+    private func applyStyle() {
+        spinnerLayer.spinnerStyle = style ?? CmuxSpinnerStyleCenter.shared.style
+    }
+
     private func update() {
         resolveTint()
-        spinnerLayer.turn(isAnimating && window != nil && !(reducesMotion ?? UIAccessibility.isReduceMotionEnabled))
+        spinnerLayer.reducesMotion = reducesMotion ?? UIAccessibility.isReduceMotionEnabled
+        spinnerLayer.animate(isAnimating && window != nil)
     }
 }
 
@@ -131,12 +146,20 @@ public final class CmuxSpinnerView: NSView {
         didSet { invalidateIntrinsicContentSize() }
     }
 
+    /// The style it draws; nil follows the `ui.spinner` switch (``CmuxSpinnerStyleCenter``), live.
+    public var style: CmuxSpinnerStyle? {
+        didSet { if style != oldValue { applyStyle() } }
+    }
+
     /// - Parameter side: The spinner's side in points (16 is a small `NSProgressIndicator`).
-    public init(side: CGFloat = 16) {
+    public init(side: CGFloat = 16, style: CmuxSpinnerStyle? = nil) {
         self.side = side
+        self.style = style
         super.init(frame: NSRect(x: 0, y: 0, width: side, height: side))
         wantsLayer = true
         layer?.addSublayer(spinnerLayer)
+        spinnerLayer.spinnerStyle = style ?? CmuxSpinnerStyleCenter.shared.style
+        NotificationCenter.default.addObserver(self, selector: #selector(switchChanged), name: .cmuxSpinnerStyleDidChange, object: nil)
         setAccessibilityElement(true)
         setAccessibilityRole(.busyIndicator)
         setAccessibilityLabel(String(localized: "spinner.loading", defaultValue: "Loading", bundle: .module))
@@ -187,10 +210,16 @@ public final class CmuxSpinnerView: NSView {
         spinnerLayer.tint = color
     }
 
+    @objc private func switchChanged() { applyStyle() }
+
+    private func applyStyle() {
+        spinnerLayer.spinnerStyle = style ?? CmuxSpinnerStyleCenter.shared.style
+    }
+
     private func update() {
         resolveTint()
-        let still = reducesMotion ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        spinnerLayer.turn(isAnimating && window != nil && !still)
+        spinnerLayer.reducesMotion = reducesMotion ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        spinnerLayer.animate(isAnimating && window != nil)
     }
 }
 #endif

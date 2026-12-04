@@ -73,6 +73,11 @@ public enum DevSwitches {
         DevSwitch("billing.enabled", title: "Billing", default: "off", [
             "off": "Off (as v1 ships)", "on": "On (plans and StoreKit)",
         ]),
+        // Every spinner's look (CmuxSpinner `CmuxSpinnerStyle`: its cases and `standard` are these
+        // values and this default). Applies live to every spinner on screen.
+        DevSwitch("ui.spinner", title: "Spinner", default: "arc", [
+            "arc": "Arc", "dots": "Dots", "chevron": "Chevron (cmux)", "spokes": "Spokes", "classic": "Classic (before)",
+        ]),
     ]
 
     public static let keyPrefix = "devswitch."

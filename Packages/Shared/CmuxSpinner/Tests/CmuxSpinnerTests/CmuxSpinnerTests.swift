@@ -38,11 +38,82 @@ import Testing
 
     @Test func turningLayerUsesThePeriod() throws {
         let layer = CmuxSpinnerLayer()
-        layer.turn(true)
-        let spin = try #require(layer.animation(forKey: CmuxSpinnerLayer.turnKey))
+        layer.spinnerStyle = .classic
+        layer.animate(true)
+        #expect(layer.isTurning)
+        let spin = try #require(Self.animations(in: layer)[CmuxSpinnerLayer.turnKey])
         #expect(spin.duration == 2)
-        layer.turn(false)
+        layer.animate(false)
         #expect(!layer.isTurning)
+    }
+
+    /// Every style has a loop on the shared clock, keyed under the prefix (the feed's row-animation
+    /// check skips them), and stops clean.
+    @Test(arguments: CmuxSpinnerStyle.allCases)
+    func everyStyleLoopsAndStops(style: CmuxSpinnerStyle) {
+        let layer = CmuxSpinnerLayer()
+        layer.spinnerStyle = style
+        layer.frame = CGRect(x: 0, y: 0, width: 20, height: 20)
+        layer.layoutIfNeeded()
+        layer.animate(true)
+        let running = Self.animations(in: layer)
+        #expect(!running.isEmpty)
+        #expect(running.keys.allSatisfy { $0.hasPrefix(CmuxSpinnerLayer.keyPrefix) })
+        for animation in running.values {
+            #expect(animation.repeatCount == .infinity)
+            #expect(animation.duration > 0 && animation.duration <= CmuxSpinnerPeriod().seconds)
+        }
+        // A turning style turns once per period; dots don't turn.
+        #expect((running[CmuxSpinnerLayer.turnKey] != nil) == (style == .arc || style == .classic))
+        layer.animate(false)
+        #expect(!layer.isTurning)
+    }
+
+    /// Reduce Motion: nothing turns, travels or scales; a style fades its ink instead (the classic arc holds still).
+    @Test(arguments: CmuxSpinnerStyle.allCases)
+    func reduceMotionOnlyFades(style: CmuxSpinnerStyle) {
+        let layer = CmuxSpinnerLayer()
+        layer.spinnerStyle = style
+        layer.reducesMotion = true
+        layer.animate(true)
+        let running = Self.animations(in: layer)
+        if style == .classic {
+            #expect(running.isEmpty)
+        } else {
+            #expect(Array(running.keys) == [CmuxSpinnerLayer.breatheKey])
+            #expect((running[CmuxSpinnerLayer.breatheKey] as? CABasicAnimation)?.keyPath == "opacity")
+        }
+    }
+
+    /// Changing the style while it moves keeps it moving, in the new style.
+    @Test func styleChangeKeepsMoving() {
+        let layer = CmuxSpinnerLayer()
+        layer.spinnerStyle = .arc
+        layer.animate(true)
+        layer.spinnerStyle = .dots
+        let running = Self.animations(in: layer)
+        #expect(running["cmux.spinner.dots"] != nil)
+        #expect(running[CmuxSpinnerLayer.turnKey] == nil)
+    }
+
+    /// The arc's head and tail each run one lap per cycle on the two-lap path, so the loop's seam
+    /// draws the same arc it began with: no jump.
+    @Test func arcLoopHasNoSeam() throws {
+        let loop = CmuxSpinnerLayer.loop(style: .arc, period: CmuxSpinnerPeriod())
+        let group = try #require(loop.first { $0.1 == "cmux.spinner.arc" }?.2 as? CAAnimationGroup)
+        let frames = try #require(group.animations as? [CAKeyframeAnimation])
+        let head = try #require(frames.first { $0.keyPath == "strokeEnd" }?.values as? [Double])
+        let tail = try #require(frames.first { $0.keyPath == "strokeStart" }?.values as? [Double])
+        #expect(abs((head.last! - head.first!) - 0.5) < 1e-9)
+        #expect(abs((tail.last! - tail.first!) - 0.5) < 1e-9)
+        #expect(head.max()! <= 1)
+    }
+
+    private static func animations(in layer: CALayer) -> [String: CAAnimation] {
+        var found: [String: CAAnimation] = [:]
+        for key in layer.animationKeys() ?? [] { found[key] = layer.animation(forKey: key) }
+        for sub in layer.sublayers ?? [] { found.merge(animations(in: sub)) { a, _ in a } }
+        return found
     }
     #endif
 
@@ -54,5 +125,26 @@ import Testing
         let early = period.turnBegan(mediaTime: 500, unixTime: 7000.25)
         let late = period.turnBegan(mediaTime: 500.37, unixTime: 7000.62)
         #expect(abs((early - late).truncatingRemainder(dividingBy: 2)) < 1e-9)
+    }
+}
+
+@Suite struct CmuxSpinnerStyleTests {
+    @Test func unknownOrMissingIsStandard() {
+        #expect(CmuxSpinnerStyle(switchValue: nil) == .standard)
+        #expect(CmuxSpinnerStyle(switchValue: "nope") == .standard)
+        #expect(CmuxSpinnerStyle(switchValue: "dots") == .dots)
+    }
+
+    @Test func readsTheSwitchKey() throws {
+        let defaults = try #require(UserDefaults(suiteName: "CmuxSpinnerStyleTests"))
+        defaults.removePersistentDomain(forName: "CmuxSpinnerStyleTests")
+        #expect(CmuxSpinnerStyle.current(in: defaults) == .standard)
+        defaults.set("chevron", forKey: "devswitch.ui.spinner")
+        #expect(CmuxSpinnerStyle.current(in: defaults) == .chevron)
+        #expect(CmuxSpinnerStyle.switchKey == "devswitch." + CmuxSpinnerStyle.switchName)
+    }
+
+    @Test func scaleSides() {
+        #expect(CmuxSpinnerScale.allCases.map(\.side) == [14, 20, 28])
     }
 }

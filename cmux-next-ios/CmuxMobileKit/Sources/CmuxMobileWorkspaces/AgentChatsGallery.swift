@@ -1,5 +1,6 @@
 #if DEBUG && os(iOS)
 import CmuxMobileModel
+import CmuxSpinner
 import SwiftUI
 
 /// The Chats list (``AgentChatsList``, on the shared ``PagedList``) on fixed chats, for screenshots
@@ -28,7 +29,7 @@ public struct AgentChatsGallery: View {
                 case .loaded:
                     AgentChatsList(model: model, macName: "Studio Mac", openHere: { _ in nil }, openNew: { _ in nil })
                 case .loading:
-                    ProgressView()
+                    CmuxSpinner(.large)
                 case .failed(let message):
                     ContentUnavailableView("Couldn't load chats", systemImage: "exclamationmark.triangle", description: Text(message))
                         .accessibilityIdentifier("agentChats.failed")
