@@ -37,6 +37,8 @@ public final class MockAgentSession: AgentSessionSource {
     /// Characters per streamed chunk and the delay between chunks (≈ 40 chars / 50 ms).
     public var chunkSize = 6
     public var chunkDelay: Duration = .milliseconds(16)
+    /// The oldest turn of the bench's transcript sent so far (`MockAgentSession+Bench`).
+    var benchOldestTurn: Int?
 
     public init(
         summary: AgentSessionSummary, richFirstTurn: Bool = true, history: Bool = true,
@@ -190,6 +192,11 @@ public final class MockAgentSession: AgentSessionSource {
         ])))
         emit(.update(.usage(used: history ? 48_000 : 0, size: 200_000)))
         guard history else { return }
+        // The chat engines bench: its long paged transcript instead of the demo history.
+        if ChatBenchSettings.shared.enabled {
+            replayBenchHistory()
+            return
+        }
         // The demo chat's title, as acpmux names a chat on attach (`AcpmuxSession.chatName`).
         if !summary.name.isEmpty { emit(.update(.sessionInfo(title: summary.name))) }
         let start = Date().addingTimeInterval(-3600)
@@ -277,7 +284,9 @@ public final class MockAgentSession: AgentSessionSource {
         running = Task { [weak self] in
             guard let self else { return }
             do {
-                if ListStressSettings.shared.holdsTurn {
+                if ChatBenchSettings.shared.enabled {
+                    try await self.benchStream(turnID: turnID)
+                } else if ListStressSettings.shared.holdsTurn {
                     // The rig's running chat: the turn stays open, with no output, until stopped.
                     try await Task.sleep(for: .seconds(24 * 3600))
                 } else if ListStressSettings.shared.streams {

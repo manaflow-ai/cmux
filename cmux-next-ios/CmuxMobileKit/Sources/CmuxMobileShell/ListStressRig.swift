@@ -147,6 +147,9 @@ final class ListStressRig: NSObject {
             shell.tab = .workspaces
             try? await Task.sleep(for: .seconds(settings.openDelay))
             FrameIntervalLog.shared.begin("\(screen)-open")
+            // The chat engines bench (`CMUX_MOBILE_CHAT_BENCH=1`) measures from the push.
+            ChatBenchRecorder.startIfRequested()
+            ChatBenchRecorder.shared?.openRequested()
             shell.workspacesPath = [opened]
             try? await Task.sleep(for: .seconds(2.5))
             // A main thread blocked past the window resumes here first: let the display link log

@@ -68,6 +68,27 @@ enum ChatBench {
     static func detach(_ probe: any ChatBenchProbe) {
         if box.probe === probe { box.probe = nil }
     }
+
+    private final class ChatBox {
+        weak var store: AgentChatStore?
+        weak var surface: AgentChatSurface?
+    }
+    private static let chat = ChatBox()
+
+    /// The chat on screen, registered by its transcript (`AgentChatTranscript`) whatever engine
+    /// draws it: the recorder sends the streamed prompt through its store and clears its composer.
+    static var store: AgentChatStore? { chat.store }
+    static var surface: AgentChatSurface? { chat.surface }
+
+    static func showing(store: AgentChatStore, surface: AgentChatSurface) {
+        chat.store = store
+        chat.surface = surface
+    }
+
+    /// When Jump to Bottom last ran (`AgentChatSurface.scrollToBottom`), for the recorder's landing time.
+    private(set) static var jumpedAt: CFTimeInterval?
+
+    static func noteJump() { jumpedAt = CACurrentMediaTime() }
 }
 
 /// The rows of a UIKit list as drawn: each visible view whose `identify` gives an id, its

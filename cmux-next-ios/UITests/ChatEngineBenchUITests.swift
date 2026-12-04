@@ -1,0 +1,291 @@
+import XCTest
+
+/// The chat engines bench: the agent chat's transcript engines (the DEBUG switch `chat.engine`:
+/// `current`, `A` to `E`) run the same flows against the same mock transcript (10,000 messages, paged
+/// 40 turns at a time, `ChatBenchFixture`), measured inside the app by `ChatBenchRecorder`:
+///
+/// 1. open (the rig pushes the chat): first frame with rows, rows settled;
+/// 2. stream: a turn streams about 40 tokens a second with tool cards opening and closing, followed
+///    at the bottom; then the reader drags up and holds still while it keeps streaming (`streamReading`);
+/// 3. jump: Jump to Bottom, until the transcript rests at its end;
+/// 4. keyboard: the composer is tapped (`keyboardOpen`), four lines typed (`composerGrow`), editing
+///    ends (`keyboardClose`);
+/// 5. fling: six fast flings toward older turns (older pages load as they come), six back;
+/// 6. loadOlder: flings toward the oldest turn until a page waits, then, with the reader still, the
+///    page lands (three times); the row being read must not move.
+///
+/// The recorder's JSON is the attachment `chat-bench-result` and the line `CMUX_CHAT_BENCH_JSON`.
+/// `testLooks*` takes the spot-check screenshots: light, dark and dark at the largest Dynamic Type.
+final class ChatEngineBenchUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    @MainActor func testEngineCurrent() throws { try bench("current") }
+    @MainActor func testEngineA() throws { try bench("A") }
+    @MainActor func testEngineB() throws { try bench("B") }
+    @MainActor func testEngineC() throws { try bench("C") }
+    @MainActor func testEngineD() throws { try bench("D") }
+    @MainActor func testEngineE() throws { try bench("E") }
+
+    @MainActor func testLooksCurrent() { looks("current") }
+    @MainActor func testLooksA() { looks("A") }
+    @MainActor func testLooksB() { looks("B") }
+    @MainActor func testLooksC() { looks("C") }
+    @MainActor func testLooksD() { looks("D") }
+    @MainActor func testLooksE() { looks("E") }
+
+    // MARK: The bench
+
+    @MainActor
+    private func bench(_ engine: String) throws {
+        let out = "/tmp/cmux-chat-bench-\(UUID().uuidString).json"
+        let app = launch(engine, out: out)
+        defer {
+            app.terminate()
+            try? FileManager.default.removeItem(atPath: out)
+        }
+        let field = app.descendants(matching: .any)["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 120), "the bench chat opens (engine \(engine))\n\(app.debugDescription)")
+        // The open phase ends by itself a second after the rows settle (8 s at most).
+        pause(9)
+        shot(app, "\(engine)-1-open")
+        let fieldPoint = center(field.frame)
+
+        // Streaming, followed at the bottom; then the reader drags up and holds still.
+        signal("stream")
+        pause(8)
+        drag(app, from: 0.35, to: 0.62, velocity: .slow, hold: 0.6)
+        signal("streamReading")
+        pause(10)
+        signal("idle")
+        shot(app, "\(engine)-2-stream-reading")
+        pause(3)
+
+        // Jump to Bottom (the button is found before the phase: a query costs the app frames).
+        let jump = app.buttons["Jump to bottom"].firstMatch
+        if jump.waitForExistence(timeout: 5) {
+            let point = center(jump.frame)
+            signal("jump")
+            tap(app, point)
+            pause(2.5)
+            signal("idle")
+        } else {
+            note("no Jump to bottom button after the reader left the bottom")
+            DemoScroll.toBottom(app)
+        }
+        shot(app, "\(engine)-3-jumped")
+
+        // The keyboard, and the composer growing four lines.
+        signal("keyboardOpen")
+        tap(app, fieldPoint)
+        pause(1.5)
+        signal("composerGrow")
+        app.typeText("Line one\nLine two\nLine three\nLine four")
+        pause(1)
+        signal("idle")
+        shot(app, "\(engine)-4-composer")
+        signal("keyboardClose")
+        pause(1.5)
+        signal("clear")
+        signal("idle")
+        pause(1)
+
+        // Flings: toward older turns (pages load as they come), then back.
+        signal("fling")
+        for _ in 0..<6 {
+            fling(app, towardOlder: true)
+            pause(0.3)
+        }
+        pause(2)
+        for _ in 0..<6 {
+            fling(app, towardOlder: false)
+            pause(0.3)
+        }
+        pause(2)
+        signal("idle")
+        shot(app, "\(engine)-5-flung")
+
+        // Older pages landing under a still reader.
+        let state = app.descendants(matching: .any)["chat.bench.state"].firstMatch
+        signal("loadOlder")
+        var released = 0
+        var steps: [String] = []
+        for _ in 0..<60 where released < 3 {
+            let now = read(state)
+            steps.append(state.exists ? state.label : "no state")
+            if (now["held"] ?? 0) > 0 {
+                if now["moving"] == 0 {
+                    signal("release")
+                    released += 1
+                    pause(2.5)
+                } else {
+                    pause(0.5)
+                }
+                continue
+            }
+            fling(app, towardOlder: true)
+            pause(1.2)
+        }
+        signal("finish")
+        shot(app, "\(engine)-6-older")
+        note("loadOlder: released \(released) pages\n" + steps.joined(separator: "\n"))
+
+        var data: Data?
+        for _ in 0..<40 {
+            if let contents = FileManager.default.contents(atPath: out), !contents.isEmpty {
+                data = contents
+                break
+            }
+            pause(0.5)
+        }
+        let result = try XCTUnwrap(data, "the recorder wrote its result to \(out)")
+        let text = String(decoding: result, as: UTF8.self)
+        let attachment = XCTAttachment(string: text)
+        attachment.name = "chat-bench-result"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        if let object = try? JSONSerialization.jsonObject(with: result),
+           let line = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) {
+            print("CMUX_CHAT_BENCH_JSON " + String(decoding: line, as: UTF8.self))
+        }
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: result) as? [String: Any])
+        let phases = (json["phases"] as? [[String: Any]])?.compactMap { $0["phase"] as? String } ?? []
+        XCTAssertEqual(json["engine"] as? String, engine, "the switch reached the app")
+        for phase in ["open", "stream", "streamReading", "keyboardOpen", "composerGrow", "keyboardClose", "fling", "loadOlder"] {
+            XCTAssertTrue(phases.contains(phase), "phase \(phase) recorded: \(phases)")
+        }
+        XCTAssertEqual(app.state, .runningForeground, "no crash")
+    }
+
+    // MARK: Looks
+
+    /// Screenshots for the judge: the newest turn, older history (code, markdown, tables) and a
+    /// streaming turn, in light, dark, and dark at the largest Dynamic Type.
+    @MainActor
+    private func looks(_ engine: String) {
+        let variants: [(String, [String])] = [
+            ("light", ["-cmuxMobile.settings.appearance", "light"]),
+            ("dark", ["-cmuxMobile.settings.appearance", "dark"]),
+            ("dark-ax5", ["-cmuxMobile.settings.appearance", "dark",
+                          "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]),
+        ]
+        for (name, arguments) in variants {
+            let app = launch(engine, out: nil, arguments: arguments)
+            let field = app.descendants(matching: .any)["chat.composer.field"].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 120), "the bench chat opens (engine \(engine), \(name))")
+            pause(6)
+            shot(app, "looks-\(engine)-\(name)-1-newest")
+            fling(app, towardOlder: true)
+            pause(2.5)
+            shot(app, "looks-\(engine)-\(name)-2-history")
+            fling(app, towardOlder: false)
+            fling(app, towardOlder: false)
+            pause(2)
+            signal("stream")
+            pause(7)
+            shot(app, "looks-\(engine)-\(name)-3-streaming")
+            app.terminate()
+        }
+    }
+
+    // MARK: Helpers
+
+    @MainActor
+    private func launch(_ engine: String, out: String?, arguments: [String] = []) -> XCUIApplication {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_LIST_SCREEN"] = "chat"
+        app.launchEnvironment["CMUX_MOBILE_LIST_PASSES"] = "0"
+        app.launchEnvironment["CMUX_MOBILE_LIST_SETTLE"] = "0"
+        app.launchEnvironment["CMUX_MOBILE_LIST_LEAVE_NEWEST"] = "0"
+        app.launchEnvironment["CMUX_MOBILE_CHAT_BENCH"] = "1"
+        if let out { app.launchEnvironment["CMUX_MOBILE_CHAT_BENCH_OUT"] = out }
+        if let ref = ProcessInfo.processInfo.environment["CMUX_CHAT_BENCH_REF"] { app.launchEnvironment["CMUX_MOBILE_CHAT_BENCH_REF"] = ref }
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+                                "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
+                                "-devswitch.chat.engine", engine] + arguments
+        app.launch()
+        return app
+    }
+
+    /// Names a recorder phase (`ChatBenchRecorder`): a Darwin notification, since the app runs in its
+    /// own process.
+    @MainActor
+    private func signal(_ name: String) {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFNotificationName("dev.cmux.mobile.rig.bench.\(name)" as CFString), nil, nil, true)
+        // Delivered on the app's main queue: let it arrive before the next gesture.
+        pause(0.15)
+    }
+
+    @MainActor
+    private func pause(_ seconds: TimeInterval) {
+        _ = XCTWaiter().wait(for: [XCTestExpectation(description: "bench pause")], timeout: seconds)
+    }
+
+    private func center(_ frame: CGRect) -> CGVector { CGVector(dx: frame.midX, dy: frame.midY) }
+
+    @MainActor
+    private func tap(_ app: XCUIApplication, _ point: CGVector) {
+        app.coordinate(withNormalizedOffset: .zero).withOffset(point).tap()
+    }
+
+    /// A finger's drag from `from` to `to` (fractions of the screen's height), held still at the end
+    /// so nothing coasts.
+    @MainActor
+    private func drag(_ app: XCUIApplication, from: CGFloat, to: CGFloat, velocity: XCUIGestureVelocity, hold: TimeInterval) {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: velocity, thenHoldForDuration: hold)
+    }
+
+    /// A fast fling: the finger moves down (toward older turns) or up (toward newer) and lets go.
+    @MainActor
+    private func fling(_ app: XCUIApplication, towardOlder: Bool) {
+        let (from, to): (CGFloat, CGFloat) = towardOlder ? (0.3, 0.72) : (0.72, 0.3)
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to))
+        start.press(forDuration: 0.01, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+    }
+
+    /// `chat.bench.state`'s numbers (`held=1 moving=0 ...`).
+    @MainActor
+    private func read(_ state: XCUIElement) -> [String: Double] {
+        guard state.exists else { return [:] }
+        var values: [String: Double] = [:]
+        for part in state.label.split(separator: " ") {
+            let pair = part.split(separator: "=", maxSplits: 1)
+            if pair.count == 2, let value = Double(pair[1]) { values[String(pair[0])] = value }
+        }
+        return values
+    }
+
+    @MainActor
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func note(_ text: String) {
+        let attachment = XCTAttachment(string: text)
+        attachment.name = "chat-bench-note"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
+
+/// Without the Jump to Bottom button (an engine that has none yet): flings to the end instead.
+private enum DemoScroll {
+    @MainActor
+    static func toBottom(_ app: XCUIApplication) {
+        for _ in 0..<8 {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+                .press(forDuration: 0.01, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)),
+                       withVelocity: .fast, thenHoldForDuration: 0)
+        }
+    }
+}

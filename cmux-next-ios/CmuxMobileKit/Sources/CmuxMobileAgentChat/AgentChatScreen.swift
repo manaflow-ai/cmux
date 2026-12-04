@@ -299,6 +299,9 @@ public final class AgentChatSurface {
     }
 
     public func scrollToBottom(animated: Bool = true) {
+        #if DEBUG
+        ChatBench.noteJump()
+        #endif
         following = true
         if let scroller {
             scroller.scrollTranscript(toTop: false, animated: animated)
@@ -564,6 +567,9 @@ public struct AgentChatTranscript: View {
         let engine = ChatEngines.transcript(chatEngine, ChatEngineContext(
             store: store, surface: surface, placement: placement, topInset: topInset, onUserScroll: onUserScroll,
             configureRows: configureRows, empty: empty, dock: dock, jump: jump))
+        #if DEBUG
+        ChatBench.showing(store: store, surface: surface)
+        #endif
         return Group {
             if let engine {
                 // A candidate engine owns its safe areas and the keyboard (a SwiftUI engine docks
