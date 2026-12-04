@@ -520,14 +520,16 @@ import SwiftUI
         #expect(source.toastText?.hasPrefix("Couldn't restart") == true)
     }
 
-    /// Reopen / Delete Saved Tab Group… (the Mac's palette rows, in the page menu): the
-    /// chooser lists the Mac's saved groups; an open one is not reopened again.
-    @Test func savedTabGroupsFromThePageMenu() async throws {
+    /// Reopen / Delete Saved Tab Group… (the Mac's palette rows, palette only as on the Mac):
+    /// the chooser lists the Mac's saved groups; an open one is not reopened again.
+    @Test func savedTabGroupsFromThePalette() async throws {
         let backend = MockWorkspaceCreationBackend(latency: .zero)
         let (_, source) = make(backend: backend)
         let zsh = try #require(source.tabs.first { $0.id == "t-zsh" })
-        let titles = source.pageMenu(for: zsh).flatMap { $0 }.map(\.title)
+        source.activate("t-zsh")
+        let titles = source.paletteActions().map(\.title)
         #expect(titles.contains("Reopen Saved Tab Group…") && titles.contains("Delete Saved Tab Group…"))
+        #expect(!source.pageMenu(for: zsh).flatMap { $0 }.map(\.title).contains("Reopen Saved Tab Group…"))
         #expect(!source.cardMenu(for: zsh).flatMap { $0 }.map(\.title).contains("Reopen Saved Tab Group…"))
 
         // None saved: one line, no chooser.

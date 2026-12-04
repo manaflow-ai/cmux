@@ -109,6 +109,12 @@ extension WorkspaceTabsSource {
         if let active = tabs.first(where: { $0.id == activeTabID }) {
             for item in pageMenu(for: active).flatMap({ $0 }) { add(item) }
             for item in cardMenu(for: active).flatMap({ $0 }) { add(item) }
+            // The Mac's palette-only rows, which its tab menu leaves out: Reopen / Delete Saved Tab
+            // Group… for the tab's pane, and Turn On / Off Prompt Queueing on an agent tab.
+            if let tab = workspaceTab(active.id) {
+                for item in savedGroupItems(tab) { add(item) }
+                if tab.kind == .agent { add(Self.queueingItem()) }
+            }
         }
         // The + menu's options (New Agent Chat, New Terminal, New Browser Tab, …).
         for option in newTabOptions where seen.insert("new.\(option.id)").inserted {

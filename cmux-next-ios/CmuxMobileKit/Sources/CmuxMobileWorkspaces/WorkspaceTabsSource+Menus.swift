@@ -77,7 +77,8 @@ extension WorkspaceTabsSource {
         CmuxMobileTheme.standard.haptics.error()
     }
 
-    /// The Mac's palette rows for saved groups, in the page menu (the Mac targets the pane).
+    /// The Mac's palette rows for saved groups (the Mac targets the pane). Palette only, as on the
+    /// Mac: its catalog keeps both out of the tab menu (context_menu_exemption "noTargetSurface").
     func savedGroupItems(_ tab: WorkspaceTab) -> [TabsKitMenuItem] {
         guard canEditTabs else { return [] }
         return [
@@ -217,7 +218,8 @@ extension WorkspaceTabsSource {
 
     /// The Mac's Toggle Prompt Queueing: on, a message sent while the agent works waits for the
     /// turn; off, it steers the turn now (acpmux `_meta.acpmux.steer`). One choice for every chat,
-    /// as on the Mac (Settings → Composer shows it too).
+    /// as on the Mac (Settings → Composer shows it too). Palette only: a setting for every chat,
+    /// which the Mac keeps out of a tab's menu (context_menu_exemption "guiOnly").
     static func queueingItem(_ defaults: UserDefaults = .standard) -> TabsKitMenuItem {
         let queueing = !CmuxMobilePreferences.steersFollowUps(defaults)
         return TabsKitMenuItem(id: "chat.toggleQueueing", title: queueing ? "Turn Off Prompt Queueing" : "Turn On Prompt Queueing",
@@ -242,14 +244,16 @@ extension WorkspaceTabsSource {
     public func pageMenu(for kit: TabsKitTab) -> [[TabsKitMenuItem]] {
         if kit.id == Self.screenSharingTabID { return screenSharingPageMenu }
         guard let workspace, let tab = workspaceTab(kit.id) else { return [] }
-        let edit = editItems(tab) + newTabItems(tab) + groupItems(tab) + moveItems(tab) + savedGroupItems(tab)
+        // Saved tab groups and Prompt Queueing are the palette's (``paletteActions()``), as on the Mac.
+        let edit = editItems(tab) + newTabItems(tab) + groupItems(tab) + moveItems(tab)
         // Panes and Screens: the workspace's layout pages; Send Message… (the Mac's tab and
         // chat row action): a message to the Chief with a link to this tab; the Copy rows.
         // Command Palette…: every row of these menus, searchable (Cmd-Shift-P, Cmd-K).
         let layoutPages = paletteItems + panesItems() + screensItems(tab) + messageItems(tab, in: workspace) + copyItems(tab, in: workspace)
         let close = TabsKitMenuItem(title: "Close Tab", systemImage: "xmark", isDestructive: true) { [weak self] in Task { _ = await self?.close(kit.id) } }
         let closes = [close] + sideCloseItems(tab)
-        let leave = TabsKitMenuItem(title: "All Workspaces", systemImage: "square.stack.3d.up") { [weak self] in self?.exit() }
+        // No "All Workspaces" row on any tab: the top-left Back leaves the workspace (it never walks a
+        // page's history in Release), so the row did the same thing twice (design/terminal P1).
         // The Mac's Reveal Workspace in Sidebar: back to the list, this workspace's row shown and flashed.
         let reveal = TabsKitMenuItem(id: "workspace.reveal", title: "Reveal in Workspaces List", systemImage: "scope") { [weak self] in
             guard let self else { return }
@@ -289,14 +293,13 @@ extension WorkspaceTabsSource {
                     TabsKitMenuItem(id: "chat.textAndWidth", title: "Text and Width…", systemImage: "textformat.size") {
                         surface.showDisplaySettings = true
                     },
-                    Self.queueingItem(),
                 ] + (canEditTabs && chatsBackend != nil
                     ? [TabsKitMenuItem(title: "Open Chat Folder in Terminal", systemImage: "apple.terminal") { [weak self] in
                         Task { await self?.openChatFolderInTerminal(tab.id) }
                     }] : []) + chatsItems,
                 layoutPages,
                 edit,
-                [leave, reveal],
+                [reveal],
                 [
                     TabsKitMenuItem(title: "Stop Agent", systemImage: "stop.circle", isEnabled: store.isRunning, isDestructive: true) { store.cancel() },
                 ] + closes,
@@ -313,9 +316,8 @@ extension WorkspaceTabsSource {
                     Task { await self?.restartShell(tab.id) }
                 }] : []
             // Files and Links, Paste, Find, Clear, Scroll to Bottom | Copy Directory | chats,
-            // Panes and Screens, edit rows | the close rows: no
-            // "All Workspaces" (Back leaves the workspace; design/terminal P1). Show Chat / Show
-            // Terminal leads on half of a pair, as the Mac's tab right-click leads with Toggle.
+            // Panes and Screens, edit rows | the close rows. Show Chat / Show Terminal leads on
+            // half of a pair, as the Mac's tab right-click leads with Toggle.
             return [terminalChatItems(tab, in: workspace), restart, own, [copy], chatsItems, layoutPages, edit, [reveal], closes]
                 .filter { !$0.isEmpty }
         case .browser:
@@ -352,7 +354,7 @@ extension WorkspaceTabsSource {
                 chatsItems,
                 layoutPages,
                 edit,
-                [leave, reveal],
+                [reveal],
                 closes,
             ].filter { !$0.isEmpty }
         case .simulator:
@@ -364,7 +366,7 @@ extension WorkspaceTabsSource {
                 ],
                 layoutPages,
                 edit,
-                [leave, reveal],
+                [reveal],
                 closes,
             ].filter { !$0.isEmpty }
         }

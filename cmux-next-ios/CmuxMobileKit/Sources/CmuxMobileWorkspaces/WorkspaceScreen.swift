@@ -49,7 +49,7 @@ extension TabsKitTheme {
 /// list with the navigation bar hidden and, by the shell, the root tab bar (SPEC 3.1: full
 /// screen surfaces own the bottom edge). Ways back to the list: the top
 /// toolbar's back chevron (a tab without page history), the system edge
-/// swipe, the grid's leading back circle, and "All Workspaces" in the page menu.
+/// swipe, the grid's leading back circle, and Reveal in Workspaces List in the page menu.
 public struct WorkspaceScreen: View {
     /// The source is built once per screen, on its first body. `init` runs
     /// on every update of the navigation destination that makes this
