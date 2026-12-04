@@ -89,7 +89,7 @@ import Testing
                              kind: icon == nil ? .terminal : .browser, unread: unread, activity: activity)
         }
         return [
-            row(selected.rawValue, "Login for Linear - you@example.com", favicon(gmail)),
+            row(selected.rawValue, "Login for Linear - sample team workspace", favicon(gmail)),
             row("ws-matrix-gmail-short", "Inbox", favicon(gmail)),
             row(hovered.rawValue, "example/widgets pull requests", favicon(SidebarFaviconLegibilityTests.monoMark(white: false))),
             row("ws-matrix-tile", "Roadmap", favicon(whiteTile), activity: .working),
