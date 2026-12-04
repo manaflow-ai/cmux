@@ -1,3 +1,4 @@
+import { HOOK_RUN } from "../conversation/hookRun";
 import React from "react";
 import { rowMark, MARK_PROMPT, MARK_INDICATOR, ownMessagesJoin } from "../transcriptGrid";
 import { LoadFadeWindow } from "../../shared/loadFade";
@@ -38,7 +39,7 @@ import { shelvedHeight } from "../conversation/shelvedRows";
 import { rowInsetPxOn } from "./RowInsetPx";
 
 /// A row drawn as tool rows: tool calls and thoughts, a background task's or a subagent's end, a
-/// compaction, a failover, a policy the harness cannot keep, and the one-line
+/// compaction, a failover, a policy the harness cannot keep, a hook's run, and the one-line
 /// rows drawn on the tool rows' line (model.ts `isLineRow`: another agent's message, a notice, an
 /// inbox notice, a report batch's or the waiting group's head), so they all sit one line apart.
 const isStepRow = (row: AcpmuxRow | undefined) =>
@@ -52,6 +53,7 @@ const isStepRow = (row: AcpmuxRow | undefined) =>
     row.kind === "compaction" ||
     row.kind === "failover" ||
     row.kind === "policyUnenforced" ||
+    row.kind === HOOK_RUN ||
     row.kind === "agentPair" ||
     row.kind === BACKGROUND_TURN ||
     (row.kind === "activity" && !isEditRow(row)));

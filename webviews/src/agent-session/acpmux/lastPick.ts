@@ -47,6 +47,7 @@ function isFolderPick(value: unknown): value is FolderPick {
 
 type PageEvent =
   | { kind: "pick"; picked: LastPick; folder?: string; pageSeq: number }
+  | { kind: "harness"; picked: LastPick }
   | { kind: "seed"; stored: Stored }
   | { kind: "adopt"; stored: Stored; pageSeq: number };
 
@@ -85,6 +86,13 @@ function applyPageEvent(state: HookState, event: PageEvent, version: number): Ho
   }
   if (event.kind === "seed") {
     return { ...state, stored: event.stored, version };
+  }
+  if (event.kind === "harness") {
+    return {
+      ...state,
+      stored: { ...state.stored, harnesses: withLast(state.stored.harnesses ?? {}, event.picked) },
+      version,
+    };
   }
   const folders = { ...state.stored.folders };
   if (event.folder) {
@@ -307,6 +315,34 @@ export function rememberPick(
   pageSeq += 1;
   emit({ kind: "pick", picked, ...(folder ? { folder } : {}), pageSeq });
   const params = { agent: harness, model, ...(folder ? { folder } : {}) };
+  const direct = post ? undefined : window.cmuxAcpmuxActions?.["newTab.remember"];
+  const send = post ?? ((method: string, body: typeof params) => (direct ? direct(body) : postNative(method, body)));
+  void send("newTab.remember", params).catch(() => undefined);
+}
+
+/// Remembers `pick` as its harness's own last choice only (cmux#74125): the model and route that
+/// harness's tab comes back on (``lastModel``, ``lastHarnessOf``) after another harness was picked,
+/// also across a relaunch (the app's `harnesses`). A started chat's pick is one: it never names
+/// the next New Tab's harness (Leo 2026-11-27: "it should purely just be new tab"), so the
+/// New Tab's own picks (`global`, `folders`) stay as they were. One that names no model (an
+/// account or launch row) keeps the model last picked on that harness.
+export function rememberHarnessPick(
+  pick: { harness: string; model?: string },
+  post?: (method: string, params: Record<string, unknown>) => Promise<unknown>,
+): void {
+  const { harness } = pick;
+  if (!harness || harness.length > 128 || (pick.model?.length ?? 0) > 256) return;
+  const stored = read();
+  const model = !pick.model
+    ? (stored.harnesses?.[harness] ?? DEFAULT_PICK_MODEL)
+    : isDefaultChoice({ id: pick.model })
+      ? DEFAULT_PICK_MODEL
+      : pick.model;
+  const picked: LastPick = { harness, model };
+  write({ ...stored, harnesses: withLast(stored.harnesses ?? {}, picked) });
+  emit({ kind: "harness", picked });
+  // `scope: "harness"`: the app keeps it in its `harnesses` only (NewTabChoiceMemory).
+  const params = { agent: harness, model, scope: "harness" };
   const direct = post ? undefined : window.cmuxAcpmuxActions?.["newTab.remember"];
   const send = post ?? ((method: string, body: typeof params) => (direct ? direct(body) : postNative(method, body)));
   void send("newTab.remember", params).catch(() => undefined);

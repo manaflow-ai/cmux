@@ -240,7 +240,9 @@ public final class WorkspaceSync {
         activity = [:]
         titles = [:]
         agents.bySurface = [:]
-        arrangement = nil
+        // Another Mac's order and groups are not this one's. The same Mac's stay until the
+        // read below replaces them, so a reconnect's first list draws in its groups, not flat.
+        if self.macID != macID { arrangement = nil }
         arrangementStale = true
         listsKnown = false
         listsPages = false

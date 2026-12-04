@@ -257,7 +257,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
                                                          newTabMenu: newTabMenuOpen ? source.newTabOptions : nil,
                                                          onNewTabPick: pickFromNewTabMenu, onNewTabMenuDismiss: dismissNewTabMenu,
                                                          restToken: stripRestToken,
-                                                         onMove: stripMoved, onRelease: stripReleased, quick: quickSlideContext) : nil)
+                                                         onMove: stripMoved, onRelease: stripReleased, quick: quickSlideContext,
+                                                         tabMenu: { activeTab.map { source.pageMenu(for: $0) } ?? [] }) : nil)
                 .opacity(1 - overviewShown)
                 // Usable on the page, and while a zoom heads back to the page
                 // (the tabs button then reverses it).

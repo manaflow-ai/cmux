@@ -75,6 +75,31 @@ pub fn bg_owner_words(subagent: Option<&Value>) -> String {
     }
 }
 
+/// What a `_acpmux/bg/list` keeps of its scope's tasks (default: every one).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BgListFilter {
+    /// Only tasks still running (`running: true`).
+    pub running: bool,
+    /// Only these task ids (`ids: [...]`), whatever their state.
+    pub ids: Option<std::collections::HashSet<String>>,
+}
+
+impl BgListFilter {
+    fn narrows(&self) -> bool {
+        self.running || self.ids.is_some()
+    }
+
+    /// Whether the list keeps `task`: its id and state are read without making its view.
+    fn keeps(&self, dir: &std::path::Path, task: &super::bg_folder::BgTask) -> bool {
+        if let Some(ids) = &self.ids
+            && !ids.contains(&task.record.id)
+        {
+            return false;
+        }
+        !self.running || (task.record.ended_at.is_none() && !task.gone(dir))
+    }
+}
+
 impl BgScope {
     /// Whether this scope covers task `record`.
     fn covers(&self, record: &Record) -> bool {
@@ -460,12 +485,35 @@ impl Hub {
 
     /// `_acpmux/bg/list` for `scope`: its tasks, and `otherOwners`, how many it leaves out.
     pub fn bg_list_as(&self, session: &Session, scope: &BgScope) -> Value {
+        self.bg_list_where(session, scope, &BgListFilter::default())
+    }
+
+    /// `_acpmux/bg/list` for `scope` narrowed by `filter`: only the tasks it keeps get a view.
+    /// `otherOwners` still counts the other callers' tasks the scope leaves out, and
+    /// `filteredOut` how many of the scope's own the filter left out.
+    ///
+    /// Why: one coordinator chat on Leo's Mac had run 8,594 tasks, so every list answered about
+    /// 10 MB (a 1 KB tail each), and hooks that only ask "does anything still run" or "how is
+    /// task X" asked it 55 times a minute: 270 MB a minute of views, JSON and socket writes, the
+    /// daemon at 150-190% of a core (Leo: "you guys are fucking using 100% cpu").
+    pub fn bg_list_where(
+        &self,
+        session: &Session,
+        scope: &BgScope,
+        filter: &BgListFilter,
+    ) -> Value {
         let dir = self.bg_dir(session);
         let folder = self.bg_records(&dir);
         let (mine, others): (Vec<_>, Vec<_>) =
             folder.tasks.iter().partition(|t| scope.covers(&t.record));
-        let tasks: Vec<Value> = mine.iter().map(|t| folder.view(&dir, t, LIST_TAIL)).collect();
-        json!({"tasks": tasks, "otherOwners": others.len()})
+        let kept: Vec<_> = mine.iter().filter(|t| filter.keeps(&dir, t)).collect();
+        let filtered_out = mine.len() - kept.len();
+        let tasks: Vec<Value> = kept.iter().map(|t| folder.view(&dir, t, LIST_TAIL)).collect();
+        let mut out = json!({"tasks": tasks, "otherOwners": others.len()});
+        if filter.narrows() {
+            out.set("filteredOut", json!(filtered_out));
+        }
+        out
     }
 
     pub(crate) fn workflow_bg_uncertain(&self, session: &Session, id: &str) -> bool {

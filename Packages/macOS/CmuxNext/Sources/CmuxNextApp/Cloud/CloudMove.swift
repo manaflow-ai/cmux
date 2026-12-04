@@ -222,8 +222,9 @@ struct CloudMove {
               let localSocket = await services.daemon.connection?.endpoint?.socketPath else {
             throw Failure(message: CloudMoveStrings.notConnected(name), retry: again)
         }
-        // Only the person's move updates the machine first: their "Update Machine", or their move that
-        // found the machine too old (``updatingFirst(_:_:)``).
+        let owner = await Self.ownerAnswer(machine) // first, the machine's refusal before any update, copy or freeze (Leo's 40+ s, 2026-12-03)
+        if let refusal = await cli.refusalBeforeMove(from: localSocket, surface: tab.surface.rawValue, to: machineSocket, vmKind: owner.vmKind) { throw Failure(message: CloudMoveStrings.moveFailed(refusal)) }
+        // Only the person's move updates the machine first: their "Update Machine", or a too-old machine (``updatingFirst(_:_:)``).
         if CloudMachineUpdate.requested(invocation) {
             // The chat's card says the move (``perform``): then no update toast, and any toast up goes.
             let carded = services.cloud.moveAsks.hasCard(tab.id)
@@ -239,7 +240,6 @@ struct CloudMove {
         let carry = (CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings), services.cloud.machineAPI, machine.machineID, CloudNewWorkspaceSetting.useMyGitHubLoginPolicyOff(services.settings)); async let carryGitHub: Void = { _ = await carry.1.carryGitHubLogin(carry.2, if: carry.0, policyOff: carry.3) }()
         let remote = try await sync(folder, to: machineSocket, machine: name, cli: cli, retry: again, progress: progress)
         try place.advance(session, "freeze") // the CLI's answer names no phases: freeze before the move, commit after it
-        let owner = await Self.ownerAnswer(machine)
         let credentials = services.agentTabs.cloudCredentials
         let credential: CloudAgentCredential?
         do { credential = try await credentials?.moveCredential(vmKind: owner.vmKind, chat: session, machine: machine.machineID, harness: record.harness) }

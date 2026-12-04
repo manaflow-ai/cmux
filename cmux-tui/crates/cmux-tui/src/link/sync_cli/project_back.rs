@@ -1,33 +1,14 @@
-//! Bring Back over a projected folder (RFD 0007; Leo: "each chat gets its own copy-on-write layer
-//! over the projection so nothing touches the person's files until it comes back"). What the
-//! agent wrote sits in the projection's upper layer on the machine; this brings it here in
-//! O(edits):
+//! Bring Back over a projected folder (RFD 0007): edits live in the upper layer on the machine
+//! and return in O(edits):
+//! 1. List upper layer & whiteouts (`projection.layer`), pruning cache/build folders.
+//! 2. Compare Mac stats against the starting manifest ([`record_snapshot`]), planning writes,
+//!    deletes, mode changes, and conflicts while leaving git-ignored paths on the machine.
+//! 3. Fetch only needed files in bounded batches (`projection.files`) and plan `.git` three-way.
+//! 4. Apply in one verified transaction (`place`), writing conflicts beside Mac files.
+//! 5. Free the machine projection (`projection.brought_back` / `projection.drop`) and stop this
+//!    machine's helper server.
 //!
-//! 1. the machine's listing of the upper layer and whiteouts (`projection.layer`, no bytes),
-//!    with the dependency, cache and build folders the agent made (`node_modules`, a Cargo
-//!    `target`) counted, not listed: they stay on the machine (`kept_on_machine` in the summary);
-//! 2. this Mac's stat of each path they touch, against the manifest the session started from
-//!    (kept here by `serve`, [`record`]), planned by [`cmux_projection::way_back::plan`]: writes,
-//!    deletes, mode changes and named conflicts. New paths this Mac's git ignores stay there;
-//! 3. only the files the plan writes or names come over (`projection.files`, in batches of
-//!    bounded paths and bytes), and the upper's
-//!    `.git` files of each repository go through the HEAD and index three-way
-//!    ([`super::git_back::plan_from_layer`]), never copied as files;
-//! 4. one transaction here ([`super::place`]): every file replaced or deleted is checked to be
-//!    still the one planned (its SHA-256 taken at plan time), and any failure puts back what
-//!    changed. A conflict's machine version is written beside this Mac's file
-//!    (`NAME.cmux-sync-conflict`, [`super::merge::write_conflict`]); this Mac's is never replaced.
-//!    A git conflict stops everything before a file changes.
-//! 5. Only once all of that applied does the machine free the projection: brought back at the
-//!    mark it read (`projection.brought_back`; `projection.drop` on a machine whose listing has no
-//!    mark): unmount, delete the upper layer and cache. This Mac then stops the folder's server.
-//!    An upper layer the agent wrote to since it was read stays on the machine, mounted again on
-//!    the next dial (`edited_since` in the summary), and so does this Mac's record of it.
-//!
-//! ```text
-//! cmux link project back --socket S --at REMOTE FOLDER [--keep]
-//! cmux link project release --socket S --at REMOTE FOLDER [--why archived|deleted]
-//! ```
+//! `cmux link project back|release --socket S --at REMOTE FOLDER [--keep|--why archived|deleted]`
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead as _, BufReader, Read as _, Seek as _, Write as _};
@@ -56,15 +37,14 @@ const PROBE: &str = ".cmux-ignore-probe";
 /// The largest single file Bring Back takes.
 const MAX_FILE: u64 = 64 * 1024 * 1024 * 1024;
 
-/// What `serve` keeps for Bring Back: which folder a projection is, and its manifest beside it
-/// (`<name>.manifest`).
+/// What `serve` keeps for Bring Back: which folder a projection is, and its manifest beside it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Recorded {
     pub name: String,
-    #[serde(default)]
-    pub machine: Option<String>,
     pub remote: String,
     pub local: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 fn records_dir() -> anyhow::Result<PathBuf> {
@@ -73,55 +53,43 @@ fn records_dir() -> anyhow::Result<PathBuf> {
         .context("this Mac has no state folder")
 }
 
-/// Keeps projection `name`'s manifest (`encoded`) and folders for Bring Back.
-pub(crate) fn record(
+/// Keeps projection `name`'s manifest (`snapshot`) and folders for Bring Back.
+pub(super) fn record_snapshot(
     machine: Option<&str>,
     name: &str,
     remote: &str,
     local: &Path,
-    mut encoded: impl std::io::Read,
+    snapshot: &super::project::snapshot::Snapshot,
 ) -> anyhow::Result<()> {
-    let recorded = Recorded {
-        name: name.to_owned(),
-        machine: machine.map(str::to_owned),
-        remote: remote.to_owned(),
-        local: local.to_path_buf(),
-    };
-    let key = recorded.key();
     let dir = records_dir()?;
     std::fs::create_dir_all(&dir)?;
-    let manifest = dir.join(format!("{key}.manifest"));
-    let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
-    std::io::copy(&mut encoded, temp.as_file_mut())?;
-    temp.persist(&manifest)?;
-    std::fs::write(dir.join(format!("{key}.json")), serde_json::to_vec(&recorded)?)?;
+    snapshot.copy_to(&dir.join(format!("{name}.manifest")))?;
+    let recorded = Recorded {
+        name: name.to_owned(),
+        remote: remote.to_owned(),
+        local: local.to_path_buf(),
+        machine: machine.filter(|id| !id.is_empty()).map(str::to_owned),
+    };
+    std::fs::write(dir.join(format!("{name}.json")), serde_json::to_vec(&recorded)?)?;
     Ok(())
 }
 
-impl Recorded {
-    fn key(&self) -> String {
-        use sha2::{Digest as _, Sha256};
-
-        let Some(machine) = &self.machine else { return self.name.clone() };
-        let mut key = Sha256::new();
-        key.update(machine.len().to_le_bytes());
-        key.update(machine);
-        key.update(&self.name);
-        format!("record-{:x}", key.finalize())
-    }
-}
-
-/// Match the target machine before choosing a projection. The serving record wins; if its
-/// helper is gone, the newest recorded projection on that same machine can still hold edits.
+/// The projection recorded for `local` at `remote` on `socket`: prefers the live server for this
+/// machine, else the newest record matching this machine (or any record if unnamed).
 pub(crate) fn recorded(socket: &Path, local: &Path, remote: &str) -> Option<Recorded> {
-    let machine = super::project::machine_id(socket)?;
-    let serving = super::project::projected_at(&machine, remote)
+    let machine = super::project::machine_id(socket).filter(|id| !id.is_empty());
+    let serving = super::project::projected_at(machine.as_deref(), remote)
         .filter(|on| std::fs::canonicalize(local).is_ok_and(|local| local == on.local))
         .map(|on| super::project::chat_name(&on.chat));
     let dir = records_dir().ok()?;
-    let mut found: Vec<Recorded> = records_at(local, remote, &machine).ok()?.collect();
+    let mut found: Vec<Recorded> = records_at(local, remote).ok()?.collect();
+    if let Some(ref id) = machine
+        && found.iter().any(|rec| rec.machine.as_deref() == Some(id.as_str()))
+    {
+        found.retain(|rec| rec.machine.as_deref() == Some(id.as_str()));
+    }
     found.sort_by_key(|record| {
-        std::fs::metadata(dir.join(format!("{}.json", record.key())))
+        std::fs::metadata(dir.join(format!("{}.json", record.name)))
             .and_then(|meta| meta.modified())
             .ok()
     });
@@ -154,16 +122,8 @@ pub(crate) fn all_records() -> Vec<Recorded> {
         .collect()
 }
 
-fn records_at(
-    local: &Path,
-    remote: &str,
-    machine: &str,
-) -> anyhow::Result<impl Iterator<Item = Recorded>> {
+fn records_at(local: &Path, remote: &str) -> anyhow::Result<impl Iterator<Item = Recorded>> {
     let local = std::fs::canonicalize(local)?;
-    let legacy = super::project::legacy_projected_at(machine, remote)
-        .filter(|on| std::fs::canonicalize(&on.local).is_ok_and(|path| path == local))
-        .map(|on| super::project::chat_name(&on.chat));
-    let machine = machine.to_owned();
     let remote = remote.trim_end_matches('/').to_owned();
     let entries = std::fs::read_dir(records_dir()?)?;
     Ok(entries.filter_map(move |entry| {
@@ -172,12 +132,7 @@ fn records_at(
             return None;
         }
         let found: Recorded = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-        let same_machine = match found.machine.as_deref() {
-            Some(id) => id == machine,
-            None => legacy.as_deref() == Some(found.name.as_str()),
-        };
-        (same_machine && found.remote.trim_end_matches('/') == remote && found.local == local)
-            .then_some(found)
+        (found.remote.trim_end_matches('/') == remote && found.local == local).then_some(found)
     }))
 }
 
@@ -196,11 +151,10 @@ fn detach_record(
     Ok(record)
 }
 
-fn forget(record: &Recorded) {
+fn forget(name: &str) {
     if let Ok(dir) = records_dir() {
-        let key = record.key();
-        let _ = std::fs::remove_file(dir.join(format!("{key}.manifest")));
-        let _ = std::fs::remove_file(dir.join(format!("{key}.json")));
+        let _ = std::fs::remove_file(dir.join(format!("{name}.manifest")));
+        let _ = std::fs::remove_file(dir.join(format!("{name}.json")));
     }
 }
 
@@ -262,8 +216,8 @@ pub(crate) fn release_command(args: &[String]) -> anyhow::Result<Value> {
     let line = json!({"cmd": "projection.release", "name": found.name, "why": why});
     match dial_answer(&socket, &line)? {
         Ok(answer) => {
-            let _ = super::project::stop_recorded_server(&socket, &found);
-            forget(&found);
+            let _ = super::project::stop_released_server(&socket, &found);
+            forget(&found.name);
             Ok(json!({"ok": true, "released": true,
                       "freed_bytes": field(&answer, "/data/freed_bytes")}))
         }
@@ -294,8 +248,15 @@ pub(crate) fn detach_command(args: &[String]) -> anyhow::Result<Value> {
     let socket = socket.context("--socket is required")?;
     let at = at.context("--at is required")?;
     let folder = folder.context("the folder is required")?;
-    let machine = super::project::machine_id(&socket).context("cannot identify the machine")?;
-    let found = detach_record(records_at(&folder, &at, &machine)?, name.as_deref())
+    let mut candidates: Vec<Recorded> = records_at(&folder, &at)?.collect();
+    if name.is_none()
+        && candidates.len() > 1
+        && let Some(machine) = super::project::machine_id(&socket).filter(|id| !id.is_empty())
+        && candidates.iter().any(|rec| rec.machine.as_deref() == Some(machine.as_str()))
+    {
+        candidates.retain(|rec| rec.machine.as_deref() == Some(machine.as_str()));
+    }
+    let found = detach_record(candidates.into_iter(), name.as_deref())
         .with_context(|| format!("selecting the projection of {} at {at}", folder.display()))?;
     let mut line = json!({"cmd": "projection.detach", "name": found.name});
     if let Some(chat) = chat {
@@ -419,7 +380,7 @@ fn run(socket: &Path, found: &Recorded, keep: bool) -> anyhow::Result<Back> {
     let root = std::fs::canonicalize(&found.local)
         .with_context(|| format!("cannot open {}", found.local.display()))?;
     super::sync_back::check(&root)?;
-    let encoded = std::fs::read(records_dir()?.join(format!("{}.manifest", found.key())))
+    let encoded = std::fs::read(records_dir()?.join(format!("{}.manifest", found.name)))
         .context("this Mac kept no manifest for the projection")?;
     let manifest = Manifest::decode(&encoded)?;
 
@@ -554,8 +515,8 @@ fn run(socket: &Path, found: &Recorded, keep: bool) -> anyhow::Result<Back> {
             Ok(answer) => {
                 dropped = field(&answer, "/data/dropped").as_bool() == Some(true);
                 freed_bytes = field(&answer, "/data/freed_bytes").as_u64();
-                let _ = super::project::stop_recorded_server(socket, found);
-                forget(found);
+                let _ = super::project::stop_released_server(socket, found);
+                forget(&found.name);
             }
             Err(answer)
                 if field(&answer, "/error_code").as_str() == Some("projection.edited_since") =>

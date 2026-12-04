@@ -68,8 +68,16 @@ extension NewTabPage {
                 return
             }
             guard let split else { return Self.moveToSplit(key, from: source, edge: swapsBack ? edge.opposite : edge, keys: keys, focuses: focusesPage) }
+            // Ensure the workspace's handle map has adopted the daemon's real pane handle before committing
+            // split sizing, so `gestureSizeValues` never sees a stale stand-in handle (`PaneNotReady`).
+            source.workspace?.applyLayoutIfChanged()
             if let shownSizing { layoutModel?.commitSplitSizing(shownSizing) }
-            if swapsBack { source.daemon.send("swap-pane") { [handle = source.pane.handle] in try await $0.swapPane(handle, with: .direction(split == .right ? .right : .down)) } }
+            if swapsBack {
+                source.daemon.send("swap-pane") { [handle = source.pane.handle, store = source.daemon.store] connection in
+                    let target = try await store.daemonTarget(handle)
+                    try await connection.swapPane(target, with: .direction(split == .right ? .right : .down))
+                }
+            }
             input.flushAll() // the page shows in its pane: a field that reported ready may take the keys now
         } failed: { release() }
         if !started { release() }
