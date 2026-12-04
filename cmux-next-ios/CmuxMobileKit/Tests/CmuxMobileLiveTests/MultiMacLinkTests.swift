@@ -568,6 +568,8 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
             Issue.record("expected retry backoff")
             return
         }
+        // The link has been down past the quiet bound, so the banner shows at once.
+        first.linkDownSince = ContinuousClock.now - .seconds(60)
         // Publish the waiting phase synchronously: link observation otherwise
         // runs after this MainActor test yields, which would test the fallback.
         live.phaseChanged(first)
@@ -580,6 +582,40 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         #expect(link.dialGeneration > firstGeneration)
         #expect(second.link.dialGeneration == secondGeneration)
         #expect(live.focusedMacID == "m2")
+    }
+
+    /// A link blip says nothing: no "Reconnecting…" before the shared quiet bound, and no "Connected"
+    /// flash when the link comes back (the Mac shows neither). A drop that outlasts the bound shows
+    /// its banner, and the link's return clears it at once.
+    @Test func aBlipShowsNoBannerAndAReturnFlashesNothing() async throws {
+        let key = "cmuxMobile.live.mac.t-multimac"
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let store = emptyStore()
+        let live = coordinator(store: store, dialer: PerMacDialer())
+        defer { live.stop() }
+        await settle { store.macConnection["m1"] == .connected }
+        let session = try #require(live.sessions["m1"])
+        let link = session.link
+        link.send(.linkDropped(generation: link.dialGeneration, reason: "dropped"))
+        link.send(.dialFailed(generation: link.dialGeneration, reason: "timeout"))
+        live.phaseChanged(session)
+        #expect(!link.phase.isConnected)
+        #expect(live.banner == nil, "a drop inside the quiet bound shows no banner")
+
+        // Down past the bound: the banner says so.
+        session.linkDownSince = ContinuousClock.now - .seconds(60)
+        live.phaseChanged(session)
+        #expect(live.banner?.text == "Reconnecting…")
+        #expect(live.banner?.identity == "m1")
+
+        // Back: the banner goes at once, with no "Connected" in its place.
+        live.retryConnection()
+        await settle { link.phase.isConnected }
+        live.phaseChanged(session)
+        #expect(live.banner == nil)
+        await drain()
+        #expect(live.banner == nil)
     }
 
     @Test(arguments: [false, true])

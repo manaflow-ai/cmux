@@ -509,6 +509,7 @@ cmux-next-ios/AppStoreReview/screenshots/en-US/iphone/**
 cmux-next-ios/AppStoreReview/screenshots/en-US/iphone/06-sign-in.png
 cmux-next-ios/CmuxMobileKit/Frameworks/**
 cmux-next-ios/CmuxMobileKit/Package.swift
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatGalleryFixtures.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileArtifacts/PreviewStorage.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LinkController.swift
@@ -520,6 +521,7 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/BillingDemo.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RecoveryGalleryRoot.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/LiveTests.swift
+cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/**
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/WorkspaceGroupTests.swift
 cmux-next-ios/FlowSuite/flows.json
 cmux-next-ios/NotificationContent/PrivacyInfo.xcprivacy

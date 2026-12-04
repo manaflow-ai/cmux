@@ -397,9 +397,9 @@ import CmuxNextCompat
         for key in tickets.keys { tickets[key]?.connection = connection }
     }
 
-    /// A send ticket the person's own gesture paid for, with no upload holding it.
+    /// A send ticket the person's own gesture paid for, with no upload holding it (`session/prompt` or `cloud.startChat`, cmux#73990).
     private static func isCarriedSend(_ ticket: Ticket) -> Bool {
-        ticket.intent.method == "session/prompt" && ticket.postedUnder == nil && ticket.uploads.isEmpty
+        ["session/prompt", "cloud.startChat"].contains(ticket.intent.method) && ticket.postedUnder == nil && ticket.uploads.isEmpty
     }
 
     // MARK: A send ticket held by its uploads
