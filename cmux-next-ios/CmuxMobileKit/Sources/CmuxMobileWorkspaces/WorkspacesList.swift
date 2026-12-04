@@ -1453,8 +1453,15 @@ struct FrameProbe: UIViewRepresentable {
 }
 
 /// A row's press feedback: the `fillSelected` color behind the whole row
-/// while the finger is down. A scroll or a swipe cancels the press, so it
-/// never stays on behind swipe actions.
+/// while the finger is down, and only then. A scroll or a swipe cancels the
+/// press, so it never stays on behind swipe actions.
+///
+/// On and off with the finger, never faded: SwiftUI animates a button
+/// style's release, so the fill used to fade out over the opening page and
+/// was still on the row as the list came back (Aziz, 2026-12-03: "the
+/// highlighting after-effect from clicking a workspace, which I hate"). No
+/// row is drawn as selected before or after a page opens
+/// (`WorkspaceRowNoHighlightUITests`).
 struct RowPressStyle: ButtonStyle {
     /// The press began (the fill shows): the row's warm ahead (`rowPressBegan`).
     var pressBegan: () -> Void = {}
@@ -1466,6 +1473,8 @@ struct RowPressStyle: ButtonStyle {
                     .opacity(configuration.isPressed ? 1 : 0)
                     .padding(.vertical, -10)
                     .padding(.trailing, -20)
+                    // The release's (and any enclosing) animation never reaches the fill.
+                    .transaction { $0.animation = nil }
             }
             .onChange(of: configuration.isPressed) { _, pressed in
                 if pressed { pressBegan() }
