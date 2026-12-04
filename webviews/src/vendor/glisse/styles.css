@@ -359,7 +359,7 @@
   color: var(--lg-foreground);
   font: inherit;
   font-size: var(--lg-control-font, 14px);
-  cursor: pointer;
+  cursor: default; /* cmux: the arrow, as all of cmux's UI (upstream: pointer) */
   /* A long press keeps pressing, as on iOS, rather than selecting the label. */
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
@@ -629,7 +629,7 @@
   color: var(--lg-muted);
   background: none;
   text-decoration: none;
-  cursor: pointer;
+  cursor: default; /* cmux: the arrow, as all of cmux's UI (upstream: pointer) */
   pointer-events: auto;
   -webkit-touch-callout: none;
   transition: color 200ms ease;
@@ -1042,7 +1042,7 @@
   min-width: 20px;
   height: 20px;
   padding: 0 5px;
-  border-radius: 6px;
+  border-radius: 6px; /* concentric-allow: Glisse's own geometry, vendored as upstream has it; cmux's Settings do not draw this part */
   color: var(--lg-muted);
   background: var(--lg-within);
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, currentColor 30%, transparent);
@@ -1067,7 +1067,7 @@
   border-radius: 50%;
   color: var(--lg-input-clear);
   background: none;
-  cursor: pointer;
+  cursor: default; /* cmux: the arrow, as all of cmux's UI (upstream: pointer) */
 }
 
 .lg-input-clear svg {
@@ -1166,7 +1166,7 @@
   border: 0;
   border-radius: 999px;
   background: none;
-  cursor: pointer;
+  cursor: default; /* cmux: the arrow, as all of cmux's UI (upstream: pointer) */
   touch-action: pan-y;
   -webkit-tap-highlight-color: transparent;
 }
@@ -1321,7 +1321,7 @@
   margin: 0;
   background: transparent;
   outline: none;
-  cursor: pointer;
+  cursor: default; /* cmux: the arrow, as all of cmux's UI (upstream: pointer) */
   appearance: none;
   -webkit-appearance: none;
   touch-action: pan-y;
@@ -1392,7 +1392,7 @@
   z-index: 10;
   box-sizing: border-box;
   width: 200px;
-  border-radius: 20px;
+  border-radius: 20px; /* concentric-allow: Glisse's own geometry, vendored as upstream has it; cmux's Settings do not draw this part */
   color: var(--lg-foreground);
   font-size: 14px;
   transform-origin: calc(100% - 20px) 20px;
@@ -1554,7 +1554,7 @@
   background: transparent;
   font: inherit;
   text-align: left;
-  cursor: pointer;
+  cursor: default; /* cmux: the arrow, as all of cmux's UI (upstream: pointer) */
 }
 
 /* The icons' column: an icon of any width sits in the middle of it, so the
@@ -1697,7 +1697,7 @@
   color: var(--lg-foreground);
   background: transparent;
   opacity: 0.6;
-  cursor: pointer;
+  cursor: default; /* cmux: the arrow, as all of cmux's UI (upstream: pointer) */
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -1724,7 +1724,7 @@
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 20px;
+  border-radius: 20px; /* concentric-allow: Glisse's own geometry, vendored as upstream has it; cmux's Settings do not draw this part */
   overflow: visible;
   color: var(--lg-foreground);
   background: none;
@@ -1799,7 +1799,7 @@
   box-sizing: border-box;
   padding: 6px 12px;
   border-radius: 14px;
-  cursor: pointer;
+  cursor: default; /* cmux: the arrow, as all of cmux's UI (upstream: pointer) */
   user-select: none;
   -webkit-user-select: none;
 }
@@ -2177,7 +2177,7 @@ button.lg-sheet-handle:focus-visible {
   width: min(100% - 32px, var(--lg-dialog-width, 300px));
   max-height: calc(100% - 32px);
   padding: 20px 16px 16px;
-  border-radius: var(--lg-dialog-radius, 26px);
+  border-radius: var(--lg-dialog-radius, 26px); /* concentric-allow: Glisse's own geometry, vendored as upstream has it; cmux's Settings do not draw this part */
   overflow: auto;
   box-shadow:
     inset 0 0 0 0.5px var(--lg-edge),
@@ -2260,7 +2260,7 @@ button.lg-sheet-handle:focus-visible {
   padding: 0;
   --lg-glass: var(--lg-surface);
   --lg-blur: 30px;
-  border-radius: var(--lg-modal-radius, 16px);
+  border-radius: var(--lg-modal-radius, 16px); /* concentric-allow: Glisse's own geometry, vendored as upstream has it; cmux's Settings do not draw this part */
   overflow: hidden;
   font-size: 15px;
   line-height: 1.4;
@@ -3458,7 +3458,7 @@ button.lg-sheet-handle:focus-visible {
   z-index: 60;
   translate: 0 -50%;
   padding: 5px 10px;
-  border-radius: 9px;
+  border-radius: 9px; /* concentric-allow: Glisse's own geometry, vendored as upstream has it; cmux's Settings do not draw this part */
   color: var(--lg-foreground);
   font-size: 12px;
   font-weight: 500;
@@ -3760,7 +3760,7 @@ button.lg-sheet-handle:focus-visible {
   border-radius: inherit;
   background: none;
   color: inherit;
-  cursor: pointer;
+  cursor: default; /* cmux: the arrow, as all of cmux's UI (upstream: pointer) */
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
@@ -3843,7 +3843,7 @@ button.lg-sheet-handle:focus-visible {
   color: inherit;
   font: inherit;
   font-size: var(--lg-control-font, 14px);
-  cursor: pointer;
+  cursor: default; /* cmux: the arrow, as all of cmux's UI (upstream: pointer) */
   appearance: none;
   -webkit-appearance: none;
 }

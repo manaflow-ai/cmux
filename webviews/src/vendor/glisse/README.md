@@ -33,6 +33,10 @@ Keep edits small and list each here, so a later sync from upstream stays easy.
    and `segments.tsx`. In a browser they are the browser's own; in a DOM that has neither (jsdom, where
    the Settings tests render the page) a query never matches and a size never changes, so a control
    mounts at rest instead of throwing and taking its page down.
+7. `styles.css`: `cursor: pointer` is `cursor: default`, the arrow every cmux control shows
+   (scripts/cmux-next/check-default-cursor.py), and the corners of parts cmux does not draw (menu,
+   combobox, dialog, modal, sidebar tooltip, input `kbd`) carry a `concentric-allow` note for
+   scripts/cmux-next/check-concentric-containers.py.
 
 ## Where cmux uses it
 
