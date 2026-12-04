@@ -28,6 +28,22 @@ sys.modules[SPEC.name] = gate
 SPEC.loader.exec_module(gate)
 
 
+SETTINGS_SCREEN = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsScreen.swift"
+
+
+def settings_screen(account_row: str = 'DeleteAccountButton(auth: auth, identifier: "settings.root.deleteAccount")') -> str:
+    """The Settings tab with its top Account section (accountSection), holding Delete Account by default."""
+    return ("struct SettingsScreen: View {\n"
+            "    @ViewBuilder private var accountSection: some View {\n"
+            "        Section {\n"
+            "            NavigationLink(value: SettingsRoute.account) { Text(user.email) }\n"
+            f"            {account_row}\n"
+            "        }\n"
+            "    }\n"
+            "    var signOut: some View { Button(\"Sign out\") {} }\n"
+            "}\n")
+
+
 def write(root: Path, rel: str, text: str) -> None:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -60,6 +76,7 @@ class AppReviewGateTests(unittest.TestCase):
               'let a = "Continue with Apple"; let g = "Continue with Google"; let h = "Continue with GitHub"\n')
         write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsPages.swift",
               'Text("Delete Account").accessibilityIdentifier("settings.deleteAccount")\n')
+        write(self.root, SETTINGS_SCREEN, settings_screen())
         write(self.root, "cmux-next-ios/UITests/AppReviewGateUITests.swift", "func testX() {}\n")
         write(self.root, "cmux-next-ios/AppStoreReview/rejection-history.json",
               json.dumps({"rejections": [{"date": "d", "guideline": "1.5", "summary": "s", "detectors": ["uitest:testX"]}]}))
@@ -134,6 +151,20 @@ class AppReviewGateTests(unittest.TestCase):
     def test_missing_account_deletion_blocks(self) -> None:
         write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsPages.swift", 'Text("Account")\n')
         self.assertIn("account.deletion", self.rules(self.run_lint()))
+
+    def test_delete_account_off_the_settings_tab_blocks(self) -> None:
+        # 5.1.1(v), rejected 2026-12-03: deletion only behind the account row was not found.
+        write(self.root, SETTINGS_SCREEN, settings_screen(account_row=""))
+        self.assertIn("account.deletion-settings-root", self.rules(self.run_lint()))
+
+    def test_delete_account_only_under_sign_out_blocks(self) -> None:
+        # At the bottom of Settings (under Sign out) it needs a scroll; it must sit in the top Account section.
+        write(self.root, SETTINGS_SCREEN, settings_screen(account_row="").replace(
+            'Button(\"Sign out\") {}', 'Button(\"Sign out\") {}; DeleteAccountButton(auth: auth, identifier: "settings.root.deleteAccount")'))
+        self.assertIn("account.deletion-settings-root", self.rules(self.run_lint()))
+
+    def test_delete_account_in_the_account_section_passes(self) -> None:
+        self.assertNotIn("account.deletion-settings-root", self.rules(self.run_lint()))
 
     def test_external_purchase_link_blocks(self) -> None:
         write(self.root, "cmux-next-ios/App/Buy.swift", 'let u = URL(string: "https://checkout.stripe.com/x")\n')
