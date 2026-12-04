@@ -11519,7 +11519,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     offloads,
     offloadReasons,
     moveTargets,
-    moveChatToMachine,
     refreshTabState,
     canMove,
     newTabProjects,

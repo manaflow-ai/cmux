@@ -387,7 +387,6 @@ export type PaneComposerDeps = {
   offloads: ("move" | "bringBack")[];
   offloadReasons: Readonly<Partial<Record<OffloadKind, string>>>;
   moveTargets: readonly HeaderMoveTarget[];
-  moveChatToMachine: (machine: string, session: string | undefined) => void;
   refreshTabState: () => undefined;
   canMove: boolean;
   newTabProjects: Project[];
@@ -627,7 +626,6 @@ export function drawPaneComposer({
   offloads,
   offloadReasons,
   moveTargets,
-  moveChatToMachine,
   refreshTabState,
   canMove,
   newTabProjects,
@@ -1739,8 +1737,6 @@ export function drawPaneComposer({
                   offloads,
                   offloadReasons,
                   moveTargets,
-                  onMoveTo: (id: string) => moveChatToMachine(id, snapshot.sessionId),
-                  onMachineNotice: notices.transient,
                 })}
             // The list opened: machine status and the chat's moves are read again.
             onRefreshMachines={() => {

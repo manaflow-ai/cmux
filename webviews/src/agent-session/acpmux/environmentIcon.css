@@ -1,0 +1,20 @@
+/* The device glyphs (ui/deviceGlyphPaths.ts, MacBookGlyph.tsx) share one 20 x 16 view box (#43422). Fitted
+   into the 14 px square EnvironmentIcon is drawn at, the MacBook's ink came out 11.5 x 6.5 px, about half the cap
+   height of the name beside it, wherever no surface had its own size rule: the started chat's machine chip, its
+   menu, the place chip (Leo, 2026-12-04: "why's our laptop icon so dinky man... what happened..."). Every device
+   glyph draws at its view box's 5:4, scaled with the ghost icon size, so its ink is New Tab's (16.5 x 9.5 px at
+   14 px, newtab/screen.css), and it is centered on the 14 px slot (negative margins), so no menu's icon column
+   moves. A chip that sets the glyph before its name gives it its own width (below). */
+.acpmux-icon.acpmux-device-icon {
+  --acpmux-device-glyph-w: calc(var(--ui-ghost-icon-size, 14px) * 10 / 7);
+  --acpmux-device-glyph-h: calc(var(--ui-ghost-icon-size, 14px) * 8 / 7);
+  width: var(--acpmux-device-glyph-w);
+  height: var(--acpmux-device-glyph-h);
+  margin-block: calc((var(--ui-ghost-icon-size, 14px) - var(--acpmux-device-glyph-h)) / 2);
+  margin-inline: calc((var(--ui-ghost-icon-size, 14px) - var(--acpmux-device-glyph-w)) / 2);
+}
+/* Before a name in a chip or a menu's head, the glyph takes its own width, so its ink keeps the chip's gap. */
+:is(.acpmux-machine-chip-icon, .acpmux-place-chip-icon, .acpmux-machine-menu-head, .acpmux-location-button, .acpmux-location-readonly)
+  > .acpmux-icon.acpmux-device-icon {
+  margin-inline: 0;
+}
