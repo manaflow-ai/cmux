@@ -49,9 +49,12 @@ import UIKit
         var changes = 0
         /// The worst sample: where and when it was, and whether its cell was new that frame.
         var worst = ""
+        /// Samples of a row drawn off screen where it should also be off screen (a cell UIKit keeps
+        /// while it animates away): nothing the person sees, so not drift.
+        var offScreen = 0
         var description: String {
-            String(format: "frames=%ld samples=%ld maxDrift=%.2f meanDrift=%.3f stale=%ld changes=%ld",
-                   frames, samples, Double(maxDrift), samples == 0 ? 0 : Double(driftSum) / Double(samples), staleFrames, changes)
+            String(format: "frames=%ld samples=%ld maxDrift=%.2f meanDrift=%.3f stale=%ld changes=%ld offScreen=%ld",
+                   frames, samples, Double(maxDrift), samples == 0 ? 0 : Double(driftSum) / Double(samples), staleFrames, changes, offScreen)
                 + (worst.isEmpty ? "" : " worst=[\(worst)]")
         }
     }
@@ -191,6 +194,13 @@ import UIKit
                     let cell = host.list.drawnCell(of: WorkspacesListModel.rowID(id)).map(ObjectIdentifier.init)
                     defer { cells[id] = cell }
                     guard let first = start[id], let drawn = Self.top(host, id) else { continue }
+                    let height = host.list.drawnCell(of: WorkspacesListModel.rowID(id))?.bounds.height ?? 0
+                    func onScreen(_ y: CGFloat) -> Bool { y + height > 0 && y < host.view.bounds.height }
+                    // A row on screen, or one that should be: drawn anywhere else, nobody sees it.
+                    guard onScreen(drawn) || onScreen(first - scrolled) else {
+                        measure.offScreen += 1
+                        continue
+                    }
                     let drift = abs(drawn - (first - scrolled))
                     if drift > measure.maxDrift {
                         measure.worst = String(format: "tick=%ld frame=%ld id=%@ drawn=%.1f want=%.1f newCell=%ld moving=%ld rowsDelta=%ld offset=%.1f",
@@ -208,6 +218,8 @@ import UIKit
         pump(0.5)
         for id in tracked {
             guard let first = start[id], let drawn = Self.top(host, id) else { continue }
+            let height = host.list.drawnCell(of: WorkspacesListModel.rowID(id))?.bounds.height ?? 0
+            guard drawn + height > 0 && drawn < host.view.bounds.height else { continue }
             measure.maxDrift = max(measure.maxDrift, abs(drawn - (first - scrolled)))
         }
         return (measure, host.list)
