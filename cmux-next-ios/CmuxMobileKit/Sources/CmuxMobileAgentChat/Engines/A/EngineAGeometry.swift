@@ -59,25 +59,35 @@ final class EngineAGeometry {
     var rowCount: Int { location.count }
     var isEmpty: Bool { sections.isEmpty }
 
-    /// Replaces the sections, in order. A section whose rows are equal keeps its version (the layout
-    /// reuses what it built for it), wherever it moved to. Returns whether anything changed.
+    /// One section as the list passes it: its rows, or nil to keep the rows it has (an unchanged
+    /// turn: no rows are built, copied or compared for it).
+    struct Entry {
+        var id: String
+        var rows: [Row]?
+    }
+
+    /// Replaces the sections, in order. A section passed with nil rows, or with rows equal to its own,
+    /// keeps its version (the layout reuses what it built for it), wherever it moved to. Returns
+    /// whether anything changed.
     @discardableResult
-    func set(_ new: [(id: String, rows: [Row])]) -> Bool {
+    func set(_ new: [Entry]) -> Bool {
         var next: [Section] = []
         next.reserveCapacity(new.count)
         var changed = false
         var firstMoved: Int?
         var seen = Set<String>()
-        for entry in new where !entry.rows.isEmpty && seen.insert(entry.id).inserted {
+        seen.reserveCapacity(new.count)
+        for entry in new where seen.insert(entry.id).inserted {
             let index = next.count
             if let oldIndex = sectionIndex[entry.id], oldIndex < sections.count {
                 var section = sections[oldIndex]
-                if section.rows != entry.rows {
-                    let oldIDs = Set(section.rows.map(\.id))
-                    let newIDs = Set(entry.rows.map(\.id))
-                    for id in oldIDs.subtracting(newIDs) where location[id]?.section == entry.id { location[id] = nil }
-                    for (item, row) in entry.rows.enumerated() { location[row.id] = (entry.id, item) }
-                    section.rows = entry.rows
+                if let rows = entry.rows, section.rows != rows {
+                    let newIDs = Set(rows.map(\.id))
+                    for row in section.rows where !newIDs.contains(row.id) && location[row.id]?.section == entry.id {
+                        location[row.id] = nil
+                    }
+                    for (item, row) in rows.enumerated() { location[row.id] = (entry.id, item) }
+                    section.rows = rows
                     heightDirty.insert(entry.id)
                     changed = true
                     firstMoved = min(firstMoved ?? index, index)
@@ -86,26 +96,25 @@ final class EngineAGeometry {
                     firstMoved = min(firstMoved ?? index, index)
                     changed = true
                 }
-                next.append(section)
+                if !section.rows.isEmpty { next.append(section) }
                 continue
             }
+            guard let rows = entry.rows, !rows.isEmpty else { continue }
             versionCounter += 1
-            for (item, row) in entry.rows.enumerated() { location[row.id] = (entry.id, item) }
-            next.append(Section(id: entry.id, rows: entry.rows, version: versionCounter))
+            for (item, row) in rows.enumerated() { location[row.id] = (entry.id, item) }
+            next.append(Section(id: entry.id, rows: rows, version: versionCounter))
             heightDirty.insert(entry.id)
             firstMoved = min(firstMoved ?? index, index)
             changed = true
         }
         // Sections that left: their rows go.
-        if next.count != sections.count || changed {
-            for old in sections where !seen.contains(old.id) {
-                for row in old.rows where location[row.id]?.section == old.id { location[row.id] = nil }
-                heightDirty.remove(old.id)
-                changed = true
-            }
+        for old in sections where !seen.contains(old.id) {
+            for row in old.rows where location[row.id]?.section == old.id { location[row.id] = nil }
+            heightDirty.remove(old.id)
+            changed = true
         }
-        if next.count != sections.count { firstMoved = min(firstMoved ?? 0, max(0, min(next.count, sections.count) - 1)) }
         guard changed || next.count != sections.count else { return false }
+        if next.count != sections.count { firstMoved = min(firstMoved ?? 0, max(0, min(next.count, sections.count) - 1)) }
         // The last section carries the trailing gap: a new last section changes the one before it too.
         let oldLast = sections.last?.id
         sections = next
@@ -115,6 +124,12 @@ final class EngineAGeometry {
         if let firstMoved { topsFrom = min(topsFrom ?? firstMoved, firstMoved) }
         if let index = sections.indices.last { topsFrom = min(topsFrom ?? index, index) }
         return true
+    }
+
+    /// `set` with every section's rows given (tests).
+    @discardableResult
+    func set(_ new: [(id: String, rows: [Row])]) -> Bool {
+        set(new.map { Entry(id: $0.id, rows: $0.rows) })
     }
 
     /// Sets one row's height. Whether its frame changed.
@@ -143,14 +158,9 @@ final class EngineAGeometry {
             var height: CGFloat = 0
             for row in sections[index].rows { height += row.gap + row.height }
             if index == last { height += trailingGap }
-            if abs(sections[index].height - height) > 0.01 || sections[index].version == 0 {
-                versionCounter += 1
-                sections[index].version = versionCounter
-            } else {
-                // Same total, but a row inside moved (one grew, another shrank): frames changed.
-                versionCounter += 1
-                sections[index].version = versionCounter
-            }
+            // A new version even for the same total: a row inside may have grown while another shrank.
+            versionCounter += 1
+            sections[index].version = versionCounter
             sections[index].height = height
             topsFrom = min(topsFrom ?? index, index)
         }
@@ -199,6 +209,12 @@ final class EngineAGeometry {
 
     func height(of id: String) -> CGFloat? { row(id)?.height }
 
+    /// The section `id` as laid out now (its top and height resolved).
+    func section(_ id: String) -> Section? {
+        resolve()
+        return sectionIndex[id].map { sections[$0] }
+    }
+
     private func firstSection(endingAfter y: CGFloat) -> Int {
         var low = 0, high = sections.count - 1
         while low < high {
@@ -221,6 +237,19 @@ final class EngineAGeometry {
             }
         }
         return nil
+    }
+
+    /// The row that holds the reader's place in a viewport from content y `top` to `bottom`: the first
+    /// row whose top is inside it (a row that changes height above it, or comes in above it, moves
+    /// nothing the reader sees once the offset moves by the change), or, when one row covers the whole
+    /// viewport, that row (its own growth below the screen moves nothing either).
+    func anchor(top: CGFloat, bottom: CGFloat) -> (id: String, top: CGFloat)? {
+        resolve()
+        guard let containing = firstRow(below: top) else { return nil }
+        if containing.top >= top - 0.5 { return containing }
+        guard let next = firstRow(below: containing.top + max(height(of: containing.id) ?? 0, 0) + 0.25),
+              next.id != containing.id, next.top <= bottom else { return containing }
+        return next
     }
 
     /// Rows whose frames meet content y `minY...maxY`, top first.
