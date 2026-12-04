@@ -123,9 +123,9 @@
     {
       "id": "terminal-composer-bar",
       "title": "The composer's keys (Paste included) are visible and keep their glass",
-      "source": ["regression:8"],
+      "source": ["regression:8", "regression:30"],
       "kit": [],
-      "ui": [],
+      "ui": ["TerminalPasteKeyUITests"],
       "build_for_testing": true,
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
