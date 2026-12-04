@@ -128,6 +128,7 @@ public struct SidebarMapping {
                                 newTabPages: Set<String> = [], isNewTabPage: ((WorkspaceModel, TabModel) -> Bool)? = nil, newTabTitle: String = "",
                                 pageFace: @escaping (WorkspaceModel, TabModel, TabModel?) -> PageFace? = { _, _, _ in nil },
                                 tabTitle: ((WorkspaceModel, TabModel) -> String)? = nil, notificationText: @escaping (TabModel) -> String? = { _ in nil },
+                                frontedTab: @escaping (TabModel) -> TabModel? = { _ in nil },
                                 iconAsset: @escaping (String) -> SidebarFavicon? = { _ in nil },
                                 groupIconAsset: ((String) -> SidebarFavicon?)? = nil,
                                 rowSource: RowSource? = nil,
@@ -140,7 +141,7 @@ public struct SidebarMapping {
         let batch = FaceRowBatch(mapping: self, options: FaceOptions(
             machine: machine.id, showsUnread: showsUnread, selectedTab: selectedTab, focusedPane: focusedPane,
             newTabTitle: newTabTitle, pageFace: pageFace,
-            tabTitle: tabTitle, notificationText: notificationText, iconAsset: iconAsset, harnessIcons: harnessIcons,
+            tabTitle: tabTitle, notificationText: notificationText, frontedTab: frontedTab, iconAsset: iconAsset, harnessIcons: harnessIcons,
             homeShellTitle: Self.homeNamesAccount(machine.kind) ? terminalTitle : nil, faces: faces))
         // The home workspace (`kind` "home") and a window's own Home (cmux#27880) are what
         // the Home item in the top section shows; neither is also a workspace row (nxdog28)
@@ -210,11 +211,12 @@ public struct SidebarMapping {
                     focusedPane: @escaping (WorkspaceModel) -> String? = { _ in nil }, newTabPages: Set<String> = [],
                     newTabTitle: String = "", pageFace: @escaping (WorkspaceModel, TabModel, TabModel?) -> PageFace? = { _, _, _ in nil },
                     tabTitle: ((WorkspaceModel, TabModel) -> String)? = nil, notificationText: @escaping (TabModel) -> String? = { _ in nil },
+                    frontedTab: @escaping (TabModel) -> TabModel? = { _ in nil },
                     iconAsset: @escaping (String) -> SidebarFavicon? = { _ in nil },
                     harnessIcons: HarnessIconLookup = .none, homeShellTitle: String? = nil, foldersLabel: Bool = false) -> SidebarWorkspace {
         let options = FaceOptions(machine: machine, showsUnread: showsUnread, selectedTab: selectedTab, focusedPane: focusedPane,
                                   newTabTitle: newTabTitle,
-                                  pageFace: pageFace, tabTitle: tabTitle, notificationText: notificationText, iconAsset: iconAsset,
+                                  pageFace: pageFace, tabTitle: tabTitle, notificationText: notificationText, frontedTab: frontedTab, iconAsset: iconAsset,
                                   harnessIcons: { harnessIcons }, homeShellTitle: homeShellTitle, foldersLabel: foldersLabel)
         let request = FaceRowRequest(workspace: workspace, status: status, muted: muted, newTabPages: newTabPages)
         return faceRows([request], options: options)?.first ?? Self.unmapped(workspace, machine: machine)

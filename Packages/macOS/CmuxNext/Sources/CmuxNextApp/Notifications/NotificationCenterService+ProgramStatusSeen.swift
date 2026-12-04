@@ -36,9 +36,9 @@ extension NotificationCenterService {
     func clearTabMarks(entering viewed: [TabModel], held: Set<String> = []) {
         let entered = Set(TabUnreadMark.entered(viewed.map(\.id), previous: viewedTabIDs.union(held)))
         viewedTabIDs = Set(viewed.map(\.id)).union(held)
-        for tab in viewed where tab.markedUnread && entered.contains(tab.id) {
-            guard let daemon = owner(of: tab) else { continue }
-            try? TabUnreadMark.set(false, tab: tab, daemon: daemon)
+        for tab in viewed where entered.contains(tab.id) {
+            if tab.markedUnread, let daemon = owner(of: tab) { try? TabUnreadMark.set(false, tab: tab, daemon: daemon) }
+            if let fronted = frontedCloudTab(of: tab), fronted.tab.markedUnread { try? TabUnreadMark.set(false, tab: fronted.tab, daemon: fronted.daemon) }
         }
     }
 
@@ -46,8 +46,11 @@ extension NotificationCenterService {
     /// when a window's settled focus changes), their OSC 7501 records and
     /// whether they hold an unread notification.
     func viewedFacts(_ store: DaemonStore) -> ViewedTabsFacts {
-        ViewedTabsFacts(revision: viewedRevision,
-                        tabs: viewedTabs(store).map { ViewedProgramStatus(tab: $0.id, records: $0.programStatus, unread: $0.hasUnread, attention: $0.attention.map { "\($0.atMs) \($0.requestID ?? "")" }) })
+        ViewedTabsFacts(revision: viewedRevision, tabs: viewedTabs(store).map { tab in
+            let fronted = frontedCloudTab(of: tab)?.tab
+            return ViewedProgramStatus(tab: tab.id, records: tab.programStatus, unread: tab.hasUnread || (fronted?.hasUnread == true),
+                                       attention: (fronted?.attention ?? tab.attention).map { "\($0.atMs) \($0.requestID ?? "")" })
+        })
     }
 
     /// The tabs shown in a key window while cmux is active: each window's

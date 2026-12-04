@@ -12,11 +12,19 @@ import CmuxNextDesign
 extension NotificationCenterService {
     /// Moves a notified workspace first in its group, else first among the
     /// loose rows, as Move Workspace to Top does (`finishedTurn`: an agent's, cmux#31513). A pinned workspace, a muted
-    /// one and one a window shows stay where they are.
-    func moveToTop(_ workspace: WorkspaceModel, finishedTurn: Bool) {
-        guard let services, DesignSettings.shared.attention.movesToTop(finishedTurn: finishedTurn), !workspace.pinned,
-              !notificationKeys(of: workspace).muted,
-              !services.windows.controllers.contains(where: { $0.state.workspaceID == workspace.id }),
+    /// one and one a window actively shows (without a covering top page) stay where they are.
+    func moveToTop(_ workspace: WorkspaceModel, finishedTurn: Bool, daemon: DaemonService? = nil) {
+        guard let services, DesignSettings.shared.attention.movesToTop(finishedTurn: finishedTurn),
+              !notificationKeys(of: workspace, machine: daemon?.machineID).muted,
+              !services.windows.controllers.contains(where: { $0.shownTopPage == nil && $0.state.workspaceID == workspace.id }) else { return }
+        if services.sidebarDoc.isActive {
+            let ownerDaemon = daemon ?? services.machines.daemon(holding: workspace)
+            if services.sidebarDoc.docMachines.moveToTop(workspace: workspace, session: ownerDaemon?.store.registryID) {
+                note("moved \(workspace.id) to the top")
+            }
+            return
+        }
+        guard !workspace.pinned,
               let owner = services.windows.registry.value.owner(of: workspace.id),
               let controller = services.windows.controller(for: owner) else { return }
         if WorkspaceVerbHandlers.place(workspace, .top(anchor: workspace.id), in: controller.sidebar, services: services) {

@@ -87,6 +87,86 @@ public struct SidebarDocMachines {
         return true
     }
 
+    /// Moves `workspace` to index 0 of its sidebar document container (its group, or its machine section when loose)
+    /// for an automatic notification move: never pushes onto user Undo, never shows refusal toasts, unarchives an
+    /// archived workspace (and any archived ancestor group) before moving so `archived_side` cannot clamp it to the
+    /// bottom, and refreshes `store.shown` synchronously so back-to-back notifications stack in exact arrival order.
+    /// Works across spaces and windows without depending on one window's filtered `SidebarModel.sections`.
+    @discardableResult
+    public func moveToTop(workspace: WorkspaceModel, session: String?) -> Bool {
+        guard let store = document(), store.isActive, let shown = store.shown,
+              let ref = SidebarDocSections.ref(of: workspace, session: session) else { return false }
+        let adoptRef: [String: String] = [
+            "session_id": ref.sessionID,
+            "workspace_id": ref.workspaceID,
+            "workspace_key": workspace.key?.rawValue ?? workspace.id,
+        ]
+        let defaultSection = shown.machineSections[ref.sessionID] ?? (SidebarDocStore.machineSectionPrefix + ref.sessionID)
+        let records = store.shownRecords
+        let itemID = shown.items[ref]
+        if let itemID {
+            // Pinned workspaces, pinned-in-group members, and workspaces placed as top/custom band tiles stay put.
+            if shown.pinnedInGroup.contains(itemID) || records.isPinned(item: itemID)
+                || shown.layout.sections.contains(where: { $0.items.contains { $0.id.rawValue == itemID } }) {
+                return false
+            }
+        } else if workspace.pinned {
+            return false
+        }
+
+        let targetItem: String
+        let target: SidebarDocTarget
+        let needsAdopt: Bool
+        let needsUnarchive: Bool
+        if let itemID {
+            targetItem = itemID
+            needsAdopt = store.records.items[itemID] == nil
+            needsUnarchive = shown.archived.contains(itemID) || records.isArchived(item: itemID)
+            let machineNodes = shown.machines[ref.sessionID] ?? []
+            if let group = Self.groupContaining(itemID, in: shown.bandGroups)
+                ?? Self.groupContaining(itemID, in: machineNodes) {
+                let firstUnpinned = group.memberItems.first { !shown.pinnedInGroup.contains($0) }
+                if !needsUnarchive, firstUnpinned == itemID { return false }
+                let section = group.section.isEmpty ? (records.items[itemID]?.section ?? defaultSection) : group.section
+                target = SidebarDocTarget(section: section, parent: group.id, index: 0)
+            } else {
+                if !needsUnarchive, case let .workspace(_, firstItem)? = machineNodes.first, firstItem == itemID {
+                    return false
+                }
+                let section = shown.machineSections[ref.sessionID] ?? records.items[itemID]?.section ?? defaultSection
+                target = SidebarDocTarget(section: section, parent: records.items[itemID]?.parent, index: 0)
+            }
+        } else {
+            targetItem = SidebarDocStore.adoptedID(ref)
+            needsAdopt = true
+            needsUnarchive = false
+            target = SidebarDocTarget(section: defaultSection, index: 0)
+        }
+
+        var ops: [[String: Any]] = []
+        if needsAdopt { ops.append(["op": "adopt", "refs": [adoptRef]]) }
+        if needsUnarchive { ops.append(["op": "unarchive", "items": [targetItem]]) }
+        ops.append(["op": "move", "items": [targetItem], "to": target.jsonObject])
+        let beforeVersion = store.version
+        store.automatically {
+            store.send(ops: ops, title: SidebarDocStore.moveTitle, undoable: false)
+        }
+        guard store.version != beforeVersion else { return false }
+        store.reshow(live: liveRefs())
+        return true
+    }
+
+    private static func groupContaining(_ itemID: String, in groups: [SidebarDocProjection.Group]) -> SidebarDocProjection.Group? {
+        groups.first { $0.memberItems.contains(itemID) }
+    }
+
+    private static func groupContaining(_ itemID: String, in nodes: [SidebarDocProjection.Node]) -> SidebarDocProjection.Group? {
+        nodes.lazy.compactMap { node -> SidebarDocProjection.Group? in
+            guard case let .group(group) = node, group.memberItems.contains(itemID) else { return nil }
+            return group
+        }.first
+    }
+
     /// Keeps `store` current: it refreshes when the home daemon connects or starts serving the document, and it shows
     /// the live workspaces (`connectedRemotes`: the sessions of the connected remote machines) after each document or
     /// live-set change; `shown` gets the band layout it shows.

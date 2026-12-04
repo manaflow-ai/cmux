@@ -1,6 +1,7 @@
 import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextAppCore
+import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextCloud
 import CmuxNextCloudUI
@@ -114,6 +115,17 @@ extension CloudFrontedChats {
         guard !tabs.frontedChats.isEmpty, let machine = tabs.daemonListing(tab)?.machineID,
               let front = tabs.frontedChats.front(of: AgentTabKey(machine: machine, key: tab.id)) else { return nil }
         return services.machines.machineName(front.machine) ?? "Cloud Chat"
+    }
+
+    static func showsUnreadDot(_ workspace: WorkspaceModel, services: AppServices) -> Bool {
+        CloudFrontedNotificationRouter.showsUnreadDot(workspace, localMachineID: services.machines.local.machineID,
+                                                      fronts: services.agentTabs.frontedChats) { services.machines.daemon(machine: $0)?.store }
+    }
+
+    static func frontedTabs(in workspace: WorkspaceModel, services: AppServices) -> [(tab: TabModel, daemon: DaemonService)] {
+        CloudFrontedNotificationRouter.frontedTabs(in: workspace, localMachineID: services.machines.local.machineID,
+                                                   fronts: services.agentTabs.frontedChats) { services.machines.daemon(machine: $0)?.store }
+            .map { ($0, services.machines.daemon(forTab: $0)) }
     }
 }
 
