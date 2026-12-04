@@ -146,6 +146,32 @@ import Testing
         #expect(connection.pendingCommandKindsForTesting.isEmpty)
     }
 
+    @Test func aLayoutWhoseRectsQueriesFailedIsFetchedWhenAnnouncedAgain() {
+        let host = FakeTmuxHost(windows: 3)
+        let (connection, writer, pipe) = host.attachedConnection()
+        defer { writer.close(); try? pipe.fileHandleForReading.close() }
+        host.publishInitialTopology(connection)
+        let window = host.windowIds[1]
+
+        // Both rects queries for the new layout fail, so the window keeps the layout it
+        // had. That layout did not come from the new announcement.
+        host.windowsAnsweringRectsWithErrors = [window]
+        host.resize(windowIds: [window], columns: 90, rows: 30)
+        host.deliverAll(to: connection)
+        #expect(connection.windowsByID[window]?.width == 80)
+        #expect(connection.hasPendingLayout(windowId: window) == false)
+
+        // tmux announces the same layout again after the next size claim. It is still
+        // unverified, so it needs a fetch.
+        host.windowsAnsweringRectsWithErrors = []
+        host.resetCounts()
+        host.resize(windowIds: [], columns: 90, rows: 30)
+        host.deliverAll(to: connection)
+
+        #expect(host.perWindowQueries == 1, "per-window rects queries: \(host.perWindowQueries)")
+        #expect(connection.windowsByID[window]?.width == 90)
+    }
+
     @Test func attachingToHundredsOfWindowsReadsTheirRectsInOneQuery() {
         let host = FakeTmuxHost(windows: 500)
         let (connection, writer, pipe) = host.attachedConnection()
@@ -176,6 +202,7 @@ private final class FakeTmuxHost {
     /// announcements over many reads.
     let linesPerRead = 15
     var windowsMissingFromSessionReplies: Set<Int> = []
+    var windowsAnsweringRectsWithErrors: Set<Int> = []
     private(set) var perWindowQueries = 0
     private(set) var sessionQueries = 0
 
@@ -241,12 +268,18 @@ private final class FakeTmuxHost {
         guard kinds.count > answeredUnread else { return }
         for kind in kinds[answeredUnread...] {
             var lines: [String] = []
+            var isError = false
             switch kind {
             case .listWindows:
                 lines = windowIds.map { "@\($0) \(layout($0)) \(layout($0)) [] w\($0)" }
             case let .paneRects(windowId, _):
                 perWindowQueries += 1
-                if sizes[windowId] != nil { lines = [paneLine(windowId)] }
+                if windowsAnsweringRectsWithErrors.contains(windowId) {
+                    isError = true
+                    lines = ["can't find pane"]
+                } else if sizes[windowId] != nil {
+                    lines = [paneLine(windowId)]
+                }
             default:
                 // A session query is matched by name so this file builds before the
                 // command kind exists.
@@ -260,7 +293,7 @@ private final class FakeTmuxHost {
             commandNumber += 1
             output.append("%begin 1796000000 \(commandNumber) 1")
             output.append(contentsOf: lines)
-            output.append("%end 1796000000 \(commandNumber) 1")
+            output.append("%\(isError ? "error" : "end") 1796000000 \(commandNumber) 1")
             answeredUnread += 1
         }
     }
@@ -274,7 +307,7 @@ private final class FakeTmuxHost {
             let count = min(linesPerRead, output.count)
             let chunk = Array(output.prefix(count))
             output.removeFirst(count)
-            answeredUnread -= chunk.filter { $0.hasPrefix("%end ") }.count
+            answeredUnread -= chunk.filter { $0.hasPrefix("%end ") || $0.hasPrefix("%error ") }.count
             connection.ingest(Data((chunk.joined(separator: "\n") + "\n").utf8))
         }
     }
