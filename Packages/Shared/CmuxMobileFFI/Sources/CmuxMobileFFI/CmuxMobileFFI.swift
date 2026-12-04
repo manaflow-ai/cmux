@@ -872,6 +872,7 @@ open func view() -> OwnershipMirrorView  {
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeOwnershipMirror: FfiConverter {
+    public init() {}
     typealias FfiType = UInt64
     typealias SwiftType = OwnershipMirror
 
@@ -1072,6 +1073,7 @@ private func uniffiCallbackInitOwnershipMirrorListener() {
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeOwnershipMirrorListener: FfiConverter {
+    public init() {}
     fileprivate static let handleMap = UniffiHandleMap<OwnershipMirrorListener>()
 
     typealias FfiType = UInt64
@@ -1372,6 +1374,7 @@ open func updateIdentity(identity: TerminalSizingParticipant) -> Bool  {
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeTerminalSizingEngine: FfiConverter {
+    public init() {}
     typealias FfiType = UInt64
     typealias SwiftType = TerminalSizingEngine
 
@@ -1562,6 +1565,7 @@ private func uniffiCallbackInitTerminalSizingListener() {
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeTerminalSizingListener: FfiConverter {
+    public init() {}
     fileprivate static let handleMap = UniffiHandleMap<TerminalSizingListener>()
 
     typealias FfiType = UInt64
@@ -1653,6 +1657,7 @@ extension OwnershipIntent: Sendable {}
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeOwnershipIntent: FfiConverterRustBuffer {
+    public init() {}
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OwnershipIntent {
         return
             try OwnershipIntent(
@@ -1714,6 +1719,7 @@ extension OwnershipIssued: Sendable {}
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeOwnershipIssued: FfiConverterRustBuffer {
+    public init() {}
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OwnershipIssued {
         return
             try OwnershipIssued(
@@ -1847,6 +1853,7 @@ extension OwnershipMirrorView: Sendable {}
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeOwnershipMirrorView: FfiConverterRustBuffer {
+    public init() {}
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OwnershipMirrorView {
         return
             try OwnershipMirrorView(
@@ -1948,6 +1955,7 @@ extension OwnershipResume: Sendable {}
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeOwnershipResume: FfiConverterRustBuffer {
+    public init() {}
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OwnershipResume {
         return
             try OwnershipResume(
@@ -2023,6 +2031,7 @@ extension OwnershipRowChange: Sendable {}
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeOwnershipRowChange: FfiConverterRustBuffer {
+    public init() {}
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OwnershipRowChange {
         return
             try OwnershipRowChange(
@@ -2112,6 +2121,7 @@ extension OwnershipStep: Sendable {}
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeOwnershipStep: FfiConverterRustBuffer {
+    public init() {}
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OwnershipStep {
         return
             try OwnershipStep(
@@ -2173,6 +2183,7 @@ extension TerminalGridSize: Sendable {}
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeTerminalGridSize: FfiConverterRustBuffer {
+    public init() {}
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalGridSize {
         return
             try TerminalGridSize(
@@ -2244,6 +2255,7 @@ extension TerminalSizingParticipant: Sendable {}
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeTerminalSizingParticipant: FfiConverterRustBuffer {
+    public init() {}
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalSizingParticipant {
         return
             try TerminalSizingParticipant(
@@ -2317,6 +2329,7 @@ extension TerminalSizingParticipantState: Sendable {}
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeTerminalSizingParticipantState: FfiConverterRustBuffer {
+    public init() {}
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalSizingParticipantState {
         return
             try TerminalSizingParticipantState(
@@ -2379,6 +2392,7 @@ extension TerminalSizingPolicy: Sendable {}
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeTerminalSizingPolicy: FfiConverterRustBuffer {
+    public init() {}
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalSizingPolicy {
         return
             try TerminalSizingPolicy(
@@ -2448,6 +2462,7 @@ extension TerminalSizingState: Sendable {}
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeTerminalSizingState: FfiConverterRustBuffer {
+    public init() {}
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalSizingState {
         return
             try TerminalSizingState(
@@ -2525,6 +2540,7 @@ extension FeedPushJsonError: Sendable {}
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeFeedPushJsonError: FfiConverterRustBuffer {
+    public init() {}
     typealias SwiftType = FeedPushJsonError
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeedPushJsonError {
@@ -2619,6 +2635,7 @@ extension InstallAuthJsonError: Sendable {}
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeInstallAuthJsonError: FfiConverterRustBuffer {
+    public init() {}
     typealias SwiftType = InstallAuthJsonError
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> InstallAuthJsonError {
@@ -2711,6 +2728,7 @@ extension OwnershipMirrorError: Sendable {}
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeOwnershipMirrorError: FfiConverterRustBuffer {
+    public init() {}
     typealias SwiftType = OwnershipMirrorError
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OwnershipMirrorError {
@@ -2802,6 +2820,7 @@ extension ScreenJsonError: Sendable {}
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeScreenJsonError: FfiConverterRustBuffer {
+    public init() {}
     typealias SwiftType = ScreenJsonError
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ScreenJsonError {
@@ -2889,6 +2908,7 @@ extension TerminalDeviceKind: Sendable {}
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeTerminalDeviceKind: FfiConverterRustBuffer {
+    public init() {}
     typealias SwiftType = TerminalDeviceKind
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalDeviceKind {
@@ -2998,6 +3018,7 @@ extension TerminalSizingMode: Sendable {}
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeTerminalSizingMode: FfiConverterRustBuffer {
+    public init() {}
     typealias SwiftType = TerminalSizingMode
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalSizingMode {
@@ -3091,6 +3112,7 @@ extension TerminalSizingReason: Sendable {}
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeTerminalSizingReason: FfiConverterRustBuffer {
+    public init() {}
     typealias SwiftType = TerminalSizingReason
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalSizingReason {
@@ -3196,6 +3218,7 @@ extension TerminalSizingWireError: Sendable {}
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeTerminalSizingWireError: FfiConverterRustBuffer {
+    public init() {}
     typealias SwiftType = TerminalSizingWireError
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalSizingWireError {
