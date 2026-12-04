@@ -234,14 +234,12 @@ struct TabsToolbar: View {
             if showsStrip, let strip {
                 // Its chips fade out at both ends before Back and Tabs.
                 // Between Back and Tabs, as Conductor's: a chip is gone by the side buttons' edge.
-                let m = theme.metrics
-                let frame = CGRect(x: layout.back.maxX + m.gap / 2, y: layout.capsule.minY,
-                                   width: layout.right.minX - layout.back.maxX - m.gap, height: layout.capsule.height)
+                let frame = layout.stripFrame(metrics: theme.metrics)
                 PagedTabStrip(entries: strip.entries, activeID: strip.activeID, restToken: strip.restToken, frame: frame, screenWidth: size.width,
                               onMove: strip.onMove, onRelease: strip.onRelease, onActiveTap: {
                                   if features.contains(.addressEditing) { onBeginEditing() } else if features.contains(.pageMenu) { onMenu() }
                               }, newTabIsPage: strip.newTabIsPage, newTabMenu: strip.newTabMenu,
-                              onNewTabPick: strip.onNewTabPick, onNewTabMenuDismiss: strip.onNewTabMenuDismiss)
+                              onNewTabPick: strip.onNewTabPick, onNewTabMenuDismiss: strip.onNewTabMenuDismiss, quick: strip.quick)
                     .opacity(chrome.menuOpen ? 0.3 : 1)
                     .position(x: frame.midX, y: frame.midY)
             }
@@ -847,6 +845,16 @@ struct ToolbarStrip {
     var restToken: Int
     var onMove: (CGFloat) -> Void
     var onRelease: (Int) -> Void
+    /// The quick slide (`TabsKitQuickSlide`); nil: off.
+    var quick: QuickSlideContext? = nil
+}
+
+extension ToolbarLayout {
+    /// The paged strip's frame: between Back and Tabs, as Conductor's (a chip is gone by the
+    /// side buttons' edge).
+    func stripFrame(metrics m: TabsKitTheme.Metrics) -> CGRect {
+        CGRect(x: back.maxX + m.gap / 2, y: capsule.minY, width: right.minX - back.maxX - m.gap, height: capsule.height)
+    }
 }
 
 /// Glass buttons highlight through the interactive glass itself; the
