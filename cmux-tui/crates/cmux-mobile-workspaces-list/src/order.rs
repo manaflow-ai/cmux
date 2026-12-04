@@ -268,21 +268,21 @@ pub fn mac_order<'a>(
                     .collect();
                 if let Some(&sort) = sorts.get(group.id.as_str()) {
                     if sort == Sort::Name {
-                        let mut by_name: Vec<usize> = (0..members.len()).collect();
-                        by_name.sort_by(|&a, &b| {
-                            natural_cmp(&members[a].0.title, &members[b].0.title)
-                        });
+                        // Equal titles share a rank; each new title is the next rank.
+                        let mut by_name: Vec<&mut (&LiveRow, SortMember)> =
+                            members.iter_mut().collect();
+                        by_name.sort_by(|a, b| natural_cmp(&a.0.title, &b.0.title));
                         let mut rank = 0i64;
-                        for (i, &index) in by_name.iter().enumerate() {
-                            if i > 0
-                                && natural_cmp(
-                                    &members[by_name[i - 1]].0.title,
-                                    &members[index].0.title,
-                                ) != std::cmp::Ordering::Equal
+                        let mut previous: Option<&str> = None;
+                        for member in by_name {
+                            let title = member.0.title.as_ref();
+                            if previous
+                                .is_some_and(|p| natural_cmp(p, title) != std::cmp::Ordering::Equal)
                             {
                                 rank += 1;
                             }
-                            members[index].1.name_rank = rank;
+                            member.1.name_rank = rank;
+                            previous = Some(title);
                         }
                     }
                     let keys: Vec<SortMember> =

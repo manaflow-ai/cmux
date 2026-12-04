@@ -468,7 +468,8 @@ impl WorkspacesList {
         // A live id with no value read back is not listed: never a blank row.
         let mut learned = Vec::new();
         for info in inner.macs.clone() {
-            let keep: Vec<Arc<str>> = inner.data[&info.mac]
+            let Some(data) = inner.data.get(&info.mac) else { continue };
+            let keep: Vec<Arc<str>> = data
                 .live
                 .iter()
                 .filter(|id| {

@@ -17,7 +17,7 @@
 //! move the same way. Cost: O(n log n) in the rows, off the main thread; the
 //! main thread gets only the ops.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::plan::{Plan, RowKey, SectionKey};
 
@@ -84,21 +84,20 @@ pub(crate) fn longest_increasing(seq: &[u32]) -> Vec<usize> {
     let mut tails: Vec<usize> = Vec::new();
     let mut previous: Vec<Option<usize>> = vec![None; seq.len()];
     for (i, &value) in seq.iter().enumerate() {
-        let at = tails.partition_point(|&t| seq[t] < value);
-        if at > 0 {
-            previous[i] = Some(tails[at - 1]);
+        let at = tails.partition_point(|&t| seq.get(t).is_some_and(|&tail| tail < value));
+        if let Some(slot) = previous.get_mut(i) {
+            *slot = at.checked_sub(1).and_then(|before| tails.get(before)).copied();
         }
-        if at == tails.len() {
-            tails.push(i);
-        } else {
-            tails[at] = i;
+        match tails.get_mut(at) {
+            Some(tail) => *tail = i,
+            None => tails.push(i),
         }
     }
     let mut out = Vec::with_capacity(tails.len());
     let mut at = tails.last().copied();
     while let Some(i) = at {
         out.push(i);
-        at = previous[i];
+        at = previous.get(i).copied().flatten();
     }
     out.reverse();
     out
@@ -126,12 +125,9 @@ pub fn structure(old: &Plan, new: &Plan) -> StructureChange {
         }
     }
     let order: Vec<u32> = common.iter().map(|&(_, n)| to_u32(n)).collect();
-    let mut stable_section = vec![false; common.len()];
-    for i in longest_increasing(&order) {
-        stable_section[i] = true;
-    }
+    let stable_section: HashSet<usize> = longest_increasing(&order).into_iter().collect();
     for (i, &(o, n)) in common.iter().enumerate() {
-        if !stable_section[i] {
+        if !stable_section.contains(&i) {
             change.moved_sections.push((to_u32(o), to_u32(n)));
         }
     }
@@ -143,16 +139,15 @@ pub fn structure(old: &Plan, new: &Plan) -> StructureChange {
             new_rows.entry(row.key).or_insert(IndexPath::new(s, i));
         }
     }
-    let section_survives =
-        |old_index: usize| new_sections.contains_key(&old.sections[old_index].key);
-    let section_existed =
-        |new_index: usize| old_sections.contains_key(&new.sections[new_index].key);
+    let section_existed = |new_index: usize| {
+        new.sections.get(new_index).is_some_and(|section| old_sections.contains_key(&section.key))
+    };
 
     let mut seen_old: HashMap<RowKey, ()> = HashMap::with_capacity(old.row_count());
     // Per surviving section (by its new index): the rows staying in it, in old order, with their new item index.
     let mut staying: HashMap<usize, Vec<(IndexPath, IndexPath)>> = HashMap::new();
     for (s, section) in old.sections.iter().enumerate() {
-        let survives = section_survives(s);
+        let survives = new_sections.contains_key(&section.key);
         for (i, row) in section.rows.iter().enumerate() {
             if seen_old.insert(row.key, ()).is_some() {
                 continue;
@@ -167,7 +162,7 @@ pub fn structure(old: &Plan, new: &Plan) -> StructureChange {
             let to_existed = section_existed(to.section as usize);
             match (survives, to_existed) {
                 (true, true) => {
-                    if new.sections[to.section as usize].key == section.key {
+                    if new.sections.get(to.section as usize).is_some_and(|n| n.key == section.key) {
                         staying.entry(to.section as usize).or_default().push((from, to));
                     } else {
                         change.moved_items.push((from, to));
@@ -184,14 +179,11 @@ pub fn structure(old: &Plan, new: &Plan) -> StructureChange {
     let mut sections: Vec<usize> = staying.keys().copied().collect();
     sections.sort_unstable();
     for s in sections {
-        let rows = &staying[&s];
+        let Some(rows) = staying.get(&s) else { continue };
         let order: Vec<u32> = rows.iter().map(|(_, to)| to.item).collect();
-        let mut stable = vec![false; rows.len()];
-        for i in longest_increasing(&order) {
-            stable[i] = true;
-        }
+        let stable: HashSet<usize> = longest_increasing(&order).into_iter().collect();
         for (i, &(from, to)) in rows.iter().enumerate() {
-            if !stable[i] {
+            if !stable.contains(&i) {
                 change.moved_items.push((from, to));
             }
         }
@@ -251,8 +243,10 @@ pub fn replay(
         mark(&mut new_section_used, s, "inserted")?;
     }
     // Stable sections: old ones not deleted or moved, in order, fill the new slots not inserted or moved to.
-    let stable_old: Vec<usize> = (0..old_count).filter(|&s| !old_section_used[s]).collect();
-    let free_new: Vec<usize> = (0..new_count).filter(|&s| !new_section_used[s]).collect();
+    let stable_old: Vec<usize> =
+        (0..old_count).filter(|&s| old_section_used.get(s) == Some(&false)).collect();
+    let free_new: Vec<usize> =
+        (0..new_count).filter(|&s| new_section_used.get(s) == Some(&false)).collect();
     if stable_old.len() != free_new.len() {
         return Err(format!(
             "section counts: {} stable old, {} free new",
@@ -262,14 +256,13 @@ pub fn replay(
     }
     // new section index -> old section index (None: inserted).
     let mut origin: Vec<Option<usize>> = vec![None; new_count];
-    for (&o, &n) in stable_old.iter().zip(&free_new) {
-        origin[n] = Some(o);
+    let moved = change.moved_sections.iter().map(|&(o, n)| (o as usize, n as usize));
+    for (o, n) in stable_old.iter().copied().zip(free_new.iter().copied()).chain(moved) {
+        if let Some(slot) = origin.get_mut(n) {
+            *slot = Some(o);
+        }
     }
-    for &(o, n) in &change.moved_sections {
-        origin[n as usize] = Some(o as usize);
-    }
-    let deleted_sections: Vec<bool> =
-        (0..old_count).map(|s| change.deleted_sections.contains(&to_u32(s))).collect();
+    let deleted_section = |s: u32| change.deleted_sections.contains(&s);
 
     // Items.
     let mut old_used: HashMap<IndexPath, ()> = HashMap::new();
@@ -284,7 +277,7 @@ pub fn replay(
     let new_len = |s: u32| new.sections.get(s as usize).map(|s| s.rows.len());
     for &p in &change.deleted_items {
         old_at(p)?;
-        if deleted_sections[p.section as usize] {
+        if deleted_section(p.section) {
             return Err(format!("deleted {p:?} in a deleted section"));
         }
         if old_used.insert(p, ()).is_some() {
@@ -294,7 +287,7 @@ pub fn replay(
     let mut placed: HashMap<IndexPath, RowKey> = HashMap::new();
     for &(from, to) in &change.moved_items {
         let key = old_at(from)?;
-        if deleted_sections[from.section as usize] {
+        if deleted_section(from.section) {
             return Err(format!("moved {from:?} out of a deleted section"));
         }
         if origin.get(to.section as usize).copied().flatten().is_none() {
@@ -318,15 +311,24 @@ pub fn replay(
         if new_used.insert(p, ()).is_some() {
             return Err(format!("new {p:?} named twice"));
         }
-        placed.insert(p, new.sections[p.section as usize].rows[p.item as usize].key);
+        let key = new
+            .sections
+            .get(p.section as usize)
+            .and_then(|s| s.rows.get(p.item as usize))
+            .map(|r| r.key)
+            .ok_or(format!("inserted {p:?} out of range"))?;
+        placed.insert(p, key);
     }
     let mut out = Vec::with_capacity(new_count);
     for (n, section) in new.sections.iter().enumerate() {
-        let Some(o) = origin[n] else {
+        let Some(old_section) =
+            origin.get(n).copied().flatten().and_then(|o| old.sections.get(o).map(|s| (o, s)))
+        else {
             out.push(section.rows.iter().map(|r| r.key).collect());
             continue;
         };
-        let mut stable = old.sections[o]
+        let (o, old_section) = old_section;
+        let mut stable = old_section
             .rows
             .iter()
             .enumerate()

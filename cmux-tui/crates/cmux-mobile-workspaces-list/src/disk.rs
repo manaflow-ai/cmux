@@ -182,8 +182,8 @@ fn read_log(path: &Path) -> io::Result<(Contents, u64)> {
         return Ok((contents, 0));
     };
     let mut good = MAGIC.len() as u64;
-    while let Some((len, after)) = rest.split_at_checked(4) {
-        let len = u32::from_le_bytes([len[0], len[1], len[2], len[3]]);
+    while let Some((len, after)) = rest.split_first_chunk::<4>() {
+        let len = u32::from_le_bytes(*len);
         if len > MAX_BODY {
             break;
         }
