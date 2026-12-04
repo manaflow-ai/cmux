@@ -266,7 +266,9 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
         app.launchArguments += ["-cmux-mobile-browser-events", "resize",
                                 "-cmuxMobile.settings.horizontalTabs", horizontalTabs ? "YES" : "NO",
                                 "-devswitch.shell.toolbarPlacement", placement]
-        if let style { app.launchArguments += ["-devswitch.browser.keybar", style] }
+        // The shipped key bar unless a variant is asked for: the app stores the last launch's pick, so
+        // testKeyBarVariants' `caps` would otherwise draw in the next test's frames.
+        app.launchArguments += ["-devswitch.browser.keybar", style ?? "groups"]
         // The app's own appearance setting: the simulator does not follow `XCUIDevice.appearance` on macOS 27 hosts.
         app.launchArguments += ["-cmuxMobile.settings.appearance", XCUIDevice.shared.appearance == .dark ? "dark" : "light"]
         app.launch()

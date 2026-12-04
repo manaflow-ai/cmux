@@ -26,7 +26,8 @@ final class BrowserBottomRowCaptureUITests: XCTestCase {
         XCUIDevice.shared.appearance = appearance
         let mode = appearance == .dark ? "dark" : "light"
         let app = XCUIApplication()
-        app.launchArguments += ["-cmux-mobile-browser-events", "keyboard", "-cmuxMobile.settings.horizontalTabs", "YES"]
+        app.launchArguments += ["-cmux-mobile-browser-events", "keyboard", "-cmuxMobile.settings.horizontalTabs", "YES",
+                                "-devswitch.browser.keybar", "groups"]
         // The app's own appearance setting: the simulator does not follow `XCUIDevice.appearance` on macOS 27 hosts.
         app.launchArguments += ["-cmuxMobile.settings.appearance", XCUIDevice.shared.appearance == .dark ? "dark" : "light"]
         app.launch()
