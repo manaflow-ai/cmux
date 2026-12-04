@@ -23,7 +23,8 @@ struct OverviewControlsAtTopTests {
         let r = g.topTrailingRect
         #expect(r.maxX == size.width - 20)
         #expect(r.width == 2 * 48 + 8 && r.height == 48)
-        #expect(r.minY == 62 + 4)
+        // CGFloat on both sides: as a bare `62 + 4`, #expect types the right side Int and compares false.
+        #expect(r.minY == CGFloat(62 + 4))
         #expect(r.maxY < g.card(0).minY)
         #expect(g.controlsRect == r)
         #expect(grid(top: false).controlsRect == grid(top: false).barRect)
