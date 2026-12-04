@@ -80,6 +80,10 @@ public enum DevSwitches {
             "dock": "Fisheye dock", "scrub": "Hold-and-scrub strip", "rail": "Edge index rail",
             "drop": "Pull-down tab drawer", "fling": "Momentum fling", "off": "Off",
         ]),
+        // Plans, prices and StoreKit (BillingGate): off as v1 ships; release builds ignore the switch.
+        DevSwitch("billing.enabled", title: "Billing", default: "off", [
+            "off": "Off (as v1 ships)", "on": "On (plans and StoreKit)",
+        ]),
     ]
 
     public static let keyPrefix = "devswitch."
